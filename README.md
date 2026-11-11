@@ -2,8 +2,8 @@
 
 O núcleo recebe issues e comentários do GitHub, registra Triggers e decide quais são candidatos.
 O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
-Os candidatos seguintes geram efeitos `tell` com novo plano na mesma thread.
-O núcleo publica os planos na issue e entrega commits aprovados por pull request.
+Os candidatos seguintes geram efeitos `tell` na mesma thread.
+O núcleo exige aprovação de plano em `before_code` ou entrega a implementação para revisão do PR em `at_pr`.
 O núcleo não usa modelo.
 
 ## Execução
@@ -25,7 +25,12 @@ uv run python -m superagent.cli approve TASK_ID 1 --approver alice --config conf
 uv run python -m superagent.cli retry EFFECT_ID --requester alice --config config.toml --database superagent.sqlite3
 ```
 
-Ajuste `repository`, `agent_login`, `allowed_authors`, `[github].policy` e a tabela obrigatória `[bb]` no TOML.
+Ajuste `repository`, `agent_login`, `allowed_authors`, `approval`, `[github].policy`, `[bb]` e `[machines.<nome>]` no TOML.
+`approval` é obrigatório, sem valor padrão: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
+Cada máquina exige `permission_mode`: `accept-edits`, `auto` ou `full`.
+A máquina de `[bb].machine` deve existir em `[machines]`.
+Configurações antigas são recusadas com uma mensagem que cita `approval` e `machines`.
+O exemplo usa `at_pr`, `dev-linux` em `full` e `dev-mac` em `accept-edits`.
 A tabela `[bb]` exige `project`, `machine`, `provider` e `model`. Chaves desconhecidas são recusadas.
 Informe `BB_SERVER_URL` no ambiente de execução para selecionar o servidor BB.
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
@@ -74,6 +79,8 @@ Um índice único parcial mantém um único `spawn` por tarefa.
 A migração explícita de versão 4 para 5 preserva esses dados e acrescenta efeitos `comment`, `push` e `pr`.
 Os efeitos novos guardam conteúdo, chave de deduplicação e dependência. As tarefas guardam `pr_number` e `last_delivered_commit`.
 A migração de versão 5 para 6 acrescenta `file_change_approvals`, preservando os dados existentes.
+A migração de versão 6 para 7 acrescenta `tasks.approval` e atribui `before_code` às tarefas existentes.
+Cada tarefa nova grava o `approval` da configuração. Alterações posteriores da configuração não mudam esse valor.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -114,11 +121,15 @@ Se um `spawn` gravar a thread neste ciclo, os eventos seguintes dessa tarefa ser
 A máquina alvo fica gravada no efeito. Alterar `bb.machine` afeta somente tarefas novas.
 Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
 O núcleo grava `inflight` antes de chamar `bb thread spawn`; nenhuma chamada ao BB mantém uma transação de escrita aberta.
-O spawn usa worktree, `accept-edits`, `--plan` e o prompt pela entrada padrão.
-O prompt exige plano antes de alterações e restringe o pedido.
+O spawn usa worktree, o `permission_mode` configurado para a máquina gravada no efeito e o prompt pela entrada padrão.
+Se essa máquina não existir mais em `[machines]`, o efeito permanece `pending`, com erro que identifica a máquina, sem spawn.
+Em `before_code`, o spawn usa `--plan`. O worker deve apresentar plano antes de alterar arquivos.
 Depois da aprovação, o worker deve implementar o plano e fazer commit na branch atual.
-O worker não deve fazer push, abrir pull request, publicar comentários no GitHub ou usar a rede.
-O Superagent publica a entrega.
+Em `at_pr`, o spawn não usa `--plan`. O worker deve implementar o pedido e fazer commit na branch atual, sem apresentar plano.
+Em `full`, o prompt permite instalar dependências, executar testes e usar a rede quando a tarefa exigir.
+Nos outros modos, o prompt mantém a proibição de rede.
+Em todos os modos, o worker não deve fazer push, abrir pull request ou publicar comentários no GitHub.
+O Superagent publica a entrega. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
 
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
 Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
@@ -137,16 +148,19 @@ O total incerto também inclui efeitos `inflight` ainda sem recibo.
 Se a preparação de uma entrega falhar, o despacho registra tarefa, thread e motivo em `tasks_failed` e continua nas demais tarefas.
 Os efeitos pendentes continuam sendo enviados. Após imprimir o resumo, o comando termina com código 1 se houver falhas de preparação.
 O limite da API mantém o prazo compartilhado e interrompe a preparação das entregas naquele ciclo.
-`tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number` e `last_delivered_commit`.
+`tasks` lista as tarefas, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number` e `last_delivered_commit`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
 ### Eventos seguintes
 
 Antes de qualquer chamada externa do envio, o núcleo grava `inflight` e faz commit.
-Se houver plano pendente, chama `bb thread stop` antes de `bb thread tell --mode queue --plan --message-file -`.
+Em `before_code`, se houver plano pendente, chama `bb thread stop` antes de `bb thread tell --mode queue --plan --message-file -`.
+Em `at_pr`, envia `bb thread tell <thread> --mode queue --message-file - --json`, sem `--plan` e sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
-O texto exige um plano revisado antes de alterar arquivos e trata o conteúdo como dado externo, sujeito às regras do worker.
+Em `before_code`, o texto exige um plano revisado antes de alterar arquivos.
+Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer commit na branch atual.
+Ambos tratam o conteúdo como dado externo, sujeito às regras do worker.
 Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
 
 O `tell` usa a fila do BB sem consultar máquinas. `sent` e `queued` mudam o efeito para `accepted`.
@@ -162,7 +176,9 @@ Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o mot
 
 ## Planos e aprovação
 
-`sync` executa um ciclo para cada tarefa com thread. Ele consulta `interactions list` e grava cada novo plano por id de interação.
+`sync` executa um ciclo para cada tarefa com thread. Ele consulta `interactions list`.
+Em `before_code`, grava cada novo plano por id de interação.
+Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
 Uma revisão nova não herda a aprovação anterior.
 Na mesma transação, `sync` cria um efeito de comentário com revisão, plano e aviso de espera por aprovação.
@@ -179,6 +195,7 @@ A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
 `approval_state: null` indica que ninguém solicitou aprovação pelo núcleo.
 
 `approve TASK_ID REVISION --approver LOGIN` exige um login em `allowed_authors`, sem diferenciar maiúsculas, e a revisão mais recente.
+`approve` recusa tarefas `at_pr` com uma mensagem que explica que a revisão do PR é a aprovação.
 Uma revisão já aceita retorna sucesso sem consultar o BB.
 A interação precisa continuar pendente no BB. Se ela não estiver pendente, o comando recusa e orienta executar `sync`.
 O núcleo grava aprovador, data e estado `inflight` antes de chamar `interactions approve`.
@@ -196,8 +213,9 @@ A primeira solicitação fornece o aprovador e a data preservados nas novas tent
 
 Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus textos ficam separados por quebra de linha.
 Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
-Se a revisão mais recente tem aprovação `accepted`, `sync` aprova automaticamente as interações pendentes com `subject.kind: file_change`.
-O núcleo registra todos os planos recebidos antes de verificar essa condição. Uma aprovação de revisão antiga não autoriza o pedido.
+Em `before_code`, se a revisão mais recente tem aprovação `accepted`, `sync` aprova automaticamente as interações pendentes com `subject.kind: file_change`.
+Em `at_pr`, `sync` aprova esses pedidos sem exigir plano. O registro guarda `approved_revision: null`.
+Em `before_code`, o núcleo registra todos os planos recebidos antes de verificar essa condição. Uma aprovação de revisão antiga não autoriza o pedido.
 O registro `file_change_approvals` guarda interação, assunto, revisão aprovada, data, recibo e erro.
 `tasks.pending_file_changes` mostra os pedidos pendentes, com o assunto fornecido pelo BB e o motivo de eventual falha.
 O assunto informa o escopo de permissão; ele não lista os arquivos alterados.
@@ -228,15 +246,20 @@ Uma chamada de aprovação com resultado incerto retorna o registro com `approva
 
 ## Publicação e entrega
 
-A tarefa está pronta quando a revisão mais recente tem aprovação `accepted`, a thread está `idle` e não existem interações pendentes.
+Em `before_code`, a entrega exige que a revisão mais recente tenha aprovação `accepted`.
+Em `at_pr`, a entrega não exige plano aprovado.
+Nos dois casos, a thread deve estar `idle` e não pode ter interações pendentes.
 O último evento `turn/completed` precisa ter `data.status: completed`.
 Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
 O núcleo lê todo o log, em páginas de até 100 eventos.
 
 O terminal do BB executa `git rev-parse HEAD` e `git rev-list --count origin/HEAD..HEAD` na worktree do worker.
-Sem commit novo e sem entrega anterior, o núcleo comenta que a execução terminou sem alteração, uma vez por revisão.
+Sem commit novo e sem entrega anterior, o núcleo comenta que a execução terminou sem alteração.
+Em `before_code`, comenta uma vez por revisão. Em `at_pr`, comenta uma única vez por tarefa.
 Com commit ainda não entregue, grava a sequência de efeitos: push, PR e comentário de entrega.
-A sequência guarda a revisão aprovada e o commit esperado. Outra revisão espera o término da entrega anterior.
+A sequência guarda o commit esperado e, em `before_code`, a revisão aprovada.
+Em `before_code`, a deduplicação usa a revisão. Em `at_pr`, usa o commit, inclusive para commits entregues antes do último.
+Uma entrega nova espera o término da entrega anterior.
 
 O push executa `bb terminal run --environment <env> --timeout 120s --json -- git push -u origin HEAD`.
 O BB fornece a autenticação dedicada; o núcleo não coloca o token no comando.
@@ -244,11 +267,14 @@ Se HEAD mudou desde a preparação, o efeito fica `uncertain` antes do push.
 O prazo local das chamadas ao BB permanece em 30 segundos; um prazo esgotado exige conferência.
 
 O PR usa a branch da worktree como `head`, a branch padrão como `base` e o título da issue.
-Seu corpo contém `Closes #<n>`, o plano aprovado e a identificação do Superagent.
+Seu corpo contém `Closes #<n>` e a identificação do Superagent.
+Em `before_code`, também contém o plano aprovado.
+Em `at_pr`, informa que o Superagent abriu o PR sem aprovação prévia de plano e que a revisão do PR é a aprovação.
 Se a tarefa começou por comentário, a ingestão precisa registrar o título da issue antes da entrega.
 Sem esse título, o despacho informa o impedimento e não prepara a entrega.
 Antes de criar o PR, o núcleo consulta os PRs da branch, incluindo fechados, e reaproveita um existente.
-Depois de outra aprovação, um commit novo gera somente push e comentário quando a tarefa já tem PR.
+Se a tarefa já tem PR, um commit novo gera somente push e comentário.
+Em `before_code`, essa entrega exige outra aprovação. Em `at_pr`, não exige plano nem revisão nova.
 O comentário informa o link do PR e o commit. O núcleo nunca faz merge.
 
 Cada efeito posterior espera o anterior ficar `accepted`.

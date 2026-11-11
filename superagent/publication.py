@@ -34,12 +34,14 @@ def create_deliveries(db, api):
         SELECT tasks.*, plan.revision, plan.plan, conversations.number,
                (SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
                 ORDER BY rowid DESC LIMIT 1) AS title
-        FROM tasks JOIN plan_revisions AS plan ON plan.task_id = tasks.id
+        FROM tasks LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
+            AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
         JOIN conversations ON conversations.url = tasks.conversation_url
-        WHERE tasks.thread_id IS NOT NULL AND plan.approval_state = 'accepted'
-        AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
+        WHERE tasks.thread_id IS NOT NULL
+        AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
-        AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND dedupe_key = 'delivery:' || plan.revision)
+        AND (tasks.approval = 'at_pr' OR NOT EXISTS (
+            SELECT 1 FROM effects WHERE task_id = tasks.id AND dedupe_key = 'delivery:' || plan.revision))
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                         AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'plan:%' AND state != 'accepted')
         ORDER BY tasks.rowid
@@ -62,32 +64,40 @@ def create_deliveries(db, api):
             if not no_change and task["pr_number"] is None and task["title"] is None:
                 raise SuperagentError("A ingestão ainda não registrou o título da issue para abrir o PR.")
             base = api.default_branch() if not no_change and task["pr_number"] is None else None
+            delivery_key = task["revision"] if task["approval"] == "before_code" else ("no-change" if no_change else commit)
             payload = {"number": task["number"], "revision": task["revision"], "commit": commit,
                        "environment": env["id"], "branch": env["branchName"]}
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 # Outra execução pode ter criado a entrega durante as consultas externas.
                 if db.execute("SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
-                              (task["id"], f"delivery:{task['revision']}")).fetchone():
+                              (task["id"], f"delivery:{delivery_key}")).fetchone():
                     continue
-                current = db.execute("SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
-                if current != task["revision"] or db.execute(
+                if task["approval"] == "before_code":
+                    current = db.execute("SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
+                    if current != task["revision"]:
+                        continue
+                if db.execute(
                     "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell' AND state != 'accepted'", (task["id"],)
                 ).fetchone():
                     continue
                 if no_change:
-                    enqueue(db, task["id"], "comment", f"delivery:{task['revision']}", {
+                    enqueue(db, task["id"], "comment", f"delivery:{delivery_key}", {
                         "number": task["number"],
-                        "body": f"A execução da revisão {task['revision']} terminou sem alteração.",
+                        "body": (f"A execução da revisão {task['revision']} terminou sem alteração."
+                                 if task["approval"] == "before_code" else "A execução terminou sem alteração."),
                     })
                     continue
-                dependency = enqueue(db, task["id"], "push", f"push:{task['revision']}", payload)
+                dependency = enqueue(db, task["id"], "push", f"push:{delivery_key}", payload)
                 if task["pr_number"] is None:
-                    dependency = enqueue(db, task["id"], "pr", f"pr:{task['revision']}", {
+                    dependency = enqueue(db, task["id"], "pr", f"pr:{delivery_key}", {
                         **payload, "title": task["title"], "base": base,
-                        "body": f"Closes #{task['number']}\n\n{task['plan']}\n\nPR aberto pelo Superagent.",
+                        "body": (f"Closes #{task['number']}\n\n" + (
+                            f"{task['plan']}\n\nPR aberto pelo Superagent."
+                            if task["approval"] == "before_code" else
+                            "PR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação.")),
                     }, dependency)
-                enqueue(db, task["id"], "comment", f"delivery:{task['revision']}", payload, dependency)
+                enqueue(db, task["id"], "comment", f"delivery:{delivery_key}", payload, dependency)
         except RateLimited:
             break
         except SuperagentError as failure:
@@ -126,6 +136,7 @@ def send(db, api, effect):
     body = payload.get("body")
     if body is None:
         pr = db.execute("SELECT pr_number FROM tasks WHERE id = ?", (effect["task_id"],)).fetchone()[0]
-        body = f"Entrega da revisão {payload['revision']}: https://github.com/{api.config.repository}/pull/{pr}\n\nCommit: {payload['commit']}"
+        label = f"Entrega da revisão {payload['revision']}" if payload["revision"] is not None else "Entrega"
+        body = f"{label}: https://github.com/{api.config.repository}/pull/{pr}\n\nCommit: {payload['commit']}"
     item, _ = api.request("POST", f"/issues/{payload['number']}/comments", body={"body": body + "\n\n" + marker(effect)})
     return api.receipt(item, "id")

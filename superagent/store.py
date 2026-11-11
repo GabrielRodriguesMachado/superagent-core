@@ -166,6 +166,15 @@ COMMIT;
 """
 
 
+MIGRATION_V7 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN approval TEXT NOT NULL DEFAULT 'before_code'
+    CHECK (approval IN ('before_code', 'at_pr'));
+PRAGMA user_version = 7;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -192,7 +201,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 5
         if version == 5:
             db.executescript(MIGRATION_V6)
-        elif version != 6:
+            version = 6
+        if version == 6:
+            db.executescript(MIGRATION_V7)
+        elif version != 7:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

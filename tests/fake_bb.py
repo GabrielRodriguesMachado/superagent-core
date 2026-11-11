@@ -67,7 +67,7 @@ elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], [
     queue = state.setdefault("queues", {}).setdefault(thread_id, [])
     events = state.setdefault("logs", {}).setdefault(thread_id, [])
     if action == "tell":
-        message = "/plan " + record["stdin"]
+        message = ("/plan " if "--plan" in args else "") + record["stdin"]
         delivery = behavior.get("delivery", "sent")
         response = {"ok": True, "delivery": delivery}
         if delivery == "queued":

@@ -62,11 +62,11 @@ def threads(project: str) -> list[dict]:
     return result
 
 
-def spawn(config: BBConfig, machine: str, title: str, prompt: str) -> str:
+def spawn(config: BBConfig, machine: str, title: str, prompt: str, *, permission_mode: str, plan: bool) -> str:
     result = call([
         "thread", "spawn", "--project", config.project, "--machine", machine,
         "--new-environment", "worktree", "--provider", config.provider, "--model", config.model,
-        "--permission-mode", "accept-edits", "--plan", "--title", title, "--prompt-file", "-",
+        "--permission-mode", permission_mode, *(["--plan"] if plan else []), "--title", title, "--prompt-file", "-",
     ], prompt=prompt)
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
         raise BBError("Recibo do spawn sem id de thread válido.")
@@ -127,8 +127,8 @@ def stop(thread_id: str):
         raise BBError("Recibo da parada inválido.")
 
 
-def tell(thread_id: str, message: str) -> dict:
-    result = call(["thread", "tell", thread_id, "--mode", "queue", "--plan", "--message-file", "-"], prompt=message)
+def tell(thread_id: str, message: str, *, plan: bool) -> dict:
+    result = call(["thread", "tell", thread_id, "--mode", "queue", *(["--plan"] if plan else []), "--message-file", "-"], prompt=message)
     if (not isinstance(result, dict) or result.get("ok") is not True
             or result.get("delivery") not in ("sent", "queued")):
         raise BBError("Recibo do tell inválido.")
