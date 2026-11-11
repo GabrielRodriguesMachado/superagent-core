@@ -15,6 +15,8 @@ if database := os.environ.get("FAKE_BB_DATABASE"):
     with sqlite3.connect(database, timeout=1) as db:
         db.execute("BEGIN IMMEDIATE")
         record["effects"] = dict(db.execute("SELECT id, state FROM effects"))
+        record["approvals"] = [dict(zip(("task_id", "revision", "state", "approver", "requested_at"), row))
+                               for row in db.execute("SELECT task_id, revision, approval_state, approver, approval_requested_at FROM plan_revisions")]
         db.rollback()
 with Path(os.environ["FAKE_BB_CALLS"]).open("a") as log:
     log.write(json.dumps(record) + "\n")
@@ -34,6 +36,27 @@ if args[:2] == ["machine", "list"]:
 elif args[:2] == ["thread", "list"]:
     response = [thread for thread in state["threads"]
                 if "--include-archived" in args or not thread.get("archivedAt")]
+elif args[:2] == ["thread", "interactions"]:
+    action = args[2]
+    behavior = state.get(action, {})
+    interactions = state.get("interactions", [])
+    if action == "list":
+        response = [item for item in interactions if item["threadId"] == args[3] and item["status"] == "pending"]
+    elif action in ("show", "approve"):
+        response = next(item for item in interactions if item["id"] == args[3] and item["threadId"] == args[4])
+        if action == "approve" and behavior.get("resolve", True):
+            response.update(status="resolving", resolution=None)
+            state_path.write_text(json.dumps(state))
+    else:
+        raise SystemExit(f"Ação inesperada: {action}")
+    if behavior.get("kill_parent"):
+        os.kill(os.getppid(), signal.SIGKILL)
+    time.sleep(behavior.get("delay", 0))
+    if "raw" in behavior:
+        print(behavior["raw"])
+    else:
+        print(json.dumps(behavior.get("response", response)))
+    raise SystemExit(behavior.get("exit", 0))
 elif args[:2] == ["thread", "spawn"]:
     behavior = state.get("spawn", {})
     if behavior.get("create", True):

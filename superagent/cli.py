@@ -5,9 +5,10 @@ import sqlite3
 import sys
 
 from .config import Config, SuperagentError
-from .dispatch import dispatch
+from .dispatch import dispatch, retry_effect
 from .ingest import ingest
-from .store import list_tasks, list_triggers
+from .plans import approve, sync
+from .store import list_plans, list_tasks, list_triggers
 
 
 def main(argv=None) -> int:
@@ -24,12 +25,35 @@ def main(argv=None) -> int:
     dispatch_parser.add_argument("--database", required=True, type=Path)
     tasks_parser = commands.add_parser("tasks", help="Lista tarefas em JSON")
     tasks_parser.add_argument("--database", required=True, type=Path)
+    sync_parser = commands.add_parser("sync", help="Sincroniza planos e confere aprovações")
+    sync_parser.add_argument("--database", required=True, type=Path)
+    plans_parser = commands.add_parser("plans", help="Lista as revisões mais recentes em JSON")
+    plans_parser.add_argument("--database", required=True, type=Path)
+    approve_parser = commands.add_parser("approve", help="Aprova a revisão atual de uma tarefa")
+    approve_parser.add_argument("task")
+    approve_parser.add_argument("revision", type=int)
+    approve_parser.add_argument("--approver", required=True)
+    approve_parser.add_argument("--config", required=True, type=Path)
+    approve_parser.add_argument("--database", required=True, type=Path)
+    retry_parser = commands.add_parser("retry", help="Libera nova tentativa de spawn incerto")
+    retry_parser.add_argument("effect")
+    retry_parser.add_argument("--requester", required=True)
+    retry_parser.add_argument("--config", required=True, type=Path)
+    retry_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "ingest":
             result = ingest(Config.load(args.config), args.database)
         elif args.command == "dispatch":
             result = dispatch(Config.load(args.config), args.database)
+        elif args.command == "sync":
+            result = sync(args.database)
+        elif args.command == "plans":
+            result = list_plans(args.database)
+        elif args.command == "approve":
+            result = approve(Config.load(args.config), args.database, args.task, args.revision, args.approver)
+        elif args.command == "retry":
+            result = retry_effect(Config.load(args.config), args.database, args.effect, args.requester)
         elif args.command == "tasks":
             result = list_tasks(args.database)
         else:
@@ -37,6 +61,8 @@ def main(argv=None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except SuperagentError as error:
+        if args.command in ("approve", "retry"):
+            print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
     except (sqlite3.Error, OSError):
         print("Falha ao acessar ou gravar o banco; ciclo não concluído.", file=sys.stderr)

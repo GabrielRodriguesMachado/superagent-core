@@ -61,6 +61,29 @@ COMMIT;
 """
 
 
+MIGRATION_V3 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN pending_command TEXT;
+ALTER TABLE effects ADD COLUMN retry_requested_by TEXT;
+ALTER TABLE effects ADD COLUMN retry_requested_at TEXT;
+CREATE TABLE plan_revisions (
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    revision INTEGER NOT NULL,
+    interaction_id TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    approval_state TEXT CHECK (approval_state IN ('inflight', 'accepted', 'uncertain')),
+    approver TEXT,
+    approval_requested_at TEXT,
+    receipt TEXT,
+    error TEXT,
+    PRIMARY KEY (task_id, revision),
+    UNIQUE (task_id, interaction_id)
+);
+PRAGMA user_version = 3;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -72,7 +95,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 1
         if version == 1:
             db.executescript(MIGRATION_V2)
-        elif version != 2:
+            version = 2
+        if version == 2:
+            db.executescript(MIGRATION_V3)
+        elif version != 3:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -115,6 +141,19 @@ def list_tasks(path: Path) -> list[dict]:
                    effects.machine, effects.receipt, effects.error
             FROM tasks JOIN effects ON effects.task_id = tasks.id
             ORDER BY tasks.created_at, tasks.rowid
+        """)]
+    finally:
+        db.close()
+
+
+def list_plans(path: Path) -> list[dict]:
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute("""
+            SELECT * FROM plan_revisions AS plan
+            WHERE revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = plan.task_id)
+            ORDER BY rowid
         """)]
     finally:
         db.close()
