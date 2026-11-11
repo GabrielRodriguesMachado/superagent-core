@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from . import bb
 from .config import SuperagentError
+from .github import RateLimited
 
 
 KINDS = ("comment", "push", "pr")
@@ -43,48 +44,55 @@ def create_deliveries(db, api):
                         AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'plan:%' AND state != 'accepted')
         ORDER BY tasks.rowid
     """).fetchall()
+    failures = []
     for task in tasks:
-        env = bb.thread_environment(task["thread_id"])
-        if env is None or bb.pending_interactions(task["thread_id"]):
-            continue
-        if not bb.last_turn_completed(task["thread_id"]):
-            continue
-        commit = bb.head_commit(env["id"])
-        count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
-        if not count.isdecimal():
-            raise bb.BBError("Quantidade de commits retornada pelo BB inválida.")
-        if commit == task["last_delivered_commit"]:
-            continue
-        no_change = int(count) == 0 and task["last_delivered_commit"] is None
-        if not no_change and task["pr_number"] is None and task["title"] is None:
-            raise SuperagentError("A ingestão ainda não registrou o título da issue para abrir o PR.")
-        base = api.default_branch() if not no_change and task["pr_number"] is None else None
-        payload = {"number": task["number"], "revision": task["revision"], "commit": commit,
-                   "environment": env["id"], "branch": env["branchName"]}
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            # Outra execução pode ter criado a entrega durante as consultas externas.
-            if db.execute("SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
-                          (task["id"], f"delivery:{task['revision']}")).fetchone():
+        try:
+            env = bb.thread_environment(task["thread_id"])
+            if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
-            current = db.execute("SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
-            if current != task["revision"] or db.execute(
-                "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell' AND state != 'accepted'", (task["id"],)
-            ).fetchone():
+            if not bb.last_turn_completed(task["thread_id"]):
                 continue
-            if no_change:
-                enqueue(db, task["id"], "comment", f"delivery:{task['revision']}", {
-                    "number": task["number"],
-                    "body": f"A execução da revisão {task['revision']} terminou sem alteração.",
-                })
+            commit = bb.head_commit(env["id"])
+            count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
+            if not count.isdecimal():
+                raise bb.BBError("Quantidade de commits retornada pelo BB inválida.")
+            if commit == task["last_delivered_commit"]:
                 continue
-            dependency = enqueue(db, task["id"], "push", f"push:{task['revision']}", payload)
-            if task["pr_number"] is None:
-                dependency = enqueue(db, task["id"], "pr", f"pr:{task['revision']}", {
-                    **payload, "title": task["title"], "base": base,
-                    "body": f"Closes #{task['number']}\n\n{task['plan']}\n\nPR aberto pelo Superagent.",
-                }, dependency)
-            enqueue(db, task["id"], "comment", f"delivery:{task['revision']}", payload, dependency)
+            no_change = int(count) == 0 and task["last_delivered_commit"] is None
+            if not no_change and task["pr_number"] is None and task["title"] is None:
+                raise SuperagentError("A ingestão ainda não registrou o título da issue para abrir o PR.")
+            base = api.default_branch() if not no_change and task["pr_number"] is None else None
+            payload = {"number": task["number"], "revision": task["revision"], "commit": commit,
+                       "environment": env["id"], "branch": env["branchName"]}
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                # Outra execução pode ter criado a entrega durante as consultas externas.
+                if db.execute("SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
+                              (task["id"], f"delivery:{task['revision']}")).fetchone():
+                    continue
+                current = db.execute("SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
+                if current != task["revision"] or db.execute(
+                    "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell' AND state != 'accepted'", (task["id"],)
+                ).fetchone():
+                    continue
+                if no_change:
+                    enqueue(db, task["id"], "comment", f"delivery:{task['revision']}", {
+                        "number": task["number"],
+                        "body": f"A execução da revisão {task['revision']} terminou sem alteração.",
+                    })
+                    continue
+                dependency = enqueue(db, task["id"], "push", f"push:{task['revision']}", payload)
+                if task["pr_number"] is None:
+                    dependency = enqueue(db, task["id"], "pr", f"pr:{task['revision']}", {
+                        **payload, "title": task["title"], "base": base,
+                        "body": f"Closes #{task['number']}\n\n{task['plan']}\n\nPR aberto pelo Superagent.",
+                    }, dependency)
+                enqueue(db, task["id"], "comment", f"delivery:{task['revision']}", payload, dependency)
+        except RateLimited:
+            break
+        except SuperagentError as failure:
+            failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+    return failures
 
 
 def marker(effect):

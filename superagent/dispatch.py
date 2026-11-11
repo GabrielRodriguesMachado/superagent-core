@@ -6,7 +6,7 @@ from uuid import uuid4
 from . import bb, publication
 from .config import Config, SuperagentError
 from .store import connect
-from .github import PublicationAPI, RateLimited
+from .github import PublicationAPI
 
 
 def create_tasks(db, machine: str) -> int:
@@ -159,10 +159,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         created = create_tasks(db, config.bb.machine)
         reconcile(db, config.bb.project, api)
         create_tells(db)
-        try:
-            publication.create_deliveries(db, api)
-        except RateLimited:
-            pass
+        failures = publication.create_deliveries(db, api)
         pending = db.execute("""
             SELECT effects.*, tasks.thread_id, conversations.repository, conversations.number, triggers.title, triggers.body
             FROM effects JOIN tasks ON tasks.id = effects.task_id
@@ -216,7 +213,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             states = dict(db.execute("SELECT state, COUNT(*) FROM effects WHERE kind = ? GROUP BY state", (kind,)))
             by_kind[kind] = {"accepted": states.get("accepted", 0), "pending": states.get("pending", 0),
                              "uncertain": states.get("uncertain", 0) + states.get("inflight", 0)}
-        return {"tasks_created": created, "effects_by_kind": by_kind, "effects_accepted": counts.get("accepted", 0),
+        return {"tasks_created": created, "tasks_failed": failures, "effects_by_kind": by_kind, "effects_accepted": counts.get("accepted", 0),
                 "effects_pending": counts.get("pending", 0),
                 "effects_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0)}
     finally:

@@ -43,10 +43,12 @@ class FakeGitHub:
             elif suffix == '/pulls':
                 assert dict(request.url.params) == {'head': 'owner:bb/worker', 'state': 'all'}
                 data = self.prs
-            elif suffix == '/issues/7/comments':
+            elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
                 page = int(request.url.params.get('page', '1'))
-                data = self.comments[(page - 1) * 100:page * 100]
-                headers = {'Link': f'<https://api.github.com/repos/owner/project/issues/7/comments?per_page=100&page={page + 1}>; rel="next"'} if len(self.comments) > page * 100 else {}
+                issue_url = str(request.url.copy_with(query=None)).removesuffix('/comments')
+                comments = [item for item in self.comments if item['issue_url'] == issue_url]
+                data = comments[(page - 1) * 100:page * 100]
+                headers = {'Link': f'<https://api.github.com/repos/owner/project{suffix}?per_page=100&page={page + 1}>; rel="next"'} if len(comments) > page * 100 else {}
                 return httpx.Response(200, json=data, headers=headers)
             else:
                 raise AssertionError(str(request.url))
@@ -55,8 +57,9 @@ class FakeGitHub:
         if suffix == '/pulls':
             data = {'number': 12 + len(self.prs), 'html_url': f'https://github.com/owner/project/pull/{12 + len(self.prs)}'}
             self.prs.append(data)
-        elif suffix == '/issues/7/comments':
-            data = {'id': len(self.comments) + 1, 'html_url': 'https://github.com/owner/project/issues/7#issuecomment-1',
+        elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
+            data = {'id': len(self.comments) + 1, 'html_url': f'https://github.com/owner/project{suffix.removesuffix("/comments")}#issuecomment-{len(self.comments) + 1}',
+                    'issue_url': str(request.url).removesuffix('/comments'),
                     'body': body['body'], 'user': {'login': 'robot'}}
             self.comments.append(data)
         else:

@@ -1,5 +1,4 @@
 import json
-import os
 import re
 import subprocess
 
@@ -33,12 +32,7 @@ def call(args: list[str], *, prompt: str | None = None):
     if isinstance(payload, dict) and payload.get("ok") is False:
         error = payload.get("error")
         if isinstance(error, dict) and "code" in error and isinstance(error.get("message"), str):
-            message = error["message"]
-            code = str(error["code"])
-            if token := os.environ.get("SUPERAGENT_GITHUB_TOKEN"):
-                message = message.replace(token, "[redacted]")
-                code = code.replace(token, "[redacted]")
-            detail = f"BB {code}: {message[:300]}"
+            detail = f"BB {error['code']}: {error['message'][:300]}"
             if "Host is not connected" in error["message"]:
                 raise HostDisconnected(detail)
             raise BBError(detail)

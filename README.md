@@ -134,6 +134,9 @@ Se a consulta de máquinas falhar, o comando termina com erro e preserva os efei
 O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
 `effects_by_kind` separa `spawn`, `tell`, `comment`, `push` e `pr`, cada um com `accepted`, `pending` e `uncertain`.
 O total incerto também inclui efeitos `inflight` ainda sem recibo.
+Se a preparação de uma entrega falhar, o despacho registra tarefa, thread e motivo em `tasks_failed` e continua nas demais tarefas.
+Os efeitos pendentes continuam sendo enviados. Após imprimir o resumo, o comando termina com código 1 se houver falhas de preparação.
+O limite da API mantém o prazo compartilhado e interrompe a preparação das entregas naquele ciclo.
 `tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number` e `last_delivered_commit`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.

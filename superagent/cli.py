@@ -64,7 +64,7 @@ def main(argv=None) -> int:
         else:
             result = list_triggers(args.database, args.decision)
         print(json.dumps(result, ensure_ascii=False))
-        if args.command == "sync" and result["tasks_failed"]:
+        if args.command in ("sync", "dispatch") and result["tasks_failed"]:
             return 1
         return 0
     except SuperagentError as error:

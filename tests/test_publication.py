@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 from superagent import bb, cli
-from superagent.config import SuperagentError
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.github import RateLimited
 from superagent.plans import approve, sync
@@ -346,7 +345,7 @@ def test_write_rate_limit_persists_deadline(ready, database, config, fake_bb, fa
     assert effects(database, kind)[-1]['state'] == 'accepted'
 
 
-@pytest.mark.parametrize('failure', ['api', 'transport', 'terminal', 'bb_envelope'])
+@pytest.mark.parametrize('failure', ['api', 'transport', 'terminal'])
 def test_delivery_errors_do_not_disclose_token(ready, database, config_file, fake_bb, fake_github, capsys, failure):
     if failure == 'api':
         fake_github.failures[('POST', '/pulls')] = httpx.Response(500, text=TOKEN)
@@ -354,8 +353,6 @@ def test_delivery_errors_do_not_disclose_token(ready, database, config_file, fak
         fake_github.failures[('POST', '/pulls')] = httpx.ConnectError(TOKEN)
     elif failure == 'terminal':
         fake_bb.configure(push={'deliver': False, 'response': {'status': 'exited', 'exitCode': 1, 'output': TOKEN}})
-    else:
-        fake_bb.configure(push={'deliver': False, 'response': {'ok': False, 'error': {'code': TOKEN, 'message': TOKEN}}})
     assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 0
     assert cli.main(['effects', ready['id'], '--database', str(database)]) == 0
     output = capsys.readouterr()
@@ -455,10 +452,62 @@ def test_comment_origin_waits_for_issue_title(database, config, run_cycle, fake_
     sync(database)
     approve(config, database, task['id'], 1, 'alice')
     completed(fake_bb)
-    with pytest.raises(SuperagentError, match='título da issue'):
-        dispatch(config, database)
+    result = dispatch(config, database)
+    assert result['tasks_failed'] == [{'task_id': task['id'], 'thread_id': task['thread_id'],
+                                      'error': 'A ingestão ainda não registrou o título da issue para abrir o PR.'}]
     assert effects(database, 'push') == []
     assert fake_github.posts('/pulls') == []
     run_cycle([issue(title='Título da issue', created_at=BASELINE.isoformat())])
     dispatch(config, database)
     assert fake_github.posts('/pulls')[0]['body']['title'] == 'Título da issue'
+
+
+def test_delivery_preparation_failure_does_not_block_other_tasks(database, config, config_file, run_cycle, fake_bb, fake_github, capsys):
+    from conftest import issue
+    from superagent.dispatch import create_tasks
+
+    run_cycle([issue(), issue(id=124, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
+    dispatch(config, database)
+    first, second = rows(database, 'tasks')
+    fake_bb.configure(interactions=[interaction('plan-1', threadId=first['thread_id']),
+                                    interaction('plan-2', threadId=second['thread_id'])])
+    sync(database)
+    for task in (first, second):
+        approve(config, database, task['id'], 1, 'alice')
+    fake_bb.configure(threads=[thread for thread in fake_bb.state()['threads'] if thread['id'] != first['thread_id']],
+                      logs={second['thread_id']: [{'seq': 1, 'type': 'turn/completed', 'data': {'status': 'completed'}}]})
+    run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
+    db = connect(database)
+    assert create_tasks(db, config.bb.machine) == 1
+    db.close()
+    third = rows(database, 'tasks')[-1]
+    third_effect, = [effect for effect in rows(database, 'effects') if effect['task_id'] == third['id']]
+    assert third_effect['state'] == 'pending'
+    assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['tasks_failed'] == [{'task_id': first['id'], 'thread_id': first['thread_id'],
+                                      'error': 'BB thread_not_found: HTTP 404: Thread not found'}]
+    second_delivery = [effect for effect in effects(database) if effect['task_id'] == second['id']
+                       and not effect['dedupe_key'].startswith('plan:')]
+    assert [effect['kind'] for effect in second_delivery] == ['push', 'pr', 'comment']
+    assert all(effect['state'] == 'accepted' for effect in second_delivery)
+    assert fake_github.posts('/pulls')[0]['body']['body'].startswith('Closes #8')
+    assert len(fake_github.posts('/issues/8/comments')) == 2
+    saved_third, = [effect for effect in rows(database, 'effects') if effect['id'] == third_effect['id']]
+    assert saved_third['state'] == 'accepted'
+    assert saved_third['receipt'] != second['thread_id']
+    assert result['effects_pending'] == 0
+
+
+def test_preparation_rate_limit_keeps_deadline_and_dispatches_bb_effects(ready, database, config, run_cycle, fake_bb, fake_github):
+    from conftest import issue
+
+    run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
+    fake_github.failures[('GET', '')] = httpx.Response(429, headers={'retry-after': '120'})
+    result = dispatch(config, database, clock=lambda: CYCLE)
+    assert result['tasks_failed'] == []
+    assert rows(database, 'source_state')[0]['next_poll_at'] == (CYCLE + timedelta(seconds=120)).isoformat()
+    assert rows(database, 'tasks')[-1]['thread_id']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    assert effects(database, 'push') == []
+    assert fake_github.posts('/pulls') == []

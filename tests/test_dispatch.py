@@ -15,6 +15,7 @@ from conftest import comment, issue, rows
 
 
 def summary_totals(result):
+    assert result.pop("tasks_failed") == []
     by_kind = result.pop("effects_by_kind")
     assert by_kind["spawn"] == {"accepted": result["effects_accepted"], "pending": result["effects_pending"],
                                "uncertain": result["effects_uncertain"]}

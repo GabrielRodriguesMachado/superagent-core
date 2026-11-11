@@ -102,8 +102,11 @@ elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], [
 elif args[:2] in (["thread", "show"], ["terminal", "run"]):
     if args[:2] == ["thread", "show"]:
         behavior = state.get("thread_show", {})
-        response = {"thread": {"status": state.get("thread_status", "idle")},
-                    "environment": {"id": "env_test", "branchName": "bb/worker", "path": "/work/worker"}}
+        if any(thread["id"] == args[2] for thread in state["threads"]):
+            response = {"thread": {"status": state.get("thread_status", "idle")},
+                        "environment": {"id": "env_test", "branchName": "bb/worker", "path": "/work/worker"}}
+        else:
+            response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
     else:
         command = args[args.index("--") + 1:]
         assert args[:8] == ["terminal", "run", "--environment", "env_test", "--timeout", "120s", "--json", "--"]
@@ -130,7 +133,8 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
 elif args[:2] == ["thread", "spawn"]:
     behavior = state.get("spawn", {})
     if behavior.get("create", True):
-        thread = {"id": f"thr_test_{len(state['threads']) + 1}", "title": args[args.index("--title") + 1]}
+        state["spawn_count"] = state.get("spawn_count", len(state["threads"])) + 1
+        thread = {"id": f"thr_test_{state['spawn_count']}", "title": args[args.index("--title") + 1]}
         state["threads"].append(thread)
         state_path.write_text(json.dumps(state))
     if behavior.get("kill_parent"):
