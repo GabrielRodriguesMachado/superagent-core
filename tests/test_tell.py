@@ -211,6 +211,10 @@ def test_crash_after_tell_reconciles_once(following, database, config_file, conf
     effect, = tells(database)
     assert effect["state"] == "inflight"
     assert effect["receipt"] is None
+    state = fake_bb.state()
+    blocks = (state["queues"][following["thread_id"]][0]["content"] if delivery == "queued"
+              else state["logs"][following["thread_id"]][0]["data"]["input"])
+    assert blocks[0]["text"].splitlines()[0] == f"/plan superagent-effect: {effect['id']}"
     fake_bb.configure(tell={})
     dispatch(config, database)
     saved, = tells(database)

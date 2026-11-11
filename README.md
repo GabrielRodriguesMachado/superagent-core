@@ -146,7 +146,7 @@ O recibo JSON guarda `delivery` e, quando enfileirado, `queue_id`.
 Se a consulta de interações ou a parada falhar, o efeito volta a `pending`, com o motivo; nenhum `tell` é enviado.
 Falha, prazo esgotado ou saída inválida no `tell` deixa o efeito `uncertain`, sem reenvio automático.
 
-Na conferência, o núcleo procura a linha do marcador nos blocos de texto da fila.
+Na conferência, o núcleo procura o marcador como trecho nos blocos de texto da fila, incluindo mensagens com o prefixo `/plan `.
 Se não encontrar, consulta o log com `--after-seq`, em páginas de até 100 eventos, até receber uma página menor.
 Somente eventos `client/turn/requested`, em `data.input`, confirmam entrega.
 O recibo recuperado guarda `queue_id` ou `seq`, além de `delivery`.

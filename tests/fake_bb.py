@@ -67,17 +67,18 @@ elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], [
     queue = state.setdefault("queues", {}).setdefault(thread_id, [])
     events = state.setdefault("logs", {}).setdefault(thread_id, [])
     if action == "tell":
+        message = "/plan " + record["stdin"]
         delivery = behavior.get("delivery", "sent")
         response = {"ok": True, "delivery": delivery}
         if delivery == "queued":
-            queued = {"id": f"queue-{len(queue) + 1}", "content": [{"type": "text", "text": record["stdin"]}],
+            queued = {"id": f"queue-{len(queue) + 1}", "content": [{"type": "text", "text": message}],
                       "waitingOn": {"kind": "host-offline"}}
             response["queuedMessage"] = queued
             if behavior.get("deliver", True):
                 queue.append(queued)
         elif behavior.get("deliver", True):
             events.append({"seq": events[-1]["seq"] + 1 if events else 1, "type": "client/turn/requested",
-                           "data": {"input": [{"type": "text", "text": record["stdin"]}]}})
+                           "data": {"input": [{"type": "text", "text": message}]}})
     elif action == "stop":
         response = {"ok": True, "threadId": thread_id}
         if behavior.get("stop", True):

@@ -143,7 +143,7 @@ def text_contains_marker(blocks, marker: str) -> bool:
     if not isinstance(blocks, list):
         raise BBError("Blocos de texto do BB inválidos.")
     return any(isinstance(block, dict) and block.get("type") == "text"
-               and isinstance(block.get("text"), str) and marker in block["text"].splitlines()
+               and isinstance(block.get("text"), str) and marker in block["text"]
                for block in blocks)
 
 
