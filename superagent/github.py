@@ -3,8 +3,9 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
 import json
+import os
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -58,7 +59,7 @@ class RateLimited(SuperagentError):
         self.until = until
 
 
-def check_response(response: httpx.Response, now: datetime):
+def check_response(response: httpx.Response, now: datetime, accepted=(200,)):
     headers = response.headers
     if response.status_code == 429 or "retry-after" in headers or headers.get("x-ratelimit-remaining") == "0":
         deadlines = []
@@ -71,6 +72,8 @@ def check_response(response: httpx.Response, now: datetime):
             deadlines.append(datetime.fromtimestamp(float(headers["x-ratelimit-reset"]), UTC))
         # Sem prazo no cabeçalho, o GitHub exige ao menos um minuto para limite secundário.
         raise RateLimited(max([now, *deadlines]) if deadlines else now + timedelta(seconds=60))
+    if response.status_code in accepted:
+        return
     if response.status_code in (401, 403, 404):
         raise SuperagentError(f"GitHub HTTP {response.status_code}: falha de autenticação ou acesso ao repositório.")
     if response.status_code != 200:
@@ -103,3 +106,92 @@ def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) 
         raise SuperagentError("Falha de comunicação com o GitHub; ciclo não gravado.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
+
+
+class PublicationAPI:
+    def __init__(self, db, config, *, transport=None, clock=lambda: datetime.now(UTC)):
+        self.db = db
+        self.config = config
+        self.transport = transport
+        self.clock = clock
+        self.endpoint = f"https://api.github.com/repos/{config.repository}"
+
+    def blocked_until(self):
+        state = self.db.execute("SELECT next_poll_at FROM source_state WHERE repository = ?",
+                                (self.config.repository.casefold(),)).fetchone()
+        if state and state[0] and self.clock() < datetime.fromisoformat(state[0]):
+            return datetime.fromisoformat(state[0])
+        return None
+
+    def request(self, method, suffix, *, body=None, params=None, missing=False):
+        if until := self.blocked_until():
+            raise RateLimited(until)
+        token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
+        if not token:
+            raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN no ambiente para consultar o GitHub.")
+        try:
+            with httpx.Client(headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                              transport=self.transport) as client:
+                response = client.request(method, self.endpoint + suffix, json=body, params=params,
+                                          timeout=30, follow_redirects=False)
+            check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
+            return (None if response.status_code == 404 else response.json()), response.links
+        except RateLimited as error:
+            with self.db:
+                self.db.execute("""UPDATE source_state SET next_poll_at = ? WHERE repository = ?
+                                   AND (next_poll_at IS NULL OR next_poll_at < ?)""",
+                                (error.until.isoformat(), self.config.repository.casefold(), error.until.isoformat()))
+            raise
+        except httpx.HTTPError:
+            raise SuperagentError("Falha de comunicação com o GitHub.") from None
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def default_branch(self):
+        item, _ = self.request("GET", "")
+        if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:
+            raise SuperagentError("Branch padrão do GitHub inválida.")
+        return item["default_branch"]
+
+    def push_receipt(self, payload):
+        item, _ = self.request("GET", "/branches/" + quote(payload["branch"], safe=""), missing=True)
+        if item is None:
+            return None
+        if not isinstance(item, dict) or not isinstance(item.get("commit"), dict):
+            raise SuperagentError("Resposta da branch do GitHub inválida.")
+        return {"commit": payload["commit"]} if item["commit"].get("sha") == payload["commit"] else None
+
+    def pr_receipt(self, payload):
+        items, _ = self.request("GET", "/pulls", params={
+            "head": self.config.repository.split("/")[0] + ":" + payload["branch"], "state": "all"})
+        if not isinstance(items, list):
+            raise SuperagentError("Lista de PRs do GitHub inválida.")
+        return self.receipt(items[0], "number") if items else None
+
+    def comment_receipt(self, payload, marker):
+        suffix = f"/issues/{payload['number']}/comments"
+        params = {"per_page": 100}
+        while True:
+            items, links = self.request("GET", suffix, params=params)
+            if not isinstance(items, list):
+                raise SuperagentError("Lista de comentários do GitHub inválida.")
+            for item in items:
+                if (isinstance(item, dict) and isinstance(item.get("user"), dict)
+                        and isinstance(item["user"].get("login"), str)
+                        and item["user"]["login"].casefold() == self.config.agent_login.casefold()
+                        and isinstance(item.get("body"), str) and item["body"].endswith(marker)):
+                    return self.receipt(item, "id")
+            next_url = links.get("next", {}).get("url")
+            if not next_url:
+                return None
+            parsed = httpx.URL(next_url)
+            if parsed.copy_with(query=None) != httpx.URL(self.endpoint + suffix):
+                raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
+            params = parsed.params
+
+    @staticmethod
+    def receipt(item, key):
+        if (not isinstance(item, dict) or not isinstance(item.get(key), int)
+                or not isinstance(item.get("html_url"), str)):
+            raise SuperagentError("Recibo do GitHub inválido.")
+        return {key: item[key], "html_url": item["html_url"]}

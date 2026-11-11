@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 
 from .config import BBConfig, SuperagentError
@@ -16,8 +17,9 @@ class HostDisconnected(BBError):
 
 
 def call(args: list[str], *, prompt: str | None = None):
+    args = [*args, "--json"] if "--" not in args else [*args[:args.index("--")], "--json", *args[args.index("--"):]]
     try:
-        result = subprocess.run(["bb", *args, "--json"], input=prompt, text=True,
+        result = subprocess.run(["bb", *args], input=prompt, text=True,
                                 encoding="utf-8", capture_output=True, timeout=CALL_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise BBError("Prazo da chamada ao BB esgotado.") from None
@@ -156,6 +158,13 @@ def tell_receipt(thread_id: str, marker: str) -> dict | None:
             raise BBError("Mensagem da fila do BB inválida.")
         if text_contains_marker(item.get("content"), marker):
             return {"delivery": "queued", "queue_id": item["id"]}
+    for event in log_events(thread_id):
+        if event["type"] == "client/turn/requested" and text_contains_marker(event["data"].get("input"), marker):
+            return {"delivery": "sent", "seq": event["seq"]}
+    return None
+
+
+def log_events(thread_id: str):
     after = 0
     while True:
         events = call(["thread", "log", thread_id, "--after-seq", str(after)])
@@ -167,7 +176,43 @@ def tell_receipt(thread_id: str, marker: str) -> dict | None:
                     or not isinstance(event.get("data"), dict)):
                 raise BBError("Evento do log do BB inválido.")
             after = event["seq"]
-            if event["type"] == "client/turn/requested" and text_contains_marker(event["data"].get("input"), marker):
-                return {"delivery": "sent", "seq": after}
+            yield event
         if len(events) < 100:
-            return None
+            return
+
+
+def thread_environment(thread_id: str):
+    result = call(["thread", "show", thread_id])
+    if (not isinstance(result, dict) or not isinstance(result.get("thread"), dict)
+            or not isinstance(result["thread"].get("status"), str)):
+        raise BBError("Estado da thread inválido.")
+    if result["thread"]["status"] != "idle":
+        return None
+    env = result.get("environment")
+    if not isinstance(env, dict) or not all(isinstance(env.get(key), str) and env[key]
+                                          for key in ("id", "branchName", "path")):
+        raise BBError("Ambiente da thread inválido.")
+    return env
+
+
+def last_turn_completed(thread_id: str) -> bool:
+    status = None
+    for event in log_events(thread_id):
+        if event["type"] == "turn/completed":
+            status = event["data"].get("status")
+    return status == "completed"
+
+
+def terminal(environment: str, command: list[str]) -> str:
+    result = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
+    if (not isinstance(result, dict) or result.get("status") != "exited" or result.get("exitCode") != 0
+            or not isinstance(result.get("output"), str)):
+        raise BBError("Comando no terminal do BB não concluiu com sucesso.")
+    return result["output"].strip()
+
+
+def head_commit(environment: str) -> str:
+    commit = terminal(environment, ["git", "rev-parse", "HEAD"])
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise BBError("Commit retornado pelo BB inválido.")
+    return commit

@@ -40,7 +40,7 @@ def plan(worker, database, fake_bb):
 
 def test_sync_records_first_revision_once(worker, database, fake_bb):
     fake_bb.configure(interactions=[interaction()])
-    assert sync(database) == {"revisions_created": 1, "approvals_accepted": 0, "approvals_uncertain": 0, "tasks_failed": []}
+    assert sync(database) == {"revisions_created": 1, "approvals_accepted": 0, "approvals_uncertain": 0, "file_changes_approved": 0, "tasks_failed": []}
     before = rows(database, "plan_revisions")
     assert sync(database)["revisions_created"] == 0
     assert rows(database, "plan_revisions") == before
@@ -276,7 +276,7 @@ def test_sync_reports_missing_thread_and_continues_plans_and_approvals(worker, d
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 1
     assert json.loads(result.stdout) == {
-        "revisions_created": 1, "approvals_accepted": 1, "approvals_uncertain": 0,
+        "revisions_created": 1, "approvals_accepted": 1, "approvals_uncertain": 0, "file_changes_approved": 0,
         "tasks_failed": [{"task_id": worker["id"], "thread_id": "thr_test_1",
                           "error": "BB thread_not_found: HTTP 404: Thread not found"}],
     }

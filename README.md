@@ -3,6 +3,7 @@
 O núcleo recebe issues e comentários do GitHub, registra Triggers e decide quais são candidatos.
 O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
 Os candidatos seguintes geram efeitos `tell` com novo plano na mesma thread.
+O núcleo publica os planos na issue e entrega commits aprovados por pull request.
 O núcleo não usa modelo.
 
 ## Execução
@@ -63,13 +64,16 @@ Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até 
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers` e `plan_revisions`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions` e `file_change_approvals`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
 A migração explícita de versão 3 para 4 reconstrói `effects` para aceitar `spawn` e `tell`, preservando dados e aprovações.
 Um índice único parcial mantém um único `spawn` por tarefa.
 `effect_triggers` vincula cada Trigger a um único efeito, incluindo o Trigger que originou cada tarefa existente.
+A migração explícita de versão 4 para 5 preserva esses dados e acrescenta efeitos `comment`, `push` e `pr`.
+Os efeitos novos guardam conteúdo, chave de deduplicação e dependência. As tarefas guardam `pr_number` e `last_delivered_commit`.
+A migração de versão 5 para 6 acrescenta `file_change_approvals`, preservando os dados existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -101,8 +105,9 @@ Cada execução de `dispatch` realiza um ciclo:
    Para `tell`, busca o marcador na fila e depois no log da thread.
 3. Para cada tarefa com thread gravada, agrupa os candidatos ainda sem consumo em um efeito `tell` pendente.
    O efeito e seus vínculos são gravados na mesma transação. Sem thread, os Triggers continuam sem consumo.
-4. Despacha os efeitos `tell` pendentes na ordem de criação, antes de consultar máquinas.
-5. Se houver `spawn` pendente, consulta as máquinas uma vez e despacha esses efeitos na ordem de criação.
+4. Prepara as entregas das tarefas prontas, consultando estado, interações, log e commit pelo BB.
+5. Envia efeitos `tell`, `comment`, `push` e `pr` pendentes na ordem de criação, respeitando dependências.
+6. Se houver `spawn` pendente, consulta as máquinas uma vez e despacha esses efeitos na ordem de criação.
 
 Se um `spawn` gravar a thread neste ciclo, os eventos seguintes dessa tarefa serão agrupados no próximo ciclo.
 
@@ -127,9 +132,12 @@ O despacho nunca repete o spawn de um efeito incerto sem liberação humana por 
 Se a consulta de máquinas falhar, o comando termina com erro e preserva os efeitos pendentes.
 
 O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
-`effects_by_kind` separa `spawn` e `tell`, cada um com `accepted`, `pending` e `uncertain`.
+`effects_by_kind` separa `spawn`, `tell`, `comment`, `push` e `pr`, cada um com `accepted`, `pending` e `uncertain`.
 O total incerto também inclui efeitos `inflight` ainda sem recibo.
-`tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread e `pending_command`.
+Se a preparação de uma entrega falhar, o despacho registra tarefa, thread e motivo em `tasks_failed` e continua nas demais tarefas.
+Os efeitos pendentes continuam sendo enviados. Após imprimir o resumo, o comando termina com código 1 se houver falhas de preparação.
+O limite da API mantém o prazo compartilhado e interrompe a preparação das entregas naquele ciclo.
+`tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number` e `last_delivered_commit`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
@@ -157,9 +165,12 @@ Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o mot
 `sync` executa um ciclo para cada tarefa com thread. Ele consulta `interactions list` e grava cada novo plano por id de interação.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
 Uma revisão nova não herda a aprovação anterior.
-O resumo JSON contém `revisions_created` no ciclo e os totais `approvals_accepted` e `approvals_uncertain`.
+Na mesma transação, `sync` cria um efeito de comentário com revisão, plano e aviso de espera por aprovação.
+`dispatch` publica esse efeito uma única vez. Reler a interação não cria outro efeito.
+O resumo JSON contém `revisions_created` e `file_changes_approved` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
 Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
-`tasks_failed` lista tarefa, thread e motivo de cada falha de consulta; sem falhas, a lista fica vazia.
+`tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos.
+Sem falhas, a lista fica vazia.
 Se houver falhas, o comando imprime o resumo e termina com código 1.
 O total incerto inclui aprovações `inflight` sem confirmação.
 
@@ -185,11 +196,19 @@ A primeira solicitação fornece o aprovador e a data preservados nas novas tent
 
 Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus textos ficam separados por quebra de linha.
 Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
+Se a revisão mais recente tem aprovação `accepted`, `sync` aprova automaticamente as interações pendentes com `subject.kind: file_change`.
+O núcleo registra todos os planos recebidos antes de verificar essa condição. Uma aprovação de revisão antiga não autoriza o pedido.
+O registro `file_change_approvals` guarda interação, assunto, revisão aprovada, data, recibo e erro.
+`tasks.pending_file_changes` mostra os pedidos pendentes, com o assunto fornecido pelo BB e o motivo de eventual falha.
+O assunto informa o escopo de permissão; ele não lista os arquivos alterados.
+Depois da aprovação ou quando a interação deixa de estar pendente, o pedido sai da listagem.
+Se a aprovação falhar, o pedido permanece visível. No ciclo seguinte, o núcleo tenta novamente se a interação continuar pendente.
+O BB permite resolver cada interação somente uma vez. Pedidos de comando continuam sob decisão humana.
 Nenhuma chamada ao BB mantém transação de escrita aberta.
 
 ## Nova tentativa de efeito
 
-`retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito `spawn` ou `tell` em `uncertain`.
+`retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito em `uncertain`.
 Para `spawn`, o comando procura o recibo pelo título da thread, incluindo threads arquivadas:
 
 - Uma correspondência: grava o recibo e `accepted`, sem reenvio.
@@ -200,8 +219,52 @@ Para `tell`, `retry` confere a fila e o log antes de liberar o envio.
 Um marcador encontrado grava `accepted`; sem marcador, grava `pending`, solicitante e data.
 Se a consulta falhar, mantém `uncertain` e recusa a nova tentativa.
 
+Para `comment`, `push` e `pr`, `retry` também confere o recibo antes de liberar o envio.
+Um recibo encontrado grava `accepted`. Sem recibo, grava `pending`, solicitante e data.
+Uma falha na consulta mantém `uncertain`. O comando respeita o prazo de limite da API.
+
 `approve` e `retry` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
+
+## Publicação e entrega
+
+A tarefa está pronta quando a revisão mais recente tem aprovação `accepted`, a thread está `idle` e não existem interações pendentes.
+O último evento `turn/completed` precisa ter `data.status: completed`.
+Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
+O núcleo lê todo o log, em páginas de até 100 eventos.
+
+O terminal do BB executa `git rev-parse HEAD` e `git rev-list --count origin/HEAD..HEAD` na worktree do worker.
+Sem commit novo e sem entrega anterior, o núcleo comenta que a execução terminou sem alteração, uma vez por revisão.
+Com commit ainda não entregue, grava a sequência de efeitos: push, PR e comentário de entrega.
+A sequência guarda a revisão aprovada e o commit esperado. Outra revisão espera o término da entrega anterior.
+
+O push executa `bb terminal run --environment <env> --timeout 120s --json -- git push -u origin HEAD`.
+O BB fornece a autenticação dedicada; o núcleo não coloca o token no comando.
+Se HEAD mudou desde a preparação, o efeito fica `uncertain` antes do push.
+O prazo local das chamadas ao BB permanece em 30 segundos; um prazo esgotado exige conferência.
+
+O PR usa a branch da worktree como `head`, a branch padrão como `base` e o título da issue.
+Seu corpo contém `Closes #<n>`, o plano aprovado e a identificação do Superagent.
+Se a tarefa começou por comentário, a ingestão precisa registrar o título da issue antes da entrega.
+Sem esse título, o despacho informa o impedimento e não prepara a entrega.
+Antes de criar o PR, o núcleo consulta os PRs da branch, incluindo fechados, e reaproveita um existente.
+Depois de outra aprovação, um commit novo gera somente push e comentário quando a tarefa já tem PR.
+O comentário informa o link do PR e o commit. O núcleo nunca faz merge.
+
+Cada efeito posterior espera o anterior ficar `accepted`.
+O número do PR é gravado com seu recibo. O último commit entregue é gravado com o recibo do comentário final.
+O núcleo não mantém transação de escrita durante chamadas externas.
+Falhas e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
+
+A conferência usa estes recibos:
+
+- `comment`: marcador final `<!-- superagent-effect: <id> -->` em comentário de `agent_login`, com paginação.
+- `push`: a API retorna o commit esperado na branch.
+- `pr`: a API retorna um PR da branch.
+
+As escritas usam `SUPERAGENT_GITHUB_TOKEN` e o tratamento de erros e limites da ingestão.
+O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e conferência.
+Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
 
 ## Imagens e testes
 
@@ -229,9 +292,9 @@ O banco deve ficar em um volume persistente. Cada comando executa somente um cic
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Não há publicação da entrega, respostas no GitHub ou laço contínuo nesta fatia.
+- Não há acompanhamento de CI ou revisões do PR, encerramento por merge, aprovação por comentário ou laço contínuo nesta fatia.
 - O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
-- Mantenha o projeto configurado durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
+- Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.
 
 Referências: [issues](https://docs.github.com/en/rest/issues/issues#list-repository-issues),
