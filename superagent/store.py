@@ -1,4 +1,5 @@
 import sqlite3
+import json
 from pathlib import Path
 
 from .config import SuperagentError
@@ -146,6 +147,25 @@ COMMIT;
 """
 
 
+MIGRATION_V6 = """
+BEGIN IMMEDIATE;
+CREATE TABLE file_change_approvals (
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    interaction_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
+    approved_revision INTEGER,
+    approved_at TEXT,
+    receipt TEXT,
+    error TEXT,
+    PRIMARY KEY (task_id, interaction_id),
+    FOREIGN KEY (task_id, approved_revision) REFERENCES plan_revisions(task_id, revision)
+);
+PRAGMA user_version = 6;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -169,7 +189,10 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V5)
             db.execute("PRAGMA foreign_keys = ON")
-        elif version != 5:
+            version = 5
+        if version == 5:
+            db.executescript(MIGRATION_V6)
+        elif version != 6:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -207,12 +230,19 @@ def list_tasks(path: Path) -> list[dict]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
-        return [dict(row) for row in db.execute("""
+        tasks = [dict(row) for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
                    effects.machine, effects.receipt, effects.error
             FROM tasks JOIN effects ON effects.task_id = tasks.id AND effects.kind = 'spawn'
             ORDER BY tasks.created_at, tasks.rowid
         """)]
+        for task in tasks:
+            task["pending_file_changes"] = [
+                {"interaction_id": row["interaction_id"], "subject": json.loads(row["subject"]), "error": row["error"]}
+                for row in db.execute("""SELECT interaction_id, subject, error FROM file_change_approvals
+                                         WHERE task_id = ? AND pending = 1 ORDER BY rowid""", (task["id"],))
+            ]
+        return tasks
     finally:
         db.close()
 

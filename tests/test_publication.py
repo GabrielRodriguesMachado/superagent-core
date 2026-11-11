@@ -380,7 +380,7 @@ def test_migration_v4_preserves_all_data(tmp_path):
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 5
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 6
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()

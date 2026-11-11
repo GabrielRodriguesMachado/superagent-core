@@ -64,7 +64,7 @@ Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até 
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers` e `plan_revisions`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions` e `file_change_approvals`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
@@ -73,6 +73,7 @@ Um índice único parcial mantém um único `spawn` por tarefa.
 `effect_triggers` vincula cada Trigger a um único efeito, incluindo o Trigger que originou cada tarefa existente.
 A migração explícita de versão 4 para 5 preserva esses dados e acrescenta efeitos `comment`, `push` e `pr`.
 Os efeitos novos guardam conteúdo, chave de deduplicação e dependência. As tarefas guardam `pr_number` e `last_delivered_commit`.
+A migração de versão 5 para 6 acrescenta `file_change_approvals`, preservando os dados existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -133,7 +134,7 @@ Se a consulta de máquinas falhar, o comando termina com erro e preserva os efei
 O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
 `effects_by_kind` separa `spawn`, `tell`, `comment`, `push` e `pr`, cada um com `accepted`, `pending` e `uncertain`.
 O total incerto também inclui efeitos `inflight` ainda sem recibo.
-`tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pr_number` e `last_delivered_commit`.
+`tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number` e `last_delivered_commit`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
@@ -163,9 +164,10 @@ As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma inter
 Uma revisão nova não herda a aprovação anterior.
 Na mesma transação, `sync` cria um efeito de comentário com revisão, plano e aviso de espera por aprovação.
 `dispatch` publica esse efeito uma única vez. Reler a interação não cria outro efeito.
-O resumo JSON contém `revisions_created` no ciclo e os totais `approvals_accepted` e `approvals_uncertain`.
+O resumo JSON contém `revisions_created` e `file_changes_approved` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
 Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
-`tasks_failed` lista tarefa, thread e motivo de cada falha de consulta; sem falhas, a lista fica vazia.
+`tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos.
+Sem falhas, a lista fica vazia.
 Se houver falhas, o comando imprime o resumo e termina com código 1.
 O total incerto inclui aprovações `inflight` sem confirmação.
 
@@ -191,6 +193,14 @@ A primeira solicitação fornece o aprovador e a data preservados nas novas tent
 
 Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus textos ficam separados por quebra de linha.
 Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
+Se a revisão mais recente tem aprovação `accepted`, `sync` aprova automaticamente as interações pendentes com `subject.kind: file_change`.
+O núcleo registra todos os planos recebidos antes de verificar essa condição. Uma aprovação de revisão antiga não autoriza o pedido.
+O registro `file_change_approvals` guarda interação, assunto, revisão aprovada, data, recibo e erro.
+`tasks.pending_file_changes` mostra os pedidos pendentes, com o assunto fornecido pelo BB e o motivo de eventual falha.
+O assunto informa o escopo de permissão; ele não lista os arquivos alterados.
+Depois da aprovação ou quando a interação deixa de estar pendente, o pedido sai da listagem.
+Se a aprovação falhar, o pedido permanece visível. No ciclo seguinte, o núcleo tenta novamente se a interação continuar pendente.
+O BB permite resolver cada interação somente uma vez. Pedidos de comando continuam sob decisão humana.
 Nenhuma chamada ao BB mantém transação de escrita aberta.
 
 ## Nova tentativa de efeito

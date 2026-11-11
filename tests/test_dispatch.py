@@ -298,7 +298,7 @@ def test_migration_from_v1_preserves_triggers_and_creates_tasks(tmp_path, config
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
     before = {table: rows(path, table) for table in ("source_state", "conversations", "triggers")}
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 6
     db.close()
     assert {table: rows(path, table) for table in before} == before
     assert rows(path, "tasks") == rows(path, "effects") == []
@@ -450,7 +450,7 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)

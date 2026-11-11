@@ -51,10 +51,39 @@ def reconcile_approvals(db):
             record_approval(db, plan, "uncertain", error=f"Interação em {status}, decisão {decision}.")
 
 
+def approve_file_changes(db, task, failures):
+    approved = 0
+    requests = db.execute("SELECT * FROM file_change_approvals WHERE task_id = ? AND pending = 1 ORDER BY rowid",
+                          (task["id"],)).fetchall()
+    for request in requests:
+        plan = db.execute("SELECT revision, approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
+                          (task["id"],)).fetchone()
+        if plan is None or plan["approval_state"] != "accepted":
+            continue
+        try:
+            receipt = bb.approve_interaction(request["interaction_id"], task["thread_id"])
+        except bb.BBError as failure:
+            with db:
+                db.execute("UPDATE file_change_approvals SET error = ? WHERE task_id = ? AND interaction_id = ?",
+                           (str(failure), task["id"], request["interaction_id"]))
+            failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+        else:
+            receipt = {"id": receipt["id"], "status": receipt["status"],
+                       "decision": (receipt.get("resolution") or {}).get("decision")}
+            with db:
+                db.execute("""UPDATE file_change_approvals SET pending = 0, approved_revision = ?,
+                              approved_at = ?, receipt = ?, error = NULL WHERE task_id = ? AND interaction_id = ?""",
+                           (plan["revision"], datetime.now(UTC).isoformat(), json.dumps(receipt),
+                            task["id"], request["interaction_id"]))
+            approved += 1
+    return approved
+
+
 def sync(database: Path) -> dict:
     db = connect(database)
     try:
         created = 0
+        file_changes_approved = 0
         failures = []
         tasks = db.execute("SELECT id, thread_id FROM tasks WHERE thread_id IS NOT NULL ORDER BY rowid").fetchall()
         for task in tasks:
@@ -66,6 +95,7 @@ def sync(database: Path) -> dict:
             commands = []
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                db.execute("UPDATE file_change_approvals SET pending = 0 WHERE task_id = ?", (task["id"],))
                 for interaction in interactions:
                     payload = interaction["payload"]
                     if payload.get("kind") != "approval":
@@ -73,6 +103,11 @@ def sync(database: Path) -> dict:
                     subject = payload["subject"]
                     if subject.get("kind") == "command":
                         commands.append(subject["command"])
+                    elif subject.get("kind") == "file_change":
+                        db.execute("""INSERT INTO file_change_approvals (task_id, interaction_id, subject, pending)
+                                      VALUES (?, ?, ?, 1)
+                                      ON CONFLICT(task_id, interaction_id) DO UPDATE SET pending = 1""",
+                                   (task["id"], interaction["id"], json.dumps(subject)))
                     elif subject.get("kind") == "plan":
                         inserted = db.execute("""
                             INSERT INTO plan_revisions (task_id, revision, interaction_id, plan)
@@ -86,11 +121,12 @@ def sync(database: Path) -> dict:
                             plan_comment(db, plan)
                 db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?",
                            ("\n".join(commands) if commands else None, task["id"]))
+            file_changes_approved += approve_file_changes(db, task, failures)
         reconcile_approvals(db)
         counts = dict(db.execute("SELECT approval_state, COUNT(*) FROM plan_revisions GROUP BY approval_state"))
         return {"revisions_created": created, "approvals_accepted": counts.get("accepted", 0),
                 "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
-                "tasks_failed": failures}
+                "file_changes_approved": file_changes_approved, "tasks_failed": failures}
     finally:
         db.close()
 
