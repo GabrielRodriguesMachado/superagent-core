@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
 from pathlib import Path
 import sqlite3
+import json
+import os
+import sys
 
 import httpx
 import pytest
 
-from superagent.config import Config
+from superagent.config import BBConfig, Config
 from superagent.ingest import ingest
 
 
@@ -47,7 +50,8 @@ def no_network(monkeypatch):
 
 @pytest.fixture
 def config():
-    return Config("owner/project", "robot", ("alice",), "explicit")
+    return Config("owner/project", "robot", ("alice",), "explicit",
+                  BBConfig("proj_test", "dev-mac", "claude-code", "claude-haiku-5-5"))
 
 
 @pytest.fixture
@@ -70,3 +74,52 @@ def run_cycle(config, database):
         result = ingest(selected_config or config, database, clock=lambda: now, transport=httpx.MockTransport(respond))
         return result, requests
     return run
+
+
+class FakeBB:
+    def __init__(self, directory):
+        self.state_path = directory / "bb-state.json"
+        self.calls_path = directory / "bb-calls.jsonl"
+        self.state_path.write_text(json.dumps({"machines": [{"name": "dev-mac", "status": "connected"}],
+                                               "threads": []}))
+        self.calls_path.touch()
+
+    def state(self):
+        return json.loads(self.state_path.read_text())
+
+    def configure(self, **changes):
+        self.state_path.write_text(json.dumps({**self.state(), **changes}))
+
+    def calls(self, command=None):
+        calls = [json.loads(line) for line in self.calls_path.read_text().splitlines()]
+        return calls if command is None else [call for call in calls if call["args"][:2] == command]
+
+
+@pytest.fixture(autouse=True)
+def fake_bb(tmp_path, monkeypatch):
+    fake = FakeBB(tmp_path)
+    executable = tmp_path / "bin" / "bb"
+    executable.parent.mkdir()
+    executable.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("fake_bb.py").read_text())
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{executable.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_BB_STATE", str(fake.state_path))
+    monkeypatch.setenv("FAKE_BB_CALLS", str(fake.calls_path))
+    return fake
+
+
+@pytest.fixture
+def config_file(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('''repository = "owner/project"
+agent_login = "robot"
+allowed_authors = ["alice"]
+[github]
+policy = "explicit"
+[bb]
+project = "proj_test"
+machine = "dev-mac"
+provider = "claude-code"
+model = "claude-haiku-5-5"
+''')
+    return path

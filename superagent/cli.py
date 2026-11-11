@@ -5,8 +5,9 @@ import sqlite3
 import sys
 
 from .config import Config, SuperagentError
+from .dispatch import dispatch
 from .ingest import ingest
-from .store import list_triggers
+from .store import list_tasks, list_triggers
 
 
 def main(argv=None) -> int:
@@ -18,10 +19,21 @@ def main(argv=None) -> int:
     triggers_parser = commands.add_parser("triggers", help="Lista Triggers em JSON")
     triggers_parser.add_argument("--database", required=True, type=Path)
     triggers_parser.add_argument("--decision", choices=("candidate", "ignored"))
+    dispatch_parser = commands.add_parser("dispatch", help="Executa um ciclo de despacho ao BB")
+    dispatch_parser.add_argument("--config", required=True, type=Path)
+    dispatch_parser.add_argument("--database", required=True, type=Path)
+    tasks_parser = commands.add_parser("tasks", help="Lista tarefas em JSON")
+    tasks_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        result = (ingest(Config.load(args.config), args.database) if args.command == "ingest"
-                  else list_triggers(args.database, args.decision))
+        if args.command == "ingest":
+            result = ingest(Config.load(args.config), args.database)
+        elif args.command == "dispatch":
+            result = dispatch(Config.load(args.config), args.database)
+        elif args.command == "tasks":
+            result = list_tasks(args.database)
+        else:
+            result = list_triggers(args.database, args.decision)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except SuperagentError as error:

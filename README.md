@@ -1,11 +1,12 @@
 # superagent-core
 
 O núcleo recebe issues e comentários do GitHub, registra Triggers e decide quais são candidatos.
-Esta fatia não usa modelo, não inicia workers e não chama o BB.
+O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
+O núcleo não usa modelo.
 
 ## Execução
 
-Requisitos: Python 3.12 e `uv`.
+Requisitos: Python 3.12 e `uv`. O despacho exige o CLI `bb` 0.49.0 no `PATH`.
 
 ```sh
 uv sync --frozen
@@ -13,9 +14,13 @@ cp config.example.toml config.toml
 uv run python -m superagent.cli ingest --config config.toml --database superagent.sqlite3
 uv run python -m superagent.cli triggers --database superagent.sqlite3
 uv run python -m superagent.cli triggers --database superagent.sqlite3 --decision candidate
+uv run python -m superagent.cli dispatch --config config.toml --database superagent.sqlite3
+uv run python -m superagent.cli tasks --database superagent.sqlite3
 ```
 
-Ajuste `repository`, `agent_login`, `allowed_authors` e `[github].policy` no TOML.
+Ajuste `repository`, `agent_login`, `allowed_authors`, `[github].policy` e a tabela obrigatória `[bb]` no TOML.
+A tabela `[bb]` exige `project`, `machine`, `provider` e `model`. Chaves desconhecidas são recusadas.
+Informe `BB_SERVER_URL` no ambiente de execução para selecionar o servidor BB.
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
 
@@ -50,8 +55,9 @@ Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até 
 
 ## Persistência e falhas
 
-SQLite contém somente `source_state`, `conversations` e `triggers`.
-A migração inicial usa `PRAGMA user_version = 1`. Versões desconhecidas são recusadas.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks` e `effects`.
+A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
+Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
 A paginação segue `Link` somente dentro do endpoint consultado, para impedir envio da credencial a outro destino.
@@ -70,17 +76,57 @@ Outras falhas HTTP e redirecionamentos encerram o ciclo. Não há fallback.
 O comando retorna código 1 nas falhas e código 0 na inicialização, ingestão, política `ignore` ou espera por limite.
 As saídas de sucesso são JSON.
 
-## Testes
+## Despacho
+
+Cada execução de `dispatch` realiza um ciclo:
+
+1. Cria uma tarefa por conversa sem tarefa, usando o `candidate` mais antigo por `created_at`.
+   Em empate, prevalece a ordem de gravação. A tarefa e o efeito `pending` são gravados na mesma transação.
+2. Confere os recibos de efeitos `inflight` e `uncertain` pelo id completo do efeito no título da thread.
+   A consulta inclui threads arquivadas do projeto configurado.
+3. Consulta as máquinas uma vez, quando existem efeitos pendentes, e despacha na ordem de criação dos efeitos.
+
+A máquina alvo fica gravada no efeito. Alterar `bb.machine` afeta somente tarefas novas.
+Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
+O núcleo grava `inflight` antes de chamar `bb thread spawn`; nenhuma chamada ao BB mantém uma transação de escrita aberta.
+O spawn usa worktree, `accept-edits`, `--plan` e o prompt pela entrada padrão.
+O prompt exige plano antes de alterações, restringe o pedido e reserva ao Superagent os comentários no GitHub.
+
+Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
+Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
+Outra falha de spawn, saída inválida ou prazo esgotado muda o efeito para `uncertain`.
+Cada chamada tem prazo de 30 segundos.
+
+Se o processo cair durante o envio, o próximo ciclo confere o efeito `inflight`.
+Uma thread correspondente confirma o recibo. Nenhuma thread ou múltiplas correspondências mantêm o efeito `uncertain`, com erro registrado.
+Falhas na consulta de recibos também deixam o efeito `uncertain`.
+O núcleo nunca repete o spawn de um efeito incerto.
+Se a consulta de máquinas falhar, o comando termina com erro e preserva os efeitos pendentes.
+
+O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
+O total incerto também inclui efeitos `inflight` ainda sem recibo.
+`tasks` lista as tarefas, o estado do efeito, a máquina, o erro e o id da thread.
+Os demais Triggers da conversa permanecem intactos. Um Trigger ignorado nunca cria tarefa.
+
+## Imagens e testes
 
 ```sh
-uv run --frozen --no-sync python -m pytest -q
-docker build -t superagent-core-slice1 .
-docker run --rm --network none superagent-core-slice1
+uv run --frozen python -m pytest -q
+docker build --target tests -t superagent-core-tests .
+docker run --rm --network none superagent-core-tests
+docker build --target app -t superagent-core-app .
+docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
+  dispatch --config /data/config.toml --database /data/superagent.sqlite3
 ```
 
-O Dockerfile usa `python:3.12-slim`, instala `uv` e aplica o lock de dependências.
+O alvo padrão `tests` executa a suíte com Python 3.12 e o lock de dependências.
 A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
-O teste principal é `tests/test_ingest.py::test_updated_at_does_not_create_new_trigger`.
+O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
+O teste de queda encerra o processo de despacho após criar uma thread simulada e verifica a recuperação do recibo.
+
+O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.49.0`, instalado por npm.
+`BB_DATA_DIR` aponta para `/var/lib/superagent/bb`; `BB_SERVER_URL` deve ser fornecido na execução.
+O banco deve ficar em um volume persistente. Cada comando executa somente um ciclo.
 
 ## Limites desta fatia
 
@@ -88,8 +134,11 @@ O teste principal é `tests/test_ingest.py::test_updated_at_does_not_create_new_
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- O SQLite mantém a trava de escrita durante a consulta. Outra execução pode falhar por banco ocupado; não há retry.
-- O contrato real e o acesso da conta dedicada ainda precisam da validação do coordenador.
+- Durante a ingestão, o SQLite mantém a trava de escrita durante a consulta ao GitHub. Outra execução pode falhar por banco ocupado; não há retry.
+- Não há aprovação de plano, tratamento de eventos seguintes, respostas no GitHub ou laço contínuo nesta fatia.
+- O CLI não oferece chave de idempotência para spawn. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
+- Mantenha o projeto configurado durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
+- A construção das imagens e a integração real com o BB dependem da validação do coordenador.
 
 Referências: [issues](https://docs.github.com/en/rest/issues/issues#list-repository-issues),
 [comentários](https://docs.github.com/en/rest/issues/comments#list-issue-comments-for-a-repository) e

@@ -36,6 +36,31 @@ COMMIT;
 """
 
 
+MIGRATION_V2 = """
+BEGIN IMMEDIATE;
+CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    conversation_url TEXT NOT NULL UNIQUE REFERENCES conversations(url),
+    trigger_id TEXT NOT NULL REFERENCES triggers(identity),
+    thread_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE effects (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind = 'spawn'),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+PRAGMA user_version = 2;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -44,7 +69,10 @@ def connect(path: Path) -> sqlite3.Connection:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             db.executescript(SCHEMA_V1)
-        elif version != 1:
+            version = 1
+        if version == 1:
+            db.executescript(MIGRATION_V2)
+        elif version != 2:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -74,5 +102,18 @@ def list_triggers(path: Path, decision: str | None = None) -> list[dict]:
             query += " WHERE decision = ?"
             params = (decision,)
         return [dict(row) for row in db.execute(query + " ORDER BY rowid", params)]
+    finally:
+        db.close()
+
+
+def list_tasks(path: Path) -> list[dict]:
+    db = connect(path)
+    try:
+        return [dict(row) for row in db.execute("""
+            SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
+                   effects.machine, effects.receipt, effects.error
+            FROM tasks JOIN effects ON effects.task_id = tasks.id
+            ORDER BY tasks.created_at, tasks.rowid
+        """)]
     finally:
         db.close()

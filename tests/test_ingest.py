@@ -276,15 +276,15 @@ def test_malformed_payload_rolls_back(run_cycle, database):
 
 def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
         assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
-            "triggers", "conversations", "source_state",
+            "triggers", "conversations", "source_state", "tasks", "effects",
         }
 
 
 def test_unknown_schema_version_is_not_modified(database, config):
     with sqlite3.connect(database) as db:
-        db.execute("PRAGMA user_version = 2")
+        db.execute("PRAGMA user_version = 99")
     before = database.read_bytes()
     with pytest.raises(SuperagentError, match="Versão"):
         ingest(config, database)

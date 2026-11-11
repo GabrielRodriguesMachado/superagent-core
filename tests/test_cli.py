@@ -12,13 +12,6 @@ from superagent.ingest import ingest
 from conftest import BASELINE, CYCLE, TOKEN, issue
 
 
-@pytest.fixture
-def config_file(tmp_path):
-    path = tmp_path / "config.toml"
-    path.write_text('repository = "owner/project"\nagent_login = "robot"\nallowed_authors = ["alice"]\n[github]\npolicy = "explicit"\n')
-    return path
-
-
 def test_config_and_entrypoint(config_file, config, tmp_path):
     assert Config.load(config_file) == config
     result = subprocess.run([sys.executable, "-m", "superagent.cli", "ingest", "--config", str(config_file),
