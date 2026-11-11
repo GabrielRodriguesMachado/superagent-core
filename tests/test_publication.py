@@ -30,8 +30,8 @@ def pushes(fake_bb):
     return [call for call in fake_bb.calls(['terminal', 'run']) if call['args'][8:] == ['git', 'push', '-u', 'origin', 'HEAD']]
 
 
-def completed(fake_bb, status='completed'):
-    fake_bb.configure(logs={'thr_test_1': [{'seq': 1, 'type': 'turn/completed', 'data': {'status': status}}]})
+def completed(fake_bb, status='completed', seq=1):
+    fake_bb.configure(logs={'thr_test_1': [{'seq': seq, 'type': 'turn/completed', 'data': {'status': status}}]})
 
 
 @pytest.fixture
@@ -156,6 +156,7 @@ def test_no_change_once_per_revision(ready, database, config, fake_bb, fake_gith
             fake_bb.configure(interactions=[interaction('plan-2')])
             sync(database)
             approve(config, database, ready['id'], 2, 'alice')
+            completed(fake_bb, seq=2)
         dispatch(config, database)
         dispatch(config, database)
         no_changes = [call for call in fake_github.posts('/issues/7/comments') if 'sem alteração' in call['body']['body']]
@@ -173,6 +174,7 @@ def test_existing_pr_and_new_approved_commit(ready, database, config, fake_bb, f
     dispatch(config, database)
     assert len(pushes(fake_bb)) == 1
     approve(config, database, ready['id'], 2, 'alice')
+    completed(fake_bb, seq=2)
     dispatch(config, database)
     task, = rows(database, 'tasks')
     assert (task['pr_number'], task['last_delivered_commit']) == (12, 'b' * 40)
@@ -377,7 +379,7 @@ def test_migration_v4_preserves_all_data(tmp_path):
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 7
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 8
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()

@@ -1,6 +1,6 @@
 # superagent-core
 
-O núcleo recebe issues e comentários do GitHub, registra Triggers e decide quais são candidatos.
+O núcleo recebe issues, comentários, revisões de PR e falhas de CI do GitHub. Ele registra Triggers e decide quais são candidatos.
 O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
 Os candidatos seguintes geram efeitos `tell` na mesma thread.
 O núcleo exige aprovação de plano em `before_code` ou entrega a implementação para revisão do PR em `at_pr`.
@@ -50,7 +50,8 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 
 O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, menção quando exigida e referência inicial.
 O evento criado antes da referência inicial, ou no mesmo instante, recebe motivo `baseline`.
-Os motivos dos ignorados são `repository`, `self`, `author`, `mention` e `baseline`.
+Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline` e `closed`.
+Eventos de tarefas encerradas recebem `closed` antes das regras de autor e menção.
 O candidato tem decisão `candidate` e motivo nulo. Autor e login não diferenciam maiúsculas.
 
 Uma menção no título ou corpo pode admitir a issue.
@@ -82,13 +83,20 @@ A migração de versão 5 para 6 acrescenta `file_change_approvals`, preservando
 A migração de versão 6 para 7 acrescenta `tasks.approval` e atribui `before_code` às tarefas existentes.
 Também acrescenta `last_evaluated_turn_seq`, inicialmente nulo.
 Cada tarefa nova grava o `approval` da configuração. Alterações posteriores da configuração não mudam esse valor.
+A migração de versão 7 para 8 reconstrói `triggers`, preservando os dados, a ordem e os vínculos de `tasks` e `effect_triggers`.
+Ela acrescenta tipos de evento do PR, `task_id`, `path` e `line` aos Triggers.
+As tarefas recebem `closed_at` e `closed_reason`, inicialmente nulos; todas permanecem abertas.
+Os efeitos `tell` recebem `tell_plan`, com a decisão persistida de exigir plano.
+Nos efeitos existentes, essa decisão mantém o `approval` da tarefa.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
 A paginação segue `Link` somente dentro do endpoint consultado, para impedir envio da credencial a outro destino.
 O ciclo coleta todas as páginas antes de gravar eventos, sem manter transação de escrita durante a rede.
 Triggers, conversas e cursor são gravados na mesma transação.
-Se uma página ou gravação falhar, o ciclo não persiste eventos e mantém o cursor.
+Se uma página das listas do repositório ou uma gravação falhar, o ciclo não persiste eventos e mantém o cursor.
+Se uma leitura específica de tarefa falhar, `ingest` registra tarefa e erro em `tasks_failed` e processa as demais.
+Nesse caso, grava o ciclo, imprime o resumo e termina com código 1.
 
 Em limite da API, somente `next_poll_at` muda; Triggers, conversas e cursor permanecem iguais.
 O prazo usa `retry-after` ou `x-ratelimit-reset`; se ambos existirem, prevalece o maior.
@@ -96,6 +104,7 @@ Sem prazo nos cabeçalhos, o bloqueio dura 60 segundos, conforme a orientação 
 Uma execução antes desse prazo não consulta a API.
 Ciclos concorrentes preservam o maior prazo de limite observado. Um ciclo iniciado antes desse prazo não o limpa.
 A aplicação não repete requisições automaticamente.
+Se uma tarefa falhou antes do limite, o resumo mantém `tasks_failed` e o comando termina com código 1.
 
 HTTP 401, 403 sem limite e 404 geram erro de autenticação ou acesso.
 Outras falhas HTTP e redirecionamentos encerram o ciclo. Não há fallback.
@@ -149,17 +158,21 @@ O total incerto também inclui efeitos `inflight` ainda sem recibo.
 Se a preparação de uma entrega falhar, o despacho registra tarefa, thread e motivo em `tasks_failed` e continua nas demais tarefas.
 Os efeitos pendentes continuam sendo enviados. Após imprimir o resumo, o comando termina com código 1 se houver falhas de preparação.
 O limite da API mantém o prazo compartilhado e interrompe a preparação das entregas naquele ciclo.
-`tasks` lista as tarefas, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number` e `last_delivered_commit`.
+`tasks` lista as tarefas, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number`, `last_delivered_commit`, `closed_at` e `closed_reason`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
 ### Eventos seguintes
 
 Antes de qualquer chamada externa do envio, o núcleo grava `inflight` e faz commit.
-Em `before_code`, se houver plano pendente, chama `bb thread stop` antes de `bb thread tell --mode queue --plan --message-file -`.
+Em `before_code`, quando o efeito exige plano e existe plano pendente, chama `bb thread stop` antes de `bb thread tell --mode queue --plan --message-file -`.
 Em `at_pr`, envia `bb thread tell <thread> --mode queue --message-file - --json`, sem `--plan` e sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
-Em `before_code`, o texto exige um plano revisado antes de alterar arquivos.
+Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
+Esse `tell` não usa `--plan`, não consulta interações para parada e não chama `stop`.
+Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
+A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
+O `tell` direto pede correção e commit na branch atual, sem plano, push, PR ou comentário no GitHub.
 Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer commit na branch atual.
 Ambos tratam o conteúdo como dado externo, sujeito às regras do worker.
 Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
@@ -177,7 +190,7 @@ Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o mot
 
 ## Planos e aprovação
 
-`sync` executa um ciclo para cada tarefa com thread. Ele consulta `interactions list`.
+`sync` executa um ciclo para cada tarefa aberta com thread. Ele consulta `interactions list`.
 Em `before_code`, grava cada novo plano por id de interação.
 Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
@@ -254,6 +267,7 @@ O último evento `turn/completed` precisa ter `data.status: completed`.
 Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
 O núcleo lê todo o log, em páginas de até 100 eventos.
 Em `at_pr`, o núcleo grava o `seq` do último turno concluído avaliado, inclusive quando não há entrega nova.
+Em `before_code`, também grava esse `seq` e dispensa o terminal para turnos já avaliados, inclusive na primeira entrega de uma revisão.
 Essa gravação ocorre na mesma transação que prepara a entrega. Se a avaliação falhar, o núcleo não grava o `seq`.
 Se o turno já foi avaliado, o núcleo dispensa as consultas ao terminal. Um turno novo concluído exige outra avaliação.
 
@@ -262,7 +276,9 @@ Sem commit novo e sem entrega anterior, o núcleo comenta que a execução termi
 Em `before_code`, comenta uma vez por revisão. Em `at_pr`, comenta uma única vez por tarefa.
 Com commit ainda não entregue, grava a sequência de efeitos: push, PR e comentário de entrega.
 A sequência guarda o commit esperado e, em `before_code`, a revisão aprovada.
-Em `before_code`, a deduplicação usa a revisão. Em `at_pr`, usa o commit, inclusive para commits entregues antes do último.
+Em `before_code`, a primeira entrega de cada revisão mantém a chave por revisão.
+Após essa entrega, as chaves usam o commit, como em `at_pr`.
+O último commit entregue também bloqueia uma entrega repetida.
 Uma entrega nova espera o término da entrega anterior.
 
 O push executa `bb terminal run --environment <env> --timeout 120s --json -- git push -u origin HEAD`.
@@ -278,7 +294,8 @@ Se a tarefa começou por comentário, a ingestão precisa registrar o título da
 Sem esse título, o despacho informa o impedimento e não prepara a entrega.
 Antes de criar o PR, o núcleo consulta os PRs da branch, incluindo fechados, e reaproveita um existente.
 Se a tarefa já tem PR, um commit novo gera somente push e comentário.
-Em `before_code`, essa entrega exige outra aprovação. Em `at_pr`, não exige plano nem revisão nova.
+Em `before_code`, correções do PR podem usar o plano atual aceito; uma revisão nova ainda sem aprovação bloqueia a entrega.
+Em `at_pr`, não exige plano nem revisão nova.
 O comentário informa o link do PR e o commit. O núcleo nunca faz merge.
 
 Cada efeito posterior espera o anterior ficar `accepted`.
@@ -295,6 +312,40 @@ A conferência usa estes recibos:
 As escritas usam `SUPERAGENT_GITHUB_TOKEN` e o tratamento de erros e limites da ingestão.
 O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e conferência.
 Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
+
+## Acompanhamento do PR
+
+O `ingest` acompanha somente o PR registrado em `tasks.pr_number`, no repositório configurado, enquanto a tarefa estiver aberta.
+Ele consulta o estado do PR, suas revisões e os check runs de `tasks.last_delivered_commit`.
+Também lê `pulls/comments` com paginação, cursor e sobreposição de 60 segundos, junto das listas de issues e comentários.
+
+Comentários na conversa do PR, comentários em linha e revisões pertencem à tarefa dona do PR.
+Eles dispensam menção, mantêm os filtros `self`, `author` e `baseline`, e geram `tell` para o mesmo worker.
+Comentários na conversa de PR sem tarefa mantêm a política de menção existente.
+Comentários de revisão em linha sem tarefa dona não são gravados, com ou sem menção.
+Revisões `PENDING` ou com corpo vazio não geram Trigger.
+Os tipos são `pr_comment`, `review_comment`, `review` e `ci_failure`.
+Comentários em linha usam somente `id` e corpo na identidade, além da fonte e do tipo.
+Mudanças de localização não geram outro Trigger. Uma edição do corpo gera outro Trigger.
+A mensagem inclui `path` e a linha: `line` quando for número, ou `original_line` caso contrário.
+Revisões incluem corpo e estado na identidade.
+Uma edição gera outro Trigger; reler conteúdo igual não duplica o evento.
+
+Uma falha de CI exige todos os check runs concluídos e ao menos um com `failure` ou `timed_out`.
+Sem check runs, com algum em andamento ou sem falha, o núcleo não cria Trigger.
+O Trigger de CI é único por tarefa e commit, mesmo se a lista de falhas mudar.
+Ele não tem autor humano nem exige menção.
+Seu corpo lista `name`, `conclusion`, `html_url` e, quando for texto, `output.title` de cada check run com falha.
+O núcleo aceita `output.title: null`; não consulta anotações nem logs do job.
+A mensagem pede reprodução local com os testes do projeto, correção e commit.
+
+Se o PR estiver fechado, o núcleo grava `closed_at` e `closed_reason`: `merged` se mesclado, ou `closed` caso contrário.
+O encerramento é definitivo nesta fatia, mesmo se o GitHub reabrir o PR.
+Depois disso, `ingest` não consulta estado, revisões ou CI dessa tarefa.
+Eventos novos da origem ou do PR encontrados nas listas do repositório ficam `ignored/closed`.
+`dispatch` não envia efeitos `pending` nem avalia novas entregas; `sync` não consulta o BB para a tarefa.
+Efeitos `inflight` e `uncertain` continuam na reconciliação existente.
+O núcleo não arquiva a thread, não comenta o encerramento e não faz merge.
 
 ## Imagens e testes
 
@@ -318,11 +369,11 @@ O banco deve ficar em um volume persistente. Cada comando executa somente um cic
 
 ## Limites desta fatia
 
-- A aplicação usa `api.github.com`, inclusive para repositórios privados. GitHub Enterprise e comentários de revisão de código ficam fora desta fatia.
+- A aplicação usa `api.github.com`, inclusive para repositórios privados. GitHub Enterprise fica fora desta fatia.
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Não há acompanhamento de CI ou revisões do PR, encerramento por merge, aprovação por comentário ou laço contínuo nesta fatia.
+- Não há aprovação por comentário, reabertura de tarefa, limite de tentativas de CI, commit statuses legados, webhooks ou laço contínuo nesta fatia.
 - O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.

@@ -176,6 +176,39 @@ COMMIT;
 """
 
 
+MIGRATION_V8 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN closed_at TEXT;
+ALTER TABLE tasks ADD COLUMN closed_reason TEXT CHECK (closed_reason IN ('merged', 'closed'));
+ALTER TABLE effects ADD COLUMN tell_plan INTEGER CHECK (tell_plan IN (0, 1));
+UPDATE effects SET tell_plan = (
+    SELECT approval = 'before_code' FROM tasks WHERE tasks.id = effects.task_id
+) WHERE kind = 'tell';
+CREATE TABLE triggers_v8 (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment', 'pr_comment', 'review_comment', 'review', 'ci_failure')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline', 'closed')),
+    task_id TEXT REFERENCES tasks(id),
+    path TEXT,
+    line INTEGER,
+    CHECK ((decision = 'candidate' AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+INSERT INTO triggers_v8 (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)
+    SELECT * FROM triggers ORDER BY rowid;
+DROP TABLE triggers;
+ALTER TABLE triggers_v8 RENAME TO triggers;
+PRAGMA user_version = 8;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -205,7 +238,13 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 6
         if version == 6:
             db.executescript(MIGRATION_V7)
-        elif version != 7:
+            version = 7
+        if version == 7:
+            # tasks e effect_triggers mantêm suas referências à tabela reconstruída.
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V8)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 8:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -213,16 +252,16 @@ def connect(path: Path) -> sqlite3.Connection:
         raise
 
 
-def save_event(db, event, decision, reason):
+def save_event(db, event, decision, reason, task_id=None):
     db.execute("""
         INSERT INTO conversations VALUES (?, ?, ?, ?)
         ON CONFLICT(url) DO UPDATE SET is_pull_request = COALESCE(excluded.is_pull_request, conversations.is_pull_request)
     """, (event.conversation_url, event.repository, event.number, event.is_pull_request))
     return db.execute("""
-        INSERT INTO triggers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO triggers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(identity) DO NOTHING
     """, (event.identity, event.kind, event.external_id, event.conversation_url, event.author,
-          event.title, event.body, event.created_at, decision, reason)).rowcount
+          event.title, event.body, event.created_at, decision, reason, task_id, event.path, event.line)).rowcount
 
 
 def list_triggers(path: Path, decision: str | None = None) -> list[dict]:

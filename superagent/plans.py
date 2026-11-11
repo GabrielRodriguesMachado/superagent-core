@@ -33,7 +33,7 @@ def send_approval(db, plan):
 def reconcile_approvals(db):
     plans = db.execute("""
         SELECT plan_revisions.*, tasks.thread_id FROM plan_revisions JOIN tasks ON tasks.id = task_id
-        WHERE approval_state IN ('inflight', 'uncertain') ORDER BY plan_revisions.rowid
+        WHERE tasks.closed_at IS NULL AND approval_state IN ('inflight', 'uncertain') ORDER BY plan_revisions.rowid
     """).fetchall()
     for plan in plans:
         try:
@@ -88,7 +88,7 @@ def sync(database: Path) -> dict:
         created = 0
         file_changes_approved = 0
         failures = []
-        tasks = db.execute("SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL ORDER BY rowid").fetchall()
+        tasks = db.execute("SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL AND closed_at IS NULL ORDER BY rowid").fetchall()
         for task in tasks:
             try:
                 interactions = bb.pending_interactions(task["thread_id"])
