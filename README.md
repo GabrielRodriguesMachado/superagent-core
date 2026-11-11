@@ -2,6 +2,7 @@
 
 O núcleo recebe issues e comentários do GitHub, registra Triggers e decide quais são candidatos.
 O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
+Os candidatos seguintes geram efeitos `tell` com novo plano na mesma thread.
 O núcleo não usa modelo.
 
 ## Execução
@@ -16,6 +17,7 @@ uv run python -m superagent.cli triggers --database superagent.sqlite3
 uv run python -m superagent.cli triggers --database superagent.sqlite3 --decision candidate
 uv run python -m superagent.cli dispatch --config config.toml --database superagent.sqlite3
 uv run python -m superagent.cli tasks --database superagent.sqlite3
+uv run python -m superagent.cli effects TASK_ID --database superagent.sqlite3
 uv run python -m superagent.cli sync --database superagent.sqlite3
 uv run python -m superagent.cli plans --database superagent.sqlite3
 uv run python -m superagent.cli approve TASK_ID 1 --approver alice --config config.toml --database superagent.sqlite3
@@ -36,7 +38,8 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 ## Políticas e identidade
 
 - `ignore`: termina com sucesso antes de abrir o banco ou preparar a consulta. Não exige token nem altera arquivos.
-- `explicit`: exige uma menção válida ao login completo, além das regras comuns.
+- `explicit`: exige uma menção válida ao login completo quando a conversa ainda não tem tarefa.
+  Se a conversa já tem tarefa, dispensa a menção e mantém as regras comuns.
 - `candidate`: dispensa a menção e mantém as regras comuns.
 
 O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, menção quando exigida e referência inicial.
@@ -60,11 +63,13 @@ Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até 
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects` e `plan_revisions`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers` e `plan_revisions`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
-`effects` mantém `task_id UNIQUE` e aceita somente `spawn`; a aprovação fica na revisão correspondente.
+A migração explícita de versão 3 para 4 reconstrói `effects` para aceitar `spawn` e `tell`, preservando dados e aprovações.
+Um índice único parcial mantém um único `spawn` por tarefa.
+`effect_triggers` vincula cada Trigger a um único efeito, incluindo o Trigger que originou cada tarefa existente.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -91,9 +96,15 @@ Cada execução de `dispatch` realiza um ciclo:
 
 1. Cria uma tarefa por conversa sem tarefa, usando o `candidate` mais antigo por `created_at`.
    Em empate, prevalece a ordem de gravação. A tarefa e o efeito `pending` são gravados na mesma transação.
-2. Confere os recibos de efeitos `inflight` e `uncertain` pelo id completo do efeito no título da thread.
-   A consulta inclui threads arquivadas do projeto configurado.
-3. Consulta as máquinas uma vez, quando existem efeitos pendentes, e despacha na ordem de criação dos efeitos.
+2. Confere os recibos de efeitos `inflight` e `uncertain`.
+   Para `spawn`, busca o id completo do efeito no título, incluindo threads arquivadas do projeto configurado.
+   Para `tell`, busca o marcador na fila e depois no log da thread.
+3. Para cada tarefa com thread gravada, agrupa os candidatos ainda sem consumo em um efeito `tell` pendente.
+   O efeito e seus vínculos são gravados na mesma transação. Sem thread, os Triggers continuam sem consumo.
+4. Despacha os efeitos `tell` pendentes na ordem de criação, antes de consultar máquinas.
+5. Se houver `spawn` pendente, consulta as máquinas uma vez e despacha esses efeitos na ordem de criação.
+
+Se um `spawn` gravar a thread neste ciclo, os eventos seguintes dessa tarefa serão agrupados no próximo ciclo.
 
 A máquina alvo fica gravada no efeito. Alterar `bb.machine` afeta somente tarefas novas.
 Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
@@ -116,9 +127,30 @@ O despacho nunca repete o spawn de um efeito incerto sem liberação humana por 
 Se a consulta de máquinas falhar, o comando termina com erro e preserva os efeitos pendentes.
 
 O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
+`effects_by_kind` separa `spawn` e `tell`, cada um com `accepted`, `pending` e `uncertain`.
 O total incerto também inclui efeitos `inflight` ainda sem recibo.
-`tasks` lista as tarefas, o estado do efeito, a máquina, o erro, o id da thread e `pending_command`.
-Os demais Triggers da conversa permanecem intactos. Um Trigger ignorado nunca cria tarefa.
+`tasks` lista as tarefas, o estado do efeito `spawn`, a máquina, o erro, o id da thread e `pending_command`.
+`effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
+Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
+
+### Eventos seguintes
+
+Antes de qualquer chamada externa do envio, o núcleo grava `inflight` e faz commit.
+Se houver plano pendente, chama `bb thread stop` antes de `bb thread tell --mode queue --plan --message-file -`.
+A primeira linha da mensagem contém `superagent-effect: <id completo>`.
+O texto exige um plano revisado antes de alterar arquivos e trata o conteúdo como dado externo, sujeito às regras do worker.
+Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
+
+O `tell` usa a fila do BB sem consultar máquinas. `sent` e `queued` mudam o efeito para `accepted`.
+O recibo JSON guarda `delivery` e, quando enfileirado, `queue_id`.
+Se a consulta de interações ou a parada falhar, o efeito volta a `pending`, com o motivo; nenhum `tell` é enviado.
+Falha, prazo esgotado ou saída inválida no `tell` deixa o efeito `uncertain`, sem reenvio automático.
+
+Na conferência, o núcleo procura o marcador como trecho nos blocos de texto da fila, incluindo mensagens com o prefixo `/plan `.
+Se não encontrar, consulta o log com `--after-seq`, em páginas de até 100 eventos, até receber uma página menor.
+Somente eventos `client/turn/requested`, em `data.input`, confirmam entrega.
+O recibo recuperado guarda `queue_id` ou `seq`, além de `delivery`.
+Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o motivo.
 
 ## Planos e aprovação
 
@@ -155,14 +187,18 @@ Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus 
 Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
 Nenhuma chamada ao BB mantém transação de escrita aberta.
 
-## Nova tentativa de spawn
+## Nova tentativa de efeito
 
-`retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito `spawn` em `uncertain`.
-Antes de liberar, o comando procura o recibo pelo título da thread, incluindo threads arquivadas:
+`retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito `spawn` ou `tell` em `uncertain`.
+Para `spawn`, o comando procura o recibo pelo título da thread, incluindo threads arquivadas:
 
 - Uma correspondência: grava o recibo e `accepted`, sem reenvio.
 - Múltiplas correspondências ou falha na consulta: recusa e mantém `uncertain`, com o motivo.
 - Nenhuma correspondência: muda para `pending`, registrando solicitante e data. O próximo `dispatch` envia o efeito.
+
+Para `tell`, `retry` confere a fila e o log antes de liberar o envio.
+Um marcador encontrado grava `accepted`; sem marcador, grava `pending`, solicitante e data.
+Se a consulta falhar, mantém `uncertain` e recusa a nova tentativa.
 
 `approve` e `retry` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
@@ -181,7 +217,7 @@ docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
 O alvo padrão `tests` executa a suíte com Python 3.12 e o lock de dependências.
 A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
 O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
-O teste de queda encerra o processo de despacho após criar uma thread simulada e verifica a recuperação do recibo.
+Os testes de queda encerram o despacho após criar a thread ou entregar a mensagem simulada e verificam a recuperação do recibo.
 
 O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.49.0`, instalado por npm.
 `BB_DATA_DIR` aponta para `/var/lib/superagent/bb`; `BB_SERVER_URL` deve ser fornecido na execução.
@@ -193,8 +229,8 @@ O banco deve ficar em um volume persistente. Cada comando executa somente um cic
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Não há tratamento de eventos seguintes, publicação da entrega, respostas no GitHub ou laço contínuo nesta fatia.
-- O CLI não oferece chave de idempotência para spawn. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
+- Não há publicação da entrega, respostas no GitHub ou laço contínuo nesta fatia.
+- O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o projeto configurado durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.
 

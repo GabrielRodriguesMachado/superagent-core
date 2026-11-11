@@ -14,6 +14,14 @@ from superagent.store import MIGRATION_V2, SCHEMA_V1, connect, list_triggers
 from conftest import comment, issue, rows
 
 
+def summary_totals(result):
+    by_kind = result.pop("effects_by_kind")
+    assert by_kind["spawn"] == {"accepted": result["effects_accepted"], "pending": result["effects_pending"],
+                               "uncertain": result["effects_uncertain"]}
+    assert by_kind["tell"] == {"accepted": 0, "pending": 0, "uncertain": 0}
+    return result
+
+
 @pytest.fixture
 def candidate(database, run_cycle, monkeypatch):
     run_cycle([issue()])
@@ -59,7 +67,7 @@ def test_oldest_candidate_wins_and_other_triggers_do_not_change(database, run_cy
 
 def test_ignored_trigger_never_creates_task(database, run_cycle, config, fake_bb):
     run_cycle([issue(user={"login": "robot"})])
-    assert dispatch(config, database) == {
+    assert summary_totals(dispatch(config, database)) == {
         "tasks_created": 0, "effects_accepted": 0, "effects_pending": 0, "effects_uncertain": 0,
     }
     assert rows(database, "tasks") == rows(database, "effects") == []
@@ -78,7 +86,7 @@ def test_task_and_effect_creation_roll_back_together(candidate, config):
 def test_connected_spawn_contract_prompt_and_receipt(pending, config, fake_bb):
     effect, = rows(pending, "effects")
     result = dispatch(config, pending)
-    assert result == {"tasks_created": 0, "effects_accepted": 1, "effects_pending": 0, "effects_uncertain": 0}
+    assert summary_totals(result) == {"tasks_created": 0, "effects_accepted": 1, "effects_pending": 0, "effects_uncertain": 0}
     call, = fake_bb.calls(["thread", "spawn"])
     assert call["args"] == [
         "thread", "spawn", "--project", "proj_test", "--machine", "dev-mac", "--new-environment", "worktree",
@@ -208,7 +216,7 @@ def test_spawn_failures_are_uncertain(pending, config, fake_bb, monkeypatch, beh
 
 def test_two_cycles_do_not_duplicate_spawn(candidate, config, fake_bb):
     assert dispatch(config, candidate)["tasks_created"] == 1
-    assert dispatch(config, candidate) == {
+    assert summary_totals(dispatch(config, candidate)) == {
         "tasks_created": 0, "effects_accepted": 1, "effects_pending": 0, "effects_uncertain": 0,
     }
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
@@ -290,7 +298,7 @@ def test_migration_from_v1_preserves_triggers_and_creates_tasks(tmp_path, config
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
     before = {table: rows(path, table) for table in ("source_state", "conversations", "triggers")}
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 4
     db.close()
     assert {table: rows(path, table) for table in before} == before
     assert rows(path, "tasks") == rows(path, "effects") == []
@@ -302,7 +310,7 @@ def test_migration_from_v1_preserves_triggers_and_creates_tasks(tmp_path, config
 def test_dispatch_and_tasks_cli_json(candidate, config_file, fake_bb, capsys):
     fake_bb.configure(machines=[])
     assert cli.main(["dispatch", "--config", str(config_file), "--database", str(candidate)]) == 0
-    assert json.loads(capsys.readouterr().out) == {
+    assert summary_totals(json.loads(capsys.readouterr().out)) == {
         "tasks_created": 1, "effects_accepted": 0, "effects_pending": 1, "effects_uncertain": 0,
     }
     assert cli.main(["tasks", "--database", str(candidate)]) == 0
@@ -418,7 +426,7 @@ def test_retry_refuses_other_states(pending, config, fake_bb, state):
     effect, = rows(pending, "effects")
     assert effect["state"] == state
     before = fake_bb.calls()
-    with pytest.raises(SuperagentError, match="spawn em uncertain"):
+    with pytest.raises(SuperagentError, match="spawn ou tell em uncertain"):
         retry_effect(config, pending, effect["id"], "alice")
     assert fake_bb.calls() == before
     assert rows(pending, "effects") == [effect]
@@ -442,7 +450,7 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)

@@ -117,3 +117,57 @@ def approve_interaction(interaction_id: str, thread_id: str) -> dict:
     )):
         raise BBError(f"Resposta da aprovação com estado inesperado: {result['status']}.")
     return result
+
+
+def stop(thread_id: str):
+    result = call(["thread", "stop", thread_id])
+    if not isinstance(result, dict) or result.get("ok") is not True or result.get("threadId") != thread_id:
+        raise BBError("Recibo da parada inválido.")
+
+
+def tell(thread_id: str, message: str) -> dict:
+    result = call(["thread", "tell", thread_id, "--mode", "queue", "--plan", "--message-file", "-"], prompt=message)
+    if (not isinstance(result, dict) or result.get("ok") is not True
+            or result.get("delivery") not in ("sent", "queued")):
+        raise BBError("Recibo do tell inválido.")
+    receipt = {"delivery": result["delivery"]}
+    if result["delivery"] == "queued":
+        queued = result.get("queuedMessage")
+        if not isinstance(queued, dict) or not isinstance(queued.get("id"), str) or not queued["id"]:
+            raise BBError("Recibo do tell sem id da fila válido.")
+        receipt["queue_id"] = queued["id"]
+    return receipt
+
+
+def text_contains_marker(blocks, marker: str) -> bool:
+    if not isinstance(blocks, list):
+        raise BBError("Blocos de texto do BB inválidos.")
+    return any(isinstance(block, dict) and block.get("type") == "text"
+               and isinstance(block.get("text"), str) and marker in block["text"]
+               for block in blocks)
+
+
+def tell_receipt(thread_id: str, marker: str) -> dict | None:
+    queue = call(["thread", "queue", "list", thread_id])
+    if not isinstance(queue, list):
+        raise BBError("Fila do BB inválida.")
+    for item in queue:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+            raise BBError("Mensagem da fila do BB inválida.")
+        if text_contains_marker(item.get("content"), marker):
+            return {"delivery": "queued", "queue_id": item["id"]}
+    after = 0
+    while True:
+        events = call(["thread", "log", thread_id, "--after-seq", str(after)])
+        if not isinstance(events, list):
+            raise BBError("Log do BB inválido.")
+        for event in events:
+            if (not isinstance(event, dict) or not isinstance(event.get("seq"), int)
+                    or event["seq"] <= after or not isinstance(event.get("type"), str)
+                    or not isinstance(event.get("data"), dict)):
+                raise BBError("Evento do log do BB inválido.")
+            after = event["seq"]
+            if event["type"] == "client/turn/requested" and text_contains_marker(event["data"].get("input"), marker):
+                return {"delivery": "sent", "seq": after}
+        if len(events) < 100:
+            return None

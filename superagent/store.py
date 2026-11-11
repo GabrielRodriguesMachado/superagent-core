@@ -84,6 +84,36 @@ COMMIT;
 """
 
 
+MIGRATION_V4 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v4 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT
+);
+INSERT INTO effects_v4 SELECT * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v4 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE TABLE effect_triggers (
+    trigger_id TEXT PRIMARY KEY REFERENCES triggers(identity),
+    effect_id TEXT NOT NULL REFERENCES effects(id)
+);
+INSERT INTO effect_triggers
+    SELECT tasks.trigger_id, effects.id FROM tasks JOIN effects ON effects.task_id = tasks.id;
+PRAGMA user_version = 4;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -98,7 +128,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 2
         if version == 2:
             db.executescript(MIGRATION_V3)
-        elif version != 3:
+            version = 3
+        if version == 3:
+            db.executescript(MIGRATION_V4)
+        elif version != 4:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -139,7 +172,7 @@ def list_tasks(path: Path) -> list[dict]:
         return [dict(row) for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
                    effects.machine, effects.receipt, effects.error
-            FROM tasks JOIN effects ON effects.task_id = tasks.id
+            FROM tasks JOIN effects ON effects.task_id = tasks.id AND effects.kind = 'spawn'
             ORDER BY tasks.created_at, tasks.rowid
         """)]
     finally:
@@ -155,5 +188,15 @@ def list_plans(path: Path) -> list[dict]:
             WHERE revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = plan.task_id)
             ORDER BY rowid
         """)]
+    finally:
+        db.close()
+
+
+def list_effects(path: Path, task_id: str) -> list[dict]:
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute(
+            "SELECT * FROM effects WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
     finally:
         db.close()
