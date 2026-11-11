@@ -1,0 +1,464 @@
+from datetime import timedelta
+import json
+import signal
+import sqlite3
+import subprocess
+import sys
+
+import httpx
+import pytest
+
+from superagent import bb, cli
+from superagent.config import SuperagentError
+from superagent.dispatch import create_tells, dispatch, retry_effect
+from superagent.github import RateLimited
+from superagent.plans import approve, sync
+from superagent.store import connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4
+from conftest import CYCLE, TOKEN, comment, rows
+from fake_github import Crash
+from test_plans import interaction, worker
+
+
+SHA = 'a' * 40
+
+
+def effects(database, kind=None):
+    return [effect for effect in rows(database, 'effects') if effect['kind'] != 'spawn'
+            and (kind is None or effect['kind'] == kind)]
+
+
+def pushes(fake_bb):
+    return [call for call in fake_bb.calls(['terminal', 'run']) if call['args'][8:] == ['git', 'push', '-u', 'origin', 'HEAD']]
+
+
+def completed(fake_bb, status='completed'):
+    fake_bb.configure(logs={'thr_test_1': [{'seq': 1, 'type': 'turn/completed', 'data': {'status': status}}]})
+
+
+@pytest.fixture
+def planned(worker, database, fake_bb, config):
+    fake_bb.configure(interactions=[interaction()])
+    sync(database)
+    dispatch(config, database)
+    return worker
+
+
+@pytest.fixture
+def ready(planned, database, config, fake_bb):
+    approve(config, database, planned['id'], 1, 'alice')
+    completed(fake_bb)
+    return planned
+
+
+def test_new_plan_comment_once(worker, database, config, fake_bb, fake_github):
+    for revision in (1, 2):
+        fake_bb.configure(interactions=[interaction(f'plan-{revision}', text=f'Plano {revision}')])
+        assert sync(database)['revisions_created'] == 1
+        for _ in range(2):
+            dispatch(config, database)
+            assert sync(database)['revisions_created'] == 0
+        comments = fake_github.posts('/issues/7/comments')
+        assert len(comments) == revision
+        effect = effects(database, 'comment')[-1]
+        assert comments[-1]['body']['body'] == (
+            f'Plano — revisão {revision}\n\nPlano {revision}\n\nA execução aguarda aprovação.\n\n'
+            f'<!-- superagent-effect: {effect["id"]} -->')
+        assert comments[-1]['states'][effect['id']] == 'inflight'
+        assert effect['state'] == 'accepted'
+    assert pushes(fake_bb) == []
+    assert fake_github.posts('/pulls') == []
+
+
+def test_plan_and_publication_effect_are_atomic(worker, database, fake_bb):
+    fake_bb.configure(interactions=[interaction()])
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TRIGGER fail_comment BEFORE INSERT ON effects WHEN NEW.kind = 'comment' BEGIN SELECT RAISE(ABORT, 'write failure'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        sync(database)
+    assert rows(database, 'plan_revisions') == []
+    assert effects(database) == []
+
+
+def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, fake_github):
+    result = dispatch(config, database)
+    assert result['effects_by_kind'] == {
+        'spawn': {'accepted': 1, 'pending': 0, 'uncertain': 0},
+        'tell': {'accepted': 0, 'pending': 0, 'uncertain': 0},
+        'comment': {'accepted': 2, 'pending': 0, 'uncertain': 0},
+        'push': {'accepted': 1, 'pending': 0, 'uncertain': 0},
+        'pr': {'accepted': 1, 'pending': 0, 'uncertain': 0},
+    }
+    terminal = fake_bb.calls(['terminal', 'run'])
+    assert [call['args'] for call in terminal] == [
+        ['terminal', 'run', '--environment', 'env_test', '--timeout', '120s', '--json', '--', *cmd]
+        for cmd in (['git', 'rev-parse', 'HEAD'], ['git', 'rev-list', '--count', 'origin/HEAD..HEAD'],
+                    ['git', 'rev-parse', 'HEAD'], ['git', 'push', '-u', 'origin', 'HEAD'])]
+    push, = effects(database, 'push')
+    pr, = effects(database, 'pr')
+    delivery = effects(database, 'comment')[-1]
+    assert pushes(fake_bb)[0]['effects'][push['id']] == 'inflight'
+    post, = fake_github.posts('/pulls')
+    assert post['body'] == {'title': 'Pedido', 'head': 'bb/worker', 'base': 'main',
+                            'body': 'Closes #7\n\nImplementar o pedido\n\nPR aberto pelo Superagent.'}
+    assert post['states'][push['id']] == 'accepted'
+    assert post['states'][pr['id']] == 'inflight'
+    comment_call = fake_github.posts('/issues/7/comments')[-1]
+    assert comment_call['states'][pr['id']] == 'accepted'
+    assert comment_call['states'][delivery['id']] == 'inflight'
+    assert 'https://github.com/owner/project/pull/12' in comment_call['body']['body']
+    assert SHA in comment_call['body']['body']
+    assert comment_call['body']['body'].endswith(f'<!-- superagent-effect: {delivery["id"]} -->')
+    task, = list_tasks(database)
+    assert (task['pr_number'], task['last_delivered_commit']) == (12, SHA)
+    for _ in range(2):
+        dispatch(config, database)
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+
+
+@pytest.mark.parametrize('condition', ['approval', 'new_plan', 'active', 'interaction', 'interrupted',
+                                       'tell_pending', 'tell_inflight', 'tell_uncertain'])
+def test_each_readiness_condition_blocks(ready, database, config, fake_bb, fake_github, run_cycle, condition):
+    if condition == 'approval':
+        with sqlite3.connect(database) as db:
+            db.execute('UPDATE plan_revisions SET approval_state = NULL')
+    elif condition == 'new_plan':
+        fake_bb.configure(interactions=[interaction('plan-2')])
+        sync(database)
+        fake_bb.configure(interactions=[])
+    elif condition == 'active':
+        fake_bb.configure(thread_status='active')
+    elif condition == 'interaction':
+        fake_bb.configure(interactions=[interaction('command', kind='command', text='git commit')])
+    elif condition == 'interrupted':
+        fake_bb.configure(logs={'thr_test_1': [
+            {'seq': i, 'type': 'turn/completed', 'data': {'status': 'completed' if i <= 100 else 'interrupted'}}
+            for i in range(1, 102)]})
+    else:
+        run_cycle(comments=[comment(body='Ajuste o plano')])
+        db = connect(database)
+        create_tells(db)
+        with db:
+            db.execute("UPDATE effects SET state = ? WHERE kind = 'tell'", (condition.removeprefix('tell_'),))
+        db.close()
+        fake_bb.configure(list={'raw': 'falha'})
+    dispatch(config, database)
+    assert pushes(fake_bb) == []
+    assert fake_github.posts('/pulls') == []
+    assert not any(effect['dedupe_key'] and effect['dedupe_key'].startswith('delivery:') for effect in effects(database))
+    if condition == 'interrupted':
+        assert [call['args'][4] for call in fake_bb.calls(['thread', 'log'])] == ['0', '100']
+
+
+def test_no_change_once_per_revision(ready, database, config, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    for revision in (1, 2):
+        if revision == 2:
+            fake_bb.configure(interactions=[interaction('plan-2')])
+            sync(database)
+            approve(config, database, ready['id'], 2, 'alice')
+        dispatch(config, database)
+        dispatch(config, database)
+        no_changes = [call for call in fake_github.posts('/issues/7/comments') if 'sem alteração' in call['body']['body']]
+        assert len(no_changes) == revision
+        assert f'revisão {revision}' in no_changes[-1]['body']['body']
+    assert pushes(fake_bb) == []
+    assert fake_github.posts('/pulls') == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] is None
+
+
+def test_existing_pr_and_new_approved_commit(ready, database, config, fake_bb, fake_github):
+    dispatch(config, database)
+    fake_bb.configure(commit='b' * 40, interactions=[interaction('plan-2', text='Novo plano')])
+    sync(database)
+    dispatch(config, database)
+    assert len(pushes(fake_bb)) == 1
+    approve(config, database, ready['id'], 2, 'alice')
+    dispatch(config, database)
+    task, = rows(database, 'tasks')
+    assert (task['pr_number'], task['last_delivered_commit']) == (12, 'b' * 40)
+    assert len(pushes(fake_bb)) == 2
+    assert len(fake_github.posts('/pulls')) == 1
+    assert 'b' * 40 in fake_github.posts('/issues/7/comments')[-1]['body']['body']
+    dispatch(config, database)
+    assert len(pushes(fake_bb)) == 2
+
+
+def test_existing_remote_pr_is_used_before_create(ready, database, config, fake_github):
+    fake_github.prs.append({'number': 99, 'html_url': 'https://github.com/owner/project/pull/99'})
+    dispatch(config, database)
+    assert fake_github.posts('/pulls') == []
+    assert rows(database, 'tasks')[0]['pr_number'] == 99
+    assert '/pull/99' in fake_github.posts('/issues/7/comments')[-1]['body']['body']
+
+
+@pytest.mark.parametrize('stage', ['push', 'pr'])
+def test_dependency_failure_blocks_following_effects(ready, database, config, fake_bb, fake_github, stage):
+    if stage == 'push':
+        fake_bb.configure(push={'deliver': False, 'response': {'status': 'exited', 'exitCode': 1, 'output': TOKEN}})
+    else:
+        fake_github.failures[('POST', '/pulls')] = httpx.Response(500, text=TOKEN)
+    dispatch(config, database)
+    failed, = effects(database, stage)
+    assert failed['state'] == 'uncertain'
+    assert effects(database, 'comment')[-1]['state'] == 'pending'
+    if stage == 'push':
+        assert effects(database, 'pr')[0]['state'] == 'pending'
+        assert fake_github.posts('/pulls') == []
+    assert len(fake_github.posts('/issues/7/comments')) == 1
+    dispatch(config, database)
+    assert len(pushes(fake_bb)) == 1
+    assert len(fake_github.posts('/pulls')) == (stage == 'pr')
+    assert retry_effect(config, database, failed['id'], 'alice')['state'] == 'pending'
+    fake_bb.configure(push={})
+    fake_github.failures.clear()
+    dispatch(config, database)
+    assert all(effect['state'] == 'accepted' for effect in effects(database))
+
+
+def test_crash_after_push_reconciles_once(ready, database, config, config_file, fake_bb, fake_github):
+    # Prepara a entrega sem enviar: as consultas externas permanecem simuladas neste processo.
+    from superagent.github import PublicationAPI
+    from superagent.publication import create_deliveries
+    db = connect(database)
+    create_deliveries(db, PublicationAPI(db, config, transport=fake_github.transport))
+    db.close()
+    fake_bb.configure(push={'kill_parent': True})
+    result = subprocess.run([sys.executable, '-m', 'superagent.cli', 'dispatch', '--config', str(config_file),
+                             '--database', str(database)], capture_output=True, text=True, timeout=10)
+    assert result.returncode == -signal.SIGKILL
+    assert effects(database, 'push')[0]['state'] == 'inflight'
+    assert fake_bb.state()['remote_commit'] == SHA
+    fake_bb.configure(push={})
+    dispatch(config, database)
+    assert effects(database, 'push')[0]['state'] == 'accepted'
+    assert any(call['suffix'] == '/branches/bb/worker' for call in fake_github.calls)
+    assert len(pushes(fake_bb)) == 1
+
+
+def test_crash_after_pr_reconciles_once(ready, database, config, fake_bb, fake_github):
+    fake_github.crash_after = '/pulls'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    assert effects(database, 'pr')[0]['state'] == 'inflight'
+    assert effects(database, 'comment')[-1]['state'] == 'pending'
+    assert rows(database, 'tasks')[0]['pr_number'] is None
+    fake_github.crash_after = None
+    dispatch(config, database)
+    assert effects(database, 'pr')[0]['state'] == 'accepted'
+    assert rows(database, 'tasks')[0]['pr_number'] == 12
+    assert len(fake_github.posts('/pulls')) == 1
+    assert len(pushes(fake_bb)) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+
+
+def test_crash_after_comment_reconciles_once(ready, database, config, fake_github):
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    delivery = effects(database, 'comment')[-1]
+    assert delivery['state'] == 'inflight'
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] is None
+    fake_github.crash_after = None
+    dispatch(config, database)
+    assert effects(database, 'comment')[-1]['state'] == 'accepted'
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == SHA
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+
+
+def test_comment_receipt_paginates_and_requires_agent(ready, database, config, fake_github):
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    delivered = fake_github.comments.pop()
+    forged = {**delivered, 'user': {'login': 'mallory'}}
+    fake_github.comments = [forged] + [{**forged, 'body': 'sem marcador'} for _ in range(99)]
+    fake_github.crash_after = None
+    dispatch(config, database)
+    effect = effects(database, 'comment')[-1]
+    assert effect['state'] == 'uncertain'
+    fake_github.comments.append({**delivered, 'user': {'login': 'ROBOT'}})
+    dispatch(config, database)
+    assert effects(database, 'comment')[-1]['state'] == 'accepted'
+    assert any(call['params'].get('page') == '2' for call in fake_github.calls)
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+
+
+@pytest.mark.parametrize('kind', ['push', 'pr', 'comment'])
+@pytest.mark.parametrize('receipt', [False, True])
+def test_retry_new_effect_checks_receipt(ready, database, config, fake_bb, fake_github, kind, receipt):
+    if kind == 'push':
+        fake_bb.configure(push={'deliver': receipt, 'raw': 'lost reply'})
+    else:
+        suffix = '/pulls' if kind == 'pr' else '/issues/7/comments'
+        if receipt:
+            fake_github.crash_after = suffix
+        else:
+            fake_github.failures[('POST', suffix)] = httpx.ReadTimeout(TOKEN)
+    if receipt and kind != 'push':
+        with pytest.raises(Crash):
+            dispatch(config, database)
+    else:
+        dispatch(config, database)
+    # Uma queda deixa inflight; a conferência sem serviço disponível torna o resultado uncertain.
+    if receipt and kind != 'push':
+        fake_github.failures[('GET', suffix)] = httpx.Response(503)
+        dispatch(config, database)
+        fake_github.failures.clear()
+    effect = effects(database, kind)[-1]
+    assert effect['state'] == 'uncertain'
+    before = len(fake_bb.calls()), len(fake_github.calls)
+    result = retry_effect(config, database, effect['id'], 'ALICE')
+    assert result['state'] == ('accepted' if receipt else 'pending')
+    assert len(fake_github.calls) == before[1] + 1
+    assert len(fake_bb.calls()) == before[0]
+    if not receipt:
+        assert result['retry_requested_by'] == 'ALICE'
+        assert result['retry_requested_at']
+
+
+def test_push_timeout_is_uncertain_without_repeat(ready, database, config, fake_bb, monkeypatch):
+    monkeypatch.setattr(bb, 'CALL_TIMEOUT', 0.3)
+    fake_bb.configure(push={'deliver': False, 'delay': 1})
+    dispatch(config, database)
+    assert effects(database, 'push')[0]['state'] == 'uncertain'
+    dispatch(config, database)
+    assert len(pushes(fake_bb)) == 1
+
+
+@pytest.mark.parametrize('suffix', ['/pulls', '/issues/7/comments'])
+def test_write_rate_limit_persists_deadline(ready, database, config, fake_bb, fake_github, suffix):
+    fake_github.failures[('POST', suffix)] = httpx.Response(429, headers={'retry-after': '120'}, text=TOKEN)
+    dispatch(config, database, clock=lambda: CYCLE)
+    kind = 'pr' if suffix == '/pulls' else 'comment'
+    effect = effects(database, kind)[-1]
+    assert effect['state'] == 'uncertain'
+    until = CYCLE + timedelta(seconds=120)
+    assert rows(database, 'source_state')[0]['next_poll_at'] == until.isoformat()
+    calls = len(fake_github.calls)
+    dispatch(config, database, clock=lambda: CYCLE + timedelta(seconds=119))
+    with pytest.raises(RateLimited):
+        retry_effect(config, database, effect['id'], 'alice', clock=lambda: CYCLE)
+    assert len(fake_github.calls) == calls
+    fake_github.failures.clear()
+    assert retry_effect(config, database, effect['id'], 'alice', clock=lambda: until)['state'] == 'pending'
+    dispatch(config, database, clock=lambda: until)
+    assert effects(database, kind)[-1]['state'] == 'accepted'
+
+
+@pytest.mark.parametrize('failure', ['api', 'transport', 'terminal', 'bb_envelope'])
+def test_delivery_errors_do_not_disclose_token(ready, database, config_file, fake_bb, fake_github, capsys, failure):
+    if failure == 'api':
+        fake_github.failures[('POST', '/pulls')] = httpx.Response(500, text=TOKEN)
+    elif failure == 'transport':
+        fake_github.failures[('POST', '/pulls')] = httpx.ConnectError(TOKEN)
+    elif failure == 'terminal':
+        fake_bb.configure(push={'deliver': False, 'response': {'status': 'exited', 'exitCode': 1, 'output': TOKEN}})
+    else:
+        fake_bb.configure(push={'deliver': False, 'response': {'ok': False, 'error': {'code': TOKEN, 'message': TOKEN}}})
+    assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 0
+    assert cli.main(['effects', ready['id'], '--database', str(database)]) == 0
+    output = capsys.readouterr()
+    assert TOKEN not in output.out + output.err
+    assert TOKEN not in database.read_bytes().decode('utf-8', errors='ignore')
+    assert any(effect['state'] == 'uncertain' for effect in effects(database))
+
+
+def test_migration_v4_preserves_all_data(tmp_path):
+    path = tmp_path / 'v4.sqlite3'
+    with sqlite3.connect(path) as db:
+        for migration in (SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4):
+            db.executescript(migration)
+        db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', 'deadline')")
+        db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
+        db.execute("INSERT INTO triggers VALUES ('trigger', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL)")
+        db.execute("INSERT INTO tasks VALUES ('task', 'url', 'trigger', 'thr_legacy', 'now', 'command')")
+        db.execute("INSERT INTO effects VALUES ('spawn', 'task', 'spawn', 'accepted', 'dev-mac', 'thr_legacy', NULL, 'now', 'now', 'Alice', 'now')")
+        db.execute("INSERT INTO effects VALUES ('tell', 'task', 'tell', 'uncertain', 'dev-mac', NULL, 'error', 'now', 'now', NULL, NULL)")
+        db.execute("INSERT INTO effect_triggers VALUES ('trigger', 'spawn')")
+        db.execute("INSERT INTO plan_revisions VALUES ('task', 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)")
+    tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions')
+    before = {table: rows(path, table) for table in tables}
+    db = connect(path)
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 5
+    assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+    db.close()
+    for table in tables:
+        assert [{key: row[key] for key in before[table][0]} for row in rows(path, table)] == before[table]
+    assert rows(path, 'tasks')[0]['pr_number'] is None
+    assert rows(path, 'tasks')[0]['last_delivered_commit'] is None
+
+
+def test_changed_head_does_not_publish_another_commit(ready, database, config, fake_bb):
+    fake_bb.configure(push={'deliver': False, 'raw': 'lost reply'})
+    dispatch(config, database)
+    push, = effects(database, 'push')
+    assert retry_effect(config, database, push['id'], 'alice')['state'] == 'pending'
+    fake_bb.configure(commit='b' * 40, push={})
+    dispatch(config, database)
+    saved, = effects(database, 'push')
+    assert saved['state'] == 'uncertain'
+    assert 'HEAD mudou' in saved['error']
+    assert len(pushes(fake_bb)) == 1
+
+
+def test_push_receipt_requires_expected_commit(ready, database, config, fake_bb):
+    fake_bb.configure(push={'deliver': False, 'raw': 'lost reply'}, remote_commit='b' * 40)
+    dispatch(config, database)
+    dispatch(config, database)
+    assert effects(database, 'push')[0]['state'] == 'uncertain'
+    assert len(pushes(fake_bb)) == 1
+
+
+def test_comment_pagination_cannot_forward_token(ready, database, config, fake_github):
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    fake_github.crash_after = None
+    fake_github.failures[('GET', '/issues/7/comments')] = httpx.Response(
+        200, json=[], headers={'Link': '<https://other.example/comments?page=2>; rel="next"'})
+    dispatch(config, database)
+    effect = effects(database, 'comment')[-1]
+    assert effect['state'] == 'uncertain'
+    assert 'fora do endpoint' in effect['error']
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+
+
+@pytest.mark.parametrize('change', ['new_plan', 'tell'])
+def test_preparation_rechecks_local_readiness_after_external_reads(ready, database, config, fake_bb, fake_github, run_cycle, change):
+    def interleave(request):
+        response = fake_github.respond(request)
+        if request.url.path == '/repos/owner/project':
+            if change == 'new_plan':
+                fake_bb.configure(interactions=[interaction('plan-2')])
+                sync(database)
+            else:
+                run_cycle(comments=[comment(body='Novo requisito')])
+                db = connect(database)
+                create_tells(db)
+                db.close()
+        return response
+    dispatch(config, database, transport=httpx.MockTransport(interleave))
+    assert effects(database, 'push') == []
+    assert pushes(fake_bb) == []
+    assert fake_github.posts('/pulls') == []
+
+
+def test_comment_origin_waits_for_issue_title(database, config, run_cycle, fake_bb, fake_github):
+    from conftest import BASELINE, issue
+
+    run_cycle(comments=[comment()])
+    dispatch(config, database)
+    task, = rows(database, 'tasks')
+    fake_bb.configure(interactions=[interaction()])
+    sync(database)
+    approve(config, database, task['id'], 1, 'alice')
+    completed(fake_bb)
+    with pytest.raises(SuperagentError, match='título da issue'):
+        dispatch(config, database)
+    assert effects(database, 'push') == []
+    assert fake_github.posts('/pulls') == []
+    run_cycle([issue(title='Título da issue', created_at=BASELINE.isoformat())])
+    dispatch(config, database)
+    assert fake_github.posts('/pulls')[0]['body']['title'] == 'Título da issue'

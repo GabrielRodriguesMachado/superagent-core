@@ -114,6 +114,38 @@ COMMIT;
 """
 
 
+MIGRATION_V5 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN pr_number INTEGER;
+ALTER TABLE tasks ADD COLUMN last_delivered_commit TEXT;
+CREATE TABLE effects_v5 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v5 (id, task_id, kind, state, machine, receipt, error, created_at,
+                       updated_at, retry_requested_by, retry_requested_at)
+    SELECT * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v5 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+PRAGMA user_version = 5;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -131,7 +163,13 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 3
         if version == 3:
             db.executescript(MIGRATION_V4)
-        elif version != 4:
+            version = 4
+        if version == 4:
+            # effect_triggers referencia a tabela reconstruída; seus vínculos permanecem intactos.
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V5)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 5:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

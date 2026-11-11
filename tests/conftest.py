@@ -123,3 +123,18 @@ provider = "claude-code"
 model = "claude-haiku-5-5"
 ''')
     return path
+
+
+@pytest.fixture(autouse=True)
+def fake_github(fake_bb, tmp_path, monkeypatch):
+    from fake_github import FakeGitHub
+    from superagent.github import PublicationAPI
+
+    fake = FakeGitHub(fake_bb, tmp_path / "state.sqlite3")
+    original = PublicationAPI.__init__
+
+    def initialize(self, db, config, *, transport=None, **kwargs):
+        original(self, db, config, transport=transport if transport is not None else fake.transport, **kwargs)
+
+    monkeypatch.setattr(PublicationAPI, '__init__', initialize)
+    return fake

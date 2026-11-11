@@ -74,7 +74,8 @@ def test_two_following_events_share_one_effect_and_are_consumed_once(following, 
         (trigger["identity"], effect["id"]) for trigger in triggers[1:]}
     assert result["effects_by_kind"] == {
         "spawn": {"accepted": 1, "pending": 0, "uncertain": 0},
-        "tell": {"accepted": 1, "pending": 0, "uncertain": 0}}
+        "tell": {"accepted": 1, "pending": 0, "uncertain": 0},
+        **{kind: {"accepted": 0, "pending": 0, "uncertain": 0} for kind in ("comment", "push", "pr")}}
     assert dispatch(config, database)["effects_accepted"] == 2
     assert rows(database, "effect_triggers") == links
     assert tells(database) == [effect]
@@ -325,9 +326,10 @@ def test_migration_v3_preserves_approved_plan_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert {table: rows(path, table) for table in tables} == before
+        assert {table: [{key: row[key] for key in before[table][0]} for row in rows(path, table)]
+                for table in tables} == before
         assert rows(path, "effect_triggers") == [{"trigger_id": "trigger", "effect_id": "spawn"}]
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)

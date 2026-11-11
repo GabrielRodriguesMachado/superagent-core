@@ -3,9 +3,10 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from . import bb
+from . import bb, publication
 from .config import Config, SuperagentError
 from .store import connect
+from .github import PublicationAPI, RateLimited
 
 
 def create_tasks(db, machine: str) -> int:
@@ -66,10 +67,17 @@ def accept(db, effect, receipt):
         changed = db.execute("""
             UPDATE effects SET state = 'accepted', receipt = ?, error = NULL, updated_at = ?
             WHERE id = ? AND state IN ('inflight', 'uncertain')
-        """, (json.dumps(receipt) if effect["kind"] == "tell" else receipt,
+        """, (receipt if effect["kind"] == "spawn" else json.dumps(receipt),
               datetime.now(UTC).isoformat(), effect["id"])).rowcount
         if changed and effect["kind"] == "spawn":
             db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
+        if changed and effect["kind"] == "pr":
+            db.execute("UPDATE tasks SET pr_number = ? WHERE id = ?", (receipt["number"], effect["task_id"]))
+        if changed and effect["kind"] == "comment":
+            payload = json.loads(effect["payload"])
+            if "commit" in payload:
+                db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = ?",
+                           (payload["commit"], effect["task_id"]))
 
 
 def record_failure(db, effect, state: str, error: str):
@@ -80,19 +88,19 @@ def record_failure(db, effect, state: str, error: str):
         """, (state, error, datetime.now(UTC).isoformat(), effect["id"]))
 
 
-def reconcile(db, project: str):
+def reconcile(db, project: str, api):
     effects = db.execute("""
         SELECT effects.*, tasks.thread_id FROM effects JOIN tasks ON tasks.id = effects.task_id
         WHERE state IN ('inflight', 'uncertain') ORDER BY effects.rowid
     """).fetchall()
     for effect in effects:
         try:
-            receipt = find_receipt(project, effect)
+            receipt = find_receipt(project, effect, api)
             if receipt:
                 accept(db, effect, receipt)
                 continue
             error = "Nenhum recibo encontrado para o efeito."
-        except bb.BBError as failure:
+        except SuperagentError as failure:
             error = str(failure)
         record_failure(db, effect, "uncertain", error)
 
@@ -144,12 +152,17 @@ def worker_prompt(effect) -> str:
     }, ensure_ascii=False)
 
 
-def dispatch(config: Config, database: Path) -> dict:
+def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: datetime.now(UTC)) -> dict:
     db = connect(database)
     try:
+        api = PublicationAPI(db, config, transport=transport, clock=clock)
         created = create_tasks(db, config.bb.machine)
-        reconcile(db, config.bb.project)
+        reconcile(db, config.bb.project, api)
         create_tells(db)
+        try:
+            publication.create_deliveries(db, api)
+        except RateLimited:
+            pass
         pending = db.execute("""
             SELECT effects.*, tasks.thread_id, conversations.repository, conversations.number, triggers.title, triggers.body
             FROM effects JOIN tasks ON tasks.id = effects.task_id
@@ -160,6 +173,12 @@ def dispatch(config: Config, database: Path) -> dict:
         if pending:
             connected = None
             for effect in pending:
+                if effect["kind"] in publication.KINDS:
+                    if api.blocked_until():
+                        continue
+                    if effect["depends_on"] and db.execute("SELECT state FROM effects WHERE id = ?",
+                                                           (effect["depends_on"],)).fetchone()[0] != "accepted":
+                        continue
                 if effect["kind"] == "spawn":
                     if connected is None:
                         connected = {machine["name"] for machine in bb.machines() if machine["status"] == "connected"}
@@ -171,6 +190,14 @@ def dispatch(config: Config, database: Path) -> dict:
                         WHERE id = ? AND state = 'pending'
                     """, (datetime.now(UTC).isoformat(), effect["id"])).rowcount
                 if not claimed:
+                    continue
+                if effect["kind"] in publication.KINDS:
+                    try:
+                        receipt = publication.send(db, api, effect)
+                    except SuperagentError as failure:
+                        record_failure(db, effect, "uncertain", str(failure))
+                    else:
+                        accept(db, effect, receipt)
                     continue
                 if effect["kind"] == "tell":
                     send_tell(db, effect)
@@ -185,7 +212,7 @@ def dispatch(config: Config, database: Path) -> dict:
                     accept(db, effect, thread_id)
         counts = dict(db.execute("SELECT state, COUNT(*) FROM effects GROUP BY state"))
         by_kind = {}
-        for kind in ("spawn", "tell"):
+        for kind in ("spawn", "tell", *publication.KINDS):
             states = dict(db.execute("SELECT state, COUNT(*) FROM effects WHERE kind = ? GROUP BY state", (kind,)))
             by_kind[kind] = {"accepted": states.get("accepted", 0), "pending": states.get("pending", 0),
                              "uncertain": states.get("uncertain", 0) + states.get("inflight", 0)}
@@ -196,7 +223,9 @@ def dispatch(config: Config, database: Path) -> dict:
         db.close()
 
 
-def find_receipt(project: str, effect):
+def find_receipt(project: str, effect, api):
+    if effect["kind"] in publication.KINDS:
+        return publication.find_receipt(api, effect)
     if effect["kind"] == "tell":
         return bb.tell_receipt(effect["thread_id"], f"superagent-effect: {effect['id']}")
     effect_id = effect["id"]
@@ -206,7 +235,8 @@ def find_receipt(project: str, effect):
     return matches[0]["id"] if matches else None
 
 
-def retry_effect(config: Config, database: Path, effect_id: str, requester: str) -> dict:
+def retry_effect(config: Config, database: Path, effect_id: str, requester: str, *,
+                 transport=None, clock=lambda: datetime.now(UTC)) -> dict:
     if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError("Solicitante não está em allowed_authors.")
     db = connect(database)
@@ -216,10 +246,10 @@ def retry_effect(config: Config, database: Path, effect_id: str, requester: str)
             WHERE effects.id = ?
         """, (effect_id,)).fetchone()
         if effect is None or effect["state"] != "uncertain":
-            raise SuperagentError("Nova tentativa exige um efeito spawn ou tell em uncertain.")
+            raise SuperagentError("Nova tentativa exige um efeito em uncertain.")
         try:
-            receipt = find_receipt(config.bb.project, effect)
-        except bb.BBError as failure:
+            receipt = find_receipt(config.bb.project, effect, PublicationAPI(db, config, transport=transport, clock=clock))
+        except SuperagentError as failure:
             with db:
                 db.execute("UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'uncertain'",
                            (str(failure), datetime.now(UTC).isoformat(), effect_id))

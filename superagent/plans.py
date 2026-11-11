@@ -5,6 +5,7 @@ from pathlib import Path
 from . import bb
 from .config import Config, SuperagentError
 from .store import connect
+from .publication import plan_comment
 
 
 def record_approval(db, plan, state: str, *, receipt=None, error=None):
@@ -73,11 +74,16 @@ def sync(database: Path) -> dict:
                     if subject.get("kind") == "command":
                         commands.append(subject["command"])
                     elif subject.get("kind") == "plan":
-                        created += db.execute("""
+                        inserted = db.execute("""
                             INSERT INTO plan_revisions (task_id, revision, interaction_id, plan)
                             SELECT ?, COALESCE(MAX(revision), 0) + 1, ?, ? FROM plan_revisions WHERE task_id = ?
                             ON CONFLICT(task_id, interaction_id) DO NOTHING
                         """, (task["id"], interaction["id"], subject["plan"], task["id"])).rowcount
+                        created += inserted
+                        if inserted:
+                            plan = db.execute("SELECT * FROM plan_revisions WHERE task_id = ? AND interaction_id = ?",
+                                              (task["id"], interaction["id"])).fetchone()
+                            plan_comment(db, plan)
                 db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?",
                            ("\n".join(commands) if commands else None, task["id"]))
         reconcile_approvals(db)

@@ -279,7 +279,7 @@ def test_malformed_payload_rolls_back(run_cycle, database):
 
 def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
             "triggers", "conversations", "source_state", "tasks", "effects", "plan_revisions", "effect_triggers",
         }

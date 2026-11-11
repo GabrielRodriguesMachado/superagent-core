@@ -20,7 +20,7 @@ if database := os.environ.get("FAKE_BB_DATABASE"):
         db.rollback()
 with Path(os.environ["FAKE_BB_CALLS"]).open("a") as log:
     log.write(json.dumps(record) + "\n")
-if args[-1] != "--json":
+if (args[args.index("--") - 1] if "--" in args else args[-1]) != "--json":
     raise SystemExit("--json obrigatório")
 
 if args[:2] == ["machine", "list"]:
@@ -98,6 +98,34 @@ elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], [
         print(behavior["raw"])
     else:
         print(json.dumps(behavior.get("response", response)))
+    raise SystemExit(behavior.get("exit", 0))
+elif args[:2] in (["thread", "show"], ["terminal", "run"]):
+    if args[:2] == ["thread", "show"]:
+        behavior = state.get("thread_show", {})
+        response = {"thread": {"status": state.get("thread_status", "idle")},
+                    "environment": {"id": "env_test", "branchName": "bb/worker", "path": "/work/worker"}}
+    else:
+        command = args[args.index("--") + 1:]
+        assert args[:8] == ["terminal", "run", "--environment", "env_test", "--timeout", "120s", "--json", "--"]
+        if command == ["git", "rev-parse", "HEAD"]:
+            behavior = state.get("head", {})
+            output = state.get("commit", "a" * 40)
+        elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
+            behavior = state.get("count", {})
+            output = str(state.get("commit_count", 1))
+        elif command == ["git", "push", "-u", "origin", "HEAD"]:
+            behavior = state.get("push", {})
+            output = "branch 'bb/worker' set up to track 'origin/bb/worker'."
+            if behavior.get("deliver", True):
+                state["remote_commit"] = state.get("commit", "a" * 40)
+                state_path.write_text(json.dumps(state))
+        else:
+            raise SystemExit(f"Comando inesperado: {command}")
+        response = {"exitCode": 0, "output": output + "\n", "status": "exited"}
+    if behavior.get("kill_parent"):
+        os.kill(os.getppid(), signal.SIGKILL)
+    time.sleep(behavior.get("delay", 0))
+    print(behavior["raw"] if "raw" in behavior else json.dumps(behavior.get("response", response)))
     raise SystemExit(behavior.get("exit", 0))
 elif args[:2] == ["thread", "spawn"]:
     behavior = state.get("spawn", {})
