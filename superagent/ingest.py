@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from dataclasses import replace
 import os
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import httpx
 
 from .config import Config, SuperagentError
 from .fast_path import decide
-from .github import RateLimited, fetch_events
+from .github import RateLimited, fetch_events, fetch_task_events, identity
 from .store import connect, save_event
 
 
@@ -32,11 +33,27 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
         token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
         if not token:
             raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN no ambiente para consultar o GitHub.")
+        failures = []
+        closures = []
         try:
             with httpx.Client(headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
                               transport=transport) as client:
                 events = fetch_events(client, config.repository,
                                       datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60), clock)
+                tasks = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
+                                      WHERE closed_at IS NULL AND pr_number IS NOT NULL
+                                      AND lower(repository) = ? ORDER BY tasks.rowid""", (repository,)).fetchall()
+                for task in tasks:
+                    try:
+                        reason, task_events = fetch_task_events(client, config.repository, task, clock)
+                    except RateLimited:
+                        raise
+                    except SuperagentError as error:
+                        failures.append({"task_id": task["id"], "error": str(error)})
+                        continue
+                    if reason:
+                        closures.append((started_at.isoformat(), reason, task["id"]))
+                    events.extend(task_events)
         except RateLimited as error:
             db.execute("BEGIN IMMEDIATE")
             next_poll_at = db.execute("SELECT next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()[0]
@@ -44,7 +61,8 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             db.execute("UPDATE source_state SET next_poll_at = ? WHERE repository = ?",
                        (until.isoformat(), repository))
             db.commit()
-            return {"status": "rate_limited", "next_poll_at": until.isoformat()}
+            return {"status": "rate_limited", "next_poll_at": until.isoformat(),
+                    **({"tasks_failed": failures} if failures else {})}
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT cursor, next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()
         cursor = max(started_at, datetime.fromisoformat(current["cursor"])).isoformat()
@@ -52,16 +70,28 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
         if next_poll_at and datetime.fromisoformat(next_poll_at) <= started_at:
             next_poll_at = None
         count = 0
+        db.executemany("UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = ? AND closed_at IS NULL", closures)
         for event in events:
+            owner = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
+                                  WHERE lower(repository) = ? AND pr_number = ?""",
+                               (event.repository.casefold(), event.number)).fetchone()
+            if owner is not None and event.kind == "comment":
+                event = replace(event, kind="pr_comment", is_pull_request=True,
+                                identity=identity("pr_comment", {"id": event.external_id, "body": event.body}))
             if db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone():
                 continue
-            has_task = db.execute("SELECT 1 FROM tasks WHERE conversation_url = ?",
-                                  (event.conversation_url,)).fetchone() is not None
-            decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]), has_task=has_task)
-            count += save_event(db, event, decision, reason)
+            task = owner if owner is not None else db.execute("SELECT * FROM tasks WHERE conversation_url = ?",
+                                                              (event.conversation_url,)).fetchone()
+            if task is not None and task["closed_at"]:
+                decision, reason = "ignored", "closed"
+            elif event.kind == "ci_failure":
+                decision, reason = "candidate", None
+            else:
+                decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]), has_task=task is not None)
+            count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
         db.execute("UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",
                    (cursor, next_poll_at, repository))
         db.commit()
-        return {"status": "ingested", "inserted": count, "cursor": cursor}
+        return {"status": "ingested", "inserted": count, "cursor": cursor, "tasks_failed": failures}
     finally:
         db.close()

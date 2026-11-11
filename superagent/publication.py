@@ -32,16 +32,16 @@ def plan_comment(db, plan):
 def create_deliveries(db, api):
     tasks = db.execute("""
         SELECT tasks.*, plan.revision, plan.plan, conversations.number,
+               EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
+                       AND dedupe_key = 'delivery:' || plan.revision) AS revision_delivered,
                (SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
                 ORDER BY rowid DESC LIMIT 1) AS title
         FROM tasks LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
             AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
         JOIN conversations ON conversations.url = tasks.conversation_url
-        WHERE tasks.thread_id IS NOT NULL
+        WHERE tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
-        AND (tasks.approval = 'at_pr' OR NOT EXISTS (
-            SELECT 1 FROM effects WHERE task_id = tasks.id AND dedupe_key = 'delivery:' || plan.revision))
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                         AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'plan:%' AND state != 'accepted')
         ORDER BY tasks.rowid
@@ -49,26 +49,28 @@ def create_deliveries(db, api):
     failures = []
     for task in tasks:
         try:
-            if task["approval"] == "at_pr":
+            first_revision_delivery = task["approval"] == "before_code" and not task["revision_delivered"]
+            if not first_revision_delivery:
                 turn_seq = bb.completed_turn_seq(task["thread_id"])
                 if turn_seq is None or turn_seq == task["last_evaluated_turn_seq"]:
                     continue
             env = bb.thread_environment(task["thread_id"])
             if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
-            if task["approval"] == "before_code" and bb.completed_turn_seq(task["thread_id"]) is None:
-                continue
+            if first_revision_delivery:
+                turn_seq = bb.completed_turn_seq(task["thread_id"])
+                if turn_seq is None:
+                    continue
             commit = bb.head_commit(env["id"])
             count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
             if not count.isdecimal():
                 raise bb.BBError("Quantidade de commits retornada pelo BB inválida.")
-            if task["approval"] == "before_code" and commit == task["last_delivered_commit"]:
-                continue
             no_change = int(count) == 0 and task["last_delivered_commit"] is None
             if not no_change and task["pr_number"] is None and task["title"] is None:
                 raise SuperagentError("A ingestão ainda não registrou o título da issue para abrir o PR.")
             base = api.default_branch() if not no_change and task["pr_number"] is None else None
-            delivery_key = task["revision"] if task["approval"] == "before_code" else ("no-change" if no_change else commit)
+            delivery_key = (task["revision"] if first_revision_delivery or (no_change and task["approval"] == "before_code")
+                            else "no-change" if no_change else commit)
             payload = {"number": task["number"], "revision": task["revision"], "commit": commit,
                        "environment": env["id"], "branch": env["branchName"]}
             with db:
@@ -82,11 +84,11 @@ def create_deliveries(db, api):
                     "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell' AND state != 'accepted'", (task["id"],)
                 ).fetchone():
                     continue
-                if task["approval"] == "at_pr":
-                    db.execute("UPDATE tasks SET last_evaluated_turn_seq = ? WHERE id = ?", (turn_seq, task["id"]))
+                db.execute("UPDATE tasks SET last_evaluated_turn_seq = ? WHERE id = ?", (turn_seq, task["id"]))
                 if commit == task["last_delivered_commit"] or db.execute(
-                    "SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
-                    (task["id"], f"delivery:{delivery_key}")
+                    """SELECT 1 FROM effects WHERE task_id = ? AND (dedupe_key = ? OR
+                       (? AND kind = 'comment' AND json_extract(payload, '$.commit') = ?))""",
+                    (task["id"], f"delivery:{delivery_key}", not first_revision_delivery, commit)
                 ).fetchone():
                     continue
                 if no_change:

@@ -63,15 +63,18 @@ def database(tmp_path, config):
 
 
 @pytest.fixture
-def run_cycle(config, database):
+def run_cycle(config, database, fake_github):
     def run(issues=(), comments=(), *, now=CYCLE, selected_config=None, handler=None):
         requests = []
         def respond(request):
             requests.append(request)
             if handler:
                 return handler(request)
-            data = comments if request.url.path.endswith("/comments") else issues
-            return httpx.Response(200, json=list(data))
+            suffix = request.url.path.removeprefix("/repos/owner/project")
+            if suffix in ("/issues", "/issues/comments", "/pulls/comments"):
+                data = {"/issues": issues, "/issues/comments": comments, "/pulls/comments": []}[suffix]
+                return httpx.Response(200, json=list(data))
+            return fake_github.respond(request)
         result = ingest(selected_config or config, database, clock=lambda: now, transport=httpx.MockTransport(respond))
         return result, requests
     return run

@@ -21,8 +21,8 @@ def test_new_issue_is_candidate_and_request_contract(run_cycle, database):
     assert (trigger["decision"], trigger["reason"]) == ("candidate", None)
     assert trigger["kind"] == "issue"
     assert trigger["external_id"] == 123
-    assert len(requests) == 2
-    for request, path in zip(requests, ("issues", "issues/comments"), strict=True):
+    assert len(requests) == 3
+    for request, path in zip(requests, ("issues", "issues/comments", "pulls/comments"), strict=True):
         assert request.url.path == f"/repos/owner/project/{path}"
         assert request.url.params["per_page"] == "100"
         assert request.url.params["sort"] == "updated"
@@ -166,12 +166,14 @@ def test_second_page_failure_rolls_back_entire_cycle(run_cycle, database, failin
 
 def test_both_endpoints_paginate_successfully(run_cycle, database):
     def respond(request):
+        if request.url.path.endswith("/pulls/comments"):
+            return httpx.Response(200, json=[])
         factory = comment if request.url.path.endswith("comments") else issue
         page = request.url.params.get("page")
         headers = {} if page else {"Link": f'<{request.url}&page=2>; rel="next", <{request.url}&page=2>; rel="last"'}
         return httpx.Response(200, json=[factory(id=2 if page else 1)], headers=headers)
     result, requests = run_cycle(handler=respond)
-    assert len(requests) == 4
+    assert len(requests) == 5
     assert result["inserted"] == 4
     assert len(list_triggers(database)) == 4
 
@@ -211,7 +213,7 @@ def test_rate_limit_preserves_cursor_and_defers_requests(run_cycle, database, st
     assert requests == []
     assert deferred == result
     resumed, requests = run_cycle([issue()], now=CYCLE + timedelta(seconds=seconds))
-    assert len(requests) == 2
+    assert len(requests) == 3
     assert resumed["inserted"] == 1
     assert rows(database, "source_state")[0]["next_poll_at"] is None
 
@@ -279,7 +281,7 @@ def test_malformed_payload_rolls_back(run_cycle, database):
 
 def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 8
         assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
             "triggers", "conversations", "source_state", "tasks", "effects", "plan_revisions", "effect_triggers", "file_change_approvals",
         }
@@ -327,7 +329,7 @@ def test_overlapping_ingestion_keeps_newer_cursor_and_both_batches(database, con
         return httpx.Response(200, json=[] if request.url.path.endswith("comments") else [issue()])
 
     def newer_response(request):
-        return httpx.Response(200, json=[comment()] if request.url.path.endswith("comments") else [])
+        return httpx.Response(200, json=[comment()] if request.url.path.endswith("issues/comments") else [])
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         older_cycle = pool.submit(ingest, config, database, clock=lambda: CYCLE,

@@ -25,16 +25,25 @@ class Event:
     title: str
     body: str
     created_at: str
+    path: str | None = None
+    line: int | None = None
 
 
 def identity(kind: str, item: dict) -> str:
     content = [item.get("title", ""), item.get("body") or ""] if kind == "issue" else [item.get("body") or ""]
+    if kind == "review_comment":
+        content.extend([item.get("path"), item.get("line")])
+    if kind == "review":
+        content.append(item["state"])
     digest = sha256(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     return f"github:{kind}:{item['id']}:{digest}"
 
 
 def normalize(kind: str, item: dict) -> Event:
-    url = item["url"] if kind == "issue" else item["issue_url"]
+    if kind == "review_comment":
+        url = item["pull_request_url"].replace("/pulls/", "/issues/")
+    else:
+        url = item["url"] if kind == "issue" else item["issue_url"]
     parsed = urlsplit(url)
     match = re.fullmatch(r"/repos/([^/]+/[^/]+)/issues/([0-9]+)", parsed.path)
     if parsed.scheme != "https" or parsed.netloc != "api.github.com" or not match or parsed.query or parsed.fragment:
@@ -46,10 +55,12 @@ def normalize(kind: str, item: dict) -> Event:
         raise ValueError("ID inválido")
     return Event(
         identity(kind, item), kind, item["id"], match[1], int(match[2]), url,
-        "pull_request" in item if kind == "issue" else None,
+        "pull_request" in item if kind == "issue" else True if kind == "review_comment" else None,
         (item.get("user") or {}).get("login") or "",
         item.get("title", "") if kind == "issue" else "", item.get("body") or "",
         created_at.astimezone(UTC).isoformat(),
+        item.get("path") if kind == "review_comment" else None,
+        item.get("line") if kind == "review_comment" else None,
     )
 
 
@@ -80,32 +91,81 @@ def check_response(response: httpx.Response, now: datetime, accepted=(200,)):
         raise SuperagentError(f"GitHub HTTP {response.status_code}: consulta não concluída.")
 
 
+def fetch_list(client, endpoint, params, clock, *, key=None):
+    items = []
+    url = httpx.URL(endpoint, params=params)
+    while url:
+        # Link é entrada externa e não pode encaminhar a credencial a outro destino.
+        parsed = httpx.URL(url)
+        if parsed.copy_with(query=None) != httpx.URL(endpoint):
+            raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
+        response = client.get(parsed, timeout=30, follow_redirects=False)
+        check_response(response, clock())
+        page = response.json()
+        if key:
+            page = page[key]
+        if not isinstance(page, list):
+            raise ValueError("Lista esperada")
+        items.extend(page)
+        url = response.links.get("next", {}).get("url")
+    return items
+
+
 def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) -> list[Event]:
     events = []
     try:
-        for kind, suffix in (("issue", "issues"), ("comment", "issues/comments")):
-            endpoint = f"https://api.github.com/repos/{repository}/{suffix}"
-            url = httpx.URL(endpoint, params={
+        for kind, suffix in (("issue", "issues"), ("comment", "issues/comments"),
+                             ("review_comment", "pulls/comments")):
+            items = fetch_list(client, f"https://api.github.com/repos/{repository}/{suffix}", {
                 "sort": "updated", "direction": "asc", "since": since.isoformat(), "per_page": 100,
                 **({"state": "all"} if kind == "issue" else {}),
-            })
-            while url:
-                # Link é entrada externa e não pode encaminhar a credencial a outro destino.
-                parsed = httpx.URL(url)
-                if parsed.copy_with(query=None) != httpx.URL(endpoint):
-                    raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
-                response = client.get(parsed, timeout=30, follow_redirects=False)
-                check_response(response, clock())
-                items = response.json()
-                if not isinstance(items, list):
-                    raise ValueError("Lista esperada")
-                events.extend(normalize(kind, item) for item in items)
-                url = response.links.get("next", {}).get("url")
+            }, clock)
+            events.extend(normalize(kind, item) for item in items)
         return events
     except httpx.HTTPError:
         raise SuperagentError("Falha de comunicação com o GitHub; ciclo não gravado.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
+
+
+def fetch_task_events(client, repository, task, clock):
+    endpoint = f"https://api.github.com/repos/{repository}"
+    number = task["pr_number"]
+    conversation = f"{endpoint}/issues/{number}"
+    try:
+        response = client.get(f"{endpoint}/pulls/{number}", timeout=30, follow_redirects=False)
+        check_response(response, clock())
+        pr = response.json()
+        if pr["state"] not in ("open", "closed") or not isinstance(pr["merged"], bool):
+            raise ValueError("Estado do PR inválido")
+        if pr["state"] == "closed":
+            return "merged" if pr["merged"] else "closed", []
+        events = []
+        for review in fetch_list(client, f"{endpoint}/pulls/{number}/reviews", {"per_page": 100}, clock):
+            if review["state"] != "PENDING" and review.get("body"):
+                events.append(normalize("review", {
+                    **{key: review[key] for key in ("id", "user", "body", "state")},
+                    "issue_url": conversation, "created_at": review["submitted_at"],
+                }))
+        commit = task["last_delivered_commit"]
+        if commit:
+            checks = fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100},
+                                clock, key="check_runs")
+            failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
+            if failed and all(check["status"] == "completed" for check in checks):
+                body = json.dumps([{
+                    "name": check["name"], "conclusion": check["conclusion"], "html_url": check["html_url"],
+                    **({"title": check["output"]["title"]} if isinstance((check.get("output") or {}).get("title"), str) else {}),
+                } for check in failed], ensure_ascii=False)
+                # CI tem identidade por tarefa e commit, mesmo se o conjunto de falhas mudar.
+                event_id = identity("ci_failure", {"id": number, "body": [task["id"], commit]})
+                events.append(Event(event_id, "ci_failure", number, repository, number, conversation,
+                                    True, "", "", body, clock().isoformat()))
+        return None, events
+    except httpx.HTTPError:
+        raise SuperagentError("Falha de comunicação com o GitHub.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
 class PublicationAPI:

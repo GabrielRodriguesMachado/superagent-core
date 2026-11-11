@@ -323,8 +323,11 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
     expected = {table: rows(path, table) for table in tables}
     expected['tasks'][0]['approval'] = 'before_code'
     expected['tasks'][0]['last_evaluated_turn_seq'] = None
+    expected['tasks'][0].update(closed_at=None, closed_reason=None)
+    expected['triggers'][0].update(task_id=None, path=None, line=None)
+    expected['effects'][0]['tell_plan'] = None
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 7
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 8
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == expected

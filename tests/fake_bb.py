@@ -104,7 +104,7 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         behavior = state.get("thread_show", {})
         if any(thread["id"] == args[2] for thread in state["threads"]):
             response = {"thread": {"status": state.get("thread_status", "idle")},
-                        "environment": {"id": "env_test", "branchName": "bb/worker", "path": "/work/worker"}}
+                        "environment": {"id": "env_test", "branchName": state.get("branches", {}).get(args[2], "bb/worker"), "path": "/work/worker"}}
         else:
             response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
     else:

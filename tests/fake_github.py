@@ -40,9 +40,15 @@ class FakeGitHub:
             elif suffix.startswith('/branches/'):
                 commit = self.bb.state().get('remote_commit')
                 return httpx.Response(200, json={'commit': {'sha': commit}}) if commit else httpx.Response(404)
+            elif suffix.startswith('/pulls/') and suffix.endswith('/reviews'):
+                data = []
+            elif suffix.startswith('/pulls/'):
+                data = {'state': 'open', 'merged': False}
+            elif suffix.startswith('/commits/') and suffix.endswith('/check-runs'):
+                data = {'total_count': 0, 'check_runs': []}
             elif suffix == '/pulls':
-                assert dict(request.url.params) == {'head': 'owner:bb/worker', 'state': 'all'}
-                data = self.prs
+                assert set(request.url.params) == {'head', 'state'} and request.url.params['state'] == 'all'
+                data = [pr for pr in self.prs if request.url.params['head'] == 'owner:' + pr.get('head', 'bb/worker')]
             elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
                 page = int(request.url.params.get('page', '1'))
                 issue_url = str(request.url.copy_with(query=None)).removesuffix('/comments')
@@ -55,7 +61,7 @@ class FakeGitHub:
             return httpx.Response(200, json=data)
         assert request.method == 'POST'
         if suffix == '/pulls':
-            data = {'number': 12 + len(self.prs), 'html_url': f'https://github.com/owner/project/pull/{12 + len(self.prs)}'}
+            data = {'number': 12 + len(self.prs), 'head': body['head'], 'html_url': f'https://github.com/owner/project/pull/{12 + len(self.prs)}'}
             self.prs.append(data)
         elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
             data = {'id': len(self.comments) + 1, 'html_url': f'https://github.com/owner/project{suffix.removesuffix("/comments")}#issuecomment-{len(self.comments) + 1}',
