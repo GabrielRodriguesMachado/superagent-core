@@ -1,0 +1,12 @@
+[project]
+name = "superagent-core"
+version = "0.1.0"
+description = "Ingestão determinística do GitHub para o Superagent"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28,<0.29", "markdown-it-py>=4,<5"]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
