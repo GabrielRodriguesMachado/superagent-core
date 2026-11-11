@@ -49,16 +49,20 @@ def create_deliveries(db, api):
     failures = []
     for task in tasks:
         try:
+            if task["approval"] == "at_pr":
+                turn_seq = bb.completed_turn_seq(task["thread_id"])
+                if turn_seq is None or turn_seq == task["last_evaluated_turn_seq"]:
+                    continue
             env = bb.thread_environment(task["thread_id"])
             if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
-            if not bb.last_turn_completed(task["thread_id"]):
+            if task["approval"] == "before_code" and bb.completed_turn_seq(task["thread_id"]) is None:
                 continue
             commit = bb.head_commit(env["id"])
             count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
             if not count.isdecimal():
                 raise bb.BBError("Quantidade de commits retornada pelo BB inválida.")
-            if commit == task["last_delivered_commit"]:
+            if task["approval"] == "before_code" and commit == task["last_delivered_commit"]:
                 continue
             no_change = int(count) == 0 and task["last_delivered_commit"] is None
             if not no_change and task["pr_number"] is None and task["title"] is None:
@@ -70,15 +74,19 @@ def create_deliveries(db, api):
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 # Outra execução pode ter criado a entrega durante as consultas externas.
-                if db.execute("SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
-                              (task["id"], f"delivery:{delivery_key}")).fetchone():
-                    continue
                 if task["approval"] == "before_code":
                     current = db.execute("SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
                     if current != task["revision"]:
                         continue
                 if db.execute(
                     "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell' AND state != 'accepted'", (task["id"],)
+                ).fetchone():
+                    continue
+                if task["approval"] == "at_pr":
+                    db.execute("UPDATE tasks SET last_evaluated_turn_seq = ? WHERE id = ?", (turn_seq, task["id"]))
+                if commit == task["last_delivered_commit"] or db.execute(
+                    "SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
+                    (task["id"], f"delivery:{delivery_key}")
                 ).fetchone():
                     continue
                 if no_change:

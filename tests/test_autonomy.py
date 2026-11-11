@@ -48,8 +48,9 @@ def test_legacy_config_rejected(config_file):
         Config.load(config_file)
 
 
-def test_example_config():
-    config = Config.load(Path('config.example.toml'))
+def test_example_config(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    config = Config.load(Path(__file__).resolve().parents[1] / 'config.example.toml')
     assert config.approval == 'at_pr'
     assert config.bb.machine == 'dev-linux'
     assert config.machines == {'dev-linux': 'full', 'dev-mac': 'accept-edits'}
@@ -222,9 +223,7 @@ def test_at_pr_delivery_and_second_commit(autonomous, database, run_cycle, fake_
     dispatch(autonomous, database)
     assert len(pushes(fake_bb)) == 1
     fake_bb.configure(commit='b' * 40)
-    log = fake_bb.state()['logs']['thr_test_1']
-    log.append({'seq': log[-1]['seq'] + 1, 'type': 'turn/completed', 'data': {'status': 'completed'}})
-    fake_bb.configure(logs={'thr_test_1': log})
+    next_completed(fake_bb)
     for _ in range(3):
         dispatch(autonomous, database)
     assert len(pushes(fake_bb)) == len(fake_github.posts('/issues/7/comments')) == 2
@@ -233,6 +232,7 @@ def test_at_pr_delivery_and_second_commit(autonomous, database, run_cycle, fake_
     assert (task['pr_number'], task['last_delivered_commit']) == (12, 'b' * 40)
     assert ('b' * 40) in fake_github.posts('/issues/7/comments')[-1]['body']['body']
     fake_bb.configure(commit='a' * 40)
+    next_completed(fake_bb)
     dispatch(autonomous, database)
     assert len(pushes(fake_bb)) == 2
 
@@ -276,14 +276,19 @@ def test_at_pr_no_change_once_then_new_commit_delivered(autonomous, database, ru
         dispatch(autonomous, database)
     run_cycle(comments=[comment(body='Verifique novamente')])
     dispatch(autonomous, database)
-    completed(fake_bb)
+    seq = next_completed(fake_bb)
     dispatch(autonomous, database)
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
+    terminal = fake_bb.calls(['terminal', 'run'])
+    dispatch(autonomous, database)
+    assert fake_bb.calls(['terminal', 'run']) == terminal
     post, = fake_github.posts('/issues/7/comments')
     assert 'A execução terminou sem alteração.' in post['body']['body']
     assert pushes(fake_bb) == fake_github.posts('/pulls') == []
     task, = rows(database, 'tasks')
     assert task['last_delivered_commit'] is None and task['pr_number'] is None
     fake_bb.configure(commit='b' * 40, commit_count=1)
+    next_completed(fake_bb)
     dispatch(autonomous, database)
     assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
     assert len(fake_github.posts('/issues/7/comments')) == 2
@@ -317,6 +322,7 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
               'plan_revisions', 'file_change_approvals')
     expected = {table: rows(path, table) for table in tables}
     expected['tasks'][0]['approval'] = 'before_code'
+    expected['tasks'][0]['last_evaluated_turn_seq'] = None
     db = connect(path)
     assert db.execute('PRAGMA user_version').fetchone()[0] == 7
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -339,7 +345,8 @@ def test_at_pr_task_failure_does_not_block_others(autonomous, database, run_cycl
         approval, = calls(fake_bb, 'approve')
         assert approval['args'][3:5] == ['file-1', 'thr_test_2']
     else:
-        fake_bb.configure(logs={'thr_test_2': [{'seq': 1, 'type': 'turn/completed', 'data': {'status': 'completed'}}]})
+        fake_bb.configure(logs={thread: [{'seq': 1, 'type': 'turn/completed', 'data': {'status': 'completed'}}]
+                                for thread in ('thr_test_1', 'thr_test_2')})
         result = dispatch(autonomous, database)
         assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
         assert len(fake_github.posts('/issues/8/comments')) == 1
@@ -348,3 +355,63 @@ def test_at_pr_task_failure_does_not_block_others(autonomous, database, run_cycl
     assert failure['task_id'] == tasks[0]['id']
     assert failure['thread_id'] == 'thr_test_1'
     assert 'thread_not_found' in failure['error']
+
+
+def next_completed(fake_bb):
+    log = fake_bb.state().get('logs', {}).get('thr_test_1', [])
+    seq = log[-1]['seq'] + 1 if log else 1
+    log.append({'seq': seq, 'type': 'turn/completed', 'data': {'status': 'completed'}})
+    fake_bb.configure(logs={'thr_test_1': log})
+    return seq
+
+
+@pytest.mark.parametrize('head_failure', [False, True])
+def test_at_pr_evaluated_turn_skips_terminal(autonomous, database, fake_bb, head_failure):
+    seq = next_completed(fake_bb)
+    dispatch(autonomous, database)
+    assert len(pushes(fake_bb)) == 1
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
+    before = fake_bb.calls(['terminal', 'run'])
+    fake_bb.configure(head={'exit': 1} if head_failure else {})
+    assert dispatch(autonomous, database)['tasks_failed'] == []
+    assert fake_bb.calls(['terminal', 'run']) == before
+
+
+def test_at_pr_new_turn_same_commit_evaluated_once(autonomous, database, fake_bb):
+    next_completed(fake_bb)
+    dispatch(autonomous, database)
+    previous_effects = effects(database)
+    before = len(fake_bb.calls(['terminal', 'run']))
+    seq = next_completed(fake_bb)
+    assert dispatch(autonomous, database)['tasks_failed'] == []
+    terminal = fake_bb.calls(['terminal', 'run'])
+    assert len(terminal) == before + 2
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
+    assert dispatch(autonomous, database)['tasks_failed'] == []
+    assert fake_bb.calls(['terminal', 'run']) == terminal
+    assert effects(database) == previous_effects
+
+
+def test_at_pr_failed_evaluation_retries_next_cycle(autonomous, database, fake_bb):
+    seq = next_completed(fake_bb)
+    fake_bb.configure(head={'exit': 1})
+    failure, = dispatch(autonomous, database)['tasks_failed']
+    assert 'código 1' in failure['error']
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] is None
+    assert effects(database) == []
+    fake_bb.configure(head={})
+    assert dispatch(autonomous, database)['tasks_failed'] == []
+    assert len(pushes(fake_bb)) == 1
+    task, = rows(database, 'tasks')
+    assert (task['last_evaluated_turn_seq'], task['last_delivered_commit']) == (seq, 'a' * 40)
+
+
+def test_at_pr_evaluation_and_delivery_are_atomic(autonomous, database, fake_bb):
+    next_completed(fake_bb)
+    with sqlite3.connect(database) as db:
+        db.execute("""CREATE TRIGGER fail_push BEFORE INSERT ON effects WHEN NEW.kind = 'push'
+                      BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match='write failure'):
+        dispatch(autonomous, database)
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] is None
+    assert effects(database) == []

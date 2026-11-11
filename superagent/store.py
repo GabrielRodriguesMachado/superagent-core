@@ -170,6 +170,7 @@ MIGRATION_V7 = """
 BEGIN IMMEDIATE;
 ALTER TABLE tasks ADD COLUMN approval TEXT NOT NULL DEFAULT 'before_code'
     CHECK (approval IN ('before_code', 'at_pr'));
+ALTER TABLE tasks ADD COLUMN last_evaluated_turn_seq INTEGER;
 PRAGMA user_version = 7;
 COMMIT;
 """

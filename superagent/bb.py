@@ -195,12 +195,12 @@ def thread_environment(thread_id: str):
     return env
 
 
-def last_turn_completed(thread_id: str) -> bool:
-    status = None
+def completed_turn_seq(thread_id: str) -> int | None:
+    completed = None
     for event in log_events(thread_id):
         if event["type"] == "turn/completed":
-            status = event["data"].get("status")
-    return status == "completed"
+            completed = event["seq"] if event["data"].get("status") == "completed" else None
+    return completed
 
 
 def terminal(environment: str, command: list[str]) -> str:

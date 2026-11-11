@@ -23,4 +23,5 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache
 COPY superagent ./superagent
 COPY tests ./tests
+COPY config.example.toml ./
 CMD ["uv", "run", "--frozen", "python", "-m", "pytest", "-q"]

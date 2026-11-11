@@ -80,6 +80,7 @@ A migração explícita de versão 4 para 5 preserva esses dados e acrescenta ef
 Os efeitos novos guardam conteúdo, chave de deduplicação e dependência. As tarefas guardam `pr_number` e `last_delivered_commit`.
 A migração de versão 5 para 6 acrescenta `file_change_approvals`, preservando os dados existentes.
 A migração de versão 6 para 7 acrescenta `tasks.approval` e atribui `before_code` às tarefas existentes.
+Também acrescenta `last_evaluated_turn_seq`, inicialmente nulo.
 Cada tarefa nova grava o `approval` da configuração. Alterações posteriores da configuração não mudam esse valor.
 Versões desconhecidas são recusadas.
 
@@ -252,6 +253,9 @@ Nos dois casos, a thread deve estar `idle` e não pode ter interações pendente
 O último evento `turn/completed` precisa ter `data.status: completed`.
 Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
 O núcleo lê todo o log, em páginas de até 100 eventos.
+Em `at_pr`, o núcleo grava o `seq` do último turno concluído avaliado, inclusive quando não há entrega nova.
+Essa gravação ocorre na mesma transação que prepara a entrega. Se a avaliação falhar, o núcleo não grava o `seq`.
+Se o turno já foi avaliado, o núcleo dispensa as consultas ao terminal. Um turno novo concluído exige outra avaliação.
 
 O terminal do BB executa `git rev-parse HEAD` e `git rev-list --count origin/HEAD..HEAD` na worktree do worker.
 Sem commit novo e sem entrega anterior, o núcleo comenta que a execução terminou sem alteração.
