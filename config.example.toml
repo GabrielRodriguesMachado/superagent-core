@@ -4,3 +4,9 @@ allowed_authors = ["gabrielbren"]
 
 [github]
 policy = "explicit"
+
+[bb]
+project = "proj_3kn2zgan5c"
+machine = "dev-mac"
+provider = "claude-code"
+model = "claude-haiku-5-5"
