@@ -1,11 +1,14 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 import sqlite3
+from threading import Event
 
 import httpx
 import pytest
 
 from superagent.config import SuperagentError
+from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.store import list_triggers
 from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
@@ -276,9 +279,9 @@ def test_malformed_payload_rolls_back(run_cycle, database):
 
 def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
         assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
-            "triggers", "conversations", "source_state", "tasks", "effects",
+            "triggers", "conversations", "source_state", "tasks", "effects", "plan_revisions",
         }
 
 
@@ -289,3 +292,86 @@ def test_unknown_schema_version_is_not_modified(database, config):
     with pytest.raises(SuperagentError, match="Versão"):
         ingest(config, database)
     assert database.read_bytes() == before
+
+
+def test_dispatch_can_write_while_ingest_waits_for_network(database, run_cycle, config, fake_bb, monkeypatch):
+    run_cycle([issue()])
+    monkeypatch.setenv("FAKE_BB_DATABASE", str(database))
+    waiting, release = Event(), Event()
+
+    def respond(request):
+        waiting.set()
+        assert release.wait(timeout=10), "A ingestão não foi liberada"
+        return httpx.Response(200, json=[])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ingestion = pool.submit(ingest, config, database, clock=lambda: CYCLE + timedelta(days=1),
+                                transport=httpx.MockTransport(respond))
+        try:
+            assert waiting.wait(timeout=5)
+            assert dispatch(config, database)["effects_accepted"] == 1
+            assert not ingestion.done()
+            assert rows(database, "tasks")[0]["thread_id"] == "thr_test_1"
+        finally:
+            release.set()
+        assert ingestion.result(timeout=5)["status"] == "ingested"
+
+
+def test_overlapping_ingestion_keeps_newer_cursor_and_both_batches(database, config):
+    waiting, release = Event(), Event()
+    newer = CYCLE + timedelta(days=1)
+
+    def older_response(request):
+        waiting.set()
+        assert release.wait(timeout=10), "O ciclo antigo não foi liberado"
+        return httpx.Response(200, json=[] if request.url.path.endswith("comments") else [issue()])
+
+    def newer_response(request):
+        return httpx.Response(200, json=[comment()] if request.url.path.endswith("comments") else [])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        older_cycle = pool.submit(ingest, config, database, clock=lambda: CYCLE,
+                                  transport=httpx.MockTransport(older_response))
+        try:
+            assert waiting.wait(timeout=5)
+            result = ingest(config, database, clock=lambda: newer, transport=httpx.MockTransport(newer_response))
+            assert result["cursor"] == newer.isoformat()
+            assert not older_cycle.done()
+        finally:
+            release.set()
+        assert older_cycle.result(timeout=5)["cursor"] == newer.isoformat()
+    assert {item["kind"] for item in list_triggers(database)} == {"issue", "comment"}
+    assert rows(database, "source_state")[0]["cursor"] == newer.isoformat()
+    assert rows(database, "source_state")[0]["baseline"] == BASELINE.isoformat()
+
+
+@pytest.mark.parametrize("older_status,newer_status", [(200, 429), (429, 429), (429, 200)])
+def test_overlapping_ingestion_preserves_rate_limit_and_cursor(database, config, older_status, newer_status):
+    waiting, release = Event(), Event()
+    newer = CYCLE + timedelta(seconds=10)
+    deadline = newer + timedelta(seconds=120)
+
+    def older_response(request):
+        waiting.set()
+        assert release.wait(timeout=10), "O ciclo antigo não foi liberado"
+        return httpx.Response(older_status, json=[], headers={"retry-after": "60"} if older_status == 429 else {})
+
+    def newer_response(request):
+        return httpx.Response(newer_status, json=[], headers={"retry-after": "120"} if newer_status == 429 else {})
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        older_cycle = pool.submit(ingest, config, database, clock=lambda: CYCLE,
+                                  transport=httpx.MockTransport(older_response))
+        try:
+            assert waiting.wait(timeout=5)
+            ingest(config, database, clock=lambda: newer, transport=httpx.MockTransport(newer_response))
+        finally:
+            release.set()
+        older_cycle.result(timeout=5)
+    state, = rows(database, "source_state")
+    expected_cursor = newer if newer_status == 200 else CYCLE if older_status == 200 else BASELINE
+    expected_deadline = deadline if newer_status == 429 else CYCLE + timedelta(seconds=60)
+    assert state["cursor"] == expected_cursor.isoformat()
+    assert state["next_poll_at"] == expected_deadline.isoformat()
+    assert ingest(config, database, clock=lambda: newer + timedelta(seconds=1)) == {
+        "status": "rate_limited", "next_poll_at": expected_deadline.isoformat()}

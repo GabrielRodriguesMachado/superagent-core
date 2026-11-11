@@ -69,3 +69,51 @@ def spawn(config: BBConfig, machine: str, title: str, prompt: str) -> str:
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
         raise BBError("Recibo do spawn sem id de thread válido.")
     return result["id"]
+
+
+def pending_interactions(thread_id: str) -> list[dict]:
+    result = call(["thread", "interactions", "list", thread_id])
+    if not isinstance(result, list):
+        raise BBError("Lista de interações do BB inválida.")
+    for item in result:
+        validate_interaction(item, thread_id)
+        if item["status"] != "pending" or not isinstance(item.get("payload"), dict):
+            raise BBError("Interação pendente do BB inválida.")
+        payload = item["payload"]
+        if payload.get("kind") == "approval":
+            subject = payload.get("subject")
+            if not isinstance(subject, dict):
+                raise BBError("Objeto da aprovação do BB inválido.")
+            kind = subject.get("kind")
+            if kind in ("plan", "command") and not isinstance(subject.get(kind), str):
+                raise BBError("Texto da aprovação do BB inválido.")
+    return result
+
+
+def validate_interaction(result, thread_id: str, interaction_id: str | None = None):
+    if (not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]
+            or result.get("threadId") != thread_id
+            or (interaction_id is not None and result["id"] != interaction_id)
+            or result.get("status") not in ("pending", "resolving", "resolved", "interrupted")):
+        raise BBError("Interação do BB inválida.")
+    if result["status"] == "resolved" and (
+        not isinstance(result.get("resolution"), dict)
+        or not isinstance(result["resolution"].get("decision"), str)
+    ):
+        raise BBError("Resolução da interação do BB inválida.")
+
+
+def show_interaction(interaction_id: str, thread_id: str) -> dict:
+    result = call(["thread", "interactions", "show", interaction_id, thread_id])
+    validate_interaction(result, thread_id, interaction_id)
+    return result
+
+
+def approve_interaction(interaction_id: str, thread_id: str) -> dict:
+    result = call(["thread", "interactions", "approve", interaction_id, thread_id])
+    validate_interaction(result, thread_id, interaction_id)
+    if not (result["status"] == "resolving" or (
+        result["status"] == "resolved" and result["resolution"]["decision"] == "allow_once"
+    )):
+        raise BBError(f"Resposta da aprovação com estado inesperado: {result['status']}.")
+    return result

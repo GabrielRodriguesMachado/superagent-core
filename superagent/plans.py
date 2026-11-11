@@ -1,0 +1,127 @@
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+
+from . import bb
+from .config import Config, SuperagentError
+from .store import connect
+
+
+def record_approval(db, plan, state: str, *, receipt=None, error=None):
+    if receipt is not None:
+        resolution = receipt.get("resolution")
+        receipt = {"id": receipt["id"], "status": receipt["status"],
+                   "decision": resolution.get("decision") if isinstance(resolution, dict) else None}
+    with db:
+        db.execute("""
+            UPDATE plan_revisions SET approval_state = ?, receipt = ?, error = ?
+            WHERE task_id = ? AND revision = ? AND approval_state IN ('inflight', 'uncertain')
+        """, (state, json.dumps(receipt) if receipt is not None else None, error,
+              plan["task_id"], plan["revision"]))
+
+
+def send_approval(db, plan):
+    try:
+        receipt = bb.approve_interaction(plan["interaction_id"], plan["thread_id"])
+    except bb.BBError as failure:
+        record_approval(db, plan, "uncertain", error=str(failure))
+    else:
+        record_approval(db, plan, "accepted", receipt=receipt)
+
+
+def reconcile_approvals(db):
+    plans = db.execute("""
+        SELECT plan_revisions.*, tasks.thread_id FROM plan_revisions JOIN tasks ON tasks.id = task_id
+        WHERE approval_state IN ('inflight', 'uncertain') ORDER BY plan_revisions.rowid
+    """).fetchall()
+    for plan in plans:
+        try:
+            interaction = bb.show_interaction(plan["interaction_id"], plan["thread_id"])
+        except bb.BBError as failure:
+            record_approval(db, plan, "uncertain", error=str(failure))
+            continue
+        status = interaction["status"]
+        decision = interaction["resolution"]["decision"] if status == "resolved" else None
+        if status == "resolving" or (status == "resolved" and decision == "allow_once"):
+            record_approval(db, plan, "accepted", receipt=interaction)
+        elif status == "pending":
+            send_approval(db, plan)
+        else:
+            record_approval(db, plan, "uncertain", error=f"Interação em {status}, decisão {decision}.")
+
+
+def sync(database: Path) -> dict:
+    db = connect(database)
+    try:
+        created = 0
+        failures = []
+        tasks = db.execute("SELECT id, thread_id FROM tasks WHERE thread_id IS NOT NULL ORDER BY rowid").fetchall()
+        for task in tasks:
+            try:
+                interactions = bb.pending_interactions(task["thread_id"])
+            except bb.BBError as failure:
+                failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+                continue
+            commands = []
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                for interaction in interactions:
+                    payload = interaction["payload"]
+                    if payload.get("kind") != "approval":
+                        continue
+                    subject = payload["subject"]
+                    if subject.get("kind") == "command":
+                        commands.append(subject["command"])
+                    elif subject.get("kind") == "plan":
+                        created += db.execute("""
+                            INSERT INTO plan_revisions (task_id, revision, interaction_id, plan)
+                            SELECT ?, COALESCE(MAX(revision), 0) + 1, ?, ? FROM plan_revisions WHERE task_id = ?
+                            ON CONFLICT(task_id, interaction_id) DO NOTHING
+                        """, (task["id"], interaction["id"], subject["plan"], task["id"])).rowcount
+                db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?",
+                           ("\n".join(commands) if commands else None, task["id"]))
+        reconcile_approvals(db)
+        counts = dict(db.execute("SELECT approval_state, COUNT(*) FROM plan_revisions GROUP BY approval_state"))
+        return {"revisions_created": created, "approvals_accepted": counts.get("accepted", 0),
+                "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
+                "tasks_failed": failures}
+    finally:
+        db.close()
+
+
+def current_plan(db, task_id: str, revision: int):
+    plan = db.execute("""
+        SELECT plan_revisions.*, tasks.thread_id FROM plan_revisions JOIN tasks ON tasks.id = task_id
+        WHERE task_id = ? ORDER BY revision DESC LIMIT 1
+    """, (task_id,)).fetchone()
+    if plan is None or plan["revision"] != revision:
+        raise SuperagentError("A revisão precisa ser a mais recente da tarefa. Execute sync.")
+    return plan
+
+
+def approve(config: Config, database: Path, task_id: str, revision: int, approver: str) -> dict:
+    if approver.casefold() not in {author.casefold() for author in config.allowed_authors}:
+        raise SuperagentError("Aprovador não está em allowed_authors.")
+    db = connect(database)
+    try:
+        plan = current_plan(db, task_id, revision)
+        if plan["approval_state"] == "accepted":
+            return {**dict(plan), "message": "Revisão já aprovada."}
+        interactions = bb.pending_interactions(plan["thread_id"])
+        if not any(item["id"] == plan["interaction_id"] for item in interactions):
+            raise SuperagentError("A interação da revisão não está pendente. Execute sync.")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            plan = current_plan(db, task_id, revision)
+            if plan["approval_state"] == "accepted":
+                return {**dict(plan), "message": "Revisão já aprovada."}
+            db.execute("""
+                UPDATE plan_revisions SET approval_state = 'inflight', approver = COALESCE(approver, ?),
+                    approval_requested_at = COALESCE(approval_requested_at, ?), error = NULL
+                WHERE task_id = ? AND revision = ?
+            """, (approver, datetime.now(UTC).isoformat(), task_id, revision))
+        send_approval(db, plan)
+        return dict(db.execute("SELECT * FROM plan_revisions WHERE task_id = ? AND revision = ?",
+                               (task_id, revision)).fetchone())
+    finally:
+        db.close()

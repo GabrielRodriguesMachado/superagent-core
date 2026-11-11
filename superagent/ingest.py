@@ -17,7 +17,6 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
     repository = config.repository.casefold()
     db = connect(database)
     try:
-        # A transação também serializa ciclos concorrentes sobre o mesmo arquivo.
         db.execute("BEGIN IMMEDIATE")
         started_at = clock()
         state = db.execute("SELECT * FROM source_state WHERE repository = ?", (repository,)).fetchone()
@@ -29,6 +28,7 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
         if state["next_poll_at"] and started_at < datetime.fromisoformat(state["next_poll_at"]):
             db.rollback()
             return {"status": "rate_limited", "next_poll_at": state["next_poll_at"]}
+        db.commit()
         token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
         if not token:
             raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN no ambiente para consultar o GitHub.")
@@ -38,17 +38,26 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                 events = fetch_events(client, config.repository,
                                       datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60), clock)
         except RateLimited as error:
+            db.execute("BEGIN IMMEDIATE")
+            next_poll_at = db.execute("SELECT next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()[0]
+            until = max(error.until, datetime.fromisoformat(next_poll_at)) if next_poll_at else error.until
             db.execute("UPDATE source_state SET next_poll_at = ? WHERE repository = ?",
-                       (error.until.isoformat(), repository))
+                       (until.isoformat(), repository))
             db.commit()
-            return {"status": "rate_limited", "next_poll_at": error.until.isoformat()}
+            return {"status": "rate_limited", "next_poll_at": until.isoformat()}
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT cursor, next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()
+        cursor = max(started_at, datetime.fromisoformat(current["cursor"])).isoformat()
+        next_poll_at = current["next_poll_at"]
+        if next_poll_at and datetime.fromisoformat(next_poll_at) <= started_at:
+            next_poll_at = None
         count = 0
         for event in events:
             decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]))
             count += save_event(db, event, decision, reason)
-        db.execute("UPDATE source_state SET cursor = ?, next_poll_at = NULL WHERE repository = ?",
-                   (started_at.isoformat(), repository))
+        db.execute("UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",
+                   (cursor, next_poll_at, repository))
         db.commit()
-        return {"status": "ingested", "inserted": count, "cursor": started_at.isoformat()}
+        return {"status": "ingested", "inserted": count, "cursor": cursor}
     finally:
         db.close()

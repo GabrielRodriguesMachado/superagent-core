@@ -16,6 +16,10 @@ uv run python -m superagent.cli triggers --database superagent.sqlite3
 uv run python -m superagent.cli triggers --database superagent.sqlite3 --decision candidate
 uv run python -m superagent.cli dispatch --config config.toml --database superagent.sqlite3
 uv run python -m superagent.cli tasks --database superagent.sqlite3
+uv run python -m superagent.cli sync --database superagent.sqlite3
+uv run python -m superagent.cli plans --database superagent.sqlite3
+uv run python -m superagent.cli approve TASK_ID 1 --approver alice --config config.toml --database superagent.sqlite3
+uv run python -m superagent.cli retry EFFECT_ID --requester alice --config config.toml --database superagent.sqlite3
 ```
 
 Ajuste `repository`, `agent_login`, `allowed_authors`, `[github].policy` e a tabela obrigatória `[bb]` no TOML.
@@ -26,7 +30,8 @@ O TOML não aceita credenciais. A aplicação não imprime respostas de erro da 
 
 A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
-O cursor recebe o instante de início do ciclo, após a obtenção da trava do banco.
+O cursor recebe o instante de início do ciclo, após a obtenção da trava inicial do banco.
+Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 
 ## Políticas e identidade
 
@@ -55,13 +60,16 @@ Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até 
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks` e `effects`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects` e `plan_revisions`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
+A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
+Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
+`effects` mantém `task_id UNIQUE` e aceita somente `spawn`; a aprovação fica na revisão correspondente.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
 A paginação segue `Link` somente dentro do endpoint consultado, para impedir envio da credencial a outro destino.
-O ciclo coleta todas as páginas antes de gravar eventos.
+O ciclo coleta todas as páginas antes de gravar eventos, sem manter transação de escrita durante a rede.
 Triggers, conversas e cursor são gravados na mesma transação.
 Se uma página ou gravação falhar, o ciclo não persiste eventos e mantém o cursor.
 
@@ -69,6 +77,7 @@ Em limite da API, somente `next_poll_at` muda; Triggers, conversas e cursor perm
 O prazo usa `retry-after` ou `x-ratelimit-reset`; se ambos existirem, prevalece o maior.
 Sem prazo nos cabeçalhos, o bloqueio dura 60 segundos, conforme a orientação do GitHub para limites secundários.
 Uma execução antes desse prazo não consulta a API.
+Ciclos concorrentes preservam o maior prazo de limite observado. Um ciclo iniciado antes desse prazo não o limpa.
 A aplicação não repete requisições automaticamente.
 
 HTTP 401, 403 sem limite e 404 geram erro de autenticação ou acesso.
@@ -90,7 +99,10 @@ A máquina alvo fica gravada no efeito. Alterar `bb.machine` afeta somente taref
 Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
 O núcleo grava `inflight` antes de chamar `bb thread spawn`; nenhuma chamada ao BB mantém uma transação de escrita aberta.
 O spawn usa worktree, `accept-edits`, `--plan` e o prompt pela entrada padrão.
-O prompt exige plano antes de alterações, restringe o pedido e reserva ao Superagent os comentários no GitHub.
+O prompt exige plano antes de alterações e restringe o pedido.
+Depois da aprovação, o worker deve implementar o plano e fazer commit na branch atual.
+O worker não deve fazer push, abrir pull request, publicar comentários no GitHub ou usar a rede.
+O Superagent publica a entrega.
 
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
 Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
@@ -100,13 +112,60 @@ Cada chamada tem prazo de 30 segundos.
 Se o processo cair durante o envio, o próximo ciclo confere o efeito `inflight`.
 Uma thread correspondente confirma o recibo. Nenhuma thread ou múltiplas correspondências mantêm o efeito `uncertain`, com erro registrado.
 Falhas na consulta de recibos também deixam o efeito `uncertain`.
-O núcleo nunca repete o spawn de um efeito incerto.
+O despacho nunca repete o spawn de um efeito incerto sem liberação humana por `retry`.
 Se a consulta de máquinas falhar, o comando termina com erro e preserva os efeitos pendentes.
 
 O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
 O total incerto também inclui efeitos `inflight` ainda sem recibo.
-`tasks` lista as tarefas, o estado do efeito, a máquina, o erro e o id da thread.
+`tasks` lista as tarefas, o estado do efeito, a máquina, o erro, o id da thread e `pending_command`.
 Os demais Triggers da conversa permanecem intactos. Um Trigger ignorado nunca cria tarefa.
+
+## Planos e aprovação
+
+`sync` executa um ciclo para cada tarefa com thread. Ele consulta `interactions list` e grava cada novo plano por id de interação.
+As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
+Uma revisão nova não herda a aprovação anterior.
+O resumo JSON contém `revisions_created` no ciclo e os totais `approvals_accepted` e `approvals_uncertain`.
+Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
+`tasks_failed` lista tarefa, thread e motivo de cada falha de consulta; sem falhas, a lista fica vazia.
+Se houver falhas, o comando imprime o resumo e termina com código 1.
+O total incerto inclui aprovações `inflight` sem confirmação.
+
+`plans` lista somente a revisão mais recente de cada tarefa com plano, incluindo texto e estado da aprovação.
+A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
+`approval_state: null` indica que ninguém solicitou aprovação pelo núcleo.
+
+`approve TASK_ID REVISION --approver LOGIN` exige um login em `allowed_authors`, sem diferenciar maiúsculas, e a revisão mais recente.
+Uma revisão já aceita retorna sucesso sem consultar o BB.
+A interação precisa continuar pendente no BB. Se ela não estiver pendente, o comando recusa e orienta executar `sync`.
+O núcleo grava aprovador, data e estado `inflight` antes de chamar `interactions approve`.
+Uma resposta `resolving`, ou `resolved` com decisão `allow_once`, grava `accepted` e o recibo.
+O recibo contém somente `id`, `status` e `decision`; ele não duplica o texto do plano.
+Falha, prazo esgotado ou saída inválida grava `uncertain` e o motivo.
+A primeira solicitação fornece o aprovador e a data preservados nas novas tentativas da mesma revisão.
+
+`sync` também confere cada aprovação `inflight` ou `uncertain` por `interactions show`:
+
+- `resolving`, ou `resolved` com `allow_once`: grava `accepted` e o recibo.
+- `pending`: chama `approve` novamente, uma vez por ciclo. O BB permite resolver cada interação somente uma vez.
+- `resolved` com outra decisão, ou `interrupted`: mantém `uncertain` com o estado encontrado, sem aprovar.
+- Falha na consulta: mantém `uncertain` com o motivo.
+
+Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus textos ficam separados por quebra de linha.
+Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
+Nenhuma chamada ao BB mantém transação de escrita aberta.
+
+## Nova tentativa de spawn
+
+`retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito `spawn` em `uncertain`.
+Antes de liberar, o comando procura o recibo pelo título da thread, incluindo threads arquivadas:
+
+- Uma correspondência: grava o recibo e `accepted`, sem reenvio.
+- Múltiplas correspondências ou falha na consulta: recusa e mantém `uncertain`, com o motivo.
+- Nenhuma correspondência: muda para `pending`, registrando solicitante e data. O próximo `dispatch` envia o efeito.
+
+`approve` e `retry` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
+Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
 
 ## Imagens e testes
 
@@ -134,8 +193,7 @@ O banco deve ficar em um volume persistente. Cada comando executa somente um cic
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Durante a ingestão, o SQLite mantém a trava de escrita durante a consulta ao GitHub. Outra execução pode falhar por banco ocupado; não há retry.
-- Não há aprovação de plano, tratamento de eventos seguintes, respostas no GitHub ou laço contínuo nesta fatia.
+- Não há tratamento de eventos seguintes, publicação da entrega, respostas no GitHub ou laço contínuo nesta fatia.
 - O CLI não oferece chave de idempotência para spawn. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o projeto configurado durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.
