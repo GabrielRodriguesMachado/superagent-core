@@ -377,7 +377,7 @@ def test_migration_v4_preserves_all_data(tmp_path):
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 6
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 7
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()
@@ -478,7 +478,7 @@ def test_delivery_preparation_failure_does_not_block_other_tasks(database, confi
                       logs={second['thread_id']: [{'seq': 1, 'type': 'turn/completed', 'data': {'status': 'completed'}}]})
     run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
     db = connect(database)
-    assert create_tasks(db, config.bb.machine) == 1
+    assert create_tasks(db, config.bb.machine, config.approval) == 1
     db.close()
     third = rows(database, 'tasks')[-1]
     third_effect, = [effect for effect in rows(database, 'effects') if effect['task_id'] == third['id']]

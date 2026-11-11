@@ -56,10 +56,13 @@ def approve_file_changes(db, task, failures):
     requests = db.execute("SELECT * FROM file_change_approvals WHERE task_id = ? AND pending = 1 ORDER BY rowid",
                           (task["id"],)).fetchall()
     for request in requests:
-        plan = db.execute("SELECT revision, approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
-                          (task["id"],)).fetchone()
-        if plan is None or plan["approval_state"] != "accepted":
-            continue
+        revision = None
+        if task["approval"] == "before_code":
+            plan = db.execute("SELECT revision, approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
+                              (task["id"],)).fetchone()
+            if plan is None or plan["approval_state"] != "accepted":
+                continue
+            revision = plan["revision"]
         try:
             receipt = bb.approve_interaction(request["interaction_id"], task["thread_id"])
         except bb.BBError as failure:
@@ -73,7 +76,7 @@ def approve_file_changes(db, task, failures):
             with db:
                 db.execute("""UPDATE file_change_approvals SET pending = 0, approved_revision = ?,
                               approved_at = ?, receipt = ?, error = NULL WHERE task_id = ? AND interaction_id = ?""",
-                           (plan["revision"], datetime.now(UTC).isoformat(), json.dumps(receipt),
+                           (revision, datetime.now(UTC).isoformat(), json.dumps(receipt),
                             task["id"], request["interaction_id"]))
             approved += 1
     return approved
@@ -85,7 +88,7 @@ def sync(database: Path) -> dict:
         created = 0
         file_changes_approved = 0
         failures = []
-        tasks = db.execute("SELECT id, thread_id FROM tasks WHERE thread_id IS NOT NULL ORDER BY rowid").fetchall()
+        tasks = db.execute("SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL ORDER BY rowid").fetchall()
         for task in tasks:
             try:
                 interactions = bb.pending_interactions(task["thread_id"])
@@ -108,7 +111,7 @@ def sync(database: Path) -> dict:
                                       VALUES (?, ?, ?, 1)
                                       ON CONFLICT(task_id, interaction_id) DO UPDATE SET pending = 1""",
                                    (task["id"], interaction["id"], json.dumps(subject)))
-                    elif subject.get("kind") == "plan":
+                    elif subject.get("kind") == "plan" and task["approval"] == "before_code":
                         inserted = db.execute("""
                             INSERT INTO plan_revisions (task_id, revision, interaction_id, plan)
                             SELECT ?, COALESCE(MAX(revision), 0) + 1, ?, ? FROM plan_revisions WHERE task_id = ?
@@ -146,6 +149,9 @@ def approve(config: Config, database: Path, task_id: str, revision: int, approve
         raise SuperagentError("Aprovador não está em allowed_authors.")
     db = connect(database)
     try:
+        task = db.execute("SELECT approval FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if task is not None and task["approval"] == "at_pr":
+            raise SuperagentError("Tarefa at_pr não aceita aprovação de plano; a revisão do PR é a aprovação.")
         plan = current_plan(db, task_id, revision)
         if plan["approval_state"] == "accepted":
             return {**dict(plan), "message": "Revisão já aprovada."}

@@ -1,4 +1,5 @@
 repository = "dsh-superagent-local/tests"
+approval = "at_pr"
 agent_login = "dsh-superagent-local"
 allowed_authors = ["gabrielbren"]
 
@@ -7,6 +8,12 @@ policy = "explicit"
 
 [bb]
 project = "proj_3kn2zgan5c"
-machine = "dev-mac"
+machine = "dev-linux"
 provider = "claude-code"
 model = "claude-haiku-5-5"
+
+[machines.dev-linux]
+permission_mode = "full"
+
+[machines.dev-mac]
+permission_mode = "accept-edits"

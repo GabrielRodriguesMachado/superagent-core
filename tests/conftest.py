@@ -51,7 +51,8 @@ def no_network(monkeypatch):
 @pytest.fixture
 def config():
     return Config("owner/project", "robot", ("alice",), "explicit",
-                  BBConfig("proj_test", "dev-mac", "claude-code", "claude-haiku-5-5"))
+                  BBConfig("proj_test", "dev-mac", "claude-code", "claude-haiku-5-5"),
+                  "before_code", {"dev-mac": "accept-edits"})
 
 
 @pytest.fixture
@@ -113,6 +114,7 @@ def config_file(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text('''repository = "owner/project"
 agent_login = "robot"
+approval = "before_code"
 allowed_authors = ["alice"]
 [github]
 policy = "explicit"
@@ -121,6 +123,8 @@ project = "proj_test"
 machine = "dev-mac"
 provider = "claude-code"
 model = "claude-haiku-5-5"
+[machines.dev-mac]
+permission_mode = "accept-edits"
 ''')
     return path
 

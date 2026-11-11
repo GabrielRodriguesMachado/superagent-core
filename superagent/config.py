@@ -23,6 +23,8 @@ class Config:
     allowed_authors: tuple[str, ...]
     policy: str
     bb: BBConfig
+    approval: str
+    machines: dict[str, str]
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -34,6 +36,8 @@ class Config:
             authors = data["allowed_authors"]
             policy = data["github"]["policy"]
             bb = data["bb"]
+            approval = data["approval"]
+            machines = data["machines"]
             valid = (
                 isinstance(repository, str)
                 and re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository)
@@ -42,14 +46,22 @@ class Config:
                 and isinstance(authors, list)
                 and all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in authors)
                 and policy in ("explicit", "candidate", "ignore")
-                and set(data) == {"repository", "agent_login", "allowed_authors", "github", "bb"}
+                and set(data) == {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines"}
                 and set(data["github"]) == {"policy"}
                 and isinstance(bb, dict)
                 and set(bb) == {"project", "machine", "provider", "model"}
                 and all(isinstance(value, str) and value.strip() for value in bb.values())
+                and approval in ("before_code", "at_pr")
+                and isinstance(machines, dict)
+                and bb["machine"] in machines
+                and all(name.strip() and isinstance(machine, dict)
+                        and set(machine) == {"permission_mode"}
+                        and machine["permission_mode"] in ("accept-edits", "auto", "full")
+                        for name, machine in machines.items())
             )
             if valid:
-                return cls(repository, login, tuple(authors), policy, BBConfig(**bb))
+                return cls(repository, login, tuple(authors), policy, BBConfig(**bb), approval,
+                           {name: machine["permission_mode"] for name, machine in machines.items()})
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy e bb.")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, bb, approval e machines.")

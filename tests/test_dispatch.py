@@ -34,7 +34,7 @@ def candidate(database, run_cycle, monkeypatch):
 def pending(candidate, config):
     db = connect(candidate)
     try:
-        assert create_tasks(db, config.bb.machine) == 1
+        assert create_tasks(db, config.bb.machine, config.approval) == 1
     finally:
         db.close()
     return candidate
@@ -277,7 +277,8 @@ def test_machine_is_saved_and_queue_uses_creation_order(database, run_cycle, con
     assert dispatch(config, database)["tasks_created"] == 2
     effects = rows(database, "effects")
     fake_bb.configure(machines=[{"name": "dev-mac", "status": "connected"}])
-    changed = replace(config, bb=replace(config.bb, machine="different-machine"))
+    changed = replace(config, bb=replace(config.bb, machine="different-machine"),
+                      machines={**config.machines, "different-machine": "auto"})
     assert dispatch(changed, database)["effects_accepted"] == 2
     calls = fake_bb.calls(["thread", "spawn"])
     assert len(calls) == 2
@@ -299,7 +300,7 @@ def test_migration_from_v1_preserves_triggers_and_creates_tasks(tmp_path, config
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
     before = {table: rows(path, table) for table in ("source_state", "conversations", "triggers")}
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 7
     db.close()
     assert {table: rows(path, table) for table in before} == before
     assert rows(path, "tasks") == rows(path, "effects") == []
@@ -451,7 +452,7 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
