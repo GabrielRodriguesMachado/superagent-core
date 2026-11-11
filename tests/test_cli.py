@@ -61,10 +61,13 @@ def test_cli_api_errors_do_not_disclose_token(config_file, database, monkeypatch
     assert f"HTTP {status}" in captured.err
 
 
-def test_cli_database_errors_do_not_disclose_token(tmp_path, capsys):
-    assert cli.main(["triggers", "--database", str(tmp_path / TOKEN)]) == 1
+@pytest.mark.parametrize("command", ["triggers", "tasks"])
+def test_cli_database_errors_do_not_disclose_token_or_create_file(tmp_path, capsys, command):
+    path = tmp_path / TOKEN
+    assert cli.main([command, "--database", str(path)]) == 1
     output = capsys.readouterr()
     assert TOKEN not in output.out + output.err
+    assert not path.exists()
 
 
 def test_cli_ignore_without_token_or_database(config_file, tmp_path, monkeypatch, capsys):

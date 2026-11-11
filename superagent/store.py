@@ -107,8 +107,9 @@ def list_triggers(path: Path, decision: str | None = None) -> list[dict]:
 
 
 def list_tasks(path: Path) -> list[dict]:
-    db = connect(path)
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
+        db.row_factory = sqlite3.Row
         return [dict(row) for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
                    effects.machine, effects.receipt, effects.error

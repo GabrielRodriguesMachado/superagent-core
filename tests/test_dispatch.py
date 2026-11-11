@@ -156,6 +156,16 @@ def uncertain(pending, config, fake_bb):
     return pending
 
 
+@pytest.mark.parametrize("message", ["Provider unavailable", "x" * 300 + "excedente"])
+def test_failure_envelope_preserves_code_and_bounded_message(pending, config, fake_bb, message):
+    fake_bb.configure(spawn={"create": False, "exit": 1, "response": {
+        "ok": False, "error": {"code": "provider_unavailable", "message": message},
+    }})
+    assert dispatch(config, pending)["effects_uncertain"] == 1
+    effect, = rows(pending, "effects")
+    assert effect["error"] == f"BB provider_unavailable: {message[:300]}"
+
+
 def test_uncertain_without_receipt_never_spawns_again(uncertain, config, fake_bb):
     assert dispatch(config, uncertain)["effects_uncertain"] == 1
     assert rows(uncertain, "effects")[0]["state"] == "uncertain"
@@ -304,6 +314,16 @@ def test_dispatch_and_tasks_cli_json(candidate, config_file, fake_bb, capsys):
     task, = json.loads(capsys.readouterr().out)
     assert task["effect_state"] == "accepted"
     assert task["thread_id"] == task["receipt"] == "thr_test_1"
+
+
+def test_tasks_does_not_migrate_v1_database(tmp_path, capsys):
+    path = tmp_path / "v1.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.executescript(SCHEMA_V1)
+    before = path.read_bytes()
+    assert cli.main(["tasks", "--database", str(path)]) == 1
+    assert capsys.readouterr().err
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("field", ["project", "machine", "provider", "model"])

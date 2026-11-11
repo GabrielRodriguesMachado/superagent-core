@@ -29,10 +29,11 @@ def call(args: list[str], *, prompt: str | None = None):
         raise BBError("Saída do BB não é JSON válido.") from None
     if isinstance(payload, dict) and payload.get("ok") is False:
         error = payload.get("error")
-        if (isinstance(error, dict) and "code" in error
-                and isinstance(error.get("message"), str)
-                and "Host is not connected" in error["message"]):
-            raise HostDisconnected("Máquina desconectada durante o envio.")
+        if isinstance(error, dict) and "code" in error and isinstance(error.get("message"), str):
+            detail = f"BB {error['code']}: {error['message'][:300]}"
+            if "Host is not connected" in error["message"]:
+                raise HostDisconnected(detail)
+            raise BBError(detail)
         raise BBError("BB retornou um envelope de falha.")
     if result.returncode != 0:
         raise BBError(f"CLI do BB terminou com código {result.returncode}.")
