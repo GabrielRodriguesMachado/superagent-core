@@ -75,6 +75,8 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             owner = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
                                   WHERE lower(repository) = ? AND pr_number = ?""",
                                (event.repository.casefold(), event.number)).fetchone()
+            if event.kind == "review_comment" and owner is None:
+                continue
             if owner is not None and event.kind == "comment":
                 event = replace(event, kind="pr_comment", is_pull_request=True,
                                 identity=identity("pr_comment", {"id": event.external_id, "body": event.body}))

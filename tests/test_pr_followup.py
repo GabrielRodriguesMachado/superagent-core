@@ -349,10 +349,6 @@ def test_revision_and_second_delivery(delivered, database, poll, feed, fake_bb, 
     assert len(fake_bb.calls(['terminal', 'run'])) == len(terminal) + 2
     assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
     assert effects(database) == saved
-    fake_bb.configure(commit='a' * 40)
-    next_completed(fake_bb)
-    assert dispatch(delivered, database)['tasks_failed'] == []
-    assert effects(database) == saved
     terminal = fake_bb.calls(['terminal', 'run'])
     assert dispatch(delivered, database)['tasks_failed'] == []
     assert fake_bb.calls(['terminal', 'run']) == terminal
@@ -622,3 +618,66 @@ def test_closure_before_pending_claim_blocks_send(delivered, database, poll, fee
     assert [call['args'][2] for call in fake_bb.calls(['thread', 'tell'])] == [first['thread_id']]
     assert {effect['task_id']: effect['state'] for effect in effects(database, 'tell')} == {
         first['id']: 'accepted', second['id']: 'pending'}
+
+
+@pytest.mark.parametrize('head_failure', [False, True])
+def test_new_revision_same_commit_evaluates_each_turn_once(delivered, database, fake_bb, head_failure):
+    fake_bb.configure(interactions=[interaction('plan-2')])
+    sync(database)
+    task, = rows(database, 'tasks')
+    approve(delivered, database, task['id'], 2, 'alice')
+    fake_bb.configure(interactions=[])
+    seq = next_completed(fake_bb)
+    before = len(fake_bb.calls(['terminal', 'run']))
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert len(fake_bb.calls(['terminal', 'run'])) == before + 2
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
+    assert not any(effect['dedupe_key'] == 'delivery:2' for effect in effects(database))
+    terminal = fake_bb.calls(['terminal', 'run'])
+    fake_bb.configure(head={'exit': 1} if head_failure else {})
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert fake_bb.calls(['terminal', 'run']) == terminal
+    fake_bb.configure(head={})
+    seq = next_completed(fake_bb)
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert len(fake_bb.calls(['terminal', 'run'])) == len(terminal) + 2
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
+    terminal = fake_bb.calls(['terminal', 'run'])
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert fake_bb.calls(['terminal', 'run']) == terminal
+
+
+@pytest.mark.parametrize('evaluation_fails', [False, True])
+def test_new_revision_first_delivery_keeps_revision_key(delivered, database, fake_bb, evaluation_fails):
+    fake_bb.configure(interactions=[interaction('plan-2')])
+    sync(database)
+    task, = rows(database, 'tasks')
+    approve(delivered, database, task['id'], 2, 'alice')
+    fake_bb.configure(interactions=[], commit='b' * 40)
+    seq = next_completed(fake_bb)
+    if evaluation_fails:
+        fake_bb.configure(head={'exit': 1})
+        failure, = dispatch(delivered, database)['tasks_failed']
+        assert failure['task_id'] == task['id']
+        assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == task['last_evaluated_turn_seq']
+        assert not any(effect['dedupe_key'] in ('push:2', 'delivery:2') for effect in effects(database))
+        fake_bb.configure(head={})
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == seq
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'b' * 40
+    assert len(pushes(fake_bb)) == 2
+    deliveries = {effect['dedupe_key']: effect for effect in effects(database)
+                  if effect['dedupe_key'] in ('push:2', 'delivery:2')}
+    assert set(deliveries) == {'push:2', 'delivery:2'}
+    assert all(effect['state'] == 'accepted' for effect in deliveries.values())
+    assert deliveries['delivery:2']['depends_on'] == deliveries['push:2']['id']
+
+
+@pytest.mark.parametrize('mention', [False, True])
+def test_unowned_inline_is_not_ingested(database, config, poll, feed, fake_bb, mention):
+    feed.inline = [inline(body='@robot corrija esta linha' if mention else 'corrija esta linha')]
+    assert poll()['inserted'] == 0
+    assert rows(database, 'triggers') == []
+    assert dispatch(config, database)['tasks_created'] == 0
+    assert rows(database, 'tasks') == []
+    assert fake_bb.calls(['thread', 'spawn']) == []

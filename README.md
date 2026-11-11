@@ -267,7 +267,7 @@ O último evento `turn/completed` precisa ter `data.status: completed`.
 Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
 O núcleo lê todo o log, em páginas de até 100 eventos.
 Em `at_pr`, o núcleo grava o `seq` do último turno concluído avaliado, inclusive quando não há entrega nova.
-Em `before_code`, também grava esse `seq`; após a primeira entrega da revisão atual, aplica a mesma regra por turno.
+Em `before_code`, também grava esse `seq` e dispensa o terminal para turnos já avaliados, inclusive na primeira entrega de uma revisão.
 Essa gravação ocorre na mesma transação que prepara a entrega. Se a avaliação falhar, o núcleo não grava o `seq`.
 Se o turno já foi avaliado, o núcleo dispensa as consultas ao terminal. Um turno novo concluído exige outra avaliação.
 
@@ -277,7 +277,8 @@ Em `before_code`, comenta uma vez por revisão. Em `at_pr`, comenta uma única v
 Com commit ainda não entregue, grava a sequência de efeitos: push, PR e comentário de entrega.
 A sequência guarda o commit esperado e, em `before_code`, a revisão aprovada.
 Em `before_code`, a primeira entrega de cada revisão mantém a chave por revisão.
-Após essa entrega, a deduplicação usa o commit, como em `at_pr`, inclusive para commits entregues antes do último.
+Após essa entrega, as chaves usam o commit, como em `at_pr`.
+O último commit entregue também bloqueia uma entrega repetida.
 Uma entrega nova espera o término da entrega anterior.
 
 O push executa `bb terminal run --environment <env> --timeout 120s --json -- git push -u origin HEAD`.
@@ -320,7 +321,8 @@ Também lê `pulls/comments` com paginação, cursor e sobreposição de 60 segu
 
 Comentários na conversa do PR, comentários em linha e revisões pertencem à tarefa dona do PR.
 Eles dispensam menção, mantêm os filtros `self`, `author` e `baseline`, e geram `tell` para o mesmo worker.
-Eventos de PR sem tarefa mantêm a política de menção existente.
+Comentários na conversa de PR sem tarefa mantêm a política de menção existente.
+Comentários de revisão em linha sem tarefa dona não são gravados, com ou sem menção.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
 Os tipos são `pr_comment`, `review_comment`, `review` e `ci_failure`.
 Comentários em linha incluem `path` e `line` na identidade e na mensagem; revisões incluem corpo e estado na identidade.

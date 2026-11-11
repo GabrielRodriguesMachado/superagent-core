@@ -59,7 +59,7 @@ def create_deliveries(db, api):
                 continue
             if first_revision_delivery:
                 turn_seq = bb.completed_turn_seq(task["thread_id"])
-                if turn_seq is None:
+                if turn_seq is None or turn_seq == task["last_evaluated_turn_seq"]:
                     continue
             commit = bb.head_commit(env["id"])
             count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
@@ -86,9 +86,8 @@ def create_deliveries(db, api):
                     continue
                 db.execute("UPDATE tasks SET last_evaluated_turn_seq = ? WHERE id = ?", (turn_seq, task["id"]))
                 if commit == task["last_delivered_commit"] or db.execute(
-                    """SELECT 1 FROM effects WHERE task_id = ? AND (dedupe_key = ? OR
-                       (? AND kind = 'comment' AND json_extract(payload, '$.commit') = ?))""",
-                    (task["id"], f"delivery:{delivery_key}", not first_revision_delivery, commit)
+                    "SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
+                    (task["id"], f"delivery:{delivery_key}")
                 ).fetchone():
                     continue
                 if no_change:
