@@ -62,10 +62,10 @@ def threads(project: str) -> list[dict]:
     return result
 
 
-def spawn(config: BBConfig, machine: str, title: str, prompt: str, *, permission_mode: str, plan: bool) -> str:
+def spawn(config: BBConfig, machine: str, title: str, prompt: str, *, base_branch: str, permission_mode: str, plan: bool) -> str:
     result = call([
         "thread", "spawn", "--project", config.project, "--machine", machine,
-        "--new-environment", "worktree", "--provider", config.provider, "--model", config.model,
+        "--new-environment", "worktree", "--base-branch", base_branch, "--provider", config.provider, "--model", config.model,
         "--permission-mode", permission_mode, *(["--plan"] if plan else []), "--title", title, "--prompt-file", "-",
     ], prompt=prompt)
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
@@ -181,11 +181,16 @@ def log_events(thread_id: str):
             return
 
 
-def thread_environment(thread_id: str):
+def show_thread(thread_id: str):
     result = call(["thread", "show", thread_id])
     if (not isinstance(result, dict) or not isinstance(result.get("thread"), dict)
             or not isinstance(result["thread"].get("status"), str)):
         raise BBError("Estado da thread inválido.")
+    return result
+
+
+def thread_environment(thread_id: str):
+    result = show_thread(thread_id)
     if result["thread"]["status"] != "idle":
         return None
     env = result.get("environment")

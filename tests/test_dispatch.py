@@ -3,7 +3,6 @@ import json
 import signal
 import sqlite3
 import subprocess
-import sys
 
 import pytest
 
@@ -91,6 +90,7 @@ def test_connected_spawn_contract_prompt_and_receipt(pending, config, fake_bb):
     call, = fake_bb.calls(["thread", "spawn"])
     assert call["args"] == [
         "thread", "spawn", "--project", "proj_test", "--machine", "dev-mac", "--new-environment", "worktree",
+        "--base-branch", "origin/main",
         "--provider", "claude-code", "--model", "claude-haiku-5-5", "--permission-mode", "accept-edits",
         "--plan", "--title", f"GitHub #7 · {effect['id']}", "--prompt-file", "-", "--json",
     ]
@@ -138,10 +138,9 @@ def test_disconnect_during_spawn_retries_only_in_next_cycle(pending, config, fak
     assert len(fake_bb.calls(["thread", "spawn"])) == 2
 
 
-def test_crash_after_spawn_reconciles_receipt_without_second_spawn(candidate, config_file, config, fake_bb):
+def test_crash_after_spawn_reconciles_receipt_without_second_spawn(candidate, config, fake_bb, dispatch_command):
     fake_bb.configure(spawn={"kill_parent": True})
-    result = subprocess.run([sys.executable, "-m", "superagent.cli", "dispatch", "--config", str(config_file),
-                             "--database", str(candidate)], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(dispatch_command, capture_output=True, text=True, timeout=10)
     assert result.returncode == -signal.SIGKILL
     effect, = rows(candidate, "effects")
     assert effect["state"] == "inflight"
@@ -224,13 +223,11 @@ def test_two_cycles_do_not_duplicate_spawn(candidate, config, fake_bb):
     assert len(rows(candidate, "tasks")) == len(rows(candidate, "effects")) == 1
 
 
-def test_overlapping_cycles_claim_pending_effect_once(pending, config_file, fake_bb, tmp_path):
+def test_overlapping_cycles_claim_pending_effect_once(pending, fake_bb, tmp_path, dispatch_command):
     barrier = tmp_path / "machine-barrier"
     barrier.mkdir()
     fake_bb.configure(machine_barrier=str(barrier))
-    command = [sys.executable, "-m", "superagent.cli", "dispatch", "--config", str(config_file),
-               "--database", str(pending)]
-    processes = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    processes = [subprocess.Popen(dispatch_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
     try:
         for process in processes:
             output, error = process.communicate(timeout=10)

@@ -195,10 +195,13 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             FROM effects JOIN tasks ON tasks.id = effects.task_id
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id
-            WHERE effects.state = 'pending' ORDER BY effects.kind = 'spawn', effects.created_at, effects.rowid
+            WHERE effects.state = 'pending' AND tasks.closed_at IS NULL
+            ORDER BY effects.kind = 'spawn', effects.created_at, effects.rowid
         """).fetchall()
         if pending:
             connected = None
+            base_branch = None
+            base_error = None
             for effect in pending:
                 if effect["kind"] in publication.KINDS:
                     if api.blocked_until():
@@ -216,6 +219,16 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     if connected is None:
                         connected = {machine["name"] for machine in bb.machines() if machine["status"] == "connected"}
                     if effect["machine"] not in connected:
+                        continue
+                    if base_branch is None and base_error is None:
+                        try:
+                            base_branch = "origin/" + api.default_branch()
+                        except SuperagentError as failure:
+                            base_error = str(failure)
+                    if base_error is not None:
+                        with db:
+                            db.execute("UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
+                                       (base_error, datetime.now(UTC).isoformat(), effect["id"]))
                         continue
                 with db:
                     claimed = db.execute("""
@@ -239,7 +252,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 try:
                     thread_id = bb.spawn(config.bb, effect["machine"],
                                          f"GitHub #{effect['number']} · {effect['id']}", worker_prompt(effect, permission_mode),
-                                         permission_mode=permission_mode, plan=effect["approval"] == "before_code")
+                                         base_branch=base_branch, permission_mode=permission_mode, plan=effect["approval"] == "before_code")
                 except bb.BBError as failure:
                     state = "pending" if isinstance(failure, bb.HostDisconnected) else "uncertain"
                     record_failure(db, effect, state, str(failure))

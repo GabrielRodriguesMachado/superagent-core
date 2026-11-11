@@ -36,6 +36,12 @@ Informe `BB_SERVER_URL` no ambiente de execução para selecionar o servidor BB.
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
 
+O servidor BB precisa de credencial git válida para buscar a base remota ao criar a worktree do worker.
+No ambiente de teste, configure `GH_TOKEN` no escopo global do BB, com `bb machine env set GH_TOKEN`.
+A variável no escopo de projeto não chega ao fetch da worktree.
+Sem credencial válida, o BB recusa a worktree, o worker não começa e `sync` relata a tarefa.
+Para recuperar, corrija a credencial e envie uma mensagem à thread. O BB refaz o provisionamento.
+
 A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
 O cursor recebe o instante de início do ciclo, após a obtenção da trava inicial do banco.
@@ -132,6 +138,10 @@ A máquina alvo fica gravada no efeito. Alterar `bb.machine` afeta somente taref
 Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
 O núcleo grava `inflight` antes de chamar `bb thread spawn`; nenhuma chamada ao BB mantém uma transação de escrita aberta.
 O spawn usa worktree, o `permission_mode` configurado para a máquina gravada no efeito e o prompt pela entrada padrão.
+O spawn informa `--base-branch origin/<branch padrão>`, com a branch padrão consultada no GitHub.
+Para os spawns, o núcleo consulta essa branch no máximo uma vez por ciclo, somente quando houver spawn para enviar.
+Se essa consulta falhar, os spawns permanecem `pending`, com o erro gravado. Os demais efeitos mantêm a política existente.
+Em limite da API, o núcleo respeita `next_poll_at`, sem nova consulta antes do prazo.
 Se essa máquina não existir mais em `[machines]`, o efeito permanece `pending`, com erro que identifica a máquina, sem spawn.
 Em `before_code`, o spawn usa `--plan`. O worker deve apresentar plano antes de alterar arquivos.
 Depois da aprovação, o worker deve implementar o plano e fazer commit na branch atual.
@@ -190,7 +200,13 @@ Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o mot
 
 ## Planos e aprovação
 
-`sync` executa um ciclo para cada tarefa aberta com thread. Ele consulta `interactions list`.
+`sync` executa um ciclo para cada tarefa aberta com thread. Primeiro consulta o estado com `thread show`.
+Se a thread estiver em `error`, lê o log e registra a tarefa em `tasks_failed`.
+O erro contém `code` e `detail` do último evento `system/error`; sem esse evento, informa somente que a thread está em erro.
+O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
+Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
+O `sync` lê o log somente para threads em `error`; tarefas encerradas continuam fora do ciclo.
+Para os outros estados, consulta `interactions list`.
 Em `before_code`, grava cada novo plano por id de interação.
 Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.

@@ -501,7 +501,7 @@ def test_delivery_preparation_failure_does_not_block_other_tasks(database, confi
     assert result['effects_pending'] == 0
 
 
-def test_preparation_rate_limit_keeps_deadline_and_dispatches_bb_effects(ready, database, config, run_cycle, fake_bb, fake_github):
+def test_preparation_rate_limit_keeps_deadline_and_blocks_spawn(ready, database, config, run_cycle, fake_bb, fake_github):
     from conftest import issue
 
     run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
@@ -509,7 +509,11 @@ def test_preparation_rate_limit_keeps_deadline_and_dispatches_bb_effects(ready, 
     result = dispatch(config, database, clock=lambda: CYCLE)
     assert result['tasks_failed'] == []
     assert rows(database, 'source_state')[0]['next_poll_at'] == (CYCLE + timedelta(seconds=120)).isoformat()
-    assert rows(database, 'tasks')[-1]['thread_id']
-    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    assert rows(database, 'tasks')[-1]['thread_id'] is None
+    spawn = rows(database, 'effects')[-1]
+    assert spawn['kind'] == 'spawn'
+    assert spawn['state'] == 'pending'
+    assert 'Limite da API' in spawn['error']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert effects(database, 'push') == []
     assert fake_github.posts('/pulls') == []
