@@ -202,7 +202,8 @@ Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o mot
 
 `sync` executa um ciclo para cada tarefa aberta com thread. Primeiro consulta o estado com `thread show`.
 Se a thread estiver em `error`, lê o log e registra a tarefa em `tasks_failed`.
-O erro contém `code` e `detail` do último evento `system/error`; sem esse evento, informa somente que a thread está em erro.
+O erro usa os campos textuais `code` e `detail` do último evento `system/error`.
+Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou sem esse evento, informa somente que a thread está em erro.
 O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
 Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
 O `sync` lê o log somente para threads em `error`; tarefas encerradas continuam fora do ciclo.

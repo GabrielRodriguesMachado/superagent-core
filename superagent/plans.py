@@ -95,7 +95,12 @@ def sync(database: Path) -> dict:
                     error = "Thread em erro."
                     for event in bb.log_events(task["thread_id"]):
                         if event["type"] == "system/error":
-                            error = f"Thread em erro: {event['data']['code']}: {event['data']['detail']}"
+                            detail = event["data"].get("detail")
+                            if not isinstance(detail, str):
+                                detail = event["data"].get("message")
+                            parts = [value for value in (event["data"].get("code"), detail)
+                                     if isinstance(value, str) and value]
+                            error = f"Thread em erro: {': '.join(parts)}" if parts else "Thread em erro."
                     raise bb.BBError(error)
                 interactions = bb.pending_interactions(task["thread_id"])
             except bb.BBError as failure:

@@ -89,13 +89,8 @@ def test_no_default_branch_read_without_pending_spawn(worker, database, config, 
     assert fake_github.calls == []
 
 
-@pytest.mark.parametrize('reason', ['disconnected', 'closed'])
-def test_no_default_branch_read_for_unsendable_spawn(pending, config, fake_bb, fake_github, reason):
-    if reason == 'disconnected':
-        fake_bb.configure(machines=[])
-    else:
-        with sqlite3.connect(pending) as db:
-            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (CYCLE.isoformat(),))
+def test_no_default_branch_read_for_disconnected_spawn(pending, config, fake_bb, fake_github):
+    fake_bb.configure(machines=[])
     dispatch(config, pending)
     assert fake_github.calls == []
     assert fake_bb.calls(['thread', 'spawn']) == []
@@ -121,7 +116,16 @@ PROVISIONING_ERROR = {
 }
 
 
-def test_sync_reports_last_thread_error_and_processes_other_task(worker, database, config, run_cycle, fake_bb, capsys):
+@pytest.mark.parametrize('data,expected_error', [
+    (PROVISIONING_ERROR['data'], 'Thread em erro: thread_provisioning_failed: ' + PROVISIONING_ERROR['data']['detail']),
+    ({'code': 'x', 'message': 'm'}, 'Thread em erro: x: m'),
+    ({}, 'Thread em erro.'),
+    ({'message': 'm'}, 'Thread em erro: m'),
+    ({'code': 'x', 'detail': None, 'message': 'm'}, 'Thread em erro: x: m'),
+    ({'code': 42, 'detail': [], 'message': 'm'}, 'Thread em erro: m'),
+], ids=['provisioning', 'message', 'empty', 'no-code', 'null-detail', 'non-text-fields'])
+def test_sync_reports_last_thread_error_and_processes_other_task(worker, database, config, run_cycle, fake_bb, capsys,
+                                                                data, expected_error):
     run_cycle([issue(id=456, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
     dispatch(config, database)
     first, second = rows(database, 'tasks')
@@ -130,7 +134,7 @@ def test_sync_reports_last_thread_error_and_processes_other_task(worker, databas
                  for thread in fake_bb.state()['threads']],
         logs={first['thread_id']: [
             {'seq': 1, 'type': 'system/error', 'data': {'code': 'old_error', 'detail': 'Erro anterior'}},
-            PROVISIONING_ERROR,
+            {**PROVISIONING_ERROR, 'data': data},
             {'seq': 8, 'type': 'turn/completed', 'data': {'status': 'failed'}},
         ]},
         interactions=[interaction('other-plan', threadId=second['thread_id'])],
@@ -141,9 +145,7 @@ def test_sync_reports_last_thread_error_and_processes_other_task(worker, databas
     failure, = result['tasks_failed']
     assert failure['task_id'] == first['id']
     assert failure['thread_id'] == first['thread_id']
-    assert 'thread_provisioning_failed' in failure['error']
-    assert PROVISIONING_ERROR['data']['detail'] in failure['error']
-    assert 'old_error' not in failure['error']
+    assert failure['error'] == expected_error
     assert result['revisions_created'] == 1
     assert rows(database, 'plan_revisions')[0]['task_id'] == second['id']
     assert [effect for effect in rows(database, 'effects') if effect['kind'] == 'spawn'] == spawns

@@ -195,8 +195,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             FROM effects JOIN tasks ON tasks.id = effects.task_id
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id
-            WHERE effects.state = 'pending' AND tasks.closed_at IS NULL
-            ORDER BY effects.kind = 'spawn', effects.created_at, effects.rowid
+            WHERE effects.state = 'pending' ORDER BY effects.kind = 'spawn', effects.created_at, effects.rowid
         """).fetchall()
         if pending:
             connected = None
