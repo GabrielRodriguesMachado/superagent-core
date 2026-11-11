@@ -1,0 +1,78 @@
+import sqlite3
+from pathlib import Path
+
+from .config import SuperagentError
+
+
+SCHEMA_V1 = """
+BEGIN;
+CREATE TABLE source_state (
+    repository TEXT PRIMARY KEY,
+    baseline TEXT NOT NULL,
+    cursor TEXT NOT NULL,
+    next_poll_at TEXT
+);
+CREATE TABLE conversations (
+    url TEXT PRIMARY KEY,
+    repository TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    is_pull_request INTEGER CHECK (is_pull_request IN (0, 1))
+);
+CREATE TABLE triggers (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline')),
+    CHECK ((decision = 'candidate' AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+PRAGMA user_version = 1;
+COMMIT;
+"""
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(path)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            db.executescript(SCHEMA_V1)
+        elif version != 1:
+            raise SuperagentError("Versão do banco não suportada.")
+        return db
+    except Exception:
+        db.close()
+        raise
+
+
+def save_event(db, event, decision, reason):
+    db.execute("""
+        INSERT INTO conversations VALUES (?, ?, ?, ?)
+        ON CONFLICT(url) DO UPDATE SET is_pull_request = COALESCE(excluded.is_pull_request, conversations.is_pull_request)
+    """, (event.conversation_url, event.repository, event.number, event.is_pull_request))
+    return db.execute("""
+        INSERT INTO triggers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(identity) DO NOTHING
+    """, (event.identity, event.kind, event.external_id, event.conversation_url, event.author,
+          event.title, event.body, event.created_at, decision, reason)).rowcount
+
+
+def list_triggers(path: Path, decision: str | None = None) -> list[dict]:
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        db.row_factory = sqlite3.Row
+        query = "SELECT * FROM triggers"
+        params = ()
+        if decision:
+            query += " WHERE decision = ?"
+            params = (decision,)
+        return [dict(row) for row in db.execute(query + " ORDER BY rowid", params)]
+    finally:
+        db.close()

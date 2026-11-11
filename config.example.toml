@@ -1,0 +1,6 @@
+repository = "dsh-superagent-local/tests"
+agent_login = "dsh-superagent-local"
+allowed_authors = ["gabrielbren"]
+
+[github]
+policy = "explicit"
