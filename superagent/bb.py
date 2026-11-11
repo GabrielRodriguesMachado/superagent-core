@@ -112,6 +112,8 @@ def show_interaction(interaction_id: str, thread_id: str) -> dict:
 def approve_interaction(interaction_id: str, thread_id: str) -> dict:
     result = call(["thread", "interactions", "approve", interaction_id, thread_id])
     validate_interaction(result, thread_id, interaction_id)
-    if result["status"] != "resolving":
+    if not (result["status"] == "resolving" or (
+        result["status"] == "resolved" and result["resolution"]["decision"] == "allow_once"
+    )):
         raise BBError(f"Resposta da aprovação com estado inesperado: {result['status']}.")
     return result

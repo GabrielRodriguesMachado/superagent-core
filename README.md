@@ -126,6 +126,9 @@ Os demais Triggers da conversa permanecem intactos. Um Trigger ignorado nunca cr
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
 Uma revisão nova não herda a aprovação anterior.
 O resumo JSON contém `revisions_created` no ciclo e os totais `approvals_accepted` e `approvals_uncertain`.
+Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
+`tasks_failed` lista tarefa, thread e motivo de cada falha de consulta; sem falhas, a lista fica vazia.
+Se houver falhas, o comando imprime o resumo e termina com código 1.
 O total incerto inclui aprovações `inflight` sem confirmação.
 
 `plans` lista somente a revisão mais recente de cada tarefa com plano, incluindo texto e estado da aprovação.
@@ -136,7 +139,9 @@ A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
 Uma revisão já aceita retorna sucesso sem consultar o BB.
 A interação precisa continuar pendente no BB. Se ela não estiver pendente, o comando recusa e orienta executar `sync`.
 O núcleo grava aprovador, data e estado `inflight` antes de chamar `interactions approve`.
-Sucesso grava `accepted` e o recibo. Falha, prazo esgotado ou saída inválida grava `uncertain` e o motivo.
+Uma resposta `resolving`, ou `resolved` com decisão `allow_once`, grava `accepted` e o recibo.
+O recibo contém somente `id`, `status` e `decision`; ele não duplica o texto do plano.
+Falha, prazo esgotado ou saída inválida grava `uncertain` e o motivo.
 A primeira solicitação fornece o aprovador e a data preservados nas novas tentativas da mesma revisão.
 
 `sync` também confere cada aprovação `inflight` ou `uncertain` por `interactions show`:

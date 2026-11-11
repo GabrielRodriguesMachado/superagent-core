@@ -8,6 +8,10 @@ from .store import connect
 
 
 def record_approval(db, plan, state: str, *, receipt=None, error=None):
+    if receipt is not None:
+        resolution = receipt.get("resolution")
+        receipt = {"id": receipt["id"], "status": receipt["status"],
+                   "decision": resolution.get("decision") if isinstance(resolution, dict) else None}
     with db:
         db.execute("""
             UPDATE plan_revisions SET approval_state = ?, receipt = ?, error = ?
@@ -50,9 +54,14 @@ def sync(database: Path) -> dict:
     db = connect(database)
     try:
         created = 0
+        failures = []
         tasks = db.execute("SELECT id, thread_id FROM tasks WHERE thread_id IS NOT NULL ORDER BY rowid").fetchall()
         for task in tasks:
-            interactions = bb.pending_interactions(task["thread_id"])
+            try:
+                interactions = bb.pending_interactions(task["thread_id"])
+            except bb.BBError as failure:
+                failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+                continue
             commands = []
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -74,7 +83,8 @@ def sync(database: Path) -> dict:
         reconcile_approvals(db)
         counts = dict(db.execute("SELECT approval_state, COUNT(*) FROM plan_revisions GROUP BY approval_state"))
         return {"revisions_created": created, "approvals_accepted": counts.get("accepted", 0),
-                "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0)}
+                "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
+                "tasks_failed": failures}
     finally:
         db.close()
 

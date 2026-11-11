@@ -41,7 +41,10 @@ elif args[:2] == ["thread", "interactions"]:
     behavior = state.get(action, {})
     interactions = state.get("interactions", [])
     if action == "list":
-        response = [item for item in interactions if item["threadId"] == args[3] and item["status"] == "pending"]
+        if any(thread["id"] == args[3] for thread in state["threads"]):
+            response = [item for item in interactions if item["threadId"] == args[3] and item["status"] == "pending"]
+        else:
+            response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
     elif action in ("show", "approve"):
         response = next(item for item in interactions if item["id"] == args[3] and item["threadId"] == args[4])
         if action == "approve" and behavior.get("resolve", True):

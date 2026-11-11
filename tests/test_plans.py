@@ -40,7 +40,7 @@ def plan(worker, database, fake_bb):
 
 def test_sync_records_first_revision_once(worker, database, fake_bb):
     fake_bb.configure(interactions=[interaction()])
-    assert sync(database) == {"revisions_created": 1, "approvals_accepted": 0, "approvals_uncertain": 0}
+    assert sync(database) == {"revisions_created": 1, "approvals_accepted": 0, "approvals_uncertain": 0, "tasks_failed": []}
     before = rows(database, "plan_revisions")
     assert sync(database)["revisions_created"] == 0
     assert rows(database, "plan_revisions") == before
@@ -75,7 +75,7 @@ def test_current_revision_approval_commits_before_bb_and_is_idempotent(plan, con
     assert result["approval_state"] == "accepted"
     assert result["approver"] == "ALICE"
     assert datetime.fromisoformat(result["approval_requested_at"]).utcoffset().total_seconds() == 0
-    assert json.loads(result["receipt"])["id"] == "plan-1"
+    assert json.loads(result["receipt"]) == {"id": "plan-1", "status": "resolving", "decision": None}
     call, = calls(fake_bb, "approve")
     assert call["args"] == ["thread", "interactions", "approve", "plan-1", "thr_test_1", "--json"]
     assert call["approvals"] == [{"task_id": plan["task_id"], "revision": 1, "state": "inflight",
@@ -137,7 +137,8 @@ def test_crash_after_approve_reconciles_without_second_call(plan, config_file, d
     saved, = rows(database, "plan_revisions")
     assert saved["approval_state"] == "accepted"
     assert saved["approver"] == "alice"
-    assert json.loads(saved["receipt"])["status"] == final_status
+    assert json.loads(saved["receipt"]) == {
+        "id": "plan-1", "status": final_status, "decision": "allow_once" if final_status == "resolved" else None}
     assert [call["args"] for call in calls(fake_bb, "show")] == [
         ["thread", "interactions", "show", "plan-1", "thr_test_1", "--json"]]
     assert len(calls(fake_bb, "approve")) == 1
@@ -252,3 +253,60 @@ def test_sync_visits_each_worker_and_numbers_revisions_per_task(worker, database
     assert {row["interaction_id"] for row in revisions.values()} == {"plan-1", "other-plan"}
     assert {call["args"][3] for call in calls(fake_bb, "list")} == {"thr_test_1", "thr_test_2"}
     assert sync(database)["revisions_created"] == 0
+
+
+def test_sync_reports_missing_thread_and_continues_plans_and_approvals(worker, database, run_cycle, config,
+                                                                      config_file, fake_bb):
+    run_cycle([issue(id=456, number=8, url="https://api.github.com/repos/owner/project/issues/8")])
+    dispatch(config, database)
+    second, = [task for task in rows(database, "tasks") if task["thread_id"] == "thr_test_2"]
+    fake_bb.configure(interactions=[interaction("other-plan", threadId="thr_test_2")])
+    sync(database)
+    fake_bb.configure(approve={"kill_parent": True})
+    crashed = subprocess.run([sys.executable, "-m", "superagent.cli", "approve", second["id"], "1",
+                              "--approver", "alice", "--config", str(config_file), "--database", str(database)],
+                             capture_output=True, text=True, timeout=10)
+    assert crashed.returncode == -signal.SIGKILL
+    assert rows(database, "plan_revisions")[0]["approval_state"] == "inflight"
+    fake_bb.configure(threads=[thread for thread in fake_bb.state()["threads"] if thread["id"] != worker["thread_id"]],
+                      interactions=[*fake_bb.state()["interactions"],
+                                    interaction("new-plan", threadId="thr_test_2", text="Nova revisão")], approve={})
+    before_calls = len(fake_bb.calls())
+    result = subprocess.run([sys.executable, "-m", "superagent.cli", "sync", "--database", str(database)],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {
+        "revisions_created": 1, "approvals_accepted": 1, "approvals_uncertain": 0,
+        "tasks_failed": [{"task_id": worker["id"], "thread_id": "thr_test_1",
+                          "error": "BB thread_not_found: HTTP 404: Thread not found"}],
+    }
+    revisions = {row["revision"]: row for row in rows(database, "plan_revisions")}
+    assert revisions[1]["approval_state"] == "accepted"
+    assert revisions[2]["plan"] == "Nova revisão"
+    assert revisions[2]["task_id"] == second["id"]
+    assert [call["args"] for call in fake_bb.calls()[before_calls:]] == [
+        ["thread", "interactions", "list", "thr_test_1", "--json"],
+        ["thread", "interactions", "list", "thr_test_2", "--json"],
+        ["thread", "interactions", "show", "other-plan", "thr_test_2", "--json"],
+    ]
+    assert len(calls(fake_bb, "approve")) == 1
+
+
+@pytest.mark.parametrize("status,decision,expected", [
+    ("resolved", "allow_once", "accepted"),
+    ("resolved", "deny", "uncertain"),
+    ("pending", None, "uncertain"),
+    ("interrupted", None, "uncertain"),
+])
+def test_approve_response_status_and_minimal_receipt(plan, database, config, fake_bb, status, decision, expected):
+    fake_bb.configure(approve={"response": interaction(status=status,
+                      resolution={"decision": decision} if decision else None)})
+    result = approve(config, database, plan["task_id"], 1, "alice")
+    assert result["approval_state"] == expected
+    if expected == "accepted":
+        assert json.loads(result["receipt"]) == {"id": "plan-1", "status": "resolved", "decision": "allow_once"}
+        assert result["error"] is None
+    else:
+        assert result["receipt"] is None
+        assert "estado inesperado" in result["error"]
+    assert len(calls(fake_bb, "approve")) == 1
