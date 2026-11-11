@@ -31,8 +31,6 @@ class Event:
 
 def identity(kind: str, item: dict) -> str:
     content = [item.get("title", ""), item.get("body") or ""] if kind == "issue" else [item.get("body") or ""]
-    if kind == "review_comment":
-        content.extend([item.get("path"), item.get("line")])
     if kind == "review":
         content.append(item["state"])
     digest = sha256(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
@@ -60,7 +58,8 @@ def normalize(kind: str, item: dict) -> Event:
         item.get("title", "") if kind == "issue" else "", item.get("body") or "",
         created_at.astimezone(UTC).isoformat(),
         item.get("path") if kind == "review_comment" else None,
-        item.get("line") if kind == "review_comment" else None,
+        (item.get("line") if isinstance(item.get("line"), int) else item.get("original_line"))
+        if kind == "review_comment" else None,
     )
 
 

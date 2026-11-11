@@ -325,7 +325,10 @@ Comentários na conversa de PR sem tarefa mantêm a política de menção existe
 Comentários de revisão em linha sem tarefa dona não são gravados, com ou sem menção.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
 Os tipos são `pr_comment`, `review_comment`, `review` e `ci_failure`.
-Comentários em linha incluem `path` e `line` na identidade e na mensagem; revisões incluem corpo e estado na identidade.
+Comentários em linha usam somente `id` e corpo na identidade, além da fonte e do tipo.
+Mudanças de localização não geram outro Trigger. Uma edição do corpo gera outro Trigger.
+A mensagem inclui `path` e a linha: `line` quando for número, ou `original_line` caso contrário.
+Revisões incluem corpo e estado na identidade.
 Uma edição gera outro Trigger; reler conteúdo igual não duplica o evento.
 
 Uma falha de CI exige todos os check runs concluídos e ao menos um com `failure` ou `timed_out`.

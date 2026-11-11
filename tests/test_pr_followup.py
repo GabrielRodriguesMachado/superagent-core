@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import sqlite3
 
@@ -204,8 +204,8 @@ def test_inline_pagination_overlap_and_location(delivered, database, poll, feed,
     payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert {(event['path'], event['line']) for event in payload} == {('src/core.py', i) for i in range(101)}
     assert {event['kind'] for event in payload} == {'review_comment'}
-    feed.inline[-1]['line'] = 999
-    assert poll()['inserted'] == 1
+    feed.inline[-1].update(path='src/renamed.py', line=999)
+    assert poll()['inserted'] == 0
 
 
 @pytest.mark.parametrize('mention', [False, True])
@@ -681,3 +681,60 @@ def test_unowned_inline_is_not_ingested(database, config, poll, feed, fake_bb, m
     assert dispatch(config, database)['tasks_created'] == 0
     assert rows(database, 'tasks') == []
     assert fake_bb.calls(['thread', 'spawn']) == []
+
+
+@pytest.mark.parametrize('line', [4, 42])
+def test_outdated_inline_does_not_repeat_after_push(delivered, database, poll, feed, fake_bb, line):
+    now = datetime.fromisoformat('2026-11-11T22:21:10Z')
+    feed.inline = [inline(id=4543840168, path='calculadora/media.py', line=line, original_line=line,
+                          updated_at='2026-11-11T22:20:54Z')]
+    assert poll(now)['inserted'] == 1
+    dispatch(delivered, database)
+    trigger, = [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment']
+    tell, = fake_bb.calls(['thread', 'tell'])
+    payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert payload[0]['line'] == line
+    fake_bb.configure(commit='b' * 40)
+    next_completed(fake_bb)
+    dispatch(delivered, database)
+    assert len(pushes(fake_bb)) == 2
+    before = dict(feed.inline[0])
+    feed.inline[0]['line'] = None
+    assert {key for key in before if before[key] != feed.inline[0][key]} == {'line'}
+    assert poll(now + timedelta(seconds=20))['inserted'] == 0
+    dispatch(delivered, database)
+    assert [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment'] == [trigger]
+    assert fake_bb.calls(['thread', 'tell']) == [tell]
+    request = [r for r in feed.calls if r.url.path.endswith('/pulls/comments')][-1]
+    since = datetime.fromisoformat(request.url.params['since'])
+    assert since == now - timedelta(seconds=60)
+    assert since < datetime.fromisoformat(feed.inline[0]['updated_at']) < now
+
+
+def test_outdated_inline_uses_original_line(delivered, database, poll, feed, fake_bb):
+    feed.inline = [inline(id=4543840168, path='calculadora/media.py', line=None, original_line=42,
+                          updated_at='2026-11-11T22:20:54Z')]
+    assert poll()['inserted'] == 1
+    dispatch(delivered, database)
+    tell, = fake_bb.calls(['thread', 'tell'])
+    payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert payload[0]['path'] == 'calculadora/media.py'
+    assert payload[0]['line'] == 42
+    trigger, = [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment']
+    assert trigger['line'] == 42
+
+
+def test_inline_body_edit_creates_new_trigger(delivered, database, poll, feed, fake_bb):
+    feed.inline = [inline(id=4543840168, path='calculadora/media.py', line=4, original_line=4,
+                          updated_at='2026-11-11T22:20:54Z')]
+    assert poll()['inserted'] == 1
+    dispatch(delivered, database)
+    feed.inline[0]['body'] = 'Corrija também a entrada vazia.'
+    assert poll()['inserted'] == 1
+    dispatch(delivered, database)
+    triggers = [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment']
+    assert len(triggers) == 2 and len({t['identity'] for t in triggers}) == 2
+    tells = fake_bb.calls(['thread', 'tell'])
+    assert len(tells) == 2
+    payload = json.loads(tells[-1]['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert payload[0]['body'] == 'Corrija também a entrada vazia.'
