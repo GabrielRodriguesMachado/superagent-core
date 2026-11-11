@@ -36,7 +36,7 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             with httpx.Client(headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
                               transport=transport) as client:
                 events = fetch_events(client, config.repository,
-                                      datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60), clock, token)
+                                      datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60), clock)
         except RateLimited as error:
             db.execute("UPDATE source_state SET next_poll_at = ? WHERE repository = ?",
                        (error.until.isoformat(), repository))

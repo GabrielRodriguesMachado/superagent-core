@@ -91,13 +91,3 @@ def test_missing_token_preserves_state(config_file, database, monkeypatch, capsy
     assert "SUPERAGENT_GITHUB_TOKEN" in capsys.readouterr().err
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT cursor FROM source_state").fetchone()[0] == BASELINE.isoformat()
-
-
-def test_cli_redacts_token_from_preexisting_stored_content(database, run_cycle, capsys):
-    run_cycle([issue()])
-    with sqlite3.connect(database) as db:
-        db.execute("UPDATE triggers SET body = ?", (TOKEN,))
-    assert cli.main(["triggers", "--database", str(database)]) == 0
-    output = capsys.readouterr()
-    assert TOKEN not in output.out + output.err
-    assert json.loads(output.out)[0]["body"] == "[REDACTED]"

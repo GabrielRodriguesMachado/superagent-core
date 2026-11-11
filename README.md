@@ -18,7 +18,6 @@ uv run python -m superagent.cli triggers --database superagent.sqlite3 --decisio
 Ajuste `repository`, `agent_login`, `allowed_authors` e `[github].policy` no TOML.
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
-Se uma resposta contiver a credencial, o ciclo falha antes de gravar seu conteúdo.
 
 A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.

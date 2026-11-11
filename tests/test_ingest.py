@@ -274,31 +274,6 @@ def test_malformed_payload_rolls_back(run_cycle, database):
     assert rows(database, "source_state")[0]["cursor"] == BASELINE.isoformat()
 
 
-def test_credential_echo_is_not_persisted_or_logged(run_cycle, database, caplog):
-    caplog.set_level("DEBUG")
-    before = rows(database, "source_state")
-    with pytest.raises(SuperagentError) as error:
-        run_cycle([issue()], [comment(body=TOKEN)])
-    assert TOKEN not in str(error.value)
-    assert TOKEN not in caplog.text
-    assert TOKEN.encode() not in database.read_bytes()
-    assert list_triggers(database) == []
-    assert rows(database, "source_state") == before
-
-
-def test_credential_in_pagination_is_not_sent_or_logged(run_cycle, caplog):
-    caplog.set_level("DEBUG")
-    calls = []
-    def respond(request):
-        calls.append(request)
-        return httpx.Response(200, json=[issue()], headers={"Link": f'<{request.url}&token={TOKEN}>; rel="next"'})
-    with pytest.raises(SuperagentError) as error:
-        run_cycle(handler=respond)
-    assert len(calls) == 1
-    assert TOKEN not in str(error.value)
-    assert TOKEN not in caplog.text
-
-
 def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1

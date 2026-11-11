@@ -1,6 +1,5 @@
 import argparse
 import json
-import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -23,9 +22,7 @@ def main(argv=None) -> int:
     try:
         result = (ingest(Config.load(args.config), args.database) if args.command == "ingest"
                   else list_triggers(args.database, args.decision))
-        output = json.dumps(result, ensure_ascii=False)
-        token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
-        print(output.replace(token, "[REDACTED]") if token else output)
+        print(json.dumps(result, ensure_ascii=False))
         return 0
     except SuperagentError as error:
         print(str(error), file=sys.stderr)

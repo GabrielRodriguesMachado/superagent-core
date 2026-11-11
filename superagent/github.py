@@ -77,7 +77,7 @@ def check_response(response: httpx.Response, now: datetime):
         raise SuperagentError(f"GitHub HTTP {response.status_code}: consulta não concluída.")
 
 
-def fetch_events(client: httpx.Client, repository: str, since: datetime, clock, token: str) -> list[Event]:
+def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) -> list[Event]:
     events = []
     try:
         for kind, suffix in (("issue", "issues"), ("comment", "issues/comments")):
@@ -89,8 +89,6 @@ def fetch_events(client: httpx.Client, repository: str, since: datetime, clock, 
             while url:
                 # Link é entrada externa e não pode encaminhar a credencial a outro destino.
                 parsed = httpx.URL(url)
-                if token in str(parsed):
-                    raise SuperagentError("GitHub retornou uma referência que contém a credencial; ciclo não gravado.")
                 if parsed.copy_with(query=None) != httpx.URL(endpoint):
                     raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
                 response = client.get(parsed, timeout=30, follow_redirects=False)
@@ -98,8 +96,6 @@ def fetch_events(client: httpx.Client, repository: str, since: datetime, clock, 
                 items = response.json()
                 if not isinstance(items, list):
                     raise ValueError("Lista esperada")
-                if token in json.dumps(items, ensure_ascii=False):
-                    raise SuperagentError("GitHub retornou conteúdo que contém a credencial; ciclo não gravado.")
                 events.extend(normalize(kind, item) for item in items)
                 url = response.links.get("next", {}).get("url")
         return events
