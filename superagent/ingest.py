@@ -53,7 +53,11 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             next_poll_at = None
         count = 0
         for event in events:
-            decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]))
+            if db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone():
+                continue
+            has_task = db.execute("SELECT 1 FROM tasks WHERE conversation_url = ?",
+                                  (event.conversation_url,)).fetchone() is not None
+            decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]), has_task=has_task)
             count += save_event(db, event, decision, reason)
         db.execute("UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",
                    (cursor, next_poll_at, repository))

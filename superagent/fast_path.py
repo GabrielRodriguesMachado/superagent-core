@@ -40,14 +40,14 @@ def has_mention(text: str, login: str) -> bool:
     return re.search(pattern, "".join(visible.parts), re.IGNORECASE) is not None
 
 
-def decide(event, config: Config, baseline: datetime) -> tuple[str, str | None]:
+def decide(event, config: Config, baseline: datetime, *, has_task: bool) -> tuple[str, str | None]:
     if event.repository.casefold() != config.repository.casefold():
         return "ignored", "repository"
     if event.author.casefold() == config.agent_login.casefold():
         return "ignored", "self"
     if event.author.casefold() not in {author.casefold() for author in config.allowed_authors}:
         return "ignored", "author"
-    if config.policy == "explicit" and not has_mention(event.title + "\n\n" + event.body, config.agent_login):
+    if config.policy == "explicit" and not has_task and not has_mention(event.title + "\n\n" + event.body, config.agent_login):
         return "ignored", "mention"
     if datetime.fromisoformat(event.created_at) <= baseline:
         return "ignored", "baseline"

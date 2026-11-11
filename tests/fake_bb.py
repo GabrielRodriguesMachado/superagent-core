@@ -10,7 +10,7 @@ import time
 state_path = Path(os.environ["FAKE_BB_STATE"])
 state = json.loads(state_path.read_text())
 args = sys.argv[1:]
-record = {"args": args, "stdin": sys.stdin.read() if args[:2] == ["thread", "spawn"] else ""}
+record = {"args": args, "stdin": sys.stdin.read() if args[:2] in (["thread", "spawn"], ["thread", "tell"]) else ""}
 if database := os.environ.get("FAKE_BB_DATABASE"):
     with sqlite3.connect(database, timeout=1) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -52,6 +52,44 @@ elif args[:2] == ["thread", "interactions"]:
             state_path.write_text(json.dumps(state))
     else:
         raise SystemExit(f"Ação inesperada: {action}")
+    if behavior.get("kill_parent"):
+        os.kill(os.getppid(), signal.SIGKILL)
+    time.sleep(behavior.get("delay", 0))
+    if "raw" in behavior:
+        print(behavior["raw"])
+    else:
+        print(json.dumps(behavior.get("response", response)))
+    raise SystemExit(behavior.get("exit", 0))
+elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], ["thread", "log"]):
+    action = args[1]
+    behavior = state.get(action, {})
+    thread_id = args[3] if action == "queue" else args[2]
+    queue = state.setdefault("queues", {}).setdefault(thread_id, [])
+    events = state.setdefault("logs", {}).setdefault(thread_id, [])
+    if action == "tell":
+        delivery = behavior.get("delivery", "sent")
+        response = {"ok": True, "delivery": delivery}
+        if delivery == "queued":
+            queued = {"id": f"queue-{len(queue) + 1}", "content": [{"type": "text", "text": record["stdin"]}],
+                      "waitingOn": {"kind": "host-offline"}}
+            response["queuedMessage"] = queued
+            if behavior.get("deliver", True):
+                queue.append(queued)
+        elif behavior.get("deliver", True):
+            events.append({"seq": events[-1]["seq"] + 1 if events else 1, "type": "client/turn/requested",
+                           "data": {"input": [{"type": "text", "text": record["stdin"]}]}})
+    elif action == "stop":
+        response = {"ok": True, "threadId": thread_id}
+        if behavior.get("stop", True):
+            for item in state.get("interactions", []):
+                if item["threadId"] == thread_id and item["status"] == "pending":
+                    item["status"] = "interrupted"
+    elif action == "queue":
+        response = queue
+    else:
+        after = int(args[args.index("--after-seq") + 1])
+        response = [event for event in events if event["seq"] > after][:100]
+    state_path.write_text(json.dumps(state))
     if behavior.get("kill_parent"):
         os.kill(os.getppid(), signal.SIGKILL)
     time.sleep(behavior.get("delay", 0))

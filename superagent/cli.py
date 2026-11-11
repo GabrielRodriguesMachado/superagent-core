@@ -8,7 +8,7 @@ from .config import Config, SuperagentError
 from .dispatch import dispatch, retry_effect
 from .ingest import ingest
 from .plans import approve, sync
-from .store import list_plans, list_tasks, list_triggers
+from .store import list_effects, list_plans, list_tasks, list_triggers
 
 
 def main(argv=None) -> int:
@@ -25,6 +25,9 @@ def main(argv=None) -> int:
     dispatch_parser.add_argument("--database", required=True, type=Path)
     tasks_parser = commands.add_parser("tasks", help="Lista tarefas em JSON")
     tasks_parser.add_argument("--database", required=True, type=Path)
+    effects_parser = commands.add_parser("effects", help="Lista os efeitos de uma tarefa em JSON")
+    effects_parser.add_argument("task")
+    effects_parser.add_argument("--database", required=True, type=Path)
     sync_parser = commands.add_parser("sync", help="Sincroniza planos e confere aprovações")
     sync_parser.add_argument("--database", required=True, type=Path)
     plans_parser = commands.add_parser("plans", help="Lista as revisões mais recentes em JSON")
@@ -35,7 +38,7 @@ def main(argv=None) -> int:
     approve_parser.add_argument("--approver", required=True)
     approve_parser.add_argument("--config", required=True, type=Path)
     approve_parser.add_argument("--database", required=True, type=Path)
-    retry_parser = commands.add_parser("retry", help="Libera nova tentativa de spawn incerto")
+    retry_parser = commands.add_parser("retry", help="Libera nova tentativa de efeito incerto")
     retry_parser.add_argument("effect")
     retry_parser.add_argument("--requester", required=True)
     retry_parser.add_argument("--config", required=True, type=Path)
@@ -54,6 +57,8 @@ def main(argv=None) -> int:
             result = approve(Config.load(args.config), args.database, args.task, args.revision, args.approver)
         elif args.command == "retry":
             result = retry_effect(Config.load(args.config), args.database, args.effect, args.requester)
+        elif args.command == "effects":
+            result = list_effects(args.database, args.task)
         elif args.command == "tasks":
             result = list_tasks(args.database)
         else:
