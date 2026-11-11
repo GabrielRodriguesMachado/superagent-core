@@ -39,8 +39,13 @@ O TOML não aceita credenciais. A aplicação não imprime respostas de erro da 
 O servidor BB precisa de credencial git válida para buscar a base remota ao criar a worktree do worker.
 No ambiente de teste, configure `GH_TOKEN` no escopo global do BB, com `bb machine env set GH_TOKEN`.
 A variável no escopo de projeto não chega ao fetch da worktree.
+Uma credencial removida continua valendo até o reinício do daemon da máquina.
 Sem credencial válida, o BB recusa a worktree, o worker não começa e `sync` relata a tarefa.
-Para recuperar, corrija a credencial e envie uma mensagem à thread. O BB refaz o provisionamento.
+
+Para recuperar, corrija a credencial e envie à thread em erro o texto completo do pedido original.
+Obtenha esse texto no primeiro evento `client/turn/requested` do log, no campo `data.input[0].text`, usando `bb thread log <thread> --json`.
+A mensagem refaz o provisionamento, mas o worker recebe somente essa mensagem. O BB não reenvia o pedido original do spawn.
+O núcleo não tem comando de recuperação nesta versão.
 
 A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
