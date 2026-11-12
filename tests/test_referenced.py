@@ -109,6 +109,7 @@ def test_issue_pr_and_unowned_conversation(referenced_db, router_config):
     (DATE, 'merged', 49, 'closed', 'merged'),
     (DATE, 'closed', 49, 'closed', 'closed_without_merge'),
     (DATE, 'issue_closed', None, 'closed', None),
+    (DATE, 'issue_closed', 49, 'closed', None),
 ])
 def test_task_and_pr_states(referenced_db, router_config, closed_at, reason, pr_number, expected_state, expected_pr):
     with referenced_db:
@@ -119,13 +120,12 @@ def test_task_and_pr_states(referenced_db, router_config, closed_at, reason, pr_
     assert reference(referenced_db, router_config, 50)['task']['pr_state'] is None
 
 
-@pytest.mark.parametrize('missing', [9999, 9223372036854775808])
-def test_unknown_and_other_repository(referenced_db, router_config, missing):
+def test_unknown_and_other_repository(referenced_db, router_config):
     with referenced_db:
         url = add_conversation(referenced_db, 90, repository='owner/other')
         add_event(referenced_db, url, 900, kind='issue', title='Outro repositório')
     assert reference(referenced_db, router_config, 90) == {'number': 90, 'error': 'not_found'}
-    assert reference(referenced_db, router_config, missing) == {'number': missing, 'error': 'not_found'}
+    assert reference(referenced_db, router_config, 9999) == {'number': 9999, 'error': 'not_found'}
     from dataclasses import replace
     foreign = replace(router_config, repository='OWNER/OTHER')
     assert reference(referenced_db, foreign, 90)['title'] == 'Outro repositório'

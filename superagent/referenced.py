@@ -26,7 +26,7 @@ def referenced_conversations(db, config, current_number, events):
 
 def _conversation(db, repository, authors, number):
     conversation = db.execute('''SELECT * FROM conversations
-        WHERE lower(repository) = ? AND number = ?''', (repository, str(number))).fetchone()
+        WHERE lower(repository) = ? AND number = ?''', (repository, number)).fetchone()
     if conversation is None:
         return {'number': number, 'error': 'not_found'}
     events = [row for row in db.execute('''SELECT rowid, * FROM triggers
@@ -47,7 +47,7 @@ def _conversation(db, repository, authors, number):
         state = 'open' if task['closed_at'] is None else 'closed'
         pr_state = None
         if task['pr_number'] is not None:
-            pr_state = 'open' if state == 'open' else {'merged': 'merged', 'closed': 'closed_without_merge'}[task['closed_reason']]
+            pr_state = 'open' if state == 'open' else {'merged': 'merged', 'closed': 'closed_without_merge'}.get(task['closed_reason'])
         task_context = {'state': state, 'request': limited(visible_text(task['body']).strip(), 300),
                         'pr_number': task['pr_number'], 'pr_state': pr_state,
                         'last_summary': limited(summary['summary'], 500) if summary else None}
