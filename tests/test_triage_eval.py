@@ -257,20 +257,15 @@ def test_write_failure_is_command_error_not_model_failure(tmp_path, monkeypatch,
     assert 'Falha ao ler casos ou gravar saída: OSError.' in capsys.readouterr().err
 
 
-def test_secrets_are_removed_from_success_invalid_failure_and_metadata(tmp_path, monkeypatch, capsys):
+def test_execution_failure_does_not_expose_secret_in_exception_message(tmp_path, monkeypatch, capsys):
     secret = 'synthetic-key-"quoted"-\\-á'
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
-    rows, summary, _ = execute(tmp_path, [case(secret, tags=[secret])], [
-        decision('ask', reason=f'Motivo {secret}', question=f'Pergunta {secret}?'),
-        InvalidRouterOutput(f'Erro {secret}'), RuntimeError(f'Interno {secret}')])
+    rows, summary, _ = execute(tmp_path, [case()], [RuntimeError(f'Interno {secret}'), 'ask', 'ask'])
     for path in (tmp_path / 'output').iterdir():
         assert json.dumps(secret, ensure_ascii=False)[1:-1] not in path.read_text()
-        assert '[credencial removida]' in path.read_text()
-    assert rows[0]['reason'] == 'Motivo [credencial removida]'
-    assert rows[0]['question'] == 'Pergunta [credencial removida]?'
-    assert rows[1]['error'] == 'Erro [credencial removida]'
-    assert rows[2]['error'] == 'RuntimeError'
-    assert summary['problem_cases'] == ['[credencial removida]']
+    assert [row['result'] for row in rows] == ['failed', 'ask', 'ask']
+    assert rows[0]['error'] == 'RuntimeError'
+    assert summary['problem_cases'] == ['one']
     captured = capsys.readouterr()
     assert secret not in captured.out + captured.err
 

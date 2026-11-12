@@ -282,7 +282,7 @@ A unidade avaliada é uma chamada de triagem com o contexto completo, independen
 `results.jsonl` registra caso, repetição iniciada em 1, resultado, motivo, pergunta, erro, acerto e duração em segundos.
 Os resultados são `start_task`, `ask`, `ignore`, `invalid` ou `failed`.
 `invalid` preserva a causa da validação. `failed` registra somente a classe da exceção. Ambos contam como incorretos; a rodada continua.
-O executor remove valores de credenciais do ambiente com nomes terminados em `_API_KEY`, `_TOKEN`, `_SECRET` ou `_PASSWORD` das saídas JSON.
+O executor não grava mensagens internas de exceções de execução, pois elas podem conter credenciais.
 
 `summary.json` registra modelo, início UTC, quantidade de casos, repetições, medidas gerais, medidas por tag e `problem_cases`.
 Essa lista contém os identificadores dos casos com alguma chamada incorreta ou com resultados diferentes entre repetições.

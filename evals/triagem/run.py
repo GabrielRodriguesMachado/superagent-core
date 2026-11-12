@@ -1,7 +1,6 @@
 import argparse
 from datetime import UTC, datetime
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -104,14 +103,6 @@ def metrics(cases, results):
     }
 
 
-def safe_json(value):
-    text = json.dumps(value, ensure_ascii=False)
-    for name, secret in os.environ.items():
-        if secret and name.endswith(('_API_KEY', '_TOKEN', '_SECRET', '_PASSWORD')):
-            text = text.replace(json.dumps(secret, ensure_ascii=False)[1:-1], '[credencial removida]')
-    return text
-
-
 def run(cases_path, model, repetitions, output_dir, *, decide=None):
     require(isinstance(model, str) and re.fullmatch(r'[a-zA-Z0-9_-]+:[^\s:]+', model),
             'Modelo deve usar o formato provedor:modelo, sem espaços.')
@@ -138,7 +129,7 @@ def run(cases_path, model, repetitions, output_dir, *, decide=None):
                 row = {'case_id': case['id'], 'repetition': repetition, 'result': action,
                        'reason': reason, 'question': question, 'error': error,
                        'correct': action in case['acceptable'], 'duration_seconds': perf_counter() - started}
-                output.write(safe_json(row) + '\n')
+                output.write(json.dumps(row, ensure_ascii=False) + '\n')
                 output.flush()
                 results.append(row)
         summary = {
@@ -150,7 +141,7 @@ def run(cases_path, model, repetitions, output_dir, *, decide=None):
                               if any(not row['correct'] for row in results if row['case_id'] == case['id'])
                               or len({row['result'] for row in results if row['case_id'] == case['id']}) != 1],
         }
-        summary_file.write(safe_json(summary) + '\n')
+        summary_file.write(json.dumps(summary, ensure_ascii=False) + '\n')
 
 
 def main(argv=None, *, decide=None):
