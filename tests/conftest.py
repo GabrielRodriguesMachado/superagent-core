@@ -145,3 +145,20 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
     monkeypatch.setattr(PublicationAPI, '__init__', initialize)
     return fake
+
+
+@pytest.fixture
+def dispatch_command(config_file, database):
+    script = '''
+import sys
+import httpx
+from superagent.cli import main
+
+def respond(self, request):
+    assert request.method == "GET" and request.url.path == "/repos/owner/project"
+    return httpx.Response(200, json={"default_branch": "main"})
+
+httpx.HTTPTransport.handle_request = respond
+raise SystemExit(main(sys.argv[1:]))
+'''
+    return [sys.executable, '-c', script, 'dispatch', '--config', str(config_file), '--database', str(database)]

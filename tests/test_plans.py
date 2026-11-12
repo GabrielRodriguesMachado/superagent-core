@@ -285,7 +285,8 @@ def test_sync_reports_missing_thread_and_continues_plans_and_approvals(worker, d
     assert revisions[2]["plan"] == "Nova revisão"
     assert revisions[2]["task_id"] == second["id"]
     assert [call["args"] for call in fake_bb.calls()[before_calls:]] == [
-        ["thread", "interactions", "list", "thr_test_1", "--json"],
+        ["thread", "show", "thr_test_1", "--json"],
+        ["thread", "show", "thr_test_2", "--json"],
         ["thread", "interactions", "list", "thr_test_2", "--json"],
         ["thread", "interactions", "show", "other-plan", "thr_test_2", "--json"],
     ]

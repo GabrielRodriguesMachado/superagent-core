@@ -91,6 +91,17 @@ def sync(database: Path) -> dict:
         tasks = db.execute("SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL AND closed_at IS NULL ORDER BY rowid").fetchall()
         for task in tasks:
             try:
+                if bb.show_thread(task["thread_id"])["thread"]["status"] == "error":
+                    error = "Thread em erro."
+                    for event in bb.log_events(task["thread_id"]):
+                        if event["type"] == "system/error":
+                            detail = event["data"].get("detail")
+                            if not isinstance(detail, str):
+                                detail = event["data"].get("message")
+                            parts = [value for value in (event["data"].get("code"), detail)
+                                     if isinstance(value, str) and value]
+                            error = f"Thread em erro: {': '.join(parts)}" if parts else "Thread em erro."
+                    raise bb.BBError(error)
                 interactions = bb.pending_interactions(task["thread_id"])
             except bb.BBError as failure:
                 failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
