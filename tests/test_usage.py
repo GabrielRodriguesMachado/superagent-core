@@ -123,8 +123,10 @@ def test_agent_usage_on_success_and_failure(worker, database, fake_bb, run_cycle
         value = {'unexpected': 'invalid'}
     message = AIMessage(content='', tool_calls=[{'name': name, 'args': value, 'id': str(i)}
                                                for i in range(2 if outcome == 'sdk_refusal' else 1)])
+    if kind == 'triage':
+        message = AIMessage(content='JSON inválido' if outcome == 'sdk_refusal' else json.dumps(value))
     if outcome == 'missing':
-        message = AIMessage(content='Sem objeto')
+        message = AIMessage(content='null' if kind == 'triage' else 'Sem objeto')
     class TimeoutModel(ScriptedModel):
         def _generate(self, *args, **kwargs):
             raise TimeoutError('falha simulada')
