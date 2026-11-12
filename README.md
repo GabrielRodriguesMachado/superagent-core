@@ -253,7 +253,7 @@ Sem triagem entre dois comandos, o segundo `requeue` é recusado. Não há nova 
 O agente usa `create_deep_agent` com `response_format` estruturado e três ferramentas próprias de leitura:
 
 - `conversation_events`: eventos em ordem, com tipo, autor, decisão, motivo, título e corpo, mais decisões anteriores do router.
-- `open_tasks`: número da conversa e título das tarefas abertas do repositório.
+- `open_tasks`: `id` no formato `task:<id no banco>`, `number` da conversa, `title` da issue, `request` de origem e `pr_number` ou nulo.
 - `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
 
 `FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
@@ -261,11 +261,18 @@ O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subage
 O backend `StateBackend` é virtual e efêmero. Ele não acessa arquivos reais nem sandbox.
 Além das três ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
 O prompt trata eventos como dados externos, manda perguntar diante de intenção incerta e ignorar ruído sem pedido de trabalho.
+Se uma única mensagem lista vários pontos e só alguns parecem pedidos de trabalho, a triagem usa `ask` para confirmar quais devem virar trabalho.
 
 Cada evento enviado pela ferramenta tem até 8000 caracteres de título e corpo combinados.
 O título pode ocupar até 4000; o corpo usa o espaço restante. Cada campo cortado termina com `[texto cortado pelo limite do router]`.
 O marcador entra nessa contagem. O banco preserva o conteúdo original.
 Títulos de tarefas abertas também têm limite de 8000 caracteres e o mesmo marcador.
+O campo `request` usa o corpo do evento que iniciou a tarefa, identificado por `tasks.trigger_id`, inclusive quando a origem é um comentário.
+O núcleo aplica `visible_text`, que remove comentários HTML, código e citações, e retira espaços nas pontas.
+A ferramenta limita `request` a 300 caracteres, incluindo o mesmo marcador de corte.
+Esse pedido permite reconhecer solicitações repetidas quando o título da issue é vago.
+A lista mantém somente tarefas abertas do repositório configurado, na ordem de criação, sem novas consultas externas.
+Esses campos ficam na triagem; o pedido ao worker e os contextos de resumo e memória permanecem iguais.
 O agente usa `invoke`, no caminho síncrono, sem criar laços de eventos.
 Cada requisição ao modelo usa prazo de 30 segundos, sem retry automático. Não há prazo global para a decisão.
 Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do grafo, incluindo ferramentas e middleware.
@@ -329,7 +336,9 @@ Cada linha contém um objeto JSON em UTF-8 com estes campos:
 
 `conversation` é um objeto. `events`, `decisions`, `open_tasks` e `notes` são listas de objetos, na ordem recebida pela triagem.
 Cada evento contém `identity`, `kind`, `author`, `decision`, `title` e `body` textuais, além de `reason` textual ou nulo.
-Cada tarefa aberta contém `number` inteiro e `title` textual ou nulo. Cada nota contém `text` textual.
+Cada tarefa aberta exige `id` textual não vazio, `number` inteiro, `title` textual ou nulo, `request` textual e `pr_number` inteiro ou nulo.
+Por exemplo: `{"id":"task:abc","number":55,"title":"A moda está com problema","request":"Em empate, devolver o menor valor, com teste.","pr_number":60}`.
+Cada nota contém `text` textual.
 `pending_event_ids` lista identidades presentes em `events`. O executor preserva os campos adicionais do contexto.
 Antes de chamar o modelo, o executor valida o arquivo inteiro. Um erro informa a linha e a causa, sem chamada paga.
 

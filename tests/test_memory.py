@@ -14,7 +14,7 @@ from superagent.config import SuperagentError
 from superagent.dispatch import dispatch, recover
 from superagent.ingest import ingest
 from superagent.memory import InvalidMemoryOutput, forget, list_notes
-from superagent.route import route
+from superagent.route import conversation_context, route
 from superagent.worker_summary import daily_calls
 from test_pr_followup import PRFeed, pr_comment, inline, review
 from test_router import MODEL, decision, router_config, router_file, other_issue
@@ -172,6 +172,40 @@ def test_worker_spawn_recover_and_summary_exclude_notes(worker, database, run_cy
     assert len(contexts) == 1
     assert contexts[0]['worker_final_response'] == 'Resposta do worker'
     assert 'MEMORIA PRIVADA DO ROUTER' not in json.dumps(contexts)
+
+
+def test_other_open_task_request_stays_out_of_spawn_summary_and_memory(router_config, database, run_cycle, fake_bb):
+    config = replace(router_config, approval='at_pr')
+    other_request = '@robot PEDIDO EXCLUSIVO DA OUTRA TAREFA'
+    run_cycle([issue(body=other_request)], selected_config=config)
+    dispatch(config, database)
+    task_id = add_task(config, database, run_cycle)
+    db = store.connect(database)
+    try:
+        context = conversation_context(db, other_issue()['url'], config.repository)
+    finally:
+        db.close()
+    assert [task['request'] for task in context['open_tasks']] == [other_request, '@robot outro pedido']
+    spawn = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert 'outro pedido' in spawn and other_request not in spawn
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resposta da segunda tarefa')
+    fake_bb.configure(logs={'thr_test_2': fake_bb.state()['logs']['thr_test_1']})
+    dispatch(config, database)
+    summaries = []
+    memory_route(config, database, summarize=lambda _, c: summaries.append(c) or {'summary': 'Resumo'})
+    assert len(summaries) == 1
+    assert 'outro pedido' in summaries[0]['conversation_request']
+    assert summaries[0]['worker_final_response'] == 'Resposta da segunda tarefa'
+    assert other_request not in json.dumps(summaries)
+    assert 'open_tasks' not in summaries[0]
+    close(database, task_id, reason='issue_closed')
+    memories = []
+    memory_route(config, database, remember=lambda _, c: memories.append(c) or [])
+    assert len(memories) == 1 and memories[0]['task_id'] == task_id
+    assert 'outro pedido' in json.dumps(memories)
+    assert other_request not in json.dumps(memories)
+    assert 'open_tasks' not in memories[0]
 
 
 def test_priority_cycle_and_daily_budget(worker, database, run_cycle, fake_bb):

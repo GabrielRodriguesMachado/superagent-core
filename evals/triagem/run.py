@@ -44,9 +44,15 @@ def validate_case(case):
     require(all(isinstance(item, dict) for item in context['decisions']),
             'context.decisions deve conter objetos')
     for task in context['open_tasks']:
-        require(isinstance(task, dict) and type(task.get('number')) is int
-                and 'title' in task and (task['title'] is None or isinstance(task['title'], str)),
-                'context.open_tasks exige number inteiro e title textual ou nulo')
+        require(isinstance(task, dict), 'context.open_tasks exige objetos')
+        require(isinstance(task.get('id'), str) and bool(task['id'].strip()),
+                'context.open_tasks exige id textual não vazio')
+        require(type(task.get('number')) is int, 'context.open_tasks exige number inteiro')
+        require('title' in task and (task['title'] is None or isinstance(task['title'], str)),
+                'context.open_tasks exige title textual ou nulo')
+        require(isinstance(task.get('request'), str), 'context.open_tasks exige request textual')
+        require('pr_number' in task and (task['pr_number'] is None or type(task['pr_number']) is int),
+                'context.open_tasks exige pr_number inteiro ou nulo')
     require(all(isinstance(note, dict) and isinstance(note.get('text'), str) for note in context['notes']),
             'context.notes exige objetos com text textual')
     require(all(isinstance(identity, str) for identity in context['pending_event_ids']),
