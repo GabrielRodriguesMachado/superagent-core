@@ -87,3 +87,13 @@ def test_missing_token_preserves_state(config_file, database, monkeypatch, capsy
     assert "SUPERAGENT_GITHUB_TOKEN" in capsys.readouterr().err
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT cursor FROM source_state").fetchone()[0] == BASELINE.isoformat()
+
+
+@pytest.mark.parametrize('value', [None, '0', '-1', '"texto"', 'true', '1.5'])
+def test_ci_fix_attempts_required_positive_integer(config_file, capsys, tmp_path, value):
+    config_file.write_text(config_file.read_text().replace(
+        'ci_fix_attempts = 3\n', '' if value is None else f'ci_fix_attempts = {value}\n'))
+    database = tmp_path / 'not-created.sqlite3'
+    assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 1
+    assert 'ci_fix_attempts' in capsys.readouterr().err
+    assert not database.exists()

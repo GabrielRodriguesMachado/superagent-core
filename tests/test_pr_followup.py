@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from superagent import cli
-from superagent.config import SuperagentError
+from superagent.config import Config, SuperagentError
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
@@ -359,7 +359,7 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
     feed.comments = [pr_comment()]
     poll()
     db = store.connect(database)
-    create_tells(db)
+    create_tells(db, delivered.ci_fix_attempts)
     db.close()
     pending, = effects(database, 'tell')
     assert pending['state'] == 'pending'
@@ -738,3 +738,202 @@ def test_inline_body_edit_creates_new_trigger(delivered, database, poll, feed, f
     assert len(tells) == 2
     payload = json.loads(tells[-1]['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert payload[0]['body'] == 'Corrija também a entrada vazia.'
+
+
+def fail_commit(config, database, fake_bb, feed, poll, commit):
+    fake_bb.configure(commit=commit)
+    next_completed(fake_bb)
+    dispatch(config, database)
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == commit
+    feed.checks[commit] = [check()]
+    assert poll()['inserted'] == 1
+    dispatch(config, database)
+
+
+@pytest.mark.parametrize('delivered', ['before_code', 'at_pr'], indirect=True)
+@pytest.mark.parametrize('limit', [1, 3])
+def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github, feed, poll, limit):
+    config_file.write_text(config_file.read_text().replace('ci_fix_attempts = 3', f'ci_fix_attempts = {limit}'))
+    initial_comments = len(fake_github.posts('/issues/7/comments'))
+    for index in range(limit + 2):
+        # Recarrega a configuração e reabre o banco a cada despacho, como após um reinício.
+        config = Config.load(config_file)
+        commit = f'{index + 1:040x}'
+        fail_commit(config, database, fake_bb, feed, poll, commit)
+        tells = fake_bb.calls(['thread', 'tell'])
+        assert len(tells) == min(index + 1, limit)
+        assert len(effects(database, 'tell')) == min(index + 1, limit)
+        assert all(json.loads(call['stdin'].split('Dados dos eventos (JSON):\n')[1])[0]['kind'] == 'ci_failure'
+                   for call in tells)
+        comments = [effect for effect in effects(database, 'comment') if effect['dedupe_key'] == 'ci-limit']
+        assert len(comments) == int(index >= limit)
+        if comments:
+            comment_effect, = comments
+            assert comment_effect['state'] == 'accepted'
+            assert json.loads(comment_effect['receipt'])['id']
+            posted, = [call for call in fake_github.posts('/issues/7/comments')
+                       if 'A tarefa aguarda um humano' in call['body']['body']]
+            assert posted['states'][comment_effect['id']] == 'inflight'
+            assert f'depois de {limit} tentativas' in posted['body']['body']
+            assert f"superagent-effect: {comment_effect['id']}" in posted['body']['body']
+        for _ in range(2):
+            assert poll()['inserted'] == 0
+            dispatch(Config.load(config_file), database)
+        assert len(fake_bb.calls(['thread', 'tell'])) == min(index + 1, limit)
+    assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
+    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
+    with sqlite3.connect(database) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 8
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert db.execute('''SELECT COUNT(*) FROM triggers JOIN effect_triggers ON identity = trigger_id
+                             JOIN effects ON effect_id = effects.id WHERE dedupe_key = 'ci-limit' ''').fetchone()[0] == 2
+
+
+@pytest.mark.parametrize('kind', ['comment', 'inline', 'review'])
+def test_ci_limit_keeps_human_feedback(delivered, database, fake_bb, fake_github, feed, poll, kind):
+    config = replace(delivered, ci_fix_attempts=1)
+    feed.checks['a' * 40] = [check()]
+    poll()
+    dispatch(config, database)
+    fake_bb.configure(commit='b' * 40)
+    next_completed(fake_bb)
+    dispatch(config, database)
+    feed.checks['b' * 40] = [check()]
+    if kind == 'comment':
+        feed.comments = [pr_comment()]
+    elif kind == 'inline':
+        feed.inline = [inline()]
+    else:
+        feed.reviews[12] = [review()]
+    poll()
+    dispatch(config, database)
+    first, second = fake_bb.calls(['thread', 'tell'])
+    assert 'ci_failure' in first['stdin']
+    assert 'ci_failure' not in second['stdin']
+    payload = json.loads(second['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert [event['kind'] for event in payload] == [{'comment': 'pr_comment', 'inline': 'review_comment', 'review': 'review'}[kind]]
+    assert len([call for call in fake_github.posts('/issues/7/comments') if 'aguarda um humano' in call['body']['body']]) == 1
+    event = {'comment': feed.comments, 'inline': feed.inline, 'review': feed.reviews.get(12, [])}[kind][0]
+    event['body'] = 'Depois do limite, inclua outro teste.'
+    assert poll()['inserted'] == 1
+    dispatch(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 3
+    assert event['body'] in fake_bb.calls(['thread', 'tell'])[-1]['stdin']
+    assert len([call for call in fake_github.posts('/issues/7/comments') if 'aguarda um humano' in call['body']['body']]) == 1
+
+
+def test_ci_limit_is_per_task(delivered, database, fake_bb, fake_github, feed, poll, run_cycle):
+    config = replace(delivered, ci_fix_attempts=1)
+    feed.checks['a' * 40] = [check()]
+    poll()
+    dispatch(config, database)
+    fail_commit(config, database, fake_bb, feed, poll, 'b' * 40)
+    first, second = add_second_task(config, database, run_cycle, fake_bb)
+    assert second['last_delivered_commit'] == 'b' * 40
+    poll()
+    dispatch(config, database)
+    assert [call['args'][2] for call in fake_bb.calls(['thread', 'tell'])] == [first['thread_id'], second['thread_id']]
+    exhausted, = [effect for effect in effects(database, 'comment') if effect['dedupe_key'] == 'ci-limit']
+    assert exhausted['task_id'] == first['id']
+    assert not any('aguarda um humano' in call['body']['body'] for call in fake_github.posts('/issues/8/comments'))
+
+
+def test_ci_limit_comment_reconciles_after_crash(delivered, database, fake_bb, fake_github, feed, poll):
+    from fake_github import Crash
+
+    config = replace(delivered, ci_fix_attempts=1)
+    feed.checks['a' * 40] = [check()]
+    poll()
+    dispatch(config, database)
+    fake_bb.configure(commit='b' * 40)
+    next_completed(fake_bb)
+    dispatch(config, database)
+    feed.checks['b' * 40] = [check()]
+    poll()
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    effect, = [effect for effect in effects(database, 'comment') if effect['dedupe_key'] == 'ci-limit']
+    assert effect['state'] == 'inflight'
+    fake_github.crash_after = None
+    for _ in range(2):
+        poll()
+        dispatch(config, database)
+    effect, = [effect for effect in effects(database, 'comment') if effect['dedupe_key'] == 'ci-limit']
+    assert effect['state'] == 'accepted' and json.loads(effect['receipt'])['id']
+    assert len([call for call in fake_github.posts('/issues/7/comments') if 'aguarda um humano' in call['body']['body']]) == 1
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+
+
+def collect_ci_across_delivery(config, database, fake_bb, feed):
+    feed.checks['a' * 40] = [check()]
+    feed.checks['b' * 40] = [check()]
+    def interleave(request):
+        response = feed.respond(request)
+        if request.url.path.endswith(f"/commits/{'a' * 40}/check-runs"):
+            fake_bb.configure(commit='b' * 40)
+            next_completed(fake_bb)
+            dispatch(config, database)
+        return response
+    ingest(config, database, transport=httpx.MockTransport(interleave), clock=lambda: CYCLE)
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'b' * 40
+
+
+def test_ci_attempt_counts_message_not_triggers(delivered, database, fake_bb, fake_github, feed, poll):
+    config = replace(delivered, ci_fix_attempts=2)
+    collect_ci_across_delivery(config, database, fake_bb, feed)
+    poll()
+    dispatch(config, database)
+    first, = fake_bb.calls(['thread', 'tell'])
+    events = json.loads(first['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert [event['kind'] for event in events] == ['ci_failure', 'ci_failure']
+    fail_commit(config, database, fake_bb, feed, poll, 'c' * 40)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert not any(effect['dedupe_key'] == 'ci-limit' for effect in effects(database))
+    fail_commit(config, database, fake_bb, feed, poll, 'd' * 40)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert len([call for call in fake_github.posts('/issues/7/comments') if 'depois de 2 tentativas' in call['body']['body']]) == 1
+
+
+@pytest.mark.parametrize('state', ['pending', 'uncertain'])
+def test_ci_reserves_unconfirmed_attempt(delivered, database, fake_bb, feed, poll, state):
+    config = replace(delivered, ci_fix_attempts=1)
+    collect_ci_across_delivery(config, database, fake_bb, feed)
+    db = store.connect(database)
+    create_tells(db, config.ci_fix_attempts)
+    db.close()
+    if state == 'uncertain':
+        fake_bb.configure(tell={'deliver': False, 'raw': 'recibo perdido'})
+        dispatch(config, database)
+    effect, = effects(database, 'tell')
+    assert effect['state'] == state
+    poll()
+    dispatch(config, database)
+    assert len(effects(database, 'tell')) == len(fake_bb.calls(['thread', 'tell'])) == 1
+    assert not any(effect['dedupe_key'] == 'ci-limit' for effect in effects(database))
+    if state == 'uncertain':
+        dispatch(config, database)
+        assert not any(effect['dedupe_key'] == 'ci-limit' for effect in effects(database))
+        assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'pending'
+        fake_bb.configure(tell={})
+        dispatch(config, database)
+    dispatch(config, database)
+    assert len(effects(database, 'tell')) == 1
+    assert len([effect for effect in effects(database) if effect['dedupe_key'] == 'ci-limit']) == 1
+
+
+def test_human_feedback_does_not_spend_ci_attempt(delivered, database, fake_bb, feed, poll):
+    config = replace(delivered, ci_fix_attempts=1)
+    feed.inline = [inline()]
+    poll()
+    dispatch(config, database)
+    feed.checks['a' * 40] = [check()]
+    poll()
+    dispatch(config, database)
+    first, second = fake_bb.calls(['thread', 'tell'])
+    assert 'ci_failure' not in first['stdin']
+    assert 'ci_failure' in second['stdin']
+    assert not any(effect['dedupe_key'] == 'ci-limit' for effect in effects(database))
+    fail_commit(config, database, fake_bb, feed, poll, 'b' * 40)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert len([effect for effect in effects(database) if effect['dedupe_key'] == 'ci-limit']) == 1

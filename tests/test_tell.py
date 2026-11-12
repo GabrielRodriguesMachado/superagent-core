@@ -103,14 +103,14 @@ def test_no_thread_leaves_following_triggers_unconsumed(database, config, run_cy
     assert len(rows(database, "effect_triggers")) == 2
 
 
-def test_tell_and_consumption_roll_back_together(following, database):
+def test_tell_and_consumption_roll_back_together(following, database, config):
     with sqlite3.connect(database) as db:
         db.execute("""CREATE TRIGGER fail_link BEFORE INSERT ON effect_triggers
                       BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
     db = connect(database)
     try:
         with pytest.raises(sqlite3.IntegrityError):
-            create_tells(db)
+            create_tells(db, config.ci_fix_attempts)
     finally:
         db.close()
     assert tells(database) == []

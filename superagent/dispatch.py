@@ -37,7 +37,7 @@ def create_tasks(db, machine: str, approval: str) -> int:
     return count
 
 
-def create_tells(db):
+def create_tells(db, ci_fix_attempts: int):
     with db:
         db.execute("BEGIN IMMEDIATE")
         tasks = db.execute("""
@@ -46,10 +46,36 @@ def create_tells(db):
         """).fetchall()
         for task in tasks:
             triggers = db.execute("""
-                SELECT identity, task_id FROM triggers WHERE (conversation_url = ? OR task_id = ?) AND decision = 'candidate'
+                SELECT identity, task_id, kind FROM triggers WHERE (conversation_url = ? OR task_id = ?) AND decision = 'candidate'
                 AND NOT EXISTS (SELECT 1 FROM effect_triggers WHERE trigger_id = triggers.identity)
                 ORDER BY created_at, rowid
             """, (task["conversation_url"], task["id"])).fetchall()
+            ci = [trigger for trigger in triggers if trigger["kind"] == "ci_failure"]
+            if ci:
+                attempts, accepted = db.execute("""
+                    SELECT COUNT(*), COUNT(CASE WHEN state = 'accepted' THEN 1 END) FROM effects
+                    WHERE task_id = ? AND kind = 'tell' AND EXISTS (
+                        SELECT 1 FROM effect_triggers JOIN triggers ON trigger_id = identity
+                        WHERE effect_id = effects.id AND triggers.kind = 'ci_failure'
+                    )
+                """, (task["id"],)).fetchone()
+                exhausted = db.execute("SELECT id FROM effects WHERE task_id = ? AND dedupe_key = 'ci-limit'",
+                                       (task["id"],)).fetchone()
+                if exhausted or attempts >= ci_fix_attempts:
+                    # Efeitos sem recibo reservam tentativas, mas não confirmam avisos recebidos.
+                    if not exhausted and accepted >= ci_fix_attempts:
+                        number = db.execute("SELECT number FROM conversations WHERE url = ?",
+                                            (task["conversation_url"],)).fetchone()[0]
+                        effect_id = publication.enqueue(db, task["id"], "comment", "ci-limit", {
+                            "number": number,
+                            "body": f"O CI continuou falhando depois de {accepted} tentativas. A tarefa aguarda um humano.",
+                        })
+                    else:
+                        effect_id = exhausted["id"] if exhausted else None
+                    if effect_id:
+                        db.executemany("INSERT INTO effect_triggers VALUES (?, ?)",
+                                       [(trigger["identity"], effect_id) for trigger in ci])
+                    triggers = [trigger for trigger in triggers if trigger["kind"] != "ci_failure"]
             if not triggers:
                 continue
             plan = db.execute("SELECT approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
@@ -188,7 +214,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         created = create_tasks(db, config.bb.machine, config.approval)
         reconcile(db, config.bb.project, api)
-        create_tells(db)
+        create_tells(db, config.ci_fix_attempts)
         failures = publication.create_deliveries(db, api)
         pending = db.execute("""
             SELECT effects.*, tasks.thread_id, tasks.approval, conversations.repository, conversations.number, triggers.title, triggers.body

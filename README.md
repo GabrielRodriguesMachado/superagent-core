@@ -25,7 +25,7 @@ uv run python -m superagent.cli approve TASK_ID 1 --approver alice --config conf
 uv run python -m superagent.cli retry EFFECT_ID --requester alice --config config.toml --database superagent.sqlite3
 ```
 
-Ajuste `repository`, `agent_login`, `allowed_authors`, `approval`, `[github].policy`, `[bb]` e `[machines.<nome>]` no TOML.
+Ajuste `repository`, `agent_login`, `allowed_authors`, `approval`, `[github].policy`, `[github].ci_fix_attempts`, `[bb]` e `[machines.<nome>]` no TOML.
 `approval` é obrigatório, sem valor padrão: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
 Cada máquina exige `permission_mode`: `accept-edits`, `auto` ou `full`.
 A máquina de `[bb].machine` deve existir em `[machines]`.
@@ -389,6 +389,19 @@ Seu corpo lista `name`, `conclusion`, `html_url` e, quando for texto, `output.ti
 O núcleo aceita `output.title: null`; não consulta anotações nem logs do job.
 A mensagem pede reprodução local com os testes do projeto, correção e commit.
 
+`[github].ci_fix_attempts` é obrigatório, inteiro maior que zero, sem valor padrão. O exemplo usa `ci_fix_attempts = 3`.
+Uma tentativa é um aviso `tell` com falha de CI, mesmo quando o lote contém várias falhas.
+O núcleo conta esses efeitos por tarefa, usando `effects` e `effect_triggers`; reiniciar o processo não zera a contagem.
+Efeitos pendentes ou sem recibo reservam tentativas para impedir envios além do limite, inclusive com comandos concorrentes.
+Enquanto falta confirmar esses avisos, novas falhas de CI aguardam; a política existente de reconciliação e `retry` permanece.
+
+Após confirmar N avisos, uma falha nova gera um único comentário na issue de origem:
+“O CI continuou falhando depois de N tentativas. A tarefa aguarda um humano.”
+O núcleo não envia essa falha ao worker. Falhas seguintes ficam vinculadas ao mesmo comentário, sem novo aviso ou comentário.
+O comentário usa efeito, marcador, recibo e reconciliação comuns. Não há migração de banco; a versão permanece 8.
+Comentários, comentários de revisão e revisões de autores permitidos continuam chegando ao worker, inclusive em lotes com CI bloqueado.
+O limite não encerra a tarefa nem impede a entrega de correções solicitadas por humanos.
+
 Se o PR estiver fechado, o núcleo grava `closed_at` e `closed_reason`: `merged` se mesclado, ou `closed` caso contrário.
 O encerramento é definitivo nesta fatia, mesmo se o GitHub reabrir o PR.
 Depois disso, `ingest` não consulta estado, revisões ou CI dessa tarefa.
@@ -432,7 +445,7 @@ Configure o prazo de parada do ambiente para permitir que o passo em andamento t
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Não há aprovação por comentário, reabertura de tarefa, limite de tentativas de CI, commit statuses legados ou webhooks nesta fatia.
+- Não há aprovação por comentário, reabertura de tarefa, commit statuses legados ou webhooks nesta fatia.
 - O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.

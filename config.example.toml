@@ -5,6 +5,7 @@ allowed_authors = ["gabrielbren"]
 
 [github]
 policy = "explicit"
+ci_fix_attempts = 3
 
 [bb]
 project = "proj_3kn2zgan5c"

@@ -25,6 +25,7 @@ class Config:
     bb: BBConfig
     approval: str
     machines: dict[str, str]
+    ci_fix_attempts: int
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -35,6 +36,7 @@ class Config:
             login = data["agent_login"]
             authors = data["allowed_authors"]
             policy = data["github"]["policy"]
+            ci_fix_attempts = data["github"]["ci_fix_attempts"]
             bb = data["bb"]
             approval = data["approval"]
             machines = data["machines"]
@@ -47,7 +49,8 @@ class Config:
                 and all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in authors)
                 and policy in ("explicit", "candidate", "ignore")
                 and set(data) == {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines"}
-                and set(data["github"]) == {"policy"}
+                and set(data["github"]) == {"policy", "ci_fix_attempts"}
+                and type(ci_fix_attempts) is int and ci_fix_attempts > 0
                 and isinstance(bb, dict)
                 and set(bb) == {"project", "machine", "provider", "model"}
                 and all(isinstance(value, str) and value.strip() for value in bb.values())
@@ -61,7 +64,7 @@ class Config:
             )
             if valid:
                 return cls(repository, login, tuple(authors), policy, BBConfig(**bb), approval,
-                           {name: machine["permission_mode"] for name, machine in machines.items()})
+                           {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts)
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, bb, approval e machines.")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval e machines.")

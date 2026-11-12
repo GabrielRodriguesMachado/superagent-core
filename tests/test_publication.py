@@ -136,7 +136,7 @@ def test_each_readiness_condition_blocks(ready, database, config, fake_bb, fake_
     else:
         run_cycle(comments=[comment(body='Ajuste o plano')])
         db = connect(database)
-        create_tells(db)
+        create_tells(db, config.ci_fix_attempts)
         with db:
             db.execute("UPDATE effects SET state = ? WHERE kind = 'tell'", (condition.removeprefix('tell_'),))
         db.close()
@@ -435,7 +435,7 @@ def test_preparation_rechecks_local_readiness_after_external_reads(ready, databa
             else:
                 run_cycle(comments=[comment(body='Novo requisito')])
                 db = connect(database)
-                create_tells(db)
+                create_tells(db, config.ci_fix_attempts)
                 db.close()
         return response
     dispatch(config, database, transport=httpx.MockTransport(interleave))
