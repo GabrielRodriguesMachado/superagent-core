@@ -106,7 +106,7 @@ def test_agent_structured_output_with_optional_question(pending, monkeypatch, ac
         value['question'] = 'Qual resultado?'
     model = ScriptedModel(responses=[output(value)])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
-    assert router_agent.decide(MODEL, context_from(pending)) == value
+    assert router_agent.decide(MODEL, context_from(pending)).value == value
     assert len(model.offered) == 1 and model.responses == []
 
 

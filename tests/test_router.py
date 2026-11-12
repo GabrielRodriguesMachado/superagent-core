@@ -216,7 +216,9 @@ def test_extra_field_is_discarded_before_storage_and_next_context(
     contexts = []
     following = route(router_config, pending,
                       decide=lambda _, context: contexts.append(context) or decision('ignore'))
-    assert len(contexts) == 1 and contexts[0]['decisions'] == [saved]
+    assert len(contexts) == 1
+    assert contexts[0]['decisions'] == [{key: value for key, value in saved.items()
+                                       if key not in ('input_tokens', 'output_tokens')}]
     with sqlite3.connect(pending) as db:
         dump = '\n'.join(db.iterdump())
     captured = capsys.readouterr()
