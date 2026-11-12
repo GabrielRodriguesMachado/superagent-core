@@ -17,6 +17,13 @@ class BBConfig:
 
 
 @dataclass(frozen=True)
+class RouterConfig:
+    model: str
+    daily_event_limit: int
+    cycle_event_limit: int
+
+
+@dataclass(frozen=True)
 class Config:
     repository: str
     agent_login: str
@@ -26,6 +33,7 @@ class Config:
     approval: str
     machines: dict[str, str]
     ci_fix_attempts: int
+    router: RouterConfig | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -40,6 +48,15 @@ class Config:
             bb = data["bb"]
             approval = data["approval"]
             machines = data["machines"]
+            router = data.get("router")
+            if policy == "router":
+                if (not isinstance(router, dict)
+                        or set(router) != {"model", "daily_event_limit", "cycle_event_limit"}
+                        or not isinstance(router["model"], str)
+                        or not re.fullmatch(r"[a-zA-Z0-9_-]+:[^\s:]+", router["model"])
+                        or any(type(router[key]) is not int or router[key] <= 0
+                               for key in ("daily_event_limit", "cycle_event_limit"))):
+                    raise ValueError("router")
             valid = (
                 isinstance(repository, str)
                 and re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository)
@@ -47,8 +64,9 @@ class Config:
                 and re.fullmatch(r"[A-Za-z0-9-]+", login)
                 and isinstance(authors, list)
                 and all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in authors)
-                and policy in ("explicit", "candidate", "ignore")
-                and set(data) == {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines"}
+                and policy in ("explicit", "candidate", "ignore", "router")
+                and set(data) == ({"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines"}
+                                  | ({"router"} if policy == "router" else set()))
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int and ci_fix_attempts > 0
                 and isinstance(bb, dict)
@@ -64,7 +82,8 @@ class Config:
             )
             if valid:
                 return cls(repository, login, tuple(authors), policy, BBConfig(**bb), approval,
-                           {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts)
+                           {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts,
+                           RouterConfig(**router) if router is not None else None)
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval e machines.")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval, machines e router (model, daily_event_limit e cycle_event_limit).")

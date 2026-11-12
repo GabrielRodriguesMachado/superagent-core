@@ -1,0 +1,462 @@
+from dataclasses import replace
+from datetime import timedelta, timezone
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+import httpx
+import pytest
+
+from conftest import BASELINE, CYCLE, comment, issue, rows
+from superagent import cli, store
+from superagent.config import Config, RouterConfig, SuperagentError
+from superagent.dispatch import dispatch
+from superagent.ingest import ingest
+from superagent.route import route
+from test_pr_followup import PRFeed, PR_URL
+from test_run import Cycles
+
+
+MODEL = 'anthropic:claude-haiku-5-5'
+URL = 'https://api.github.com/repos/owner/project/issues/7'
+
+
+@pytest.fixture
+def router_config(config):
+    return replace(config, policy='router', router=RouterConfig(MODEL, 100, 10))
+
+
+@pytest.fixture
+def router_file(config_file):
+    config_file.write_text(config_file.read_text().replace('"explicit"', '"router"') +
+                           '\n[router]\nmodel = "anthropic:claude-haiku-5-5"\ndaily_event_limit = 100\ncycle_event_limit = 10\n')
+    return config_file
+
+
+def decision(action='start_task', **changes):
+    return {'action': action, 'reason': 'Pedido claro.', 'question': None, **changes}
+
+
+def other_issue(number=8, **changes):
+    return issue(id=number, number=number, url=URL.rsplit('/', 1)[0] + f'/{number}', body='Corrija o cálculo.', **changes)
+
+
+@pytest.fixture
+def pending(router_config, database, run_cycle):
+    run_cycle([issue(body='Corrija o cálculo.')], selected_config=router_config)
+    return database
+
+
+def test_router_configuration(router_file, router_config):
+    assert Config.load(router_file) == router_config
+
+
+@pytest.mark.parametrize('key,value', [
+    ('model', None), ('model', '""'), ('model', '"   "'), ('model', '123'), ('model', '"haiku"'),
+    ('model', '"anthropic:"'), ('model', '"anthropic:bad model"'),
+    *[(key, value) for key in ('daily_event_limit', 'cycle_event_limit')
+      for value in (None, '0', '-1', 'true', '1.5', '"10"')],
+])
+def test_invalid_router_configuration(router_file, key, value):
+    lines = router_file.read_text().splitlines()
+    # O model de [bb] continua válido; somente [router] muda.
+    position = lines.index('[router]')
+    lines = lines[:position] + [line if not line.startswith(key + ' =') else
+                               '' if value is None else f'{key} = {value}' for line in lines[position:]]
+    router_file.write_text('\n'.join(lines))
+    with pytest.raises(SuperagentError, match='router'):
+        Config.load(router_file)
+
+
+def test_missing_router_table(config_file):
+    config_file.write_text(config_file.read_text().replace('"explicit"', '"router"'))
+    with pytest.raises(SuperagentError, match='router'):
+        Config.load(config_file)
+
+
+@pytest.mark.parametrize('policy', ['explicit', 'candidate', 'ignore'])
+def test_router_table_forbidden_with_other_policy(router_file, policy):
+    router_file.write_text(router_file.read_text().replace('policy = "router"', f'policy = "{policy}"'))
+    with pytest.raises(SuperagentError, match='router'):
+        Config.load(router_file)
+
+
+@pytest.mark.parametrize('changes,expected', [
+    ({'body': 'Corrija.'}, ('router_pending', None)),
+    ({'body': '@robot corrija.'}, ('candidate', None)),
+    ({'body': 'Corrija.', 'title': '@robot pedido'}, ('candidate', None)),
+    ({'body': 'Corrija.', 'user': {'login': 'mallory'}}, ('ignored', 'author')),
+    ({'body': 'Corrija.', 'user': {'login': 'RoBoT'}}, ('ignored', 'self')),
+    ({'body': 'Corrija.', 'created_at': BASELINE.isoformat()}, ('ignored', 'baseline')),
+    ({'body': 'Corrija.', 'created_at': '2025-01-01T00:00:00Z'}, ('ignored', 'baseline')),
+])
+def test_router_fast_path(router_config, database, run_cycle, changes, expected):
+    run_cycle([issue(**changes)], selected_config=router_config)
+    event, = rows(database, 'triggers')
+    assert (event['decision'], event['reason']) == expected
+
+
+def test_explicit_never_pending(config, database, run_cycle):
+    run_cycle([issue(body='Corrija.')], [comment(body='Explique.')])
+    assert [(event['decision'], event['reason']) for event in rows(database, 'triggers')] == [('ignored', 'mention')] * 2
+    assert route(config, database)['status'] == 'disabled'
+
+
+@pytest.mark.parametrize('closed', [False, True])
+def test_task_origin_and_pr_preserve_fast_path(router_config, database, run_cycle, closed):
+    run_cycle([issue()], selected_config=router_config)
+    dispatch(router_config, database)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE tasks SET pr_number = 12, closed_at = ?, closed_reason = ?',
+                   (CYCLE.isoformat() if closed else None, 'merged' if closed else None))
+    feed = PRFeed()
+    feed.comments = [comment(body='Corrija.'), comment(id=457, issue_url=PR_URL, body='Corrija o PR.')]
+    ingest(router_config, database, clock=lambda: CYCLE, transport=feed.transport)
+    events = rows(database, 'triggers')[1:]
+    assert [event['kind'] for event in events] == ['comment', 'pr_comment']
+    assert [(event['decision'], event['reason']) for event in events] == ([('ignored', 'closed')] * 2 if closed else [('candidate', None)] * 2)
+
+
+def test_pending_does_not_act_in_three_dispatch_cycles(pending, router_config, fake_bb):
+    for _ in range(3):
+        dispatch(router_config, pending)
+    assert rows(pending, 'tasks') == rows(pending, 'effects') == []
+    assert fake_bb.calls() == []
+    assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
+
+
+@pytest.mark.parametrize('approval', ['before_code', 'at_pr'])
+def test_start_task_uses_config_and_spawns_once(pending, router_config, fake_bb, approval):
+    router_config = replace(router_config, approval=approval,
+                            bb=replace(router_config.bb, machine='other-machine'), machines={'other-machine': 'full'})
+    fake_bb.configure(machines=[{'name': 'other-machine', 'status': 'connected'}])
+    result = route(router_config, pending, decide=lambda model, context: decision(), clock=lambda: CYCLE)
+    assert result['conversations_decided']['start_task'] == 1
+    assert rows(pending, 'tasks') == rows(pending, 'effects') == []
+    for _ in range(3):
+        dispatch(router_config, pending)
+    task, = rows(pending, 'tasks')
+    effect, = rows(pending, 'effects')
+    assert task['approval'] == approval and effect['machine'] == 'other-machine'
+    spawn, = fake_bb.calls(['thread', 'spawn'])
+    assert ('--plan' in spawn['args']) == (approval == 'before_code')
+    assert 'other-machine' in spawn['args']
+    assert route(router_config, pending, decide=lambda *_: pytest.fail('Evento decidido voltou à fila'))['conversations_decided']['start_task'] == 0
+
+
+def test_ignore_creates_no_effect(pending, router_config, fake_bb):
+    route(router_config, pending, decide=lambda *_: decision('ignore'))
+    dispatch(router_config, pending)
+    assert [(event['decision'], event['reason']) for event in rows(pending, 'triggers')] == [('ignored', 'router_ignore')]
+    assert rows(pending, 'effects') == rows(pending, 'tasks') == fake_bb.calls() == []
+
+
+def test_grouping_and_conversation_order(router_config, database, run_cycle):
+    run_cycle([other_issue(created_at='2026-01-01T15:00:00Z'), issue(body='Corrija.')],
+              [comment(body='Detalhe.')], selected_config=router_config)
+    calls = []
+    def decide(model, context):
+        assert model == MODEL
+        calls.append(context)
+        return decision()
+    route(router_config, database, decide=decide)
+    assert [call['conversation']['number'] for call in calls] == [7, 8]
+    assert [len(call['pending_event_ids']) for call in calls] == [2, 1]
+    events = {event['kind']: event for event in rows(database, 'triggers') if event['conversation_url'] == URL}
+    assert (events['issue']['decision'], events['issue']['reason']) == ('ignored', 'router_grouped')
+    assert (events['comment']['decision'], events['comment']['reason']) == ('candidate', None)
+
+
+@pytest.mark.parametrize('value', [None, 'start_task', {}, decision('execute'), decision('ask'),
+    decision('ask', question=' '), decision(reason='x' * 501), decision(reason=''),
+    decision('ask', question='x' * 2001), decision(question='Inesperada'), decision(machine='other'),
+])
+def test_invalid_output_is_audited_without_effect(pending, router_config, value, fake_bb):
+    result = route(router_config, pending, decide=lambda *_: value)
+    event, = rows(pending, 'triggers')
+    saved, = rows(pending, 'router_decisions')
+    assert (event['decision'], event['reason']) == ('ignored', 'router_invalid')
+    assert saved['action'] == 'invalid' and saved['error']
+    assert saved['reason'] is saved['question'] is saved['receipt'] is None
+    assert len(result['conversations_failed']) == 1
+    assert result['conversations_decided']['invalid'] == 1
+    dispatch(router_config, pending)
+    assert rows(pending, 'effects') == rows(pending, 'tasks') == fake_bb.calls() == []
+
+
+def test_execution_failure_isolated_retry_and_cli(pending, router_config, router_file, run_cycle, monkeypatch, capsys):
+    run_cycle([other_issue()], selected_config=router_config)
+    calls = []
+    def decide(model, context):
+        calls.append(context['conversation']['number'])
+        if context['conversation']['number'] == 7:
+            raise RuntimeError('falha interna')
+        return decision('ignore')
+    monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide))
+    assert cli.main(['route', '--config', str(router_file), '--database', str(pending)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert calls == [7, 8]
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha na execução do router.'}]
+    assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored']
+    assert len(rows(pending, 'router_decisions')) == 1
+    result = route(router_config, pending, decide=lambda *_: decision())
+    assert result['conversations_decided']['start_task'] == 1
+    assert len(rows(pending, 'router_decisions')) == 2
+
+
+def test_cycle_limit_counts_calls_including_failure(pending, router_config, run_cycle):
+    run_cycle([other_issue(), other_issue(9)], selected_config=router_config)
+    router_config = replace(router_config, router=replace(router_config.router, cycle_event_limit=2))
+    calls = []
+    def decide(model, context):
+        calls.append(context['conversation']['number'])
+        if len(calls) == 1:
+            raise TimeoutError()
+        return decision('ignore')
+    result = route(router_config, pending, decide=decide)
+    assert calls == [7, 8] and result['limit_reached'] == 'cycle'
+    assert 'Prazo' in result['conversations_failed'][0]['error']
+    assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored', 'router_pending']
+
+
+def test_daily_limit_utc_and_next_day(pending, router_config, run_cycle):
+    run_cycle([other_issue(), other_issue(9)], selected_config=router_config)
+    router_config = replace(router_config, router=replace(router_config.router, daily_event_limit=2))
+    calls = []
+    def decide(*args):
+        calls.append(args)
+        return decision('ignore') if len(calls) == 1 else decision('invalid')
+    result = route(router_config, pending, decide=decide, clock=lambda: CYCLE)
+    assert result['limit_reached'] == 'daily' and len(calls) == 2
+    for _ in range(2):
+        result = route(router_config, pending, decide=decide, clock=lambda: CYCLE.astimezone(timezone(timedelta(hours=-3))))
+        assert result['limit_reached'] == 'daily' and len(calls) == 2
+    result = route(router_config, pending, decide=decide, clock=lambda: CYCLE + timedelta(days=1))
+    assert result['limit_reached'] is None and len(calls) == 3
+
+
+def test_audit_and_events_arriving_during_call(pending, router_config, run_cycle):
+    before = rows(pending, 'triggers')[0]
+    def decide(model, context):
+        run_cycle(comments=[comment(body='Novo detalhe')], selected_config=router_config)
+        return decision('ignore', reason='Não pede trabalho.')
+    route(router_config, pending, decide=decide, clock=lambda: CYCLE)
+    saved, = rows(pending, 'router_decisions')
+    assert saved == {'id': saved['id'], 'conversation_url': URL, 'action': 'ignore', 'reason': 'Não pede trabalho.',
+                     'question': None, 'model': MODEL, 'created_at': CYCLE.isoformat(), 'error': None,
+                     'receipt': None, 'publication_error': None}
+    assert rows(pending, 'router_decision_events') == [{'trigger_id': before['identity'], 'decision_id': saved['id']}]
+    assert [event['decision'] for event in rows(pending, 'triggers')] == ['ignored', 'router_pending']
+
+
+def test_decision_and_event_update_are_atomic(pending, router_config):
+    before = rows(pending, 'triggers')
+    with sqlite3.connect(pending) as db:
+        db.execute("""CREATE TRIGGER fail_link BEFORE INSERT ON router_decision_events
+                      BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
+    result = route(router_config, pending, decide=lambda *_: decision())
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha ao gravar decisão do router.'}]
+    assert rows(pending, 'triggers') == before
+    assert rows(pending, 'router_decisions') == rows(pending, 'router_decision_events') == []
+
+
+def ask(*args):
+    return decision('ask', reason='Pedido ambíguo.', question='Qual resultado você espera?')
+
+
+def test_ask_once_and_author_reply(pending, router_config, run_cycle, fake_github, fake_bb):
+    assert route(router_config, pending, decide=ask)['questions_published'] == 1
+    saved, = rows(pending, 'router_decisions')
+    assert json.loads(saved['receipt'])['id'] == fake_github.comments[0]['id']
+    assert fake_github.comments[0]['body'] == f"Qual resultado você espera?\n\n<!-- superagent-router: {saved['id']} -->"
+    for _ in range(3):
+        route(router_config, pending, decide=lambda *_: pytest.fail('Não deve decidir novamente'))
+        dispatch(router_config, pending)
+    assert len(fake_github.posts('/issues/7/comments')) == 1
+    assert rows(pending, 'triggers')[0]['reason'] == 'router_ask'
+    assert rows(pending, 'tasks') == fake_bb.calls() == []
+    run_cycle(comments=[comment(id=800, body=fake_github.comments[0]['body'], user={'login': 'robot'}),
+                        comment(id=801, body='Espero a média correta.')], selected_config=router_config)
+    assert [(e['decision'], e['reason']) for e in rows(pending, 'triggers')[1:]] == [('ignored', 'self'), ('router_pending', None)]
+    calls = []
+    def decide(model, context):
+        calls.append(context)
+        return decision()
+    route(router_config, pending, decide=decide)
+    assert len(calls) == 1 and len(calls[0]['events']) == 3
+    assert calls[0]['decisions'] == [saved]
+    assert len(calls[0]['pending_event_ids']) == 1
+    dispatch(router_config, pending)
+    assert len(rows(pending, 'tasks')) == len(fake_bb.calls(['thread', 'spawn'])) == 1
+
+
+@pytest.mark.parametrize('lost_response', [False, True])
+def test_ask_failure_reconciles_before_retry(pending, router_config, fake_github, lost_response):
+    from fake_github import Crash
+    if lost_response:
+        fake_github.crash_after = '/issues/7/comments'
+        with pytest.raises(Crash):
+            route(router_config, pending, decide=ask)
+        fake_github.crash_after = None
+    else:
+        fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(500)
+        assert len(route(router_config, pending, decide=ask)['conversations_failed']) == 1
+        fake_github.failures.clear()
+    saved, = rows(pending, 'router_decisions')
+    assert saved['receipt'] is None and saved['action'] == 'ask'
+    assert rows(pending, 'triggers')[0]['reason'] == 'router_ask'
+    for _ in range(3):
+        route(router_config, pending, decide=lambda *_: pytest.fail('Decisão repetida'))
+    assert len(fake_github.comments) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == (1 if lost_response else 2)
+    assert rows(pending, 'router_decisions')[0]['receipt'] is not None
+    assert rows(pending, 'router_decisions')[0]['publication_error'] is None
+    assert [call['method'] for call in fake_github.calls] == (['GET', 'POST', 'GET'] if lost_response else ['GET', 'POST', 'GET', 'POST'])
+
+
+def test_ask_adopts_existing_marker_on_second_page(pending, router_config, fake_github):
+    fake_github.failures[('GET', '/issues/7/comments')] = httpx.Response(500)
+    route(router_config, pending, decide=ask)
+    saved, = rows(pending, 'router_decisions')
+    fake_github.failures.clear()
+    fake_github.comments = [dict(comment(id=i, user={'login': 'robot'}, body='outro'), html_url='https://github.com/comment') for i in range(101)]
+    fake_github.comments[-1]['body'] = f"Pergunta\n\n<!-- superagent-router: {saved['id']} -->"
+    route(router_config, pending, decide=lambda *_: pytest.fail('Decisão repetida'))
+    assert json.loads(rows(pending, 'router_decisions')[0]['receipt'])['id'] == 100
+    assert fake_github.posts('/issues/7/comments') == []
+
+
+def test_question_failure_isolated_and_rate_limit(pending, router_config, run_cycle, fake_github):
+    run_cycle([other_issue()], selected_config=router_config)
+    fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(500)
+    result = route(router_config, pending, decide=ask, clock=lambda: CYCLE)
+    assert len(result['conversations_failed']) == 1 and result['questions_published'] == 1
+    fake_github.failures.clear()
+    fake_github.failures[('GET', '/issues/7/comments')] = httpx.Response(429, headers={'retry-after': '60'})
+    result = route(router_config, pending, decide=ask, clock=lambda: CYCLE)
+    assert result['status'] == 'rate_limited'
+    assert rows(pending, 'source_state')[0]['next_poll_at'] == (CYCLE + timedelta(seconds=60)).isoformat()
+    before = len(fake_github.calls)
+    route(router_config, pending, decide=ask, clock=lambda: CYCLE + timedelta(seconds=1))
+    assert len(fake_github.calls) == before
+    fake_github.failures.clear()
+    route(router_config, pending, decide=ask, clock=lambda: CYCLE + timedelta(seconds=60))
+    assert len(fake_github.comments) == 2
+
+
+def test_run_router_order(router_file, database, monkeypatch, capsys):
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(2))
+    calls = []
+    for step in ('ingest', 'route', 'sync', 'dispatch'):
+        def execute(*args, step=step):
+            calls.append(step)
+            return {'step_result': step}
+        monkeypatch.setattr(cli, step, execute)
+    assert cli.main(['run', '--config', str(router_file), '--database', str(database), '--interval', '60']) == 0
+    assert calls == ['ingest', 'route', 'sync', 'dispatch'] * 2
+    assert [json.loads(line)['step'] for line in capsys.readouterr().out.splitlines()] == calls
+
+
+def test_no_sdk_import_on_existing_commands():
+    script = "import sys; import superagent.cli; assert not any(k.startswith(('deepagents', 'langchain', 'anthropic')) for k in sys.modules)"
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_model_secret_not_in_results_logs_or_database(pending, router_config, router_file, monkeypatch, capsys, caplog):
+    secret = 'test-anthropic-secret-never-disclose'
+    monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
+    def decide(*args):
+        raise RuntimeError('SDK request failed: ' + secret)
+    monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide))
+    assert cli.main(['route', '--config', str(router_file), '--database', str(pending)]) == 1
+    failed = capsys.readouterr()
+    route(router_config, pending, decide=ask)
+    success = capsys.readouterr()
+    with sqlite3.connect(pending) as db:
+        dump = '\n'.join(db.iterdump())
+    assert secret not in failed.out + failed.err + success.out + success.err + caplog.text + dump
+
+
+def test_v10_preserves_populated_v9(tmp_path):
+    path = tmp_path / 'v9.sqlite3'
+    with sqlite3.connect(path) as db:
+        for migration in (store.SCHEMA_V1, store.MIGRATION_V2, store.MIGRATION_V3, store.MIGRATION_V4,
+                          store.MIGRATION_V5, store.MIGRATION_V6, store.MIGRATION_V7, store.MIGRATION_V8, store.MIGRATION_V9):
+            db.executescript(migration)
+        db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', 'deadline')")
+        db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
+        db.execute("INSERT INTO triggers VALUES ('origin', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL, NULL, NULL, NULL)")
+        db.execute("""INSERT INTO tasks (id, conversation_url, trigger_id, thread_id, created_at, approval, pr_number)
+                      VALUES ('task', 'url', 'origin', 'thread', 'now', 'before_code', 12)""")
+        db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, receipt, created_at, updated_at)
+                      VALUES ('spawn', 'task', 'spawn', 'accepted', 'dev-mac', 'thread', 'now', 'now')""")
+        db.execute("INSERT INTO effect_triggers VALUES ('origin', 'spawn')")
+        db.execute("INSERT INTO triggers VALUES ('followup', 'review_comment', 456, 'url', 'Alice', '', 'corrija', 'later', 'ignored', 'closed', 'task', 'app.py', 42)")
+        db.execute("INSERT INTO plan_revisions VALUES ('task', 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)")
+        db.execute("INSERT INTO file_change_approvals VALUES ('task', 'file', '{}', 0, 1, 'now', '{}', NULL)")
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 9
+    tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions', 'file_change_approvals')
+    before = {table: rows(path, table) for table in tables}
+    db = store.connect(path)
+    try:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 10
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
+    finally:
+        db.close()
+    assert {table: rows(path, table) for table in tables} == before
+
+
+def test_concurrent_route_respects_daily_limit_and_receipt(pending, router_config, fake_github, run_cycle, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import importlib
+    route_module = importlib.import_module('superagent.route')
+    run_cycle([other_issue()], selected_config=router_config)
+    router_config = replace(router_config, router=replace(router_config.router, daily_event_limit=1))
+    entered, waiting, release = Event(), Event(), Event()
+    calls = []
+    original_lock = route_module.fcntl.flock
+    def lock(file, operation):
+        if entered.is_set():
+            waiting.set()
+        original_lock(file, operation)
+    monkeypatch.setattr(route_module.fcntl, 'flock', lock)
+    def decide(*args):
+        calls.append(args)
+        entered.set()
+        assert release.wait(5)
+        return ask()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(route, router_config, pending, decide=decide, clock=lambda: CYCLE)
+        try:
+            assert entered.wait(5)
+            with Path(str(pending.resolve()) + '.router.lock').open('a') as probe:
+                with pytest.raises(BlockingIOError):
+                    original_lock(probe, route_module.fcntl.LOCK_EX | route_module.fcntl.LOCK_NB)
+            second = pool.submit(route, router_config, pending, decide=decide, clock=lambda: CYCLE)
+            assert waiting.wait(5)
+        finally:
+            release.set()
+        results = [first.result(5), second.result(5)]
+    assert len(calls) == 1
+    assert all(result['limit_reached'] == 'daily' for result in results)
+    assert sum(result['questions_published'] for result in results) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == 1
+    assert len(rows(pending, 'router_decisions')) == 1
+    assert [event['decision'] for event in rows(pending, 'triggers')] == ['ignored', 'router_pending']
+
+
+def test_write_failure_does_not_block_other_conversation(pending, router_config, run_cycle):
+    run_cycle([other_issue()], selected_config=router_config)
+    with sqlite3.connect(pending) as db:
+        db.execute("""CREATE TRIGGER fail_decision BEFORE INSERT ON router_decisions
+                      WHEN NEW.conversation_url LIKE '%/7'
+                      BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
+    result = route(router_config, pending, decide=lambda *_: decision('ignore'))
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha ao gravar decisão do router.'}]
+    assert result['conversations_decided']['ignore'] == 1
+    assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored']

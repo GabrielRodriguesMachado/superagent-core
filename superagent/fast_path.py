@@ -55,4 +55,7 @@ def decide(event, config: Config, baseline: datetime, *, has_task: bool) -> tupl
         return "ignored", "mention"
     if datetime.fromisoformat(event.created_at) <= baseline:
         return "ignored", "baseline"
+    if (config.policy == "router" and not has_task and event.kind in ("issue", "comment")
+            and not has_mention(event.title + "\n\n" + event.body, config.agent_login)):
+        return "router_pending", None
     return "candidate", None

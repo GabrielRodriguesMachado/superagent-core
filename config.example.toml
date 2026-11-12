@@ -18,3 +18,9 @@ permission_mode = "full"
 
 [machines.dev-mac]
 permission_mode = "accept-edits"
+
+# Ative somente com github.policy = "router".
+# [router]
+# model = "anthropic:claude-haiku-5-5"
+# daily_event_limit = 100
+# cycle_event_limit = 10

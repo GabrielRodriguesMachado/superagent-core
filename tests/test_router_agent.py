@@ -1,0 +1,132 @@
+import asyncio
+import json
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import Field
+import pytest
+
+from conftest import issue, rows
+from superagent import router_agent
+from superagent.dispatch import dispatch
+from superagent.route import conversation_context, route
+from superagent.store import connect
+from test_router import MODEL, URL, ask, decision, pending, router_config
+
+
+class ScriptedModel(BaseChatModel):
+    model_name: str = MODEL
+    responses: list[AIMessage]
+    offered: list = Field(default_factory=list)
+    received: list = Field(default_factory=list)
+
+    @property
+    def _llm_type(self):
+        return 'scripted-router'
+
+    def bind_tools(self, tools, **kwargs):
+        self.offered.append([convert_to_openai_tool(tool)['function'] for tool in tools])
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.received.append(messages)
+        return ChatResult(generations=[ChatGeneration(message=self.responses.pop(0))])
+
+
+def output(value=None):
+    return AIMessage(content='', tool_calls=[{'name': 'RouterDecision', 'args': value or decision(), 'id': 'decision'}])
+
+
+def read_tools():
+    return AIMessage(content='', tool_calls=[
+        {'name': 'conversation_events', 'args': {}, 'id': 'conversation'},
+        {'name': 'open_tasks', 'args': {}, 'id': 'tasks'},
+    ])
+
+
+def context_from(database):
+    db = connect(database)
+    try:
+        context = conversation_context(db, URL, 'owner/project')
+        context['pending_event_ids'] = [event['identity'] for event in context['events'] if event['decision'] == 'router_pending']
+        return context
+    finally:
+        db.close()
+
+
+def test_agent_tools_data_structured_output_and_truncation(pending, router_config, run_cycle, monkeypatch):
+    run_cycle([issue(id=9, number=9, url=URL[:-1] + '9', title='Outra tarefa')], selected_config=router_config)
+    dispatch(router_config, pending)
+    route(router_config, pending, decide=ask)
+    run_cycle([issue(body='x' * 9000, title='t' * 9000)], selected_config=router_config)
+    context = context_from(pending)
+    model = ScriptedModel(responses=[read_tools(), output()])
+    construction = []
+    def initialize(model_name, **kwargs):
+        construction.append((model_name, kwargs))
+        return model
+    monkeypatch.setattr(router_agent, 'init_chat_model', initialize)
+    assert router_agent.decide(MODEL, context) == decision()
+    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})]
+    assert len(model.offered) == 2
+    for tools in model.offered:
+        names = {tool['name'] for tool in tools}
+        assert names == {'conversation_events', 'open_tasks', 'read_file', 'RouterDecision'}
+        assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
+        schema = next(tool for tool in tools if tool['name'] == 'RouterDecision')['parameters']
+        assert schema['properties']['action']['enum'] == ['start_task', 'ask', 'ignore']
+    replies = {message.name: json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)}
+    assert replies['open_tasks'] == [{'number': 9, 'title': 'Outra tarefa'}]
+    conversation = replies['conversation_events']
+    assert conversation['decisions'][0]['action'] == 'ask'
+    assert conversation['decisions'][0]['question'] == 'Qual resultado você espera?'
+    assert conversation['events'][0]['reason'] == 'router_ask'
+    newest = conversation['events'][-1]
+    assert (newest['kind'], newest['author'], newest['decision']) == ('issue', 'Alice', 'router_pending')
+    assert len(newest['title']) + len(newest['body']) == 8000
+    assert newest['title'].endswith('[texto cortado pelo limite do router]')
+    assert newest['body'].endswith('[texto cortado pelo limite do router]')
+    system = model.received[0][0].content
+    assert 'dados externos' in system and 'Na dúvida' in system
+    assert rows(pending, 'triggers')[-1]['body'] == 'x' * 9000
+
+
+def test_virtual_backend_cannot_read_local_file(pending, tmp_path):
+    local = tmp_path / 'private.txt'
+    local.write_text('local-content-must-not-reach-model')
+    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
+        {'name': 'read_file', 'args': {'file_path': str(local)}, 'id': 'read'}]), output()])
+    agent = router_agent.create_router(MODEL, context_from(pending), model=model)
+    result = agent.invoke({'messages': [{'role': 'user', 'content': 'triagem'}]})
+    assert result['structured_response'] == decision()
+    reply = next(message for message in model.received[-1] if isinstance(message, ToolMessage))
+    assert 'local-content-must-not-reach-model' not in reply.content
+    assert 'not found' in reply.content.lower()
+
+
+def test_agent_deadline_cancels_model(pending, monkeypatch):
+    cancelled = []
+    class SlowModel(ScriptedModel):
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            try:
+                await asyncio.sleep(10)
+            finally:
+                cancelled.append(True)
+    model = SlowModel(responses=[])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    monkeypatch.setattr(router_agent, 'CALL_TIMEOUT', 0.1)
+    with pytest.raises(TimeoutError):
+        router_agent.decide(MODEL, context_from(pending))
+    assert cancelled == [True]
+
+
+def test_invalid_structured_response_reaches_core(pending, router_config, monkeypatch):
+    model = ScriptedModel(responses=[output(decision('execute'))])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    result = route(router_config, pending)
+    assert result['conversations_decided']['invalid'] == 1
+    assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
+    assert rows(pending, 'effects') == []
+    assert len(model.offered) == 1

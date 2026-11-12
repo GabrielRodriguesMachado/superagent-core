@@ -4,7 +4,7 @@ O núcleo recebe issues, comentários, revisões de PR e falhas de CI do GitHub.
 O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
 Os candidatos seguintes geram efeitos `tell` na mesma thread.
 O núcleo exige aprovação de plano em `before_code` ou entrega a implementação para revisão do PR em `at_pr`.
-O núcleo não usa modelo.
+O núcleo valida e executa decisões em código. A política opcional `router` consulta um modelo externo para triar pedidos sem menção.
 
 ## Execução
 
@@ -78,6 +78,7 @@ Execute o núcleo continuamente com intervalo de 60 segundos:
 
 `--interval` é obrigatório, inteiro e maior que zero, sem valor padrão.
 O comando lê a configuração uma vez e executa `ingest`, `sync` e `dispatch`, nessa ordem, no mesmo processo.
+Com `policy = "router"`, executa `route` entre `ingest` e `sync`, com o mesmo formato de linha JSON.
 Após o último passo, espera o intervalo informado antes do próximo ciclo.
 Os comandos individuais continuam disponíveis e podem executar junto do laço, com as transações existentes.
 
@@ -102,6 +103,7 @@ A credencial continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
 - `explicit`: exige uma menção válida ao login completo quando a conversa ainda não tem tarefa.
   Se a conversa já tem tarefa, dispensa a menção e mantém as regras comuns.
 - `candidate`: dispensa a menção e mantém as regras comuns.
+- `router`: preserva o caminho de menções e tarefas existentes; encaminha pedidos admitidos sem menção para triagem por conversa.
 
 O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, menção quando exigida e referência inicial.
 O evento criado antes da referência inicial, ou no mesmo instante, recebe motivo `baseline`.
@@ -123,9 +125,103 @@ Um comentário de outro repositório fica registrado como ignorado, com motivo `
 Issues com `pull_request` marcam a conversa como PR.
 Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até uma issue fornecer essa informação.
 
+## Triagem com router
+
+Com `github.policy = "router"`, a tabela `[router]` é obrigatória. As três chaves não têm valor padrão:
+
+```toml
+[router]
+model = "anthropic:claude-haiku-5-5"
+daily_event_limit = 100
+cycle_event_limit = 10
+```
+
+`model` exige texto no formato `provedor:modelo`, sem espaços. Os dois limites exigem inteiros maiores que zero.
+Com outra política, a configuração recusa `[router]`. O arquivo de exemplo mantém `explicit` e apresenta essa tabela comentada.
+O SDK lê `ANTHROPIC_API_KEY` somente do ambiente. Não informe a chave no TOML ou nos argumentos.
+O núcleo não armazena essa chave nem imprime detalhes internos de erros do modelo.
+Com outra política, os comandos não importam o SDK nem chamam modelos.
+
+Um evento `issue` ou `comment` admitido, sem menção e sem tarefa na conversa, recebe decisão `router_pending` e motivo nulo.
+A conta do agente, autores não permitidos e eventos até a linha de base mantêm os filtros existentes.
+Menções viram `candidate` diretamente. Conversas com tarefa, PRs de tarefas e tarefas encerradas mantêm o comportamento existente.
+Eventos pendentes não criam tarefa nem efeito `tell`, mesmo após vários despachos.
+
+Execute um ciclo de triagem:
+
+```sh
+.venv/bin/python -m superagent.cli route --config config.toml --database superagent.sqlite3
+.venv/bin/python -m superagent.cli triggers --database superagent.sqlite3 --decision router_pending
+```
+
+O passo agrupa os eventos pendentes por conversa e processa as conversas pelo evento pendente mais antigo.
+Cada chamada recebe os identificadores pendentes e acesso ao histórico completo disponível no banco, incluindo decisões anteriores do router.
+Eventos recebidos durante a chamada ficam para o próximo ciclo.
+Apesar dos nomes `daily_event_limit` e `cycle_event_limit`, a unidade dos limites é a chamada por conversa, não cada evento.
+O ciclo admite no máximo `cycle_event_limit` chamadas, incluindo falhas de execução.
+O limite diário conta decisões gravadas por repositório e dia UTC, incluindo saídas inválidas.
+Falhas de execução não consomem o limite diário. O próximo dia UTC inicia uma nova contagem.
+Com qualquer limite atingido, as conversas restantes ficam pendentes, sem chamada ao modelo.
+Perguntas já decididas continuam sendo reconciliadas e publicadas, mesmo quando o limite impede novas decisões.
+
+O núcleo valida `action`, `reason` e `question` antes de executar:
+
+| Ação | Resultado |
+| --- | --- |
+| `start_task` | O evento pendente mais recente vira `candidate`; os demais recebem `ignored/router_grouped`. |
+| `ask` | Todos recebem `ignored/router_ask`; o núcleo publica a pergunta na conversa. |
+| `ignore` | Todos recebem `ignored/router_ignore`, sem efeito externo. |
+
+`reason` exige texto não vazio, com até 500 caracteres. Somente `ask` aceita `question`, obrigatória e com até 2000 caracteres.
+Nas outras ações, `question` deve ser nula ou ausente. Campos adicionais são inválidos.
+O evento mais recente considera `created_at`; em empate, prevalece o último gravado.
+Após `start_task`, o próximo `dispatch` cria a tarefa pelo fluxo existente, com máquina e aprovação da configuração.
+O router não escolhe máquina, não muda aprovação, não dispensa plano e não executa trabalho.
+
+Saída inválida recebe ação de auditoria `invalid` e erro fixo, sem armazenar o conteúdo inválido.
+Os eventos recebem `ignored/router_invalid`; nenhuma tarefa ou pergunta é criada.
+Uma falha do SDK, da API ou do prazo mantém os eventos pendentes, sem decisão gravada.
+O próximo ciclo tenta novamente. O SDK não repete requisições automaticamente.
+As demais conversas continuam após falhas de execução ou de gravação de uma decisão.
+
+`router_decisions` guarda conversa, ação, motivo, pergunta, modelo, momento UTC, erro, recibo e erro de publicação.
+`router_decision_events` vincula cada evento à decisão, sem permitir outro vínculo para o mesmo evento.
+A decisão, os vínculos e a mudança dos eventos são gravados na mesma transação. Um evento decidido não volta à fila.
+O arquivo adjacente `<banco>.router.lock` serializa ciclos de `route`, incluindo publicação, para preservar limites e recibos entre processos.
+A trava não mantém uma transação SQLite durante chamadas externas. A saída do processo libera a trava; o arquivo permanece.
+
+Cada pergunta termina com `<!-- superagent-router: <id da decisão> -->`.
+Antes de publicar, `PublicationAPI.comment_receipt` procura esse marcador nos comentários da conta do agente, com paginação.
+Se encontrar, o núcleo adota o recibo sem publicar novamente.
+Se a publicação falhar, a decisão permanece sem recibo; o próximo ciclo reconcilia antes de tentar publicar.
+O tratamento existente de limite do GitHub usa `source_state.next_poll_at` e impede consultas antes do prazo.
+O comentário publicado recebe `ignored/self` na ingestão.
+A resposta posterior do autor, sem menção, fica pendente; a próxima triagem recebe também a pergunta e a decisão anterior.
+
+O resultado contém `conversations_decided` por ação, `conversations_failed` com conversa e erro, `limit_reached` e `questions_published`.
+`limit_reached` é `cycle`, `daily` ou nulo. `questions_published` conta recibos confirmados, incluindo comentários adotados.
+Falhas retornam código 1 após processar as demais conversas. O laço `run` continua com os próximos passos e ciclos.
+
+O agente usa `create_deep_agent` com `response_format` estruturado e duas ferramentas próprias de leitura:
+
+- `conversation_events`: eventos em ordem, com tipo, autor, decisão, motivo, título e corpo, mais decisões anteriores do router.
+- `open_tasks`: número da conversa e título das tarefas abertas do repositório.
+
+`FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
+O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subagentes, removendo `task`.
+O backend `StateBackend` é virtual e efêmero. Ele não acessa arquivos reais nem sandbox.
+Além das duas ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
+O prompt trata eventos como dados externos, manda perguntar diante de intenção incerta e ignorar ruído sem pedido de trabalho.
+
+Cada evento enviado pela ferramenta tem até 8000 caracteres de título e corpo combinados.
+O título pode ocupar até 4000; o corpo usa o espaço restante. Cada campo cortado termina com `[texto cortado pelo limite do router]`.
+O marcador entra nessa contagem. O banco preserva o conteúdo original.
+Títulos de tarefas abertas também têm limite de 8000 caracteres e o mesmo marcador.
+Cada chamada completa ao agente tem prazo de 30 segundos. As requisições do modelo também usam esse prazo, sem retry automático.
+
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions` e `file_change_approvals`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions` e `router_decision_events`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
@@ -145,6 +241,8 @@ Os efeitos `tell` recebem `tell_plan`, com a decisão persistida de exigir plano
 Nos efeitos existentes, essa decisão mantém o `approval` da tarefa.
 A migração de versão 8 para 9 reconstrói `triggers` para aceitar o motivo `plan_approval`.
 Ela preserva os dados, a ordem e os vínculos existentes.
+A migração explícita de versão 9 para 10 reconstrói `triggers` para aceitar `router_pending` e os motivos do router.
+Ela preserva dados, ordem e vínculos existentes, e acrescenta `router_decisions` e `router_decision_events`.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
