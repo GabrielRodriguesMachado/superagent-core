@@ -6,8 +6,7 @@ import re
 import sys
 from time import perf_counter
 
-from superagent.route import InvalidRouterOutput, QUESTION_LIMIT, REASON_LIMIT, validate_decision
-from superagent.worker_summary import bounded_text
+from superagent.route import InvalidRouterOutput, validate_decision
 from superagent.usage import agent_result
 
 
@@ -126,13 +125,10 @@ def run(cases_path, model, repetitions, output_dir, *, decide=None):
                     response = agent_result(decide(model, case['context']))
                     input_tokens, output_tokens = response.input_tokens, response.output_tokens
                     action, reason, question = validate_decision(response.value)
-                    reason = bounded_text(reason, REASON_LIMIT)
-                    if question is not None:
-                        question = bounded_text(question, QUESTION_LIMIT)
                 except InvalidRouterOutput as failure:
                     if failure.input_tokens is not None:
                         input_tokens, output_tokens = failure.input_tokens, failure.output_tokens
-                    action, error = 'invalid', bounded_text(str(failure), 500)
+                    action, error = 'invalid', str(failure)
                 except Exception as failure:
                     action, error = 'failed', type(failure).__name__
                 row = {'case_id': case['id'], 'repetition': repetition, 'result': action,

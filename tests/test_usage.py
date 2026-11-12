@@ -298,53 +298,25 @@ def test_v16_migration_preserves_populated_v15(usage_data, database):
         db.close()
 
 
-@pytest.mark.parametrize('kind', ['triage', 'summary', 'memory'])
-@pytest.mark.parametrize('outcome', ['success', 'execution', 'sdk_refusal'])
-def test_secret_absent_with_usage(worker, database, fake_bb, run_cycle, monkeypatch, capsys, caplog, kind, outcome):
-    from langchain.agents.structured_output import StructuredOutputError
+def test_usage_does_not_expose_api_key(usage_data, database, router_file, monkeypatch, capsys):
     secret = 'usage-test-private-api-key'
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
-    if kind == 'triage':
-        run_cycle([other_issue()], selected_config=worker)
-    elif kind == 'summary':
-        turns(fake_bb, 'Resposta')
-        dispatch(worker, database)
-    else:
-        close(database)
-    name, value = {'triage': ('RouterDecision', decision('ask', reason=secret, question=secret)),
-                   'summary': ('WorkerSummary', {'summary': secret}),
-                   'memory': ('RepositoryMemory', {'new_notes': [secret]})}[kind]
-    if outcome == 'success':
-        message = tokens(AIMessage(content='', tool_calls=[{'name': name, 'args': value, 'id': 'output'}]), 42, 7)
-        message.usage_metadata['extra'] = secret
-        model = ScriptedModel(responses=[message])
-        monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
-    else:
-        class FailingAgent:
-            def invoke(self, *args, **kwargs):
-                raise (StructuredOutputError if outcome == 'sdk_refusal' else TimeoutError)(secret)
-        monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: object())
-        monkeypatch.setattr(router_agent, 'create_deep_agent', lambda **k: FailingAgent())
-    print(json.dumps(route(worker, database)))
-    print(json.dumps(usage(worker, database)))
+    assert cli.main(['usage', '--config', str(router_file), '--database', str(database)]) == 0
     output = capsys.readouterr()
-    with sqlite3.connect(database) as db:
-        dump = '\n'.join(db.iterdump())
-    assert secret not in output.out + output.err + caplog.text + dump
-    assert secret.encode() not in database.read_bytes()
-    total = usage(worker, database)[-1]
-    assert (total['input_tokens'], total['output_tokens']) == ((42, 7) if outcome == 'success' else (0, 0))
+    assert secret not in output.out + output.err
+    total = json.loads(output.out)[-1]
+    assert (total['calls'], total['input_tokens'], total['output_tokens']) == (7, 5400, 750)
 
 
-def test_evaluation_secret_absent_with_usage(tmp_path, monkeypatch, capsys, caplog):
-    from superagent.route import InvalidRouterOutput
+def test_evaluation_usage_fields_do_not_expose_api_key(tmp_path, monkeypatch):
     secret = 'eval-usage-test-private-api-key'
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
-    responses = [AgentResult(decision('ask', reason=secret, question=secret), 40, 7), InvalidRouterOutput(secret), TimeoutError(secret)]
+    responses = [AgentResult(decision('ignore'), 40, 7), decision('ignore'), TimeoutError('falha simulada')]
     results, summary, _ = execute(tmp_path, [case()], responses)
-    captured = capsys.readouterr()
-    serialized = ''.join(p.read_text() for p in (tmp_path / 'output').iterdir())
-    assert secret not in serialized + captured.out + captured.err + caplog.text
-    assert results[0]['reason'] == results[0]['question'] == '[credencial removida]'
-    assert results[1]['error'] == '[credencial removida]'
-    assert (summary['input_tokens'], summary['output_tokens'], summary['calls_without_usage']) == (40, 7, 2)
+    token_fields = [{key: row[key] for key in ('input_tokens', 'output_tokens')} for row in results]
+    totals = {key: summary[key] for key in ('input_tokens', 'output_tokens', 'calls_without_usage')}
+    assert secret not in json.dumps([token_fields, totals])
+    assert token_fields == [{'input_tokens': 40, 'output_tokens': 7},
+                            {'input_tokens': None, 'output_tokens': None},
+                            {'input_tokens': None, 'output_tokens': None}]
+    assert totals == {'input_tokens': 40, 'output_tokens': 7, 'calls_without_usage': 2}

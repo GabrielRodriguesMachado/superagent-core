@@ -9,7 +9,7 @@ from .config import Config, SuperagentError
 from .github import PublicationAPI, RateLimited
 from .store import connect
 from .usage import InvalidAgentOutput, agent_result
-from .worker_summary import bounded_text, daily_calls, route_summaries
+from .worker_summary import daily_calls, route_summaries
 from .memory import repository_notes, route_memory
 
 
@@ -133,13 +133,10 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                     response = agent_result(decide(config.router.model, context))
                     input_tokens, output_tokens = response.input_tokens, response.output_tokens
                     action, reason, question = validate_decision(response.value)
-                    reason = bounded_text(reason, REASON_LIMIT)
-                    if question is not None:
-                        question = bounded_text(question, QUESTION_LIMIT)
                 except InvalidRouterOutput as invalid:
                     if invalid.input_tokens is not None:
                         input_tokens, output_tokens = invalid.input_tokens, invalid.output_tokens
-                    action, reason, question, error = "invalid", None, None, bounded_text(str(invalid), 500)
+                    action, reason, question, error = "invalid", None, None, str(invalid)
                 except Exception as failure:
                     # Erros do SDK podem conter credenciais ou o corpo da requisição.
                     error = f"Falha na execução do router: {type(failure).__name__}."

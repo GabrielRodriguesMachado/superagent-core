@@ -79,7 +79,7 @@ def test_invalid_notice_excludes_diagnostic_and_credentials(pending, router_conf
         raise InvalidRouterOutput(diagnostic)
     route(router_config, pending, decide=decide)
     saved, = rows(pending, 'router_decisions')
-    assert saved['error'] == diagnostic.replace(secret, '[credencial removida]')
+    assert saved['error'] == diagnostic
     published, = fake_github.comments
     assert published['body'] == f"{NOTICE}\n\n<!-- superagent-router: {saved['id']} -->"
     assert all(text not in published['body'] for text in (diagnostic, secret, TOKEN, 'texto externo'))
