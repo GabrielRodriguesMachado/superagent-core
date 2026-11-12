@@ -240,6 +240,14 @@ Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer
 Ambos tratam o conteúdo como dado externo, sujeito às regras do worker.
 Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
 
+Antes de enviar um `tell` comum, o núcleo consulta o estado da thread.
+Se o estado for `error`, consulta o log.
+Sem evento `turn/started`, mantém o efeito `pending` e orienta executar `recover`.
+O envio de recuperação passa pelo fluxo existente, sem essa consulta.
+Depois da recuperação, quando a thread sai desse estado, o próximo ciclo envia os eventos pendentes na ordem existente.
+Se a thread em `error` já iniciou um turno, o envio comum continua.
+Em `idle`, essa verificação não lê o log.
+
 O `tell` usa a fila do BB sem consultar máquinas. `sent` e `queued` mudam o efeito para `accepted`.
 O recibo JSON guarda `delivery` e, quando enfileirado, `queue_id`.
 Se a consulta de interações ou a parada falhar, o efeito volta a `pending`, com o motivo; nenhum `tell` é enviado.

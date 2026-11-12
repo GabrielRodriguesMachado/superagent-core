@@ -8,7 +8,7 @@ from superagent import cli
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch, recover, retry_effect
 from superagent.plans import sync
-from conftest import issue, rows
+from conftest import comment, issue, rows
 from test_publication import completed, effects
 
 
@@ -140,3 +140,53 @@ def test_recover_cli_json_and_exit_codes(failed_worker, config_file, database, f
     assert json.loads(output.out)['ok'] is False
     assert 'anterior' in output.err
     assert fake_bb.calls(['thread', 'tell']) == []
+
+
+def test_common_tell_waits_for_recovery(failed_worker, database, run_cycle, fake_bb):
+    config, task = failed_worker
+    run_cycle(comments=[comment(body="Inclua o caso novo.")])
+    dispatch(config, database)
+    ordinary, = effects(database, "tell")
+    assert ordinary["state"] == "pending"
+    assert "recover" in ordinary["error"]
+    assert fake_bb.calls(["thread", "tell"]) == []
+    assert fake_bb.calls(["thread", "stop"]) == []
+
+    recovery = recover(config, database, task["id"], "alice")
+    before_show = len(fake_bb.calls(["thread", "show"]))
+    dispatch(config, database)
+    ordinary, recovered = effects(database, "tell")
+    assert ordinary["state"] == "pending" and "recover" in ordinary["error"]
+    assert recovered["id"] == recovery["id"] and recovered["state"] == "accepted"
+    assert len(fake_bb.calls(["thread", "show"])) == before_show + 1
+    recovery_call, = fake_bb.calls(["thread", "tell"])
+    assert recovery_call["stdin"].startswith(f"superagent-effect: {recovery['id']}\n")
+    assert "Dados do pedido (JSON):" in recovery_call["stdin"]
+
+    fake_bb.configure(thread_status="idle")
+    dispatch(config, database)
+    ordinary, recovered = effects(database, "tell")
+    assert ordinary["state"] == "accepted" and ordinary["error"] is None
+    for _ in range(2):
+        dispatch(config, database)
+    recovery_call, ordinary_call = fake_bb.calls(["thread", "tell"])
+    assert ordinary_call["stdin"].startswith(f"superagent-effect: {ordinary['id']}\n")
+    event, = json.loads(ordinary_call["stdin"].split("Dados dos eventos (JSON):\n")[1])
+    assert event["body"] == "Inclua o caso novo."
+
+
+@pytest.mark.parametrize("status", ["error", "idle"])
+def test_common_tell_state_and_log_cost(failed_worker, database, run_cycle, fake_bb, status):
+    config, _ = failed_worker
+    logs = fake_bb.state()["logs"]
+    logs["thr_test_1"].append({"seq": 3, "type": "turn/started", "data": {}})
+    fake_bb.configure(thread_status=status, logs=logs)
+    run_cycle(comments=[comment(body="Evento seguinte")])
+    before_show = len(fake_bb.calls(["thread", "show"]))
+    before_log = len(fake_bb.calls(["thread", "log"]))
+    dispatch(config, database)
+    ordinary, = effects(database, "tell")
+    assert ordinary["state"] == "accepted"
+    assert len(fake_bb.calls(["thread", "tell"])) == 1
+    assert len(fake_bb.calls(["thread", "show"])) == before_show + 1
+    assert len(fake_bb.calls(["thread", "log"])) == before_log + int(status == "error")

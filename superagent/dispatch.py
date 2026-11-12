@@ -168,15 +168,19 @@ def tell_message(db, effect) -> str:
 
 
 def send_tell(db, effect):
-    if effect["tell_plan"]:
-        try:
+    try:
+        if (effect["payload"] is None
+                and bb.show_thread(effect["thread_id"])["thread"]["status"] == "error"
+                and not any(event["type"] == "turn/started" for event in bb.log_events(effect["thread_id"]))):
+            raise bb.BBError("A thread falhou antes do primeiro turno. Execute recover antes de enviar novos eventos.")
+        if effect["tell_plan"]:
             interactions = bb.pending_interactions(effect["thread_id"])
             if any(item["payload"].get("kind") == "approval"
                    and item["payload"]["subject"].get("kind") == "plan" for item in interactions):
                 bb.stop(effect["thread_id"])
-        except bb.BBError as failure:
-            record_failure(db, effect, "pending", str(failure))
-            return
+    except bb.BBError as failure:
+        record_failure(db, effect, "pending", str(failure))
+        return
     try:
         receipt = bb.tell(effect["thread_id"], tell_message(db, effect), plan=bool(effect["tell_plan"]))
     except bb.BBError as failure:
