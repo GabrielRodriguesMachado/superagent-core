@@ -8,6 +8,7 @@ from uuid import uuid4
 from .config import Config, SuperagentError
 from .github import PublicationAPI, RateLimited
 from .store import connect
+from .worker_summary import daily_calls, route_summaries
 
 
 REASON_LIMIT = 500
@@ -53,14 +54,15 @@ def conversation_context(db, conversation_url, repository):
     return {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks}
 
 
-def route(config: Config, database: Path, *, decide=None, clock=lambda: datetime.now(UTC), transport=None):
+def route(config: Config, database: Path, *, decide=None, summarize=None, clock=lambda: datetime.now(UTC), transport=None):
     if config.policy != "router":
         return {"status": "disabled"}
     if decide is None:
         from .router_agent import decide as decide_with_model
         decide = decide_with_model
     result = {"conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
-              "conversations_failed": [], "limit_reached": None, "questions_published": 0}
+              "conversations_failed": [], "limit_reached": None, "questions_published": 0,
+              "summaries_written": 0, "summaries_failed": []}
     db = connect(database)
     try:
         # Serializa route sem manter transação SQLite durante chamadas externas.
@@ -77,9 +79,7 @@ def route(config: Config, database: Path, *, decide=None, clock=lambda: datetime
             calls = 0
             for url, event_ids in groups.items():
                 day = clock().astimezone(UTC).date().isoformat()
-                daily = db.execute("""SELECT COUNT(*) FROM router_decisions JOIN conversations ON conversation_url = url
-                                      WHERE lower(repository) = ? AND substr(created_at, 1, 10) = ?""",
-                                   (repository, day)).fetchone()[0]
+                daily = daily_calls(db, repository, day)
                 if daily >= config.router.daily_event_limit:
                     result["limit_reached"] = "daily"
                     break
@@ -121,6 +121,7 @@ def route(config: Config, database: Path, *, decide=None, clock=lambda: datetime
                 result["conversations_decided"][action] += 1
                 if error:
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
+            route_summaries(db, config, result, calls, summarize, clock)
             api = PublicationAPI(db, config, transport=transport, clock=clock)
             questions = db.execute("""SELECT router_decisions.*, conversations.number FROM router_decisions
                                       JOIN conversations ON conversation_url = url

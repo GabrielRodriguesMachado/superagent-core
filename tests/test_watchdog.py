@@ -363,13 +363,14 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
               selected_config=router_config)
     route(router_config, database, decide=ask, clock=lambda: at())
     with sqlite3.connect(database) as db:
+        db.execute('DROP TABLE worker_summaries')
         db.execute('DROP TABLE watchdog_occurrences')
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 11
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 12
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():

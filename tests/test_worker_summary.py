@@ -1,0 +1,489 @@
+import asyncio
+import builtins
+from dataclasses import replace
+from datetime import timedelta
+import json
+import sqlite3
+
+from langchain_core.messages import AIMessage
+import pytest
+
+from conftest import CYCLE, comment, issue, rows
+from fake_github import Crash
+from superagent import cli, router_agent, store
+from superagent.dispatch import dispatch
+from superagent.route import route
+from test_publication import SHA, effects, pushes
+from test_router import MODEL, decision, router_config, router_file
+from test_router_agent import ScriptedModel
+
+
+def turns(fake_bb, *texts):
+    events = []
+    for index, text in enumerate(texts):
+        seq = index * 4
+        events.append({'seq': seq + 1, 'type': 'turn/started', 'data': {}})
+        events.append({'seq': seq + 2, 'type': 'item/completed', 'data': {
+            'item': {'type': 'agentMessage', 'text': 'Mensagem intermediária'}}})
+        if text is not None:
+            events.append({'seq': seq + 3, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}})
+        else:
+            events.pop()
+        events.append({'seq': seq + 4, 'type': 'turn/completed', 'data': {'status': 'completed'}})
+    fake_bb.configure(logs={'thr_test_1': events})
+
+
+@pytest.fixture
+def worker(router_config, database, run_cycle):
+    config = replace(router_config, approval='at_pr')
+    run_cycle([issue()], selected_config=config)
+    dispatch(config, database)
+    return config
+
+
+def route_summary(config, database, summarize, **kwargs):
+    return route(config, database, decide=lambda *_: decision('ignore'), summarize=summarize, **kwargs)
+
+
+def summary(model, text):
+    assert model == MODEL
+    return {'summary': 'Resumo: ' + text['worker_final_response']}
+
+
+def bodies(fake_github):
+    return [call['body']['body'].split('\n\n<!-- superagent-effect:')[0]
+            for call in fake_github.posts('/issues/7/comments')]
+
+
+def test_delivery_waits_for_summary_but_push_and_pr_do_not(worker, database, fake_bb, fake_github):
+    turns(fake_bb, 'Implementei a correção e validei os testes.')
+    dispatch(worker, database)
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+    assert bodies(fake_github) == []
+    saved, = rows(database, 'worker_summaries')
+    assert saved['state'] == 'pending' and saved['turn_seq'] == 4
+    def summarize(model, text):
+        assert text['worker_final_response'] == 'Implementei a correção e validei os testes.'
+        assert text['conversation_request'] == 'Pedido\nPor favor, @robot revise isto.'
+        assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+        dispatch(worker, database)
+        assert bodies(fake_github) == []
+        return {'summary': 'Correção concluída; testes passaram.'}
+    result = route_summary(worker, database, summarize)
+    assert result['summaries_written'] == 1
+    assert bodies(fake_github) == []
+    dispatch(worker, database)
+    assert bodies(fake_github) == [f'Entrega: https://github.com/owner/project/pull/12\n\nCommit: {SHA}\n\nCorreção concluída; testes passaram.']
+    saved, = rows(database, 'worker_summaries')
+    assert saved['model'] == MODEL and saved['attempted_at']
+    assert saved['summary'] == 'Correção concluída; testes passaram.' and saved['error'] is None
+    effect, = effects(database, 'comment')
+    assert effect['state'] == 'accepted' and json.loads(effect['receipt'])['id'] == 1
+
+
+def test_first_turn_without_commit_uses_summary(worker, database, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Investiguei; o comportamento já está correto.')
+    dispatch(worker, database)
+    route_summary(worker, database, summary)
+    dispatch(worker, database)
+    assert bodies(fake_github) == ['Resumo: Investiguei; o comportamento já está correto.']
+    assert pushes(fake_bb) == fake_github.posts('/pulls') == []
+
+
+@pytest.mark.parametrize('initial_commit', [False, True])
+def test_followup_without_new_commit_and_per_turn_deduplication(worker, database, run_cycle, fake_bb, fake_github, initial_commit):
+    fake_bb.configure(commit_count=int(initial_commit))
+    turns(fake_bb, 'Primeiro resultado')
+    dispatch(worker, database)
+    route_summary(worker, database, summary)
+    dispatch(worker, database)
+    run_cycle(comments=[comment(body='Qual foi o resultado?')], selected_config=worker)
+    dispatch(worker, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+    turns(fake_bb, 'Primeiro resultado', 'Segundo resultado sem commit')
+    calls = []
+    def summarize(model, text):
+        calls.append(text['worker_final_response'])
+        return summary(model, text)
+    for _ in range(3):
+        dispatch(worker, database)
+        route_summary(worker, database, summarize)
+        dispatch(worker, database)
+    assert calls == ['Segundo resultado sem commit']
+    assert len(bodies(fake_github)) == 2
+    assert bodies(fake_github)[-1] == 'Resumo: Segundo resultado sem commit'
+    assert [row['turn_seq'] for row in rows(database, 'worker_summaries')] == [4, 8]
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == 8
+
+
+def test_two_completed_turns_already_in_log_have_separate_summaries(worker, database, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado um', 'Resultado dois')
+    calls = []
+    for _ in range(3):
+        dispatch(worker, database)
+        route_summary(worker, database, lambda model, text: calls.append(text['worker_final_response']) or summary(model, text))
+        dispatch(worker, database)
+    assert calls == ['Resultado um', 'Resultado dois']
+    assert bodies(fake_github) == ['Resumo: Resultado um', 'Resumo: Resultado dois']
+
+
+@pytest.mark.parametrize('new_commit', [False, True])
+def test_summary_failure_is_audited_and_never_retried(worker, database, fake_bb, fake_github, new_commit):
+    fake_bb.configure(commit_count=int(new_commit))
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    calls = []
+    def fail(*args):
+        calls.append(args)
+        raise TimeoutError('conteúdo privado da requisição')
+    result = route_summary(worker, database, fail)
+    expected = 'Falha na execução do resumo: TimeoutError.'
+    assert result['summaries_failed'] == [{'task_id': rows(database, 'tasks')[0]['id'], 'turn_seq': 4, 'error': expected}]
+    for _ in range(3):
+        route_summary(worker, database, fail)
+        dispatch(worker, database)
+    assert len(calls) == 1
+    assert rows(database, 'worker_summaries')[0]['error'] == expected
+    assert bodies(fake_github) == ([f'Entrega: https://github.com/owner/project/pull/12\n\nCommit: {SHA}'] if new_commit
+                                    else ['A execução terminou sem alteração.'])
+
+
+@pytest.mark.parametrize('value,error', [
+    (None, 'Objeto de resumo inválido'), ({'summary': 'ok', 'extra': True}, 'Objeto de resumo inválido'),
+    ({'summary': ''}, 'Resumo vazio ou não textual.'), ({'summary': 10}, 'Resumo vazio ou não textual.'),
+])
+def test_invalid_output_has_specific_cause(worker, database, fake_bb, fake_github, value, error):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    calls = []
+    for _ in range(2):
+        result = route_summary(worker, database, lambda *_: calls.append(1) or value)
+        dispatch(worker, database)
+    assert calls == [1]
+    assert error in rows(database, 'worker_summaries')[0]['error']
+    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+
+
+def test_no_agent_message_does_not_call_model_or_reuse_previous_turn(worker, database, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resposta anterior', None)
+    dispatch(worker, database)
+    route_summary(worker, database, summary)
+    dispatch(worker, database)
+    dispatch(worker, database)
+    route_summary(worker, database, lambda *_: pytest.fail('Turno sem mensagem não chama o modelo'))
+    dispatch(worker, database)
+    assert bodies(fake_github) == ['Resumo: Resposta anterior', 'A execução terminou sem alteração.']
+    assert rows(database, 'worker_summaries')[-1]['model'] is None
+
+
+def test_triage_has_cycle_priority_and_summary_does_not_wait(worker, database, run_cycle, fake_bb, fake_github):
+    config = replace(worker, router=replace(worker.router, cycle_event_limit=1))
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(config, database)
+    run_cycle([issue(id=8, number=8, url='https://api.github.com/repos/owner/project/issues/8', body='Analise o cálculo')], selected_config=config)
+    result = route_summary(config, database, lambda *_: pytest.fail('Limite consumido pela triagem'))
+    assert result['conversations_decided']['ignore'] == 1 and result['limit_reached'] == 'cycle'
+    dispatch(config, database)
+    route_summary(config, database, lambda *_: pytest.fail('Não deve adiar resumo'))
+    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+    assert rows(database, 'worker_summaries')[0]['model'] is None
+
+
+@pytest.mark.parametrize('failure', [False, True])
+def test_daily_budget_adds_triage_and_summary_calls(worker, database, run_cycle, fake_bb, fake_github, failure):
+    config = replace(worker, router=replace(worker.router, daily_event_limit=2))
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado', 'Outro resultado')
+    dispatch(config, database)
+    other = issue(id=8, number=8, url='https://api.github.com/repos/owner/project/issues/8', body='Analise o cálculo')
+    run_cycle([other], selected_config=config)
+    def summarize(*args):
+        if failure:
+            raise TimeoutError('falha')
+        return {'summary': 'Resumo'}
+    route_summary(config, database, summarize, clock=lambda: CYCLE)
+    dispatch(config, database)
+    dispatch(config, database)
+    run_cycle([dict(other, body='Novo pedido')], selected_config=config)
+    result = route_summary(config, database, lambda *_: pytest.fail('Limite diário'), clock=lambda: CYCLE)
+    assert result['limit_reached'] == 'daily'
+    assert result['conversations_decided']['ignore'] == 0
+    assert len(rows(database, 'router_decisions')) == 1
+    dispatch(config, database)
+    assert len(bodies(fake_github)) == 2
+    assert bodies(fake_github)[-1] == 'A execução terminou sem alteração.'
+    result = route_summary(config, database, lambda *_: pytest.fail('Não deve adiar resumo'), clock=lambda: CYCLE + timedelta(days=1))
+    assert result['conversations_decided']['ignore'] == 1
+
+
+@pytest.mark.parametrize('policy', ['explicit', 'candidate', 'ignore'])
+def test_other_policy_keeps_delivery_without_sdk(config, database, run_cycle, fake_bb, fake_github, monkeypatch, policy):
+    config = replace(config, approval='at_pr', policy=policy)
+    run_cycle([issue()])
+    dispatch(config, database)
+    original = builtins.__import__
+    def importing(name, *args, **kwargs):
+        if name in ('router_agent', 'deepagents', 'langchain', 'langchain_anthropic'):
+            pytest.fail('Política sem router importou SDK')
+        return original(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, '__import__', importing)
+    monkeypatch.setattr(router_agent, 'summarize', lambda *_: pytest.fail('Política sem router chamou modelo'))
+    turns(fake_bb, 'Resultado', 'Resultado seguinte')
+    dispatch(config, database)
+    assert route(config, database) == {'status': 'disabled'}
+    dispatch(config, database)
+    assert rows(database, 'worker_summaries') == []
+    assert bodies(fake_github) == [f'Entrega: https://github.com/owner/project/pull/12\n\nCommit: {SHA}']
+
+
+@pytest.mark.parametrize('already_queued', [False, True])
+def test_closed_task_has_no_summary_or_new_comment(worker, database, fake_bb, fake_github, already_queued):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    if already_queued:
+        dispatch(worker, database)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET closed_at = 'now', closed_reason = 'closed'")
+    dispatch(worker, database)
+    route_summary(worker, database, lambda *_: pytest.fail('Tarefa encerrada'))
+    dispatch(worker, database)
+    assert bodies(fake_github) == []
+    assert all(row['model'] is None for row in rows(database, 'worker_summaries'))
+
+
+def test_input_and_output_truncated_before_use(worker, database, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'x' * 20000)
+    dispatch(worker, database)
+    def summarize(model, text):
+        text = text['worker_final_response']
+        assert len(text) == 16000 and text.endswith('[texto cortado pelo limite do router]')
+        return {'summary': 's' * 3000}
+    route_summary(worker, database, summarize)
+    dispatch(worker, database)
+    body, = bodies(fake_github)
+    assert len(body) == 2000 and body.endswith('[texto cortado pelo limite do router]')
+
+
+def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
+    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
+        {'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': f'summary-{i}'}]) for i in range(3)])
+    construction = []
+    def initialize(name, **kwargs):
+        construction.append((name, kwargs))
+        return model
+    monkeypatch.setattr(router_agent, 'init_chat_model', initialize)
+    def forbidden(*args, **kwargs):
+        pytest.fail('Resumo deve usar invoke síncrono')
+    monkeypatch.setattr(asyncio, 'run', forbidden)
+    monkeypatch.setattr(asyncio, 'new_event_loop', forbidden)
+    monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
+    assert [router_agent.summarize(MODEL, {'worker_final_response': 'Resultado externo', 'conversation_request': 'Corrija'}) for _ in range(3)] == [{'summary': 'Resumo'}] * 3
+    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})] * 3
+    for tools in model.offered:
+        names = {tool['name'] for tool in tools}
+        assert names == {'read_file', 'WorkerSummary'}
+        assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
+        schema = next(tool for tool in tools if tool['name'] == 'WorkerSummary')['parameters']
+        assert schema['properties']['summary'] == {'type': 'string', 'minLength': 1}
+    assert 'dados externos' in model.received[0][0].content
+    assert model.responses == []
+
+
+@pytest.mark.parametrize('case', ['success', 'execution', 'invalid'])
+def test_secret_absent_from_results_logs_and_database(worker, database, fake_bb, fake_github, monkeypatch, capsys, caplog, case):
+    secret = 'secret-anthropic-value-must-not-leak'
+    monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado ' + secret)
+    dispatch(worker, database)
+    def summarize(model, text):
+        assert secret not in json.dumps(text)
+        if case == 'execution':
+            raise RuntimeError(secret)
+        return {'summary': 'Resumo ' + secret} if case == 'success' else {'summary': [secret]}
+    result = route_summary(worker, database, summarize)
+    dispatch(worker, database)
+    print(json.dumps(result))
+    with sqlite3.connect(database) as db:
+        dump = '\n'.join(db.iterdump())
+    output = capsys.readouterr()
+    assert secret not in output.out + output.err + caplog.text + dump + json.dumps(fake_github.calls)
+    assert secret not in database.read_bytes().decode('utf-8', errors='ignore')
+
+
+def test_comment_reconciles_after_lost_receipt(worker, database, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    route_summary(worker, database, summary)
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(worker, database)
+    fake_github.crash_after = None
+    for _ in range(2):
+        route_summary(worker, database, lambda *_: pytest.fail('Resumo já escrito'))
+        dispatch(worker, database)
+    assert bodies(fake_github) == ['Resumo: Resultado']
+    assert effects(database, 'comment')[0]['state'] == 'accepted'
+
+
+def test_interrupted_model_call_is_not_retried(worker, database, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    def crash(*args):
+        raise Crash()
+    with pytest.raises(Crash):
+        route_summary(worker, database, crash)
+    assert rows(database, 'worker_summaries')[0]['state'] == 'running'
+    result = route_summary(worker, database, lambda *_: pytest.fail('Chamada interrompida não se repete'))
+    dispatch(worker, database)
+    assert 'interrompida' in result['summaries_failed'][0]['error']
+    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+
+
+def test_v12_migration_preserves_application_data(worker, database, fake_bb, run_cycle):
+    # Registros produzidos pelos caminhos reais do núcleo, com integrações simuladas.
+    config = replace(worker, policy='explicit', router=None)
+    turns(fake_bb, 'Resultado')
+    dispatch(config, database)
+    run_cycle([issue(id=8, number=8, url='https://api.github.com/repos/owner/project/issues/8', body='Ruído')], selected_config=worker)
+    route_summary(worker, database, summary)
+    from superagent.plans import sync
+    fake_bb.configure(thread_status='error')
+    sync(database, clock=lambda: CYCLE)
+    dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=config.stale_minutes))
+    occurrences = rows(database, 'watchdog_occurrences')
+    assert len(occurrences) == 1 and occurrences[0]['effect_id'] is not None
+    with sqlite3.connect(database) as db:
+        db.execute('DROP TABLE worker_summaries')
+        db.execute('PRAGMA user_version = 11')
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        before = {table: db.execute(f'SELECT rowid, * FROM {table}').fetchall() for table in tables}
+    db = store.connect(database)
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 12
+    assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    for table in tables:
+        assert [tuple(row) for row in db.execute(f'SELECT rowid, * FROM {table}')] == before[table]
+    assert db.execute('SELECT * FROM worker_summaries').fetchall() == []
+    db.close()
+
+
+@pytest.mark.parametrize('kind,cause', [
+    ('missing', 'Agente de resumo terminou sem resposta estruturada.'),
+    ('invalid', 'Resumo vazio ou não textual.'),
+    ('multiple', 'Saída estruturada do resumo recusada pelo SDK: MultipleStructuredOutputsError.'),
+])
+def test_sdk_invalid_summary_is_reported_by_route(worker, database, fake_bb, fake_github, monkeypatch, kind, cause):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    response = AIMessage(content='Resposta sem esquema') if kind == 'missing' else AIMessage(content='', tool_calls=[
+        {'name': 'WorkerSummary', 'args': {'summary': 123}, 'id': 'invalid'}])
+    if kind == 'multiple':
+        response = AIMessage(content='', tool_calls=[{'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': str(i)} for i in range(2)])
+    model = ScriptedModel(responses=[response])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    result = route(worker, database)
+    assert result['summaries_failed'][0]['error'] == cause
+    dispatch(worker, database)
+    route(worker, database)
+    assert len(model.offered) == 1
+    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+
+
+def test_before_code_delivers_new_commits_and_summaries_per_turn(router_config, database, run_cycle, fake_bb, fake_github):
+    from superagent.plans import approve, sync
+    from test_plans import interaction
+
+    run_cycle([issue()], selected_config=router_config)
+    dispatch(router_config, database)
+    fake_bb.configure(interactions=[interaction()])
+    sync(database)
+    dispatch(router_config, database)
+    task, = rows(database, 'tasks')
+    approve(router_config, database, task['id'], 1, 'alice')
+    for index, sha in enumerate(('a' * 40, 'b' * 40), 1):
+        fake_bb.configure(commit=sha)
+        turns(fake_bb, *[f'Resultado {i}' for i in range(1, index + 1)])
+        dispatch(router_config, database)
+        route_summary(router_config, database, summary)
+        dispatch(router_config, database)
+        assert sha in bodies(fake_github)[-1]
+        assert f'Resumo: Resultado {index}' in bodies(fake_github)[-1]
+    assert len(pushes(fake_bb)) == 2 and len(fake_github.posts('/pulls')) == 1
+    assert [row['turn_seq'] for row in rows(database, 'worker_summaries')] == [4, 8]
+
+
+def test_summary_cli_failure_exit_code(worker, database, fake_bb, router_file, monkeypatch, capsys):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    def fail(*args):
+        raise TimeoutError('não imprimir')
+    monkeypatch.setattr(router_agent, 'summarize', fail)
+    assert cli.main(['route', '--config', str(router_file), '--database', str(database)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['summaries_failed'][0]['error'] == 'Falha na execução do resumo: TimeoutError.'
+
+
+def test_paginated_log_uses_final_message_before_completion(worker, database, fake_bb):
+    fake_bb.configure(commit_count=0)
+    events = [{'seq': 1, 'type': 'turn/started', 'data': {}}]
+    events += [{'seq': i, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': f'Parcial {i}'}}}
+               for i in range(2, 102)]
+    events += [{'seq': 102, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+               {'seq': 103, 'type': 'turn/started', 'data': {}},
+               {'seq': 104, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': 'Outro turno'}}}]
+    fake_bb.configure(logs={'thr_test_1': events})
+    dispatch(worker, database)
+    saved, = rows(database, 'worker_summaries')
+    assert saved['turn_seq'] == 102 and saved['final_text'] == 'Parcial 101'
+    assert [call['args'][4] for call in fake_bb.calls(['thread', 'log'])][-2:] == ['0', '100']
+
+
+@pytest.mark.parametrize('already_written', [False, True])
+def test_disabling_router_keeps_standard_delivery(worker, database, fake_bb, fake_github, already_written):
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    if already_written:
+        route_summary(worker, database, summary)
+    config = replace(worker, policy='explicit', router=None)
+    assert route(config, database) == {'status': 'disabled'}
+    dispatch(config, database)
+    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+    route_summary(worker, database, lambda *_: pytest.fail('Comentário já enviado não recebe resumo'))
+    dispatch(worker, database)
+    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+
+
+def test_task_closed_during_route_is_not_summarized(worker, database, run_cycle, fake_bb, fake_github):
+    run_cycle([issue(id=8, number=8, url='https://api.github.com/repos/owner/project/issues/8')], selected_config=worker)
+    dispatch(worker, database)
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado')
+    logs = fake_bb.state()['logs']
+    logs['thr_test_2'] = logs['thr_test_1']
+    fake_bb.configure(logs=logs)
+    dispatch(worker, database)
+    first, second = rows(database, 'tasks')
+    calls = []
+    def summarize(model, text):
+        calls.append(text)
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tasks SET closed_at = 'now', closed_reason = 'closed' WHERE id = ?", (second['id'],))
+        return summary(model, text)
+    result = route_summary(worker, database, summarize)
+    assert len(calls) == result['summaries_written'] == 1
+    saved = rows(database, 'worker_summaries')
+    assert saved[0]['task_id'] == first['id'] and saved[0]['model'] == MODEL
+    assert saved[1]['task_id'] == second['id'] and saved[1]['model'] is None
+    dispatch(worker, database)
+    assert len(bodies(fake_github)) == 1 and fake_github.posts('/issues/8/comments') == []

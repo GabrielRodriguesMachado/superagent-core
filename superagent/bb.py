@@ -207,6 +207,22 @@ def completed_turn_seq(thread_id: str, after: int | None) -> int | None:
     return completed
 
 
+def next_completed_turn(thread_id: str, after: int | None):
+    final = None
+    for event in log_events(thread_id, after or 0):
+        if event["type"] == "turn/started":
+            final = None
+        elif event["type"] == "item/completed":
+            item = event["data"].get("item", {})
+            if item.get("type") == "agentMessage":
+                final = item.get("text")
+        elif event["type"] == "turn/completed":
+            if event["data"].get("status") == "completed":
+                return event["seq"], final
+            final = None
+    return None, None
+
+
 def terminal(environment: str, command: list[str]) -> str:
     result = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
     if (not isinstance(result, dict) or result.get("status") != "exited" or result.get("exitCode") != 0

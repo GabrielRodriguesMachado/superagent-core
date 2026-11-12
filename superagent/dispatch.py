@@ -279,6 +279,10 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             base_error = None
             for effect in pending:
                 if effect["kind"] in publication.KINDS:
+                    if config.policy == "router" and db.execute(
+                        "SELECT 1 FROM worker_summaries WHERE effect_id = ? AND state != 'done'", (effect["id"],)
+                    ).fetchone():
+                        continue
                     if api.blocked_until():
                         continue
                     if effect["depends_on"] and db.execute("SELECT state FROM effects WHERE id = ?",
