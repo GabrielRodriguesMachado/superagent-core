@@ -312,6 +312,10 @@ assert len(calls) == 9 and all(model == 'provider:model' for model, _ in calls)
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
+def test_real_cases_validate():
+    assert evaluation.load_cases(ROOT / 'evals/triagem/cases.jsonl')
+
+
 def test_examples_validate():
     cases = evaluation.load_cases(EXAMPLES)
     assert len(cases) == 3
