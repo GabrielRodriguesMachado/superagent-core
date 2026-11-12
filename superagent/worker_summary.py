@@ -2,6 +2,8 @@ from datetime import UTC
 import json
 import os
 
+from .usage import InvalidAgentOutput, agent_result
+
 
 FINAL_TEXT_LIMIT = 16000
 CONVERSATION_TEXT_LIMIT = 8000
@@ -9,7 +11,7 @@ SUMMARY_LIMIT = 2000
 CUT_MARKER = '\n[texto cortado pelo limite do router]'
 
 
-class InvalidSummaryOutput(ValueError):
+class InvalidSummaryOutput(InvalidAgentOutput):
     pass
 
 
@@ -42,6 +44,7 @@ def route_summaries(db, config, result, calls, summarize, clock):
                             ORDER BY worker_summaries.rowid""", (config.repository.casefold(),)).fetchall()
     for item in pending:
         summary = error = None
+        input_tokens = output_tokens = None
         if item['state'] == 'running':
             error = 'Chamada de resumo interrompida antes de gravar o resultado; não será repetida.'
         elif item['final_text']:
@@ -72,24 +75,28 @@ def route_summaries(db, config, result, calls, summarize, clock):
                         WHERE effect_id = ? AND effects.task_id = ? AND effects.kind IN ('spawn', 'tell')
                         ORDER BY triggers.created_at, triggers.rowid
                     """, (request_effect_id, item['task_id']))]
-                    value = summarize(config.router.model, {
+                    response = agent_result(summarize(config.router.model, {
                         'worker_final_response': item['final_text'],
                         'conversation_request': bounded_text(json.dumps(events, ensure_ascii=False), CONVERSATION_TEXT_LIMIT),
                         'delivery': {'new_delivery': 'commit' in payload, 'pr_number': item['pr_number']},
-                    })
+                    }))
+                    input_tokens, output_tokens = response.input_tokens, response.output_tokens
+                    value = response.value
                     if not isinstance(value, dict) or set(value) != {'summary'}:
                         raise InvalidSummaryOutput('Objeto de resumo inválido; esperado somente o campo summary.')
                     if not isinstance(value['summary'], str) or not value['summary'].strip():
                         raise InvalidSummaryOutput('Resumo vazio ou não textual.')
                     summary = bounded_text(value['summary'].strip(), SUMMARY_LIMIT)
                 except InvalidSummaryOutput as failure:
+                    if failure.input_tokens is not None:
+                        input_tokens, output_tokens = failure.input_tokens, failure.output_tokens
                     error = bounded_text(str(failure), SUMMARY_LIMIT)
                 except Exception as failure:
                     error = f'Falha na execução do resumo: {type(failure).__name__}.'
         with db:
-            db.execute("""UPDATE worker_summaries SET state = 'done', summary = ?, error = ?
+            db.execute("""UPDATE worker_summaries SET state = 'done', summary = ?, error = ?, input_tokens = ?, output_tokens = ?
                           WHERE task_id = ? AND turn_seq = ?""",
-                       (summary, error, item['task_id'], item['turn_seq']))
+                       (summary, error, input_tokens, output_tokens, item['task_id'], item['turn_seq']))
         if error:
             result['summaries_failed'].append({'task_id': item['task_id'], 'turn_seq': item['turn_seq'], 'error': error})
         if summary:

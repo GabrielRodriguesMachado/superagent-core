@@ -127,16 +127,20 @@ Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até 
 
 ## Triagem com router
 
-Com `github.policy = "router"`, a tabela `[router]` é obrigatória. As três chaves não têm valor padrão:
+Com `github.policy = "router"`, a tabela `[router]` é obrigatória. As cinco chaves não têm valor padrão:
 
 ```toml
 [router]
 model = "anthropic:claude-haiku-5-5"
 daily_event_limit = 100
 cycle_event_limit = 10
+input_price_per_mtok = 0.10
+output_price_per_mtok = 0.50
 ```
 
 `model` exige texto no formato `provedor:modelo`, sem espaços. Os dois limites exigem inteiros maiores que zero.
+Os preços exigem número inteiro ou decimal finito, maior ou igual a zero, em dólar por milhão de tokens.
+O exemplo usa os preços de `claude-haiku-5-5` para prompts de até 100 mil tokens.
 Com outra política, a configuração recusa `[router]`. O arquivo de exemplo mantém `explicit` e apresenta essa tabela comentada.
 O SDK lê `ANTHROPIC_API_KEY` somente do ambiente. Não informe a chave no TOML ou nos argumentos.
 O núcleo não armazena essa chave nem imprime detalhes internos de falhas de execução do modelo.
@@ -268,6 +272,43 @@ Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do gr
 Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
 Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.
 
+## Uso de tokens e custo estimado
+
+Cada chamada registra `input_tokens` e `output_tokens`: triagem em `router_decisions`, resumo em `worker_summaries` e memória em `memory_calls`.
+Os campos somam o `usage_metadata` válido das mensagens do modelo naquela chamada, inclusive quando há chamadas de ferramentas.
+Mensagens sem uso ou com metadados malformados não entram na soma.
+Se nenhuma mensagem informar uso válido, os dois campos ficam nulos. O núcleo não estima tokens ausentes.
+Um uso informado como zero permanece zero.
+Se o agente terminar e a validação rejeitar a saída, o registro mantém os tokens junto com o erro.
+Se o SDK lançar uma exceção sem devolver o resultado, o uso fica nulo nos registros existentes.
+Falhas de execução da triagem continuam sem linha em `router_decisions` e fora do limite diário.
+Os tokens dessas falhas não entram em `usage`; o comando também não conta essas chamadas.
+Linhas anteriores à migração também ficam com uso nulo.
+O valor em dólar não é gravado no banco. Os limites diários e por ciclo continuam contando chamadas.
+
+As funções `decide`, `summarize` e `remember` retornam `AgentResult`, com o valor anterior e os dois campos de tokens.
+Funções injetadas que retornam somente o valor continuam funcionando; nesse caso, o núcleo registra uso nulo.
+O resultado do passo `route` não inclui tokens.
+
+```sh
+.venv/bin/python -m superagent.cli usage --config config.toml --database superagent.sqlite3
+```
+
+O comando abre o banco em modo somente leitura, sem executar migrações, e retorna uma lista JSON.
+Ele considera somente o repositório da configuração, sem diferenciar maiúsculas.
+Cada registro agrupa um dia UTC (`day`) e um tipo (`kind`): `triage`, `summary` ou `memory`.
+Os campos são `calls`, `calls_without_usage`, `input_tokens`, `output_tokens` e `estimated_cost_usd`.
+O último registro tem `day: null` e `kind: "total"`. Um banco vazio retorna somente esse total, com valores zero.
+Os totais somam somente tokens conhecidos; `calls_without_usage` informa quantas chamadas ficaram sem uso registrado.
+Resumos preparados sem tentativa de chamada não entram na consulta.
+Com outra política, o comando retorna código 1 e `usage exige a política router.`, antes de acessar o banco.
+Se o banco ainda estiver na versão 15, execute um ciclo normal para migrá-lo antes da consulta.
+
+O custo estimado usa `(input_tokens × input_price_per_mtok + output_tokens × output_price_per_mtok) / 1.000.000`.
+A estimativa usa os preços da configuração atual, inclusive para chamadas antigas.
+Ela não considera os preços diferentes de leitura e escrita de cache, nem o custo de chamadas sem uso informado.
+Alterar os preços muda somente a estimativa; os tokens permanecem iguais.
+
 ## Avaliação da triagem
 
 O executor em `evals/triagem/run.py` mede a triagem antes de mudar o prompt ou o modelo.
@@ -311,11 +352,13 @@ As chamadas são sequenciais: todas as repetições de um caso precedem o próxi
 A unidade avaliada é uma chamada de triagem com o contexto completo, independentemente da quantidade de eventos.
 
 `results.jsonl` registra caso, repetição iniciada em 1, resultado, motivo, pergunta, erro, acerto e duração em segundos.
+Também registra `input_tokens` e `output_tokens` por chamada; sem uso disponível, ambos ficam nulos.
 Os resultados são `start_task`, `ask`, `ignore`, `invalid` ou `failed`.
 `invalid` preserva a causa da validação. `failed` registra somente a classe da exceção. Ambos contam como incorretos; a rodada continua.
 O executor não grava mensagens internas de exceções de execução, pois elas podem conter credenciais.
 
 `summary.json` registra modelo, início UTC, quantidade de casos, repetições, medidas gerais, medidas por tag e `problem_cases`.
+Também registra os totais conhecidos em `input_tokens` e `output_tokens`, além de `calls_without_usage`.
 Essa lista contém os identificadores dos casos com alguma chamada incorreta ou com resultados diferentes entre repetições.
 Cada medida contém `count`, `total` e `proportion`; quando `total` é zero, a proporção é `null`.
 
@@ -336,7 +379,7 @@ O executor não sobrescreve saídas existentes. Uma falha de gravação pode dei
 Cada rodada faz `quantidade de casos × repetições` chamadas de triagem; cada chamada pode executar várias requisições pagas ao modelo.
 O executor não aplica os limites diários de `route`. O custo depende do modelo, dos contextos e das ferramentas consultadas.
 As respostas podem variar entre rodadas. A nota mede somente a ação aceita pelos casos, sem avaliar a qualidade dos textos.
-O executor não registra uso de tokens; essa limitação permanece na dívida D4.
+O executor não calcula dólar, pois não lê a configuração do núcleo.
 
 ## Memória entre tarefas
 
@@ -451,6 +494,8 @@ A migração explícita de versão 14 para 15 preserva decisões e vínculos e p
 Ela acrescenta `router_requeues` e `router_decisions.publication_required`, inicialmente zero, exceto nas perguntas existentes.
 Novas perguntas e decisões inválidas gravam esse campo como 1; o recibo confirma a publicação.
 Assim, decisões inválidas antigas não recebem avisos, sem recibos artificiais nem comparação de datas.
+A migração explícita de versão 15 para 16 acrescenta somente `input_tokens` e `output_tokens` às três tabelas de chamadas.
+Ela usa `ALTER TABLE ADD COLUMN`, sem reconstruir tabelas. Os dados e vínculos permanecem, e as colunas novas começam nulas.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.

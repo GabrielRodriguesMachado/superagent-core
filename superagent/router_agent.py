@@ -7,6 +7,7 @@ from langchain.chat_models import init_chat_model
 from langchain.agents.structured_output import StructuredOutputError, ToolStrategy
 
 from .route import InvalidRouterOutput, QUESTION_LIMIT
+from .usage import AgentResult, model_usage
 
 
 EVENT_TEXT_LIMIT = 8000
@@ -80,9 +81,10 @@ def decide(model_name, context):
         }, ensure_ascii=False)}]}, config={"recursion_limit": RECURSION_LIMIT})
     except StructuredOutputError as error:
         raise InvalidRouterOutput(f"Saída estruturada recusada pelo SDK: {str(error)[:300]}") from None
+    usage = model_usage(result.get("messages", []))
     if result.get("structured_response") is None:
-        raise InvalidRouterOutput("Agente terminou sem resposta estruturada.")
-    return result["structured_response"]
+        raise InvalidRouterOutput("Agente terminou sem resposta estruturada.", **usage)
+    return AgentResult(result["structured_response"], **usage)
 
 
 SUMMARY_SYSTEM_PROMPT = """Escreva somente um resumo curto em texto simples, no idioma da conversa.
@@ -120,9 +122,10 @@ def summarize(model_name, context):
                               config={"recursion_limit": RECURSION_LIMIT})
     except StructuredOutputError as error:
         raise InvalidSummaryOutput(f"Saída estruturada do resumo recusada pelo SDK: {str(error)[:300]}") from None
+    usage = model_usage(result.get("messages", []))
     if result.get("structured_response") is None:
-        raise InvalidSummaryOutput("Agente de resumo terminou sem resposta estruturada.")
-    return result["structured_response"]
+        raise InvalidSummaryOutput("Agente de resumo terminou sem resposta estruturada.", **usage)
+    return AgentResult(result["structured_response"], **usage)
 
 
 MEMORY_SYSTEM_PROMPT = """Você mantém a memória de longo prazo de um repositório, usada só na triagem de pedidos futuros.
@@ -174,9 +177,10 @@ def remember(model_name, context):
                               config={'recursion_limit': RECURSION_LIMIT})
     except StructuredOutputError as error:
         raise InvalidMemoryOutput('Saída estruturada da memória recusada pelo SDK: ' + bounded_text(str(error), 300)) from None
+    usage = model_usage(result.get('messages', []))
     value = result.get('structured_response')
     if value is None:
-        raise InvalidMemoryOutput('Agente de memória terminou sem resposta estruturada.')
+        raise InvalidMemoryOutput('Agente de memória terminou sem resposta estruturada.', **usage)
     if not isinstance(value, dict) or set(value) != {'new_notes'}:
-        raise InvalidMemoryOutput('Objeto de memória inválido; esperado somente o campo new_notes.')
-    return value['new_notes']
+        raise InvalidMemoryOutput('Objeto de memória inválido; esperado somente o campo new_notes.', **usage)
+    return AgentResult(value['new_notes'], **usage)

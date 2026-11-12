@@ -68,7 +68,7 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
         construction.append((model_name, kwargs))
         return model
     monkeypatch.setattr(router_agent, 'init_chat_model', initialize)
-    assert router_agent.decide(MODEL, context) == decision()
+    assert router_agent.decide(MODEL, context).value == decision()
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})]
     assert len(model.offered) == 2
     for tools in model.offered:
@@ -106,7 +106,7 @@ def test_agent_structured_output_with_optional_question(pending, monkeypatch, ac
         value['question'] = 'Qual resultado?'
     model = ScriptedModel(responses=[output(value)])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
-    assert router_agent.decide(MODEL, context_from(pending)) == value
+    assert router_agent.decide(MODEL, context_from(pending)).value == value
     assert len(model.offered) == 1 and model.responses == []
 
 
@@ -133,7 +133,7 @@ def test_repeated_decisions_are_synchronous(pending, monkeypatch, count):
     model = ScriptedModel(responses=[message for _ in range(count) for message in (read_tools(), output())])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     context = context_from(pending)
-    assert [router_agent.decide(MODEL, context) for _ in range(count)] == [decision()] * count
+    assert [router_agent.decide(MODEL, context).value for _ in range(count)] == [decision()] * count
     assert len(model.offered) == count * 2
     assert model.responses == []
 

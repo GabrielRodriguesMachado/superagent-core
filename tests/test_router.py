@@ -25,13 +25,13 @@ URL = 'https://api.github.com/repos/owner/project/issues/7'
 
 @pytest.fixture
 def router_config(config):
-    return replace(config, policy='router', router=RouterConfig(MODEL, 100, 10))
+    return replace(config, policy='router', router=RouterConfig(MODEL, 100, 10, 0.10, 0.50))
 
 
 @pytest.fixture
 def router_file(config_file):
     config_file.write_text(config_file.read_text().replace('"explicit"', '"router"') +
-                           '\n[router]\nmodel = "anthropic:claude-haiku-5-5"\ndaily_event_limit = 100\ncycle_event_limit = 10\n')
+                           '\n[router]\nmodel = "anthropic:claude-haiku-5-5"\ndaily_event_limit = 100\ncycle_event_limit = 10\ninput_price_per_mtok = 0.10\noutput_price_per_mtok = 0.50\n')
     return config_file
 
 
@@ -216,7 +216,9 @@ def test_extra_field_is_discarded_before_storage_and_next_context(
     contexts = []
     following = route(router_config, pending,
                       decide=lambda _, context: contexts.append(context) or decision('ignore'))
-    assert len(contexts) == 1 and contexts[0]['decisions'] == [saved]
+    assert len(contexts) == 1
+    assert contexts[0]['decisions'] == [{key: value for key, value in saved.items()
+                                       if key not in ('input_tokens', 'output_tokens')}]
     with sqlite3.connect(pending) as db:
         dump = '\n'.join(db.iterdump())
     captured = capsys.readouterr()
@@ -285,7 +287,8 @@ def test_audit_and_events_arriving_during_call(pending, router_config, run_cycle
     saved, = rows(pending, 'router_decisions')
     assert saved == {'id': saved['id'], 'conversation_url': URL, 'action': 'ignore', 'reason': 'Não pede trabalho.',
                      'question': None, 'model': MODEL, 'created_at': CYCLE.isoformat(), 'error': None,
-                     'receipt': None, 'publication_error': None, 'publication_required': 0}
+                     'receipt': None, 'publication_error': None, 'publication_required': 0,
+                     'input_tokens': None, 'output_tokens': None}
     assert rows(pending, 'router_decision_events') == [{'trigger_id': before['identity'], 'decision_id': saved['id']}]
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['ignored', 'router_pending']
 
@@ -325,7 +328,8 @@ def test_ask_once_and_author_reply(pending, router_config, run_cycle, fake_githu
         return decision()
     route(router_config, pending, decide=decide)
     assert len(calls) == 1 and len(calls[0]['events']) == 3
-    assert calls[0]['decisions'] == [saved]
+    assert calls[0]['decisions'] == [{key: value for key, value in saved.items()
+                                       if key not in ('input_tokens', 'output_tokens')}]
     assert len(calls[0]['pending_event_ids']) == 1
     dispatch(router_config, pending)
     assert len(rows(pending, 'tasks')) == len(fake_bb.calls(['thread', 'spawn'])) == 1
@@ -448,7 +452,7 @@ def test_v10_preserves_populated_v9(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
     finally:

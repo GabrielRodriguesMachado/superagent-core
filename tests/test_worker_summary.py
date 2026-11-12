@@ -287,7 +287,7 @@ def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
     monkeypatch.setattr(asyncio, 'run', forbidden)
     monkeypatch.setattr(asyncio, 'new_event_loop', forbidden)
     monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
-    assert [router_agent.summarize(MODEL, {'worker_final_response': 'Resultado externo', 'conversation_request': 'Corrija'}) for _ in range(3)] == [{'summary': 'Resumo'}] * 3
+    assert [router_agent.summarize(MODEL, {'worker_final_response': 'Resultado externo', 'conversation_request': 'Corrija'}).value for _ in range(3)] == [{'summary': 'Resumo'}] * 3
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})] * 3
     for tools in model.offered:
         names = {tool['name'] for tool in tools}
@@ -371,6 +371,8 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
     occurrences = rows(database, 'watchdog_occurrences')
     assert len(occurrences) == 1 and occurrences[0]['effect_id'] is not None
     with sqlite3.connect(database) as db:
+        db.execute('ALTER TABLE router_decisions DROP COLUMN input_tokens')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN output_tokens')
         db.execute('ALTER TABLE router_decisions DROP COLUMN publication_required')
         for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
@@ -380,7 +382,7 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 15
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 16
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]

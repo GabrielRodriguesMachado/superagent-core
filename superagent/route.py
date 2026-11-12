@@ -8,6 +8,7 @@ from uuid import uuid4
 from .config import Config, SuperagentError
 from .github import PublicationAPI, RateLimited
 from .store import connect
+from .usage import InvalidAgentOutput, agent_result
 from .worker_summary import daily_calls, route_summaries
 from .memory import repository_notes, route_memory
 
@@ -16,7 +17,7 @@ REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
 
 
-class InvalidRouterOutput(ValueError):
+class InvalidRouterOutput(InvalidAgentOutput):
     pass
 
 
@@ -45,7 +46,9 @@ def conversation_context(db, conversation_url, repository):
     events = [dict(row) for row in db.execute(
         "SELECT * FROM triggers WHERE conversation_url = ? ORDER BY created_at, rowid", (conversation_url,))]
     decisions = [dict(row) for row in db.execute(
-        "SELECT * FROM router_decisions WHERE conversation_url = ? ORDER BY rowid", (conversation_url,))]
+        """SELECT id, conversation_url, action, reason, question, model, created_at, error,
+                  receipt, publication_error, publication_required
+           FROM router_decisions WHERE conversation_url = ? ORDER BY rowid""", (conversation_url,))]
     tasks = [dict(row) for row in db.execute("""
         SELECT conversations.number, (SELECT title FROM triggers
             WHERE conversation_url = conversations.url AND kind = 'issue' ORDER BY rowid DESC LIMIT 1) AS title
@@ -125,10 +128,14 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                 context["pending_event_ids"] = event_ids
                 calls += 1
                 error = None
+                input_tokens = output_tokens = None
                 try:
-                    value = decide(config.router.model, context)
-                    action, reason, question = validate_decision(value)
+                    response = agent_result(decide(config.router.model, context))
+                    input_tokens, output_tokens = response.input_tokens, response.output_tokens
+                    action, reason, question = validate_decision(response.value)
                 except InvalidRouterOutput as invalid:
+                    if invalid.input_tokens is not None:
+                        input_tokens, output_tokens = invalid.input_tokens, invalid.output_tokens
                     action, reason, question, error = "invalid", None, None, str(invalid)
                 except Exception as failure:
                     # Erros do SDK podem conter credenciais ou o corpo da requisição.
@@ -140,10 +147,10 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                     with db:
                         db.execute("BEGIN IMMEDIATE")
                         db.execute("""INSERT INTO router_decisions
-                                      (id, conversation_url, action, reason, question, model, created_at, error, publication_required)
-                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      (id, conversation_url, action, reason, question, model, created_at, error, publication_required, input_tokens, output_tokens)
+                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                                    (decision_id, url, action, reason, question, config.router.model,
-                                    clock().astimezone(UTC).isoformat(), error, action in ("ask", "invalid")))
+                                    clock().astimezone(UTC).isoformat(), error, action in ("ask", "invalid"), input_tokens, output_tokens))
                         for event_id in event_ids:
                             candidate = action == "start_task" and event_id == event_ids[-1]
                             ignored_reason = "router_grouped" if action == "start_task" else "router_" + action
