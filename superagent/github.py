@@ -60,8 +60,6 @@ def normalize(kind: str, item: dict) -> Event:
             closed_at = datetime.fromisoformat(item["closed_at"])
             if closed_at.tzinfo is None:
                 raise ValueError("Data sem fuso horário")
-        elif item["closed_at"] is not None:
-            raise ValueError("Issue aberta com data de fechamento")
     return Event(
         identity(kind, item), kind, item["id"], match[1], int(match[2]), url,
         "pull_request" in item if kind == "issue" else True if kind == "review_comment" else None,

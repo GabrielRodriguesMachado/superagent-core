@@ -221,7 +221,6 @@ def test_closure_and_cursor_rollback_on_write_failure(task, database, run_cycle)
     {'state': None}, {'state': 'merged'}, {'state': 1},
     {'state': 'closed', 'closed_at': None}, {'state': 'closed', 'closed_at': 'bad'},
     {'state': 'closed', 'closed_at': '2026-01-03T00:00:00'}, {'state': 'closed', 'closed_at': 42},
-    {'state': 'open', 'closed_at': '2026-01-03T00:00:00Z'},
 ])
 def test_invalid_issue_state_or_date_aborts_cycle(task, database, run_cycle, changes):
     before = rows(database, 'source_state')

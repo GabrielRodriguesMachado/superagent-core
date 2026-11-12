@@ -754,7 +754,7 @@ Se a issue vier com `state = closed`, seu `closed_at` deve ser posterior ao `cre
 Nesse caso, o núcleo grava `closed_reason = issue_closed` e `closed_at` com o início do ciclo, na mesma transação do cursor.
 A condição de data impede encerrar uma tarefa por um fechamento anterior à sua criação durante a sobreposição de 60 segundos.
 O estado vem da lista de issues já consultada com `state=all`; não há chamadas adicionais ao GitHub.
-Estado ou data de fechamento inválidos impedem a gravação do ciclo.
+Estado inválido impede a gravação do ciclo. Se a issue estiver fechada, uma data de fechamento inválida também impede a gravação.
 O fechamento não cria Trigger nem altera a identidade dos eventos. `tasks` mostra o motivo no formato existente.
 
 Uma tarefa com PR continua encerrando somente pelo PR. Uma issue aberta ou reaberta não encerra nem reabre tarefas.
