@@ -8,10 +8,6 @@ from .publication import enqueue
 
 def redact(text):
     text = re.sub(r"(https?://)[^/\s@]+@", r"\1[credencial omitida]@", text)
-    text = re.sub(
-        r'''(?i)((?:[\w-]*(?:token|password|secret|api[_-]?key)|authorization|--user|-u)\s*(?:=|:|\s)\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s"']+)''',
-        r"\1[credencial omitida]", text,
-    )
     for name, value in os.environ.items():
         if value and re.search(r"(?:TOKEN|KEY|PASSWORD|SECRET|CREDENTIAL)$", name, re.I):
             text = text.replace(value, "[credencial omitida]")

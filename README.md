@@ -505,7 +505,8 @@ Os textos dos avisos informam a situação, o início observado e a ação human
   O texto pede conferir o resultado antes de solicitar a nova tentativa.
 
 Substitua `LOGIN`, `CONFIG` e `BANCO` pelos valores da instalação ao executar os comandos sugeridos.
-O vigia omite credenciais do ambiente e valores identificados como credenciais nos comandos e erros antes de preparar o aviso.
+O vigia omite valores exatos das credenciais conhecidas do ambiente e credenciais embutidas em URLs antes de preparar o aviso.
+Ele não altera argumentos apenas pelo nome da opção.
 Cada comentário termina com `<!-- superagent-effect: ID -->` e usa recibo, reconciliação e limite da API comuns.
 Se a resposta da publicação se perder, o próximo despacho adota o comentário pelo marcador, sem republicar.
 Se não houver recibo, o efeito continua incerto e exige `retry` humano; não há repetição automática.

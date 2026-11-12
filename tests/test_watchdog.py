@@ -307,19 +307,36 @@ def test_notice_omits_credentials_from_error_and_command(worker, config, databas
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'sdk-private-value')
     failed(fake_bb, detail=f'Falha com {TOKEN} e sdk-private-value')
     fake_bb.configure(interactions=[interaction('cmd', kind='command', text=(
-        f'curl -H "Authorization: Bearer {TOKEN}" --token="command-private-value" '
-        f'PASSWORD=inline-private-value echo sdk-private-value '
-        '-H "Authorization: Bearer unknown-private-value" '
-        'https://name:url-private-value@example.test -u name:basic-private-value' ))])
+        f'curl -H "Authorization: Bearer {TOKEN}" https://name:url-private-value@example.test; '
+        'echo sdk-private-value'))])
     cycle(config, database, 0)
     cycle(config, database, 30)
     assert len(fake_github.comments) == 2
     text = json.dumps(fake_github.comments) + json.dumps(warnings(database)) + json.dumps(rows(database, 'watchdog_occurrences'))
-    for secret in (TOKEN, 'sdk-private-value', 'command-private-value', 'inline-private-value',
-                   'unknown-private-value', 'url-private-value', 'basic-private-value'):
+    for secret in (TOKEN, 'sdk-private-value', 'url-private-value'):
         assert secret not in text
     assert 'credencial omitida' in text
     assert 'Falha com' in text and 'curl' in text
+
+
+@pytest.mark.parametrize('command,expected', [
+    ('git push -u origin HEAD', 'git push -u origin HEAD'),
+    ('curl -u usuario:valor https://example.test', 'curl -u usuario:valor https://example.test'),
+    ('pytest --token-count 3', 'pytest --token-count 3'),
+    (f'echo {TOKEN}', 'echo [credencial omitida]'),
+    ('echo sdk-private-value', 'echo [credencial omitida]'),
+    ('curl https://usuario:senha@example.test/path', 'curl https://[credencial omitida]@example.test/path'),
+])
+def test_notice_preserves_commands_and_redacts_known_values(worker, config, database, fake_bb, fake_github,
+                                                           monkeypatch, command, expected):
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'sdk-private-value')
+    fake_bb.configure(interactions=[interaction('cmd', kind='command', text=command)])
+    cycle(config, database, 0)
+    cycle(config, database, 30)
+    notice, = fake_github.comments
+    assert f'```\n{expected}\n```' in notice['body']
+    if command != expected:
+        assert command not in notice['body']
 
 
 def test_plan_approval_is_not_a_reason(worker, config, database, fake_bb):
