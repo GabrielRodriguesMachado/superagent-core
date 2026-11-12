@@ -460,3 +460,17 @@ def test_write_failure_does_not_block_other_conversation(pending, router_config,
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha ao gravar decisão do router.'}]
     assert result['conversations_decided']['ignore'] == 1
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored']
+
+
+def test_pending_does_not_tell_existing_task(pending, router_config, run_cycle, fake_bb):
+    run_cycle(comments=[comment(body='@robot faça o trabalho.')], selected_config=router_config)
+    for _ in range(3):
+        dispatch(router_config, pending)
+    events = rows(pending, 'triggers')
+    assert events[0]['decision'] == 'router_pending'
+    task, = rows(pending, 'tasks')
+    assert task['trigger_id'] == events[1]['identity']
+    assert [effect['kind'] for effect in rows(pending, 'effects')] == ['spawn']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    assert fake_bb.calls(['thread', 'tell']) == []
+    assert rows(pending, 'effect_triggers')[0]['trigger_id'] == events[1]['identity']
