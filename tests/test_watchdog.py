@@ -364,19 +364,21 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
     route(router_config, database, decide=ask, clock=lambda: at())
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE worker_summaries')
-        for table in ('note_deletions', 'repository_notes', 'memory_calls'):
+        db.execute('ALTER TABLE router_decisions DROP COLUMN publication_required')
+        for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
         db.execute('DROP TABLE watchdog_occurrences')
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}
+        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 13
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 14
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():
-            assert [tuple(r) for r in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == records
+            assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == records
         assert all(before[table] for table in tables)
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("INSERT INTO watchdog_occurrences(task_id,reason,first_seen_at,details) VALUES ('missing','thread_error','now','{}')")

@@ -350,6 +350,31 @@ COMMIT;
 """
 
 
+MIGRATION_V14 = """
+BEGIN IMMEDIATE;
+ALTER TABLE router_decisions ADD COLUMN publication_required INTEGER NOT NULL DEFAULT 0
+    CHECK (publication_required IN (0, 1));
+UPDATE router_decisions SET publication_required = 1 WHERE action = 'ask';
+CREATE TABLE router_decision_events_v14 (
+    trigger_id TEXT NOT NULL REFERENCES triggers(identity),
+    decision_id TEXT NOT NULL REFERENCES router_decisions(id),
+    PRIMARY KEY (trigger_id, decision_id)
+);
+INSERT INTO router_decision_events_v14 SELECT * FROM router_decision_events ORDER BY rowid;
+DROP TABLE router_decision_events;
+ALTER TABLE router_decision_events_v14 RENAME TO router_decision_events;
+CREATE TABLE router_requeues (
+    id TEXT PRIMARY KEY,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    event_ids TEXT NOT NULL,
+    requester TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+PRAGMA user_version = 14;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -404,7 +429,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 12
         if version == 12:
             db.executescript(MIGRATION_V13)
-        elif version != 13:
+            version = 13
+        if version == 13:
+            db.executescript(MIGRATION_V14)
+        elif version != 14:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
