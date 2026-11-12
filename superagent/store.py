@@ -209,6 +209,32 @@ COMMIT;
 """
 
 
+MIGRATION_V9 = """
+BEGIN IMMEDIATE;
+CREATE TABLE triggers_v9 (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment', 'pr_comment', 'review_comment', 'review', 'ci_failure')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline', 'closed', 'plan_approval')),
+    task_id TEXT REFERENCES tasks(id),
+    path TEXT,
+    line INTEGER,
+    CHECK ((decision = 'candidate' AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+INSERT INTO triggers_v9 SELECT * FROM triggers ORDER BY rowid;
+DROP TABLE triggers;
+ALTER TABLE triggers_v9 RENAME TO triggers;
+PRAGMA user_version = 9;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -244,7 +270,12 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V8)
             db.execute("PRAGMA foreign_keys = ON")
-        elif version != 8:
+            version = 8
+        if version == 8:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V9)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 9:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

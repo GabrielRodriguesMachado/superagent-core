@@ -105,7 +105,7 @@ A credencial continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
 
 O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, menção quando exigida e referência inicial.
 O evento criado antes da referência inicial, ou no mesmo instante, recebe motivo `baseline`.
-Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline` e `closed`.
+Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline`, `closed` e `plan_approval`.
 Eventos de tarefas encerradas recebem `closed` antes das regras de autor e menção.
 O candidato tem decisão `candidate` e motivo nulo. Autor e login não diferenciam maiúsculas.
 
@@ -143,6 +143,8 @@ Ela acrescenta tipos de evento do PR, `task_id`, `path` e `line` aos Triggers.
 As tarefas recebem `closed_at` e `closed_reason`, inicialmente nulos; todas permanecem abertas.
 Os efeitos `tell` recebem `tell_plan`, com a decisão persistida de exigir plano.
 Nos efeitos existentes, essa decisão mantém o `approval` da tarefa.
+A migração de versão 8 para 9 reconstrói `triggers` para aceitar o motivo `plan_approval`.
+Ela preserva os dados, a ordem e os vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -275,6 +277,25 @@ O total incerto inclui aprovações `inflight` sem confirmação.
 `plans` lista somente a revisão mais recente de cada tarefa com plano, incluindo texto e estado da aprovação.
 A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
 `approval_state: null` indica que ninguém solicitou aprovação pelo núcleo.
+
+Um autor de `allowed_authors` pode aprovar com um comentário `/aprovar` na conversa de origem da tarefa.
+O texto visível precisa ser exatamente `/aprovar`, ignorando espaços nas pontas e diferenças de maiúsculas.
+Código, citações e comentários HTML não contam como texto visível.
+`/aprovar agora`, `aprovar` e `/aprovar` dentro de bloco de código seguem como eventos normais.
+O comando exige tarefa aberta em `before_code`.
+Em `at_pr`, sem tarefa ou na conversa do PR, o comentário segue a política normal do evento.
+A ingestão mantém as regras de identidade e autor: a conta do agente recebe `self`; autor não permitido recebe `author`.
+Um comando válido recebe `ignored/plan_approval`, sem criar tarefa ou efeito `tell`.
+
+No `sync`, somente a revisão de plano mais recente sem aprovação solicitada pode receber essa aprovação.
+O efeito de comentário desse plano precisa estar `accepted`, com recibo.
+O ID numérico do comando precisa ser maior que o ID do comentário do plano no recibo; horários não decidem a ordem.
+Um comando anterior ao plano novo não aprova essa revisão.
+O primeiro comando elegível por ID fornece o aprovador.
+A autorização do autor fica registrada na ingestão; `sync` consome os comandos classificados como `plan_approval`.
+O núcleo usa o mesmo envio, estados, recibos e reconciliação do comando local `approve`.
+Revisões aceitas, em aprovação ou incertas não recebem outra solicitação por comentário.
+O comando local `approve` continua disponível com o mesmo comportamento.
 
 `approve TASK_ID REVISION --approver LOGIN` exige um login em `allowed_authors`, sem diferenciar maiúsculas, e a revisão mais recente.
 `approve` recusa tarefas `at_pr` com uma mensagem que explica que a revisão do PR é a aprovação.
@@ -463,7 +484,7 @@ Configure o prazo de parada do ambiente para permitir que o passo em andamento t
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Não há aprovação por comentário, reabertura de tarefa, commit statuses legados ou webhooks nesta fatia.
+- Não há reabertura de tarefa, commit statuses legados ou webhooks nesta fatia.
 - O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.

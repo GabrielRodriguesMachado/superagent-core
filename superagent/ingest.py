@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 from .config import Config, SuperagentError
-from .fast_path import decide
+from .fast_path import decide, visible_text
 from .github import RateLimited, fetch_events, fetch_task_events, identity
 from .store import connect, save_event
 
@@ -90,6 +90,10 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                 decision, reason = "candidate", None
             else:
                 decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]), has_task=task is not None)
+            if (decision == "candidate" and event.kind == "comment" and task is not None
+                    and task["approval"] == "before_code"
+                    and visible_text(event.body).strip().casefold() == "/aprovar"):
+                decision, reason = "ignored", "plan_approval"
             count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
         db.execute("UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",
                    (cursor, next_poll_at, repository))
