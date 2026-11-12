@@ -7,6 +7,9 @@ allowed_authors = ["gabrielbren"]
 policy = "explicit"
 ci_fix_attempts = 3
 
+[watchdog]
+stale_minutes = 30
+
 [bb]
 project = "proj_3kn2zgan5c"
 machine = "dev-linux"

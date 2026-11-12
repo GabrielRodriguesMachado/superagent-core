@@ -33,6 +33,7 @@ class Config:
     approval: str
     machines: dict[str, str]
     ci_fix_attempts: int
+    stale_minutes: int
     router: RouterConfig | None = None
 
     @classmethod
@@ -48,6 +49,8 @@ class Config:
             bb = data["bb"]
             approval = data["approval"]
             machines = data["machines"]
+            watchdog = data["watchdog"]
+            stale_minutes = watchdog["stale_minutes"]
             router = data.get("router")
             if policy == "router":
                 if (not isinstance(router, dict)
@@ -65,8 +68,10 @@ class Config:
                 and isinstance(authors, list)
                 and all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in authors)
                 and policy in ("explicit", "candidate", "ignore", "router")
-                and set(data) == ({"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines"}
+                and set(data) == ({"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                                   | ({"router"} if policy == "router" else set()))
+                and set(watchdog) == {"stale_minutes"}
+                and type(stale_minutes) is int and stale_minutes > 0
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int and ci_fix_attempts > 0
                 and isinstance(bb, dict)
@@ -82,8 +87,8 @@ class Config:
             )
             if valid:
                 return cls(repository, login, tuple(authors), policy, BBConfig(**bb), approval,
-                           {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts,
+                           {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts, stale_minutes,
                            RouterConfig(**router) if router is not None else None)
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval, machines e router (model, daily_event_limit e cycle_event_limit).")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit e cycle_event_limit).")
