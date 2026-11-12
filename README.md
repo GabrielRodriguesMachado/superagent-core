@@ -46,10 +46,22 @@ Os commits do worker usam `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_
 Configure essas variáveis no escopo de projeto do BB: `bb machine env set NOME --project <projeto>`.
 No ambiente de teste, elas apontam para a conta dedicada.
 
-Para recuperar, corrija a credencial e envie à thread em erro o texto completo do pedido original.
-Obtenha esse texto no primeiro evento `client/turn/requested` do log, no campo `data.input[0].text`, usando `bb thread log <thread> --json`.
-A mensagem refaz o provisionamento, mas o worker recebe somente essa mensagem. O BB não reenvia o pedido original do spawn.
-O núcleo não tem comando de recuperação nesta versão.
+Para recuperar uma falha de provisionamento, corrija a causa e execute:
+```sh
+.venv/bin/python -m superagent.cli recover TASK_ID --requester alice --config config.toml --database superagent.sqlite3
+```
+O solicitante precisa estar em `allowed_authors`.
+O comando exige tarefa aberta com thread em `error`, sem evento `turn/started` no log.
+Tarefa inexistente, encerrada, sem thread ou com turno iniciado é recusada, sem criar efeito.
+Outra recuperação ainda não aceita também impede o comando.
+O comando grava um efeito `tell` pendente com o pedido original completo e o marcador do efeito novo.
+Ele reconstrói o mesmo pedido que o spawn enviaria agora, usando a máquina e a política de aprovação da tarefa.
+O próximo `dispatch` envia pela fila do BB; `recover` não envia mensagens.
+Em `before_code`, o envio usa `--plan`; em `at_pr`, não usa plano.
+A mensagem refaz o provisionamento. O BB não reenvia o pedido original do spawn.
+O efeito usa os estados, recibos por marcador, reconciliação e `retry` existentes de `tell`.
+Se a thread falhar novamente antes do primeiro turno, `sync` relata a falha e outra recuperação pode ser solicitada.
+O comando retorna JSON e usa os mesmos códigos de saída de `retry`.
 
 A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
@@ -311,7 +323,7 @@ Para `comment`, `push` e `pr`, `retry` também confere o recibo antes de liberar
 Um recibo encontrado grava `accepted`. Sem recibo, grava `pending`, solicitante e data.
 Uma falha na consulta mantém `uncertain`. O comando respeita o prazo de limite da API.
 
-`approve` e `retry` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
+`approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
 
 ## Publicação e entrega

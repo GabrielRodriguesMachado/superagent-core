@@ -8,7 +8,7 @@ import sys
 from threading import Event
 
 from .config import Config, SuperagentError
-from .dispatch import dispatch, retry_effect
+from .dispatch import dispatch, recover, retry_effect
 from .ingest import ingest
 from .plans import approve, sync
 from .store import list_effects, list_plans, list_tasks, list_triggers
@@ -89,6 +89,11 @@ def main(argv=None) -> int:
     retry_parser.add_argument("--requester", required=True)
     retry_parser.add_argument("--config", required=True, type=Path)
     retry_parser.add_argument("--database", required=True, type=Path)
+    recover_parser = commands.add_parser("recover", help="Retoma uma thread que falhou antes do primeiro turno")
+    recover_parser.add_argument("task")
+    recover_parser.add_argument("--requester", required=True)
+    recover_parser.add_argument("--config", required=True, type=Path)
+    recover_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
@@ -108,6 +113,8 @@ def main(argv=None) -> int:
             result = list_plans(args.database)
         elif args.command == "approve":
             result = approve(Config.load(args.config), args.database, args.task, args.revision, args.approver)
+        elif args.command == "recover":
+            result = recover(Config.load(args.config), args.database, args.task, args.requester)
         elif args.command == "retry":
             result = retry_effect(Config.load(args.config), args.database, args.effect, args.requester)
         elif args.command == "effects":
@@ -121,7 +128,7 @@ def main(argv=None) -> int:
             return 1
         return 0
     except SuperagentError as error:
-        if args.command in ("approve", "retry"):
+        if args.command in ("approve", "retry", "recover"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
     except (sqlite3.Error, OSError):
