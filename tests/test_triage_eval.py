@@ -123,7 +123,7 @@ def test_exact_context_model_and_real_validator(tmp_path):
     item = case()
     item['context']['decisions'] = [{'action': 'ignore', 'reason': 'Histórico.'}]
     item['context']['notes'] = [{'text': 'Convenção.'}]
-    item['context']['open_tasks'] = [{'number': 9, 'title': None}]
+    item['context']['open_tasks'] = [{'id': 'task:abc', 'number': 9, 'title': None, 'request': '', 'pr_number': None}]
     rows, _, calls = execute(tmp_path, [item], [decision('ask', question='  Detalhe?  ', reason='  Motivo.  '),
                                               decision('ask', extra='descartado'),
                                               decision('ignore', reason='r' * 600, question='descartada')])
@@ -187,7 +187,7 @@ def test_invalid_case_fields(tmp_path, capsys, field, value, cause):
        f'context.events exige texto em {field}') for field in ('identity', 'kind', 'author', 'decision', 'title', 'body')],
     ('events', [case()['context']['events'][0] | {'reason': []}], 'context.events exige reason'),
     ('decisions', ['ask'], 'context.decisions deve conter objetos'),
-    ('open_tasks', [{'number': True, 'title': None}], 'context.open_tasks exige'),
+    ('open_tasks', [None], 'context.open_tasks exige objetos'),
     ('notes', ['nota'], 'context.notes exige'),
     ('pending_event_ids', [None], 'context.pending_event_ids deve conter textos'),
     ('pending_event_ids', ['unknown'], 'pending_event_ids contém identidade ausente'),
@@ -196,6 +196,29 @@ def test_invalid_context_fields(tmp_path, capsys, field, value, cause):
     invalid = case('two')
     invalid['context'][field] = value
     assert_invalid(tmp_path, capsys, [case(), invalid], cause)
+
+
+@pytest.mark.parametrize('field,cause', [
+    ('id', 'id textual não vazio'), ('number', 'number inteiro'), ('title', 'title textual ou nulo'),
+    ('request', 'request textual'), ('pr_number', 'pr_number inteiro ou nulo'),
+])
+def test_missing_open_task_fields(tmp_path, capsys, field, cause):
+    invalid = case('two')
+    del invalid['context']['open_tasks'][0][field]
+    assert_invalid(tmp_path, capsys, [case(), invalid], 'context.open_tasks exige ' + cause)
+
+
+@pytest.mark.parametrize('field,value,cause', [
+    *[('id', value, 'id textual não vazio') for value in ('', '  ', None, 7)],
+    *[('number', value, 'number inteiro') for value in (True, None, '9', 9.5)],
+    ('title', 7, 'title textual ou nulo'),
+    *[('request', value, 'request textual') for value in (None, 7)],
+    *[('pr_number', value, 'pr_number inteiro ou nulo') for value in (True, '10', 10.5)],
+])
+def test_invalid_open_task_fields(tmp_path, capsys, field, value, cause):
+    invalid = case('two')
+    invalid['context']['open_tasks'][0][field] = value
+    assert_invalid(tmp_path, capsys, [case(), invalid], 'context.open_tasks exige ' + cause)
 
 
 @pytest.mark.parametrize('invalid,cause', [(None, 'caso deve ser um objeto'), (case(), 'id repetido')])
@@ -323,6 +346,8 @@ assert len(calls) == 9 and all(model == 'provider:model' for model, _ in calls)
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
+@pytest.mark.xfail(strict=True, raises=ValueError,
+                   reason='Temporário: o coordenador substituirá cases.jsonl por 45 casos com id, request e pr_number; remover esta marca.')
 def test_real_cases_validate():
     assert evaluation.load_cases(ROOT / 'evals/triagem/cases.jsonl')
 

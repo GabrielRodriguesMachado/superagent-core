@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .config import Config, SuperagentError
+from .fast_path import visible_text
 from .github import PublicationAPI, RateLimited
 from .store import connect
 from .usage import InvalidAgentOutput, agent_result
@@ -49,10 +50,12 @@ def conversation_context(db, conversation_url, repository):
         """SELECT id, conversation_url, action, reason, question, model, created_at, error,
                   receipt, publication_error, publication_required
            FROM router_decisions WHERE conversation_url = ? ORDER BY rowid""", (conversation_url,))]
-    tasks = [dict(row) for row in db.execute("""
-        SELECT conversations.number, (SELECT title FROM triggers
-            WHERE conversation_url = conversations.url AND kind = 'issue' ORDER BY rowid DESC LIMIT 1) AS title
+    tasks = [dict(row) | {"request": visible_text(row["request"]).strip()} for row in db.execute("""
+        SELECT 'task:' || tasks.id AS id, conversations.number, (SELECT title FROM triggers
+            WHERE conversation_url = conversations.url AND kind = 'issue' ORDER BY rowid DESC LIMIT 1) AS title,
+            origin.body AS request, tasks.pr_number
         FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
+        JOIN triggers AS origin ON origin.identity = tasks.trigger_id
         WHERE tasks.closed_at IS NULL AND lower(conversations.repository) = ? ORDER BY tasks.rowid
     """, (repository,))]
     return {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks,

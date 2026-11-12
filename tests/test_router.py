@@ -14,7 +14,7 @@ from superagent import cli, store
 from superagent.config import Config, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.route import InvalidRouterOutput, route, validate_decision
+from superagent.route import InvalidRouterOutput, conversation_context, route, validate_decision
 from test_pr_followup import PRFeed, PR_URL
 from test_run import Cycles
 
@@ -47,6 +47,38 @@ def other_issue(number=8, **changes):
 def pending(router_config, database, run_cycle):
     run_cycle([issue(body='Corrija o cálculo.')], selected_config=router_config)
     return database
+
+
+def test_open_tasks_origin_visibility_scope_and_order(router_config, database, run_cycle):
+    origin_issue = dict(other_issue(9, title='Título inicial'), body='@robot corrija a soma. <!-- OCULTO ISSUE -->')
+    origin_comment = comment(issue_url=URL[:-1] + '8', body='@robot em empate, devolver o menor valor, com teste. <!-- OCULTO COMENTARIO -->')
+    run_cycle([origin_issue, other_issue(8, title='A moda está com problema'),
+               dict(other_issue(10), body='@robot tarefa encerrada'),
+               dict(other_issue(11), body='@robot outro repositório')],
+              [origin_comment], selected_config=router_config)
+    dispatch(router_config, database)
+    tasks = rows(database, 'tasks')
+    assert len(tasks) == 4
+    ids = {task['conversation_url'].rsplit('/', 1)[1]: task['id'] for task in tasks}
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE tasks SET pr_number = 60 WHERE id = ?', (ids['8'],))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged' WHERE id = ?", (CYCLE.isoformat(), ids['10']))
+        db.execute("UPDATE conversations SET repository = 'owner/other' WHERE number = 11")
+    run_cycle([origin_issue | {'title': 'Título atual', 'body': 'Corpo editado depois da origem.'}],
+              selected_config=router_config)
+    db = store.connect(database)
+    try:
+        context = conversation_context(db, origin_issue['url'], 'owner/project')
+    finally:
+        db.close()
+    assert context['open_tasks'] == [
+        {'id': 'task:' + ids['9'], 'number': 9, 'title': 'Título atual',
+         'request': '@robot corrija a soma.', 'pr_number': None},
+        {'id': 'task:' + ids['8'], 'number': 8, 'title': 'A moda está com problema',
+         'request': '@robot em empate, devolver o menor valor, com teste.', 'pr_number': 60},
+    ]
+    assert 'OCULTO ISSUE' in rows(database, 'triggers')[0]['body']
+    assert any('OCULTO COMENTARIO' in event['body'] for event in rows(database, 'triggers'))
 
 
 def test_router_configuration(router_file, router_config):
