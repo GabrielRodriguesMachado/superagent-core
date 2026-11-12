@@ -172,15 +172,17 @@ O núcleo valida `action`, `reason` e `question` antes de executar:
 | `ask` | Todos recebem `ignored/router_ask`; o núcleo publica a pergunta na conversa. |
 | `ignore` | Todos recebem `ignored/router_ignore`, sem efeito externo. |
 
-`reason` exige texto não vazio, com até 500 caracteres. Somente `ask` aceita `question`, obrigatória e com até 2000 caracteres.
-Nas outras ações, `question` deve ser nula ou ausente. Campos adicionais são inválidos.
+`reason` exige texto não vazio, com até 500 caracteres. Em `ask`, `question` é obrigatória, não vazia e limitada a 2000 caracteres.
+Em `start_task` e `ignore`, o núcleo desconsidera `question` e grava nulo. Campos adicionais são inválidos.
 O evento mais recente considera `created_at`; em empate, prevalece o último gravado.
 Após `start_task`, o próximo `dispatch` cria a tarefa pelo fluxo existente, com máquina e aprovação da configuração.
 O router não escolhe máquina, não muda aprovação, não dispensa plano e não executa trabalho.
 
 Saída inválida recebe ação de auditoria `invalid` e erro fixo, sem armazenar o conteúdo inválido.
 Os eventos recebem `ignored/router_invalid`; nenhuma tarefa ou pergunta é criada.
-Uma falha do SDK, da API ou do prazo mantém os eventos pendentes, sem decisão gravada.
+Uma falha do SDK, da API, do prazo ou do limite de passos mantém os eventos pendentes, sem decisão gravada.
+O erro informa somente a classe da exceção, como `Falha na execução do router: AnthropicConnectionError.`
+A saída não inclui mensagem interna da exceção, corpo da requisição ou cabeçalhos.
 O próximo ciclo tenta novamente. O SDK não repete requisições automaticamente.
 As demais conversas continuam após falhas de execução ou de gravação de uma decisão.
 
@@ -217,7 +219,11 @@ Cada evento enviado pela ferramenta tem até 8000 caracteres de título e corpo 
 O título pode ocupar até 4000; o corpo usa o espaço restante. Cada campo cortado termina com `[texto cortado pelo limite do router]`.
 O marcador entra nessa contagem. O banco preserva o conteúdo original.
 Títulos de tarefas abertas também têm limite de 8000 caracteres e o mesmo marcador.
-Cada chamada completa ao agente tem prazo de 30 segundos. As requisições do modelo também usam esse prazo, sem retry automático.
+O agente usa `invoke`, no caminho síncrono, sem criar laços de eventos.
+Cada requisição ao modelo usa prazo de 30 segundos, sem retry automático. Não há prazo global para a decisão.
+Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do grafo, incluindo ferramentas e middleware.
+Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
+Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.
 
 ## Persistência e falhas
 

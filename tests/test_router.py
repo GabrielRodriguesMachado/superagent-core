@@ -171,7 +171,7 @@ def test_grouping_and_conversation_order(router_config, database, run_cycle):
 
 @pytest.mark.parametrize('value', [None, 'start_task', {}, decision('execute'), decision('ask'),
     decision('ask', question=' '), decision(reason='x' * 501), decision(reason=''),
-    decision('ask', question='x' * 2001), decision(question='Inesperada'), decision(machine='other'),
+    decision('ask', question='x' * 2001), decision(machine='other'),
 ])
 def test_invalid_output_is_audited_without_effect(pending, router_config, value, fake_bb):
     result = route(router_config, pending, decide=lambda *_: value)
@@ -198,7 +198,7 @@ def test_execution_failure_isolated_retry_and_cli(pending, router_config, router
     assert cli.main(['route', '--config', str(router_file), '--database', str(pending)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert calls == [7, 8]
-    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha na execução do router.'}]
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha na execução do router: RuntimeError.'}]
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored']
     assert len(rows(pending, 'router_decisions')) == 1
     result = route(router_config, pending, decide=lambda *_: decision())
@@ -217,7 +217,7 @@ def test_cycle_limit_counts_calls_including_failure(pending, router_config, run_
         return decision('ignore')
     result = route(router_config, pending, decide=decide)
     assert calls == [7, 8] and result['limit_reached'] == 'cycle'
-    assert 'Prazo' in result['conversations_failed'][0]['error']
+    assert result['conversations_failed'][0]['error'] == 'Falha na execução do router: TimeoutError.'
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored', 'router_pending']
 
 
@@ -378,6 +378,8 @@ def test_model_secret_not_in_results_logs_or_database(pending, router_config, ro
     with sqlite3.connect(pending) as db:
         dump = '\n'.join(db.iterdump())
     assert secret not in failed.out + failed.err + success.out + success.err + caplog.text + dump
+    assert json.loads(failed.out)['conversations_failed'] == [
+        {'conversation_url': URL, 'error': 'Falha na execução do router: RuntimeError.'}]
 
 
 def test_v10_preserves_populated_v9(tmp_path):
@@ -474,3 +476,17 @@ def test_pending_does_not_tell_existing_task(pending, router_config, run_cycle, 
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert fake_bb.calls(['thread', 'tell']) == []
     assert rows(pending, 'effect_triggers')[0]['trigger_id'] == events[1]['identity']
+
+
+@pytest.mark.parametrize('action', ['start_task', 'ignore'])
+@pytest.mark.parametrize('question', ['', 'Texto desconsiderado.'])
+def test_question_ignored_outside_ask(pending, router_config, action, question, fake_github):
+    result = route(router_config, pending, decide=lambda *_: decision(action, question=question))
+    assert result['conversations_decided'][action] == 1
+    assert result['conversations_failed'] == []
+    saved, = rows(pending, 'router_decisions')
+    assert saved['action'] == action and saved['question'] is saved['error'] is None
+    event, = rows(pending, 'triggers')
+    assert (event['decision'], event['reason']) == (
+        ('candidate', None) if action == 'start_task' else ('ignored', 'router_ignore'))
+    assert fake_github.calls == []

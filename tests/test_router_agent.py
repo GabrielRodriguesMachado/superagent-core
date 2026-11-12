@@ -106,20 +106,42 @@ def test_virtual_backend_cannot_read_local_file(pending, tmp_path):
     assert 'not found' in reply.content.lower()
 
 
-def test_agent_deadline_cancels_model(pending, monkeypatch):
-    cancelled = []
-    class SlowModel(ScriptedModel):
-        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
-            try:
-                await asyncio.sleep(10)
-            finally:
-                cancelled.append(True)
-    model = SlowModel(responses=[])
+@pytest.mark.parametrize('count', [2, 3])
+def test_repeated_decisions_are_synchronous(pending, monkeypatch, count):
+    def forbidden(*args, **kwargs):
+        pytest.fail('decide não deve criar ou usar laço de eventos')
+    monkeypatch.setattr(asyncio, 'run', forbidden)
+    monkeypatch.setattr(asyncio, 'new_event_loop', forbidden)
+    monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
+    model = ScriptedModel(responses=[message for _ in range(count) for message in (read_tools(), output())])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
-    monkeypatch.setattr(router_agent, 'CALL_TIMEOUT', 0.1)
-    with pytest.raises(TimeoutError):
-        router_agent.decide(MODEL, context_from(pending))
-    assert cancelled == [True]
+    context = context_from(pending)
+    assert [router_agent.decide(MODEL, context) for _ in range(count)] == [decision()] * count
+    assert len(model.offered) == count * 2
+    assert model.responses == []
+
+
+def test_model_timeout_is_execution_failure(pending, router_config, monkeypatch):
+    class TimeoutModel(ScriptedModel):
+        def _generate(self, *args, **kwargs):
+            raise TimeoutError('prazo da requisição simulado')
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: TimeoutModel(responses=[]))
+    result = route(router_config, pending)
+    assert result['conversations_failed'] == [
+        {'conversation_url': URL, 'error': 'Falha na execução do router: TimeoutError.'}]
+    assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
+    assert rows(pending, 'router_decisions') == []
+
+
+def test_step_limit_is_execution_failure(pending, router_config, monkeypatch):
+    model = ScriptedModel(responses=[read_tools() for _ in range(30)] + [output()])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    result = route(router_config, pending)
+    assert result['conversations_failed'] == [
+        {'conversation_url': URL, 'error': 'Falha na execução do router: GraphRecursionError.'}]
+    assert 0 < len(model.offered) <= 20
+    assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
+    assert rows(pending, 'router_decisions') == rows(pending, 'effects') == []
 
 
 def test_invalid_structured_response_reaches_core(pending, router_config, monkeypatch):

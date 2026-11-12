@@ -25,8 +25,8 @@ def validate_decision(value):
     if action == "ask":
         if not isinstance(question, str) or not question.strip() or len(question) > QUESTION_LIMIT:
             raise ValueError("Pergunta do router vazia ou acima de 2000 caracteres.")
-    elif question is not None:
-        raise ValueError("Pergunta do router permitida somente em ask.")
+    else:
+        question = None
     return action, reason.strip(), question.strip() if question is not None else None
 
 
@@ -85,8 +85,7 @@ def route(config: Config, database: Path, *, decide=None, clock=lambda: datetime
                     value = decide(config.router.model, context)
                 except Exception as failure:
                     # Erros do SDK podem conter credenciais ou o corpo da requisição.
-                    error = ("Prazo da chamada ao router esgotado." if isinstance(failure, TimeoutError)
-                             else "Falha na execução do router.")
+                    error = f"Falha na execução do router: {type(failure).__name__}."
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
                     continue
                 error = None
