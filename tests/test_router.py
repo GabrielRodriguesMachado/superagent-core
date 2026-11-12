@@ -68,7 +68,7 @@ def test_open_tasks_origin_visibility_scope_and_order(router_config, database, r
               selected_config=router_config)
     db = store.connect(database)
     try:
-        context = conversation_context(db, origin_issue['url'], router_config)
+        context = conversation_context(db, origin_issue['url'], 'owner/project')
     finally:
         db.close()
     assert context['open_tasks'] == [
@@ -254,9 +254,7 @@ def test_extra_field_is_discarded_before_storage_and_next_context(
     with sqlite3.connect(pending) as db:
         dump = '\n'.join(db.iterdump())
     captured = capsys.readouterr()
-    serialized = [context | {'objects': {'conversation:7': context['objects'].get('conversation:7')}}
-                  for context in contexts]
-    observed = dump + json.dumps([result, following, serialized]) + caplog.text + captured.out + captured.err
+    observed = dump + json.dumps([result, following, contexts]) + caplog.text + captured.out + captured.err
     for text in ('action_check', 'extra-value-must-not-survive'):
         assert text not in observed
 

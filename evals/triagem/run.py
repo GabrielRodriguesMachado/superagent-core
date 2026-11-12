@@ -32,15 +32,20 @@ def validate_case(case):
     context = case['context']
     require(isinstance(context, dict), 'context deve ser um objeto')
     for field, kind in (('conversation', dict), ('events', list), ('decisions', list),
-                        ('open_tasks', list), ('notes', list), ('pending_event_ids', list), ('objects', dict)):
+                        ('open_tasks', list), ('notes', list), ('pending_event_ids', list), ('referenced', list)):
         require(field in context, f'campo obrigatório: context.{field}')
         require(isinstance(context[field], kind), f'tipo inválido: context.{field}')
-    for id, value in context['objects'].items():
-        require(isinstance(id, str), 'context.objects exige chaves textuais')
-        require(isinstance(value, dict), 'context.objects exige valores objetos')
-        require(value.get('id') == id, 'context.objects exige id igual à chave')
-        require(value.get('type') in ('conversation', 'task', 'event'),
-                'context.objects exige type conversation, task ou event')
+    for item in context['referenced']:
+        require(isinstance(item, dict), 'context.referenced exige objetos')
+        require(type(item.get('number')) is int, 'context.referenced exige number inteiro')
+        if 'error' in item:
+            require(item['error'] == 'not_found', 'context.referenced exige error not_found')
+        else:
+            require(isinstance(item.get('kind'), str), 'context.referenced exige kind textual')
+            require(isinstance(item.get('title'), str), 'context.referenced exige title textual')
+            require(isinstance(item.get('events'), list), 'context.referenced exige events como lista')
+            require('task' in item and (item['task'] is None or isinstance(item['task'], dict)),
+                    'context.referenced exige task como objeto ou nulo')
     for event in context['events']:
         require(isinstance(event, dict), 'context.events deve conter objetos')
         for field in ('identity', 'kind', 'author', 'decision', 'title', 'body'):
