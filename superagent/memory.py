@@ -102,7 +102,7 @@ def route_memory(db, config, result, calls, remember, clock):
                       (SELECT tasks.id FROM tasks JOIN conversations ON conversation_url = url WHERE lower(repository) = ?)''',
                    (repository,))
     pending = db.execute('''SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
-        WHERE closed_at IS NOT NULL AND closed_reason IN ('merged', 'closed') AND lower(repository) = ?
+        WHERE closed_at IS NOT NULL AND closed_reason IN ('merged', 'closed', 'issue_closed') AND lower(repository) = ?
         AND NOT EXISTS (SELECT 1 FROM memory_calls WHERE task_id = tasks.id AND state IN ('done', 'failed'))
         ORDER BY closed_at, tasks.rowid''', (repository,)).fetchall()
     for task in pending:

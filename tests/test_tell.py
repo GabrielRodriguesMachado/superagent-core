@@ -327,7 +327,7 @@ def test_migration_v3_preserves_approved_plan_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 15
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert {table: [{key: row[key] for key in before[table][0]} for row in rows(path, table)]
                 for table in tables} == before

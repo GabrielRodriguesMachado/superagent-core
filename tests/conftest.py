@@ -21,6 +21,7 @@ def issue(**changes):
     return {
         "id": 123, "number": 7, "url": "https://api.github.com/repos/owner/project/issues/7",
         "user": {"login": "Alice"}, "title": "Pedido", "body": "Por favor, @robot revise isto.",
+        "state": "open", "closed_at": None,
         "created_at": "2026-01-01T12:00:00Z", "updated_at": "2026-01-01T12:00:00Z", **changes,
     }
 

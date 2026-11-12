@@ -56,6 +56,39 @@ def conversation_context(db, conversation_url, repository):
             "notes": repository_notes(db, repository)}
 
 
+def requeue(config: Config, database: Path, number: int, requester: str, *, clock=lambda: datetime.now(UTC)):
+    if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
+        raise SuperagentError("Solicitante não está em allowed_authors.")
+    if config.policy != "router":
+        raise SuperagentError("requeue exige a política router.")
+    db = connect(database)
+    try:
+        with Path(str(database.resolve()) + ".router.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                conversation = db.execute("SELECT url FROM conversations WHERE lower(repository) = ? AND number = ?",
+                                          (config.repository.casefold(), number)).fetchone()
+                if conversation is None:
+                    raise SuperagentError("Conversa inexistente neste repositório.")
+                url = conversation["url"]
+                if db.execute("SELECT 1 FROM tasks WHERE conversation_url = ?", (url,)).fetchone():
+                    raise SuperagentError("Conversa já tem tarefa, aberta ou encerrada.")
+                event_ids = [row[0] for row in db.execute("""
+                    SELECT identity FROM triggers WHERE conversation_url = ?
+                    AND decision = 'ignored' AND reason = 'router_invalid' ORDER BY created_at, rowid
+                """, (url,))]
+                if not event_ids:
+                    raise SuperagentError("Conversa sem evento em ignored/router_invalid.")
+                db.execute("""UPDATE triggers SET decision = 'router_pending', reason = NULL
+                              WHERE conversation_url = ? AND decision = 'ignored' AND reason = 'router_invalid'""", (url,))
+                db.execute("INSERT INTO router_requeues VALUES (?, ?, ?, ?, ?)",
+                           (str(uuid4()), url, json.dumps(event_ids), requester, clock().astimezone(UTC).isoformat()))
+        return {"ok": True, "conversation_url": url, "event_ids": event_ids}
+    finally:
+        db.close()
+
+
 def route(config: Config, database: Path, *, decide=None, summarize=None, remember=None, clock=lambda: datetime.now(UTC), transport=None):
     if config.policy != "router":
         return {"status": "disabled"}
@@ -63,7 +96,7 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
         from .router_agent import decide as decide_with_model
         decide = decide_with_model
     result = {"conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
-              "conversations_failed": [], "limit_reached": None, "questions_published": 0,
+              "conversations_failed": [], "limit_reached": None, "questions_published": 0, "invalid_notices_published": 0,
               "summaries_written": 0, "summaries_failed": [], "notes_written": 0, "memory_failed": []}
     db = connect(database)
     try:
@@ -107,10 +140,10 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                     with db:
                         db.execute("BEGIN IMMEDIATE")
                         db.execute("""INSERT INTO router_decisions
-                                      (id, conversation_url, action, reason, question, model, created_at, error)
-                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      (id, conversation_url, action, reason, question, model, created_at, error, publication_required)
+                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                                    (decision_id, url, action, reason, question, config.router.model,
-                                    clock().astimezone(UTC).isoformat(), error))
+                                    clock().astimezone(UTC).isoformat(), error, action in ("ask", "invalid")))
                         for event_id in event_ids:
                             candidate = action == "start_task" and event_id == event_ids[-1]
                             ignored_reason = "router_grouped" if action == "start_task" else "router_" + action
@@ -126,22 +159,24 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
             calls = route_summaries(db, config, result, calls, summarize, clock)
             route_memory(db, config, result, calls, remember, clock)
             api = PublicationAPI(db, config, transport=transport, clock=clock)
-            questions = db.execute("""SELECT router_decisions.*, conversations.number FROM router_decisions
+            publications = db.execute("""SELECT router_decisions.*, conversations.number FROM router_decisions
                                       JOIN conversations ON conversation_url = url
-                                      WHERE action = 'ask' AND receipt IS NULL AND lower(repository) = ?
+                                      WHERE publication_required = 1 AND receipt IS NULL AND lower(repository) = ?
                                       ORDER BY router_decisions.rowid""", (repository,)).fetchall()
-            for decision in questions:
+            for decision in publications:
                 marker = f"<!-- superagent-router: {decision['id']} -->"
                 try:
                     receipt = api.comment_receipt({"number": decision["number"]}, marker)
                     if receipt is None:
+                        text = (f"Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @{config.agent_login}."
+                                if decision["action"] == "invalid" else decision["question"])
                         item, _ = api.request("POST", f"/issues/{decision['number']}/comments",
-                                              body={"body": decision["question"] + "\n\n" + marker})
+                                              body={"body": text + "\n\n" + marker})
                         receipt = api.receipt(item, "id")
                     with db:
                         db.execute("UPDATE router_decisions SET receipt = ?, publication_error = NULL WHERE id = ?",
                                    (json.dumps(receipt), decision["id"]))
-                    result["questions_published"] += 1
+                    result["invalid_notices_published" if decision["action"] == "invalid" else "questions_published"] += 1
                 except RateLimited as limited:
                     result.update(status="rate_limited", next_poll_at=limited.until.isoformat())
                     break

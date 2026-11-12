@@ -371,17 +371,19 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
     occurrences = rows(database, 'watchdog_occurrences')
     assert len(occurrences) == 1 and occurrences[0]['effect_id'] is not None
     with sqlite3.connect(database) as db:
-        for table in ('note_deletions', 'repository_notes', 'memory_calls'):
+        db.execute('ALTER TABLE router_decisions DROP COLUMN publication_required')
+        for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
         db.execute('DROP TABLE worker_summaries')
         db.execute('PRAGMA user_version = 11')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        before = {table: db.execute(f'SELECT rowid, * FROM {table}').fetchall() for table in tables}
+        columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
+        before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 13
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 15
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
-        assert [tuple(row) for row in db.execute(f'SELECT rowid, * FROM {table}')] == before[table]
+        assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
     assert db.execute('SELECT * FROM worker_summaries').fetchall() == []
     db.close()
 

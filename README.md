@@ -163,7 +163,7 @@ O limite diário soma decisões de triagem gravadas, chamadas de resumo iniciada
 Saídas inválidas contam. Falhas de execução da triagem não consomem o limite diário; falhas de resumo e memória consomem. O próximo dia UTC inicia uma nova contagem.
 Com qualquer limite atingido, as conversas de triagem restantes ficam pendentes, sem chamada ao modelo.
 A prioridade do ciclo é triagem, resumos e memória, nessa ordem.
-Perguntas já decididas continuam sendo reconciliadas e publicadas, mesmo quando o limite impede novas decisões.
+Perguntas e avisos de decisão inválida continuam sendo reconciliados e publicados, mesmo quando o limite impede novas decisões.
 
 O núcleo valida `action`, `reason` e `question` antes de executar:
 
@@ -191,6 +191,11 @@ Saída inválida recebe ação de auditoria `invalid`; o erro gravado e devolvid
 A mensagem de validação descreve dados externos do modelo; ela não é tratada como instrução.
 Ações e campos obrigatórios inválidos mantêm seus erros específicos. O núcleo não grava o objeto inválido completo.
 Os eventos recebem `ignored/router_invalid`; nenhuma tarefa ou pergunta é criada.
+Para cada decisão inválida nova, o núcleo publica uma vez na issue:
+“Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @<agent_login>.”
+O núcleo substitui `<agent_login>` pelo login configurado. O aviso não inclui a causa do erro nem chama o modelo.
+O aviso não consome os limites do router. Decisões inválidas anteriores à migração 15 não recebem aviso.
+O núcleo não devolve esses eventos à fila automaticamente. Uma exceção de execução mantém o tratamento descrito abaixo.
 Uma falha do SDK, da API, do prazo ou do limite de passos mantém os eventos pendentes, sem decisão gravada.
 O erro informa somente a classe da exceção, como `Falha na execução do router: AnthropicConnectionError.`
 A saída não inclui mensagem interna da exceção, corpo da requisição ou cabeçalhos.
@@ -198,12 +203,13 @@ O próximo ciclo tenta novamente. O SDK não repete requisições automaticament
 As demais conversas continuam após falhas de execução ou de gravação de uma decisão.
 
 `router_decisions` guarda conversa, ação, motivo, pergunta, modelo, momento UTC, erro, recibo e erro de publicação.
-`router_decision_events` vincula cada evento à decisão, sem permitir outro vínculo para o mesmo evento.
-A decisão, os vínculos e a mudança dos eventos são gravados na mesma transação. Um evento decidido não volta à fila.
+`router_decision_events` permite várias decisões por evento, sem repetir o par evento/decisão.
+A decisão, os vínculos e a mudança dos eventos são gravados na mesma transação.
+Um evento decidido só volta à fila pelo comando `requeue`, nas condições descritas abaixo.
 O arquivo adjacente `<banco>.router.lock` serializa ciclos de `route`, incluindo publicação, para preservar limites e recibos entre processos.
 A trava não mantém uma transação SQLite durante chamadas externas. A saída do processo libera a trava; o arquivo permanece.
 
-Cada pergunta termina com `<!-- superagent-router: <id da decisão> -->`.
+Cada pergunta ou aviso de decisão inválida termina com `<!-- superagent-router: <id da decisão> -->`.
 Antes de publicar, `PublicationAPI.comment_receipt` procura esse marcador nos comentários da conta do agente, com paginação.
 Se encontrar, o núcleo adota o recibo sem publicar novamente.
 Se a publicação falhar, a decisão permanece sem recibo; o próximo ciclo reconcilia antes de tentar publicar.
@@ -212,8 +218,28 @@ O comentário publicado recebe `ignored/self` na ingestão.
 A resposta posterior do autor, sem menção, fica pendente; a próxima triagem recebe também a pergunta e a decisão anterior.
 
 O resultado contém `conversations_decided` por ação, `conversations_failed` com conversa e erro, `limit_reached` e `questions_published`.
-`limit_reached` é `cycle`, `daily` ou nulo. `questions_published` conta recibos confirmados, incluindo comentários adotados.
+`limit_reached` é `cycle`, `daily` ou nulo. `questions_published` conta recibos de perguntas confirmados, incluindo comentários adotados.
+`invalid_notices_published` conta os recibos de avisos de decisão inválida, também incluindo comentários adotados.
 Falhas retornam código 1 após processar as demais conversas. O laço `run` continua com os próximos passos e ciclos.
+
+Para devolver à triagem os eventos de uma conversa com decisão inválida:
+
+```sh
+.venv/bin/python -m superagent.cli requeue 7 --requester alice --config config.toml --database superagent.sqlite3
+```
+
+`requeue` exige a política `router` e solicitante em `allowed_authors`, sem diferenciar maiúsculas.
+O comando recusa conversa inexistente no repositório configurado, conversa com tarefa aberta ou encerrada, ou ausência de eventos `ignored/router_invalid`.
+Cada recusa informa a causa e mantém os dados. Outras políticas são recusadas antes de abrir o banco.
+Todos os eventos `ignored/router_invalid` da conversa voltam para `router_pending`, com motivo nulo.
+Eventos `ignore` e `ask` permanecem como estavam. Outras conversas não mudam.
+O resultado é JSON com `ok`, `conversation_url` e `event_ids`. Recusas retornam `ok: false`, `error` e código 1.
+`router_requeues` audita cada devolução: conversa, lista JSON dos eventos, solicitante e momento UTC.
+O comando usa a mesma trava de `route`; a atualização dos eventos e a auditoria usam uma única transação.
+Ele não importa o SDK nem chama modelo, BB ou GitHub. O próximo `route` processa os eventos dentro dos limites normais.
+A triagem recebe as decisões anteriores e grava outra decisão, preservando todos os vínculos dos mesmos eventos.
+Se a decisão for inválida novamente, haverá outro aviso e será possível executar `requeue` outra vez.
+Sem triagem entre dois comandos, o segundo `requeue` é recusado. Não há nova tentativa automática de decisão inválida.
 
 O agente usa `create_deep_agent` com `response_format` estruturado e três ferramentas próprias de leitura:
 
@@ -310,7 +336,7 @@ O executor não registra uso de tokens; essa limitação permanece na dívida D4
 ## Memória entre tarefas
 
 Com `policy = "router"`, o passo `route` extrai notas depois da triagem e dos resumos.
-Cada tarefa encerrada como `merged` ou `closed` passa por essa extração uma vez, inclusive tarefas anteriores à migração.
+Cada tarefa encerrada como `merged`, `closed` ou `issue_closed` passa por essa extração uma vez, inclusive tarefas anteriores à migração.
 O núcleo processa as tarefas pelo encerramento mais antigo; em empate, usa a ordem de criação no banco.
 O agente usa o modelo de `[router]`, configurado como `anthropic:claude-haiku-5-5`.
 
@@ -386,7 +412,7 @@ A migração explícita de versão 12 para 13 acrescenta as três tabelas de mem
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`, `repository_notes` e `note_deletions`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`, `repository_notes`, `note_deletions` e `router_requeues`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
@@ -415,6 +441,11 @@ A migração explícita de versão 11 para 12 acrescenta somente `worker_summari
 Ela preserva dados, ordem e vínculos. A tabela guarda tarefa, turno, efeito de comentário e resposta final limitada.
 Também guarda estado, modelo, instante da chamada, resumo ou erro. A chave primária é `(task_id, turn_seq)`.
 Essa persistência permite aguardar o `route` e impede repetir a chamada do mesmo turno após reiniciar o processo.
+A migração explícita de versão 13 para 14 reconstrói `tasks` para aceitar `issue_closed`, preservando dados, ordem e vínculos existentes.
+A migração explícita de versão 14 para 15 preserva decisões e vínculos e permite várias decisões por evento.
+Ela acrescenta `router_requeues` e `router_decisions.publication_required`, inicialmente zero, exceto nas perguntas existentes.
+Novas perguntas e decisões inválidas gravam esse campo como 1; o recibo confirma a publicação.
+Assim, decisões inválidas antigas não recebem avisos, sem recibos artificiais nem comparação de datas.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -815,6 +846,24 @@ O agente não recebe ferramentas próprias; o SDK exige apenas `read_file` no ba
 Ele não recebe `execute`, `task`, `delete`, `write_file` nem `edit_file`, nem acesso a arquivos reais.
 O comentário mantém o efeito `comment`, o marcador, o recibo e a reconciliação existentes.
 A chave do comentário usa o turno, sem depender do texto do resumo ou do commit, para impedir duplicatas.
+
+## Encerramento sem PR
+
+Se a tarefa estiver aberta, sem `pr_number`, e sua conversa de origem for uma issue, `ingest` considera o fechamento dessa issue.
+Se a issue vier com `state = closed`, seu `closed_at` deve ser posterior ao `created_at` da tarefa.
+Nesse caso, o núcleo grava `closed_reason = issue_closed` e `closed_at` com o início do ciclo, na mesma transação do cursor.
+A condição de data impede encerrar uma tarefa por um fechamento anterior à sua criação durante a sobreposição de 60 segundos.
+O estado vem da lista de issues já consultada com `state=all`; não há chamadas adicionais ao GitHub.
+Estado inválido impede a gravação do ciclo. Se a issue estiver fechada, uma data de fechamento inválida também impede a gravação.
+O fechamento não cria Trigger nem altera a identidade dos eventos. `tasks` mostra o motivo no formato existente.
+
+Uma tarefa com PR continua encerrando somente pelo PR. Uma issue aberta ou reaberta não encerra nem reabre tarefas.
+Após o encerramento, eventos novos recebem `ignored/closed`; não há tells, entregas, sincronização, resumos nem novos avisos do vigia.
+As ocorrências abertas do vigia fecham na avaliação existente. Com `policy = "router"`, a tarefa passa pela extração de memória.
+O núcleo não fecha a issue, não para a thread do worker e não cancela efeitos já enviados.
+A reconciliação de efeitos `inflight` e `uncertain` permanece igual. Não há comando local de encerramento nem encerramento por tempo.
+Uma issue fechada antes desta versão não encerra a tarefa retroativamente; o núcleo depende das issues recebidas pelo cursor existente.
+Uma tarefa encerrada não reabre.
 
 ## Acompanhamento do PR
 
