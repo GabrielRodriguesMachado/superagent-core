@@ -208,19 +208,27 @@ def completed_turn_seq(thread_id: str, after: int | None) -> int | None:
 
 
 def next_completed_turn(thread_id: str, after: int | None):
-    final = None
+    final = request_effect_id = next_request = None
     for event in log_events(thread_id, after or 0):
-        if event["type"] == "turn/started":
+        if event["type"] == "client/turn/requested":
+            next_request = None
+            for block in event["data"].get("input", []):
+                if block.get("type") == "text":
+                    line = block["text"].removeprefix("/plan ").partition("\n")[0]
+                    if line.startswith("superagent-effect: "):
+                        next_request = line.removeprefix("superagent-effect: ")
+        elif event["type"] == "turn/started":
             final = None
+            request_effect_id, next_request = next_request, None
         elif event["type"] == "item/completed":
             item = event["data"].get("item", {})
             if item.get("type") == "agentMessage":
                 final = item.get("text")
         elif event["type"] == "turn/completed":
             if event["data"].get("status") == "completed":
-                return event["seq"], final
-            final = None
-    return None, None
+                return event["seq"], final, request_effect_id
+            final = request_effect_id = None
+    return None, None, None
 
 
 def terminal(environment: str, command: list[str]) -> str:

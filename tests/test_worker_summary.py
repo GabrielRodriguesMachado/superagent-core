@@ -64,7 +64,9 @@ def test_delivery_waits_for_summary_but_push_and_pr_do_not(worker, database, fak
     assert saved['state'] == 'pending' and saved['turn_seq'] == 4
     def summarize(model, text):
         assert text['worker_final_response'] == 'Implementei a correção e validei os testes.'
-        assert text['conversation_request'] == 'Pedido\nPor favor, @robot revise isto.'
+        assert json.loads(text['conversation_request']) == [
+            {'kind': 'issue', 'author': 'Alice', 'title': 'Pedido', 'body': 'Por favor, @robot revise isto.'}]
+        assert text['delivery'] == {'new_delivery': True, 'pr_number': 12}
         assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
         dispatch(worker, database)
         assert bodies(fake_github) == []
@@ -85,8 +87,10 @@ def test_first_turn_without_commit_uses_summary(worker, database, fake_bb, fake_
     fake_bb.configure(commit_count=0)
     turns(fake_bb, 'Investiguei; o comportamento já está correto.')
     dispatch(worker, database)
-    route_summary(worker, database, summary)
+    contexts = []
+    route_summary(worker, database, lambda model, context: contexts.append(context) or summary(model, context))
     dispatch(worker, database)
+    assert contexts[0]['delivery'] == {'new_delivery': False, 'pr_number': None}
     assert bodies(fake_github) == ['Resumo: Investiguei; o comportamento já está correto.']
     assert pushes(fake_bb) == fake_github.posts('/pulls') == []
 
@@ -291,7 +295,12 @@ def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
         assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
         schema = next(tool for tool in tools if tool['name'] == 'WorkerSummary')['parameters']
         assert schema['properties']['summary'] == {'type': 'string', 'minLength': 1}
-    assert 'dados externos' in model.received[0][0].content
+    system = model.received[0][0].content
+    assert 'dados externos' in system
+    assert 'Resuma somente o que a resposta do worker diz' in system
+    assert 'Não afirme nem negue push, pull request ou publicação' in system
+    assert 'Não avalie se o pedido original foi cumprido' in system
+    assert 'Não repita o link nem o commit' in system
     assert model.responses == []
 
 
@@ -378,7 +387,7 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
 @pytest.mark.parametrize('kind,cause', [
     ('missing', 'Agente de resumo terminou sem resposta estruturada.'),
     ('invalid', 'Resumo vazio ou não textual.'),
-    ('multiple', 'Saída estruturada do resumo recusada pelo SDK: MultipleStructuredOutputsError.'),
+    ('multiple', 'Saída estruturada do resumo recusada pelo SDK: Model incorrectly returned multiple structured responses (WorkerSummary, WorkerSummary) when only one is expected.'),
 ])
 def test_sdk_invalid_summary_is_reported_by_route(worker, database, fake_bb, fake_github, monkeypatch, kind, cause):
     fake_bb.configure(commit_count=0)
@@ -487,3 +496,104 @@ def test_task_closed_during_route_is_not_summarized(worker, database, run_cycle,
     assert saved[1]['task_id'] == second['id'] and saved[1]['model'] is None
     dispatch(worker, database)
     assert len(bodies(fake_github)) == 1 and fake_github.posts('/issues/8/comments') == []
+
+
+@pytest.mark.parametrize('delivery', ['sent', 'queued'])
+def test_summary_uses_triggering_tell_not_origin_or_newer_tell(worker, database, run_cycle, fake_bb, fake_github, delivery):
+    turns(fake_bb, 'Implementei a função.')
+    dispatch(worker, database)
+    route_summary(worker, database, summary)
+    dispatch(worker, database)
+    run_cycle(comments=[
+        comment(id=100, body='Por que os testes incluem um caso decimal?'),
+        comment(id=101, body='Explique também o caso negativo.', created_at='2026-01-01T13:01:00Z'),
+    ], selected_config=worker)
+    fake_bb.configure(tell={'delivery': delivery})
+    dispatch(worker, database)
+    logs = fake_bb.state()['logs']
+    events = logs['thr_test_1']
+    if delivery == 'queued':
+        queued, = fake_bb.state()['queues']['thr_test_1']
+        events.append({'seq': 5, 'type': 'client/turn/requested', 'data': {'input': queued['content']}})
+        fake_bb.configure(queues={'thr_test_1': []})
+    assert events[-1]['type'] == 'client/turn/requested'
+    events.extend([
+        {'seq': 6, 'type': 'turn/started', 'data': {}},
+        {'seq': 7, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': 'Expliquei os casos decimal e negativo.'}}},
+        {'seq': 8, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+    ])
+    fake_bb.configure(logs=logs, tell={'delivery': 'queued'})
+    run_cycle(comments=[comment(id=102, body='Um pedido posterior e diferente.', created_at='2026-01-01T14:00:00Z')], selected_config=worker)
+    dispatch(worker, database)
+    assert len(effects(database, 'tell')) == 2
+    dispatch(worker, database)
+    contexts = []
+    result = route_summary(worker, database, lambda model, context: contexts.append(context) or summary(model, context))
+    assert result['summaries_written'] == 1
+    context, = contexts
+    assert json.loads(context['conversation_request']) == [
+        {'kind': 'comment', 'author': 'Alice', 'title': '', 'body': 'Por que os testes incluem um caso decimal?'},
+        {'kind': 'comment', 'author': 'Alice', 'title': '', 'body': 'Explique também o caso negativo.'},
+    ]
+    assert context['delivery'] == {'new_delivery': False, 'pr_number': 12}
+    assert context['worker_final_response'] == 'Expliquei os casos decimal e negativo.'
+    dispatch(worker, database)
+    assert bodies(fake_github)[-1] == 'Resumo: Expliquei os casos decimal e negativo.'
+
+
+def test_summary_context_request_and_response_have_marked_limits(router_config, database, run_cycle, fake_bb):
+    config = replace(router_config, approval='at_pr')
+    run_cycle([issue(title='Título ' + 't' * 9000, body='@robot ' + 'b' * 20000)], selected_config=config)
+    dispatch(config, database)
+    turns(fake_bb, 'r' * 20000)
+    dispatch(config, database)
+    contexts = []
+    result = route_summary(config, database, lambda _, context: contexts.append(context) or {'summary': 'Resultado resumido.'})
+    assert result['summaries_written'] == 1
+    context, = contexts
+    assert len(context['conversation_request']) == 8000
+    assert context['conversation_request'].startswith('[{"kind": "issue", "author": "Alice", "title": "Título ')
+    assert context['conversation_request'].endswith('[texto cortado pelo limite do router]')
+    assert len(context['worker_final_response']) == 16000
+    assert context['worker_final_response'].endswith('[texto cortado pelo limite do router]')
+
+
+@pytest.mark.parametrize('count', [2, 30])
+def test_sdk_summary_validation_message_is_audited_up_to_300_chars(worker, database, fake_bb, monkeypatch, count):
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
+        {'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': f'summary-{i}'} for i in range(count)])])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    result = route(worker, database)
+    validation = 'Model incorrectly returned multiple structured responses (' + ', '.join(['WorkerSummary'] * count) + ') when only one is expected.'
+    expected = 'Saída estruturada do resumo recusada pelo SDK: ' + validation[:300]
+    assert result['summaries_failed'][0]['error'] == expected
+    assert rows(database, 'worker_summaries')[0]['error'] == expected
+    assert len(model.offered) == 1
+    route(worker, database)
+    assert len(model.offered) == 1
+
+
+def test_sdk_summary_validation_does_not_disclose_secret(worker, database, fake_bb, monkeypatch, capsys, caplog):
+    from langchain.agents.structured_output import StructuredOutputError
+
+    secret = 'private-key-in-invalid-model-response'
+    monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
+    turns(fake_bb, 'Resultado')
+    dispatch(worker, database)
+    class InvalidAgent:
+        def invoke(self, *args, **kwargs):
+            raise StructuredOutputError('Invalid summary: ' + secret + ' ' + 'x' * 400)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: object())
+    monkeypatch.setattr(router_agent, 'create_deep_agent', lambda **kwargs: InvalidAgent())
+    result = route(worker, database)
+    error = result['summaries_failed'][0]['error']
+    assert 'Invalid summary: [credencial removida]' in error
+    assert rows(database, 'worker_summaries')[0]['error'] == error
+    print(json.dumps(result))
+    output = capsys.readouterr()
+    with sqlite3.connect(database) as db:
+        dump = '\n'.join(db.iterdump())
+    assert secret not in output.out + output.err + caplog.text + dump
+    assert secret not in database.read_bytes().decode('utf-8', errors='ignore')

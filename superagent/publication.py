@@ -53,7 +53,7 @@ def create_deliveries(db, api):
         try:
             first_revision_delivery = not router and task["approval"] == "before_code" and not task["revision_delivered"]
             if router:
-                turn_seq, final_text = bb.next_completed_turn(task["thread_id"], task["last_evaluated_turn_seq"])
+                turn_seq, final_text, request_effect_id = bb.next_completed_turn(task["thread_id"], task["last_evaluated_turn_seq"])
                 if turn_seq is None:
                     continue
             elif not first_revision_delivery:
@@ -105,12 +105,13 @@ def create_deliveries(db, api):
                     continue
                 else:
                     comment_key = f"delivery:{delivery_key}"
+                dependency = None
                 if no_change or delivered:
-                    comment_id = enqueue(db, task["id"], "comment", comment_key, {
+                    comment_payload = {
                         "number": task["number"],
                         "body": (f"A execução da revisão {task['revision']} terminou sem alteração."
                                  if task["approval"] == "before_code" else "A execução terminou sem alteração."),
-                    })
+                    }
                 else:
                     dependency = enqueue(db, task["id"], "push", f"push:{delivery_key}", payload)
                     if task["pr_number"] is None:
@@ -121,7 +122,13 @@ def create_deliveries(db, api):
                                 if task["approval"] == "before_code" else
                                 "PR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação.")),
                         }, dependency)
-                    comment_id = enqueue(db, task["id"], "comment", comment_key, payload, dependency)
+                    comment_payload = payload
+                if router:
+                    comment_payload["request_effect_id"] = (
+                        db.execute("SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()[0]
+                        if task["last_evaluated_turn_seq"] is None else request_effect_id
+                    )
+                comment_id = enqueue(db, task["id"], "comment", comment_key, comment_payload, dependency)
                 if router:
                     db.execute("""INSERT INTO worker_summaries (task_id, turn_seq, effect_id, final_text, state)
                                   VALUES (?, ?, ?, ?, 'pending')""",

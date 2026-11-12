@@ -1,4 +1,5 @@
 from datetime import UTC
+import json
 import os
 
 
@@ -30,11 +31,11 @@ def daily_calls(db, repository, day):
 
 
 def route_summaries(db, config, result, calls, summarize, clock):
-    pending = db.execute("""SELECT worker_summaries.*, triggers.title, triggers.body FROM worker_summaries
+    pending = db.execute("""SELECT worker_summaries.*, tasks.pr_number, effects.payload FROM worker_summaries
                             JOIN tasks ON tasks.id = worker_summaries.task_id JOIN conversations ON tasks.conversation_url = url
-                            JOIN triggers ON triggers.identity = tasks.trigger_id
-                            WHERE state != 'done' AND tasks.closed_at IS NULL AND lower(repository) = ?
-                            AND EXISTS (SELECT 1 FROM effects WHERE effects.id = effect_id AND effects.state = 'pending')
+                            JOIN effects ON effects.id = effect_id
+                            WHERE worker_summaries.state != 'done' AND tasks.closed_at IS NULL AND lower(repository) = ?
+                            AND effects.state = 'pending'
                             ORDER BY worker_summaries.rowid""", (config.repository.casefold(),)).fetchall()
     for item in pending:
         summary = error = None
@@ -60,9 +61,18 @@ def route_summaries(db, config, result, calls, summarize, clock):
                     if summarize is None:
                         from .router_agent import summarize as summarize_with_model
                         summarize = summarize_with_model
+                    payload = json.loads(item['payload'])
+                    request_effect_id = payload.get('request_effect_id')
+                    events = [dict(row) for row in db.execute("""
+                        SELECT triggers.kind, author, title, body FROM triggers
+                        JOIN effect_triggers ON trigger_id = identity JOIN effects ON effects.id = effect_id
+                        WHERE effect_id = ? AND effects.task_id = ? AND effects.kind IN ('spawn', 'tell')
+                        ORDER BY triggers.created_at, triggers.rowid
+                    """, (request_effect_id, item['task_id']))]
                     value = summarize(config.router.model, {
                         'worker_final_response': item['final_text'],
-                        'conversation_request': bounded_text(item['title'] + '\n' + item['body'], CONVERSATION_TEXT_LIMIT),
+                        'conversation_request': bounded_text(json.dumps(events, ensure_ascii=False), CONVERSATION_TEXT_LIMIT),
+                        'delivery': {'new_delivery': 'commit' in payload, 'pr_number': item['pr_number']},
                     })
                     if not isinstance(value, dict) or set(value) != {'summary'}:
                         raise InvalidSummaryOutput('Objeto de resumo inválido; esperado somente o campo summary.')

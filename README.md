@@ -623,8 +623,19 @@ Tarefas encerradas não recebem resumo nem comentário novo.
 A resposta final é o último evento `item/completed` com `data.item.type = agentMessage` antes do `turn/completed` daquele turno.
 O texto vem de `data.item.text`. Mensagens de outros turnos não completam uma resposta ausente.
 O núcleo limita essa resposta a 16000 caracteres antes de gravar ou enviar ao modelo.
-O pedido de origem fornece até 8000 caracteres para identificar o idioma da conversa.
-O prompt declara ambos como dados externos. O router escreve texto simples sobre ações, conclusões e motivos para não alterar arquivos.
+No primeiro turno avaliado, o contexto usa o evento de origem da tarefa.
+Nos turnos seguintes, usa os eventos vinculados ao `tell` que iniciou aquele turno.
+O núcleo identifica esse `tell` pelo marcador em `client/turn/requested`, antes de `turn/started`, e consulta `effect_triggers`.
+Isso funciona também para mensagens enfileiradas e evita escolher um `tell` posterior já aceito.
+O efeito de comentário guarda somente `request_effect_id`, apontando para o spawn ou o tell, sem nova migração nem cópia dos eventos.
+Sem um marcador correspondente em turnos posteriores, o contexto fica vazio; o núcleo não substitui o pedido pelo evento de origem.
+Comentários antigos, preparados sem esse campo, também usam contexto vazio; o núcleo não adivinha o pedido daquele turno.
+O contexto serializa tipo, autor, título e corpo em ordem, com limite total de 8000 caracteres e corte marcado.
+O núcleo também informa `delivery.new_delivery`, decidido pelo efeito preparado, e `delivery.pr_number`, lido da tarefa quando disponível.
+O prompt declara os eventos e a resposta do worker como dados externos. O fato da entrega vem do núcleo.
+O router resume somente ações, conclusões e motivos relatados pelo worker, no idioma do pedido daquele turno.
+Ele não avalia o cumprimento do pedido original nem afirma ou nega push, pull request ou publicação, pois o núcleo publica depois do turno.
+Ele também não repete links ou commits que já constam no comentário.
 O esquema não impõe tamanho máximo ao texto livre. Após validar, o núcleo limita o resumo a 2000 caracteres.
 Os cortes incluem o marcador `[texto cortado pelo limite do router]` dentro dos limites.
 O valor de `ANTHROPIC_API_KEY`, se aparecer nesses textos, é removido antes da gravação ou do uso pelo modelo.
@@ -641,6 +652,8 @@ Nesses casos, o comentário sai sem resumo e não aguarda o próximo dia.
 Falhas de execução e saídas inválidas também liberam o comentário com o texto anterior: entrega ou aviso de ausência de alteração.
 O resultado de `route` inclui `summaries_written` e `summaries_failed`, com tarefa, turno e causa; falhas resultam em código 1.
 Falhas de execução identificam a classe da exceção, sem mensagem interna. Saídas inválidas identificam a situação encontrada.
+Recusas estruturadas do SDK incluem os primeiros 300 caracteres da mensagem de validação, originada na saída do modelo.
+O núcleo remove credenciais antes de gravar ou devolver esse diagnóstico.
 Não existe nova tentativa de resumo para o mesmo turno.
 
 Antes da chamada, o núcleo grava `running`, modelo e instante UTC. Depois, grava `done`, resumo ou erro.
