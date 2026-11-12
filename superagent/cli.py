@@ -12,6 +12,7 @@ from .dispatch import dispatch, recover, retry_effect
 from .ingest import ingest
 from .plans import approve, sync
 from .route import route
+from .memory import forget, list_notes
 from .store import list_effects, list_plans, list_tasks, list_triggers
 
 
@@ -99,6 +100,13 @@ def main(argv=None) -> int:
     recover_parser.add_argument("--requester", required=True)
     recover_parser.add_argument("--config", required=True, type=Path)
     recover_parser.add_argument("--database", required=True, type=Path)
+    notes_parser = commands.add_parser("notes", help="Lista notas em JSON, só leitura")
+    notes_parser.add_argument("--database", required=True, type=Path)
+    forget_parser = commands.add_parser("forget", help="Remove uma nota com auditoria")
+    forget_parser.add_argument("note")
+    forget_parser.add_argument("--requester", required=True)
+    forget_parser.add_argument("--config", required=True, type=Path)
+    forget_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
         try:
@@ -126,6 +134,10 @@ def main(argv=None) -> int:
             result = retry_effect(Config.load(args.config), args.database, args.effect, args.requester)
         elif args.command == "effects":
             result = list_effects(args.database, args.task)
+        elif args.command == "notes":
+            result = list_notes(args.database)
+        elif args.command == "forget":
+            result = forget(Config.load(args.config), args.database, args.note, args.requester)
         elif args.command == "tasks":
             result = list_tasks(args.database)
         else:
@@ -133,11 +145,11 @@ def main(argv=None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         if args.command in ("ingest", "sync", "dispatch") and result.get("tasks_failed"):
             return 1
-        if args.command == "route" and (result.get("conversations_failed") or result.get("summaries_failed")):
+        if args.command == "route" and (result.get("conversations_failed") or result.get("summaries_failed") or result.get("memory_failed")):
             return 1
         return 0
     except SuperagentError as error:
-        if args.command in ("approve", "retry", "recover"):
+        if args.command in ("approve", "retry", "recover", "forget"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
     except (sqlite3.Error, OSError):

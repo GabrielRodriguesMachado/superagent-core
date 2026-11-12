@@ -317,6 +317,39 @@ COMMIT;
 """
 
 
+MIGRATION_V13 = """
+BEGIN IMMEDIATE;
+CREATE TABLE memory_calls (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    model TEXT NOT NULL,
+    attempted_at TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('running', 'done', 'error', 'failed')),
+    accepted TEXT NOT NULL DEFAULT '[]',
+    discarded TEXT NOT NULL DEFAULT '[]',
+    error TEXT
+);
+CREATE INDEX memory_calls_task ON memory_calls(task_id);
+CREATE TABLE repository_notes (
+    id TEXT PRIMARY KEY,
+    repository TEXT NOT NULL,
+    text TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE note_deletions (
+    note_id TEXT PRIMARY KEY,
+    repository TEXT NOT NULL,
+    text TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    requester TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+);
+PRAGMA user_version = 13;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -368,7 +401,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 11
         if version == 11:
             db.executescript(MIGRATION_V12)
-        elif version != 12:
+            version = 12
+        if version == 12:
+            db.executescript(MIGRATION_V13)
+        elif version != 13:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

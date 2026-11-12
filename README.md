@@ -159,10 +159,10 @@ Cada chamada recebe os identificadores pendentes e acesso ao histórico completo
 Eventos recebidos durante a chamada ficam para o próximo ciclo.
 Apesar dos nomes `daily_event_limit` e `cycle_event_limit`, a unidade dos limites é a chamada por conversa, não cada evento.
 O ciclo admite no máximo `cycle_event_limit` chamadas, incluindo falhas de execução.
-O limite diário soma decisões de triagem gravadas e chamadas de resumo iniciadas, por repositório e dia UTC.
-Saídas inválidas contam. Falhas de execução da triagem não consomem o limite diário; falhas de resumo consomem. O próximo dia UTC inicia uma nova contagem.
+O limite diário soma decisões de triagem gravadas, chamadas de resumo iniciadas e chamadas de memória iniciadas, por repositório e dia UTC.
+Saídas inválidas contam. Falhas de execução da triagem não consomem o limite diário; falhas de resumo e memória consomem. O próximo dia UTC inicia uma nova contagem.
 Com qualquer limite atingido, as conversas de triagem restantes ficam pendentes, sem chamada ao modelo.
-A triagem tem prioridade no ciclo; os resumos usam somente as chamadas restantes.
+A prioridade do ciclo é triagem, resumos e memória, nessa ordem.
 Perguntas já decididas continuam sendo reconciliadas e publicadas, mesmo quando o limite impede novas decisões.
 
 O núcleo valida `action`, `reason` e `question` antes de executar:
@@ -215,15 +215,16 @@ O resultado contém `conversations_decided` por ação, `conversations_failed` c
 `limit_reached` é `cycle`, `daily` ou nulo. `questions_published` conta recibos confirmados, incluindo comentários adotados.
 Falhas retornam código 1 após processar as demais conversas. O laço `run` continua com os próximos passos e ciclos.
 
-O agente usa `create_deep_agent` com `response_format` estruturado e duas ferramentas próprias de leitura:
+O agente usa `create_deep_agent` com `response_format` estruturado e três ferramentas próprias de leitura:
 
 - `conversation_events`: eventos em ordem, com tipo, autor, decisão, motivo, título e corpo, mais decisões anteriores do router.
 - `open_tasks`: número da conversa e título das tarefas abertas do repositório.
+- `repository_notes`: notas do repositório, da mais nova para a mais antiga.
 
 `FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
 O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subagentes, removendo `task`.
 O backend `StateBackend` é virtual e efêmero. Ele não acessa arquivos reais nem sandbox.
-Além das duas ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
+Além das três ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
 O prompt trata eventos como dados externos, manda perguntar diante de intenção incerta e ignorar ruído sem pedido de trabalho.
 
 Cada evento enviado pela ferramenta tem até 8000 caracteres de título e corpo combinados.
@@ -236,9 +237,70 @@ Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do gr
 Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
 Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.
 
+## Memória entre tarefas
+
+Com `policy = "router"`, o passo `route` extrai notas depois da triagem e dos resumos.
+Cada tarefa encerrada como `merged` ou `closed` passa por essa extração uma vez, inclusive tarefas anteriores à migração.
+O núcleo processa as tarefas pelo encerramento mais antigo; em empate, usa a ordem de criação no banco.
+O agente usa o modelo de `[router]`, configurado como `anthropic:claude-haiku-5-5`.
+
+O contexto contém eventos da origem e do PR, somente de autores permitidos e do próprio agente.
+Inclui decisões de triagem da origem, resumos publicados de `worker_summaries.summary`, notas atuais e o motivo do encerramento decidido pelo núcleo.
+Somente resumos com efeito de comentário aceito contam como publicados.
+O prompt proíbe inventar convenções sem evidência nos eventos e trata todo texto externo como dado.
+
+Uma nota registra uma convenção, preferência dos autores, decisão ou tipo de pedido recusado.
+Ela guarda identificador, repositório, texto, tarefa de origem e momento UTC.
+A lista devolvida pode ser vazia. Os limites fixos são:
+
+- 500 caracteres por nota, incluindo o marcador `[texto cortado pelo limite do router]` quando houver corte.
+- Cinco posições por resposta. Notas posteriores são descartadas, mesmo quando posições anteriores contêm notas vazias ou duplicadas.
+- 100 notas por repositório. Ao exceder esse total, o núcleo remove as mais antigas; em empate, remove as primeiras inseridas.
+
+O esquema do modelo não limita texto livre. A validação aplica o corte, elimina notas vazias e descarta duplicatas.
+A comparação usa o texto armazenado, sem espaços nas pontas e sem diferenciar maiúsculas.
+A auditoria registra notas aceitas, descartes e cortes com seus motivos. O texto auditado também respeita o limite e remove a credencial.
+
+Só a triagem consulta as notas, pela ferramenta de leitura `repository_notes`.
+As notas são contexto, não regras. Elas não mudam a lista fechada de ações, máquina ou aprovação.
+O router continua sem responder perguntas de status. O worker, `spawn`, `recover` e o resumo não recebem notas.
+Com outra política, não há chamada de memória nem importação do SDK por esse caminho.
+
+As chamadas usam os mesmos limites de ciclo e dia da triagem e dos resumos.
+Quando faltar orçamento, a memória espera o próximo ciclo.
+Uma falha de execução mantém a tarefa pendente e registra a classe da exceção, sem sua mensagem interna.
+Cada tarefa admite até três tentativas, uma por ciclo. A terceira falha encerra as tentativas com estado `failed`.
+Uma chamada interrompida também consome uma tentativa; o próximo ciclo registra a interrupção antes de continuar.
+Saída inválida encerra o processamento sem notas, com a causa exata. Uma tarefa com falha não impede as outras.
+
+`memory_calls` registra tarefa, modelo, momento, estado, notas aceitas, descartes e erro de cada chamada.
+O resultado de `route` informa `notes_written` e `memory_failed`; falhas retornam código 1, depois de processar as outras tarefas.
+A gravação das notas e do resultado é atômica. A trava existente de `route` serializa chamadas sem manter transação durante o modelo.
+O agente usa `invoke` síncrono, prazo de 30 segundos e `recursion_limit = 20`, sem retry do SDK.
+Ele recebe somente `read_file` virtual e o esquema de resposta, sem ferramentas de execução, escrita ou subagentes.
+
+Para listar notas em JSON sem escrever nem migrar o banco:
+
+```sh
+.venv/bin/python -m superagent.cli notes --database superagent.sqlite3
+```
+
+Para remover uma nota:
+
+```sh
+.venv/bin/python -m superagent.cli forget ID --requester alice --config config.toml --database superagent.sqlite3
+```
+
+O solicitante precisa estar em `allowed_authors`; a nota precisa existir no repositório configurado.
+`note_deletions` registra identificador, texto, repositório, tarefa, solicitante e momento da remoção.
+A remoção não repete a extração da tarefa. A auditoria histórica permanece disponível.
+Uma nota deriva de texto externo e pode estar errada ou ser maliciosa. Um humano deve poder inspecioná-la e removê-la.
+
+A migração explícita de versão 12 para 13 acrescenta as três tabelas de memória, preservando os dados e vínculos existentes.
+
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events`, `watchdog_occurrences` e `worker_summaries`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`, `repository_notes` e `note_deletions`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
