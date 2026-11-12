@@ -321,6 +321,19 @@ O merge do pull request é decisão humana, conforme o pedido inicial e as mensa
 O núcleo adota o PR existente da branch e publica seu comentário de entrega uma vez.
 Um comentário do worker com a conta do agente recebe `ignored/self`. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
 
+O pedido de spawn e de `recover` inclui os eventos disponíveis da conversa de origem até o evento que iniciou a tarefa, inclusive.
+Os eventos seguem `created_at` e, em empate, a ordem de gravação.
+Entram somente autores de `allowed_authors` e a própria conta do agente, sem diferenciar maiúsculas.
+Cada evento contém tipo, autor, título, corpo e `origin`, que identifica o evento de origem.
+Eventos posteriores e outras conversas ficam fora do pedido. Isso vale para todas as políticas, sem depender do router.
+Cada evento serializado em JSON tem até 10000 caracteres; título e corpo recebem corte marcado quando necessário.
+O pedido completo tem até 64000 caracteres, incluindo regras, JSON e o marcador de `recover`.
+Spawn e `recover` reservam 56 caracteres para esse marcador, mantendo o mesmo conteúdo.
+Se exceder esse total, saem os eventos mais antigos; `omitted_events` informa quantos saíram.
+A primeira issue de autor permitido e o evento de origem permanecem. O marcador é `[texto cortado pelo limite do worker]`.
+Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `title` e `body`, com a origem implícita.
+As regras do worker permanecem iguais; a conversa continua sendo dado externo. O banco preserva os textos originais.
+
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
 Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
 Outra falha de spawn, saída inválida ou prazo esgotado muda o efeito para `uncertain`.
