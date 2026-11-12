@@ -417,7 +417,7 @@ def test_v10_preserves_populated_v9(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 13
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 14
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
     finally:

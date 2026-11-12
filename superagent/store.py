@@ -350,6 +350,30 @@ COMMIT;
 """
 
 
+MIGRATION_V14 = """
+BEGIN IMMEDIATE;
+CREATE TABLE tasks_v14 (
+    id TEXT PRIMARY KEY,
+    conversation_url TEXT NOT NULL UNIQUE REFERENCES conversations(url),
+    trigger_id TEXT NOT NULL REFERENCES triggers(identity),
+    thread_id TEXT,
+    created_at TEXT NOT NULL,
+    pending_command TEXT,
+    pr_number INTEGER,
+    last_delivered_commit TEXT,
+    approval TEXT NOT NULL DEFAULT 'before_code' CHECK (approval IN ('before_code', 'at_pr')),
+    last_evaluated_turn_seq INTEGER,
+    closed_at TEXT,
+    closed_reason TEXT CHECK (closed_reason IN ('merged', 'closed', 'issue_closed'))
+);
+INSERT INTO tasks_v14 SELECT * FROM tasks ORDER BY rowid;
+DROP TABLE tasks;
+ALTER TABLE tasks_v14 RENAME TO tasks;
+PRAGMA user_version = 14;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -404,7 +428,12 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 12
         if version == 12:
             db.executescript(MIGRATION_V13)
-        elif version != 13:
+            version = 13
+        if version == 13:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V14)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 14:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

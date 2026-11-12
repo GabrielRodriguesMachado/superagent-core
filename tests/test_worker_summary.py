@@ -378,7 +378,7 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT rowid, * FROM {table}').fetchall() for table in tables}
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 13
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 14
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(row) for row in db.execute(f'SELECT rowid, * FROM {table}')] == before[table]
