@@ -69,8 +69,8 @@ Você não escolhe máquina ou aprovação, não dispensa plano e não executa t
 Devolva action e reason. Inclua question somente em ask.
 """
     anchor = 'Na dúvida sobre a intenção, use ask para perguntar. Ignore ruído e conversa que não pede trabalho.\n'
-    rule = ('Se a mensagem mistura possíveis pedidos de trabalho com perguntas ou conversa, '
-            'use ask para confirmar o que deve virar trabalho.\n')
+    rule = ('Se uma única mensagem lista vários pontos e só alguns parecem pedidos de trabalho, '
+            'use ask para confirmar quais devem virar trabalho.\n')
     assert router_agent.SYSTEM_PROMPT == previous.replace(anchor, anchor + rule)
 
 
