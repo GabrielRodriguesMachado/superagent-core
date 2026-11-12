@@ -25,7 +25,7 @@ def plan_comment(db, plan):
                            WHERE tasks.id = ?""", (plan["task_id"],)).fetchone()[0]
     enqueue(db, plan["task_id"], "comment", f"plan:{plan['revision']}", {
         "number": number,
-        "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\nA execução aguarda aprovação.",
+        "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\nA execução aguarda aprovação. Um autor permitido pode aprovar com /aprovar.",
     })
 
 

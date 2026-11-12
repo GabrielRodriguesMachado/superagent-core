@@ -31,13 +31,17 @@ class VisibleText(HTMLParser):
         self.parts.append(" ")
 
 
-def has_mention(text: str, login: str) -> bool:
+def visible_text(text: str) -> str:
     # Renderizar mantém a semântica de Markdown e HTML antes de excluir código e citações.
     visible = VisibleText()
     visible.feed(MarkdownIt("commonmark").render(text))
     visible.close()
+    return "".join(visible.parts)
+
+
+def has_mention(text: str, login: str) -> bool:
     pattern = rf"(?<![\w@-])@{re.escape(login)}(?![\w-])"
-    return re.search(pattern, "".join(visible.parts), re.IGNORECASE) is not None
+    return re.search(pattern, visible_text(text), re.IGNORECASE) is not None
 
 
 def decide(event, config: Config, baseline: datetime, *, has_task: bool) -> tuple[str, str | None]:

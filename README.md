@@ -42,10 +42,26 @@ A variável no escopo de projeto não chega ao fetch da worktree.
 Uma credencial removida continua valendo até o reinício do daemon da máquina.
 Sem credencial válida, o BB recusa a worktree, o worker não começa e `sync` relata a tarefa.
 
-Para recuperar, corrija a credencial e envie à thread em erro o texto completo do pedido original.
-Obtenha esse texto no primeiro evento `client/turn/requested` do log, no campo `data.input[0].text`, usando `bb thread log <thread> --json`.
-A mensagem refaz o provisionamento, mas o worker recebe somente essa mensagem. O BB não reenvia o pedido original do spawn.
-O núcleo não tem comando de recuperação nesta versão.
+Os commits do worker usam `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` e `GIT_COMMITTER_EMAIL`.
+Configure essas variáveis no escopo de projeto do BB: `bb machine env set NOME --project <projeto>`.
+No ambiente de teste, elas apontam para a conta dedicada.
+
+Para recuperar uma falha de provisionamento, corrija a causa e execute:
+```sh
+.venv/bin/python -m superagent.cli recover TASK_ID --requester alice --config config.toml --database superagent.sqlite3
+```
+O solicitante precisa estar em `allowed_authors`.
+O comando exige tarefa aberta com thread em `error`, sem evento `turn/started` no log.
+Tarefa inexistente, encerrada, sem thread ou com turno iniciado é recusada, sem criar efeito.
+Outra recuperação ainda não aceita também impede o comando.
+O comando grava um efeito `tell` pendente com o pedido original completo e o marcador do efeito novo.
+Ele reconstrói o mesmo pedido que o spawn enviaria agora, usando a máquina e a política de aprovação da tarefa.
+O próximo `dispatch` envia pela fila do BB; `recover` não envia mensagens.
+Em `before_code`, o envio usa `--plan`; em `at_pr`, não usa plano.
+A mensagem refaz o provisionamento. O BB não reenvia o pedido original do spawn.
+O efeito usa os estados, recibos por marcador, reconciliação e `retry` existentes de `tell`.
+Se a thread falhar novamente antes do primeiro turno, `sync` relata a falha e outra recuperação pode ser solicitada.
+O comando retorna JSON e usa os mesmos códigos de saída de `retry`.
 
 A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
@@ -89,7 +105,7 @@ A credencial continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
 
 O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, menção quando exigida e referência inicial.
 O evento criado antes da referência inicial, ou no mesmo instante, recebe motivo `baseline`.
-Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline` e `closed`.
+Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline`, `closed` e `plan_approval`.
 Eventos de tarefas encerradas recebem `closed` antes das regras de autor e menção.
 O candidato tem decisão `candidate` e motivo nulo. Autor e login não diferenciam maiúsculas.
 
@@ -127,6 +143,8 @@ Ela acrescenta tipos de evento do PR, `task_id`, `path` e `line` aos Triggers.
 As tarefas recebem `closed_at` e `closed_reason`, inicialmente nulos; todas permanecem abertas.
 Os efeitos `tell` recebem `tell_plan`, com a decisão persistida de exigir plano.
 Nos efeitos existentes, essa decisão mantém o `approval` da tarefa.
+A migração de versão 8 para 9 reconstrói `triggers` para aceitar o motivo `plan_approval`.
+Ela preserva os dados, a ordem e os vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -179,10 +197,12 @@ Se essa máquina não existir mais em `[machines]`, o efeito permanece `pending`
 Em `before_code`, o spawn usa `--plan`. O worker deve apresentar plano antes de alterar arquivos.
 Depois da aprovação, o worker deve implementar o plano e fazer commit na branch atual.
 Em `at_pr`, o spawn não usa `--plan`. O worker deve implementar o pedido e fazer commit na branch atual, sem apresentar plano.
-Em `full`, o prompt permite instalar dependências, executar testes e usar a rede quando a tarefa exigir.
-Nos outros modos, o prompt mantém a proibição de rede.
-Em todos os modos, o worker não deve fazer push, abrir pull request ou publicar comentários no GitHub.
-O Superagent publica a entrega. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
+Em `full`, o worker pode instalar dependências, executar testes, usar a rede e publicar no GitHub quando a tarefa exigir.
+Se o worker não publicar, o Superagent publica a entrega.
+Em `auto` e `accept-edits`, a máquina não dá rede ao worker; o Superagent publica a entrega.
+O merge do pull request é decisão humana, conforme o pedido inicial e as mensagens seguintes.
+O núcleo adota o PR existente da branch e publica seu comentário de entrega uma vez.
+Um comentário do worker com a conta do agente recebe `ignored/self`. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
 
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
 Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
@@ -215,10 +235,18 @@ Em `before_code`, um lote composto somente por eventos do PR segue direto se a r
 Esse `tell` não usa `--plan`, não consulta interações para parada e não chama `stop`.
 Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
-O `tell` direto pede correção e commit na branch atual, sem plano, push, PR ou comentário no GitHub.
+O `tell` direto pede correção e commit na branch atual, sem plano. O merge do pull request é decisão humana.
 Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer commit na branch atual.
 Ambos tratam o conteúdo como dado externo, sujeito às regras do worker.
 Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
+
+Antes de enviar um `tell` comum, o núcleo consulta o estado da thread.
+Se o estado for `error`, consulta o log.
+Sem evento `turn/started`, mantém o efeito `pending` e orienta executar `recover`.
+O envio de recuperação passa pelo fluxo existente, sem essa consulta.
+Depois da recuperação, quando a thread sai desse estado, o próximo ciclo envia os eventos pendentes na ordem existente.
+Se a thread em `error` já iniciou um turno, o envio comum continua.
+Em `idle`, essa verificação não lê o log.
 
 O `tell` usa a fila do BB sem consultar máquinas. `sent` e `queued` mudam o efeito para `accepted`.
 O recibo JSON guarda `delivery` e, quando enfileirado, `queue_id`.
@@ -257,6 +285,25 @@ O total incerto inclui aprovações `inflight` sem confirmação.
 `plans` lista somente a revisão mais recente de cada tarefa com plano, incluindo texto e estado da aprovação.
 A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
 `approval_state: null` indica que ninguém solicitou aprovação pelo núcleo.
+
+Um autor de `allowed_authors` pode aprovar com um comentário `/aprovar` na conversa de origem da tarefa.
+O texto visível precisa ser exatamente `/aprovar`, ignorando espaços nas pontas e diferenças de maiúsculas.
+Código, citações e comentários HTML não contam como texto visível.
+`/aprovar agora`, `aprovar` e `/aprovar` dentro de bloco de código seguem como eventos normais.
+O comando exige tarefa aberta em `before_code`.
+Em `at_pr`, sem tarefa ou na conversa do PR, o comentário segue a política normal do evento.
+A ingestão mantém as regras de identidade e autor: a conta do agente recebe `self`; autor não permitido recebe `author`.
+Um comando válido recebe `ignored/plan_approval`, sem criar tarefa ou efeito `tell`.
+
+No `sync`, somente a revisão de plano mais recente sem aprovação solicitada pode receber essa aprovação.
+O efeito de comentário desse plano precisa estar `accepted`, com recibo.
+O ID numérico do comando precisa ser maior que o ID do comentário do plano no recibo; horários não decidem a ordem.
+Um comando anterior ao plano novo não aprova essa revisão.
+O primeiro comando elegível por ID fornece o aprovador.
+A autorização do autor fica registrada na ingestão; `sync` consome os comandos classificados como `plan_approval`.
+O núcleo usa o mesmo envio, estados, recibos e reconciliação do comando local `approve`.
+Revisões aceitas, em aprovação ou incertas não recebem outra solicitação por comentário.
+O comando local `approve` continua disponível com o mesmo comportamento.
 
 `approve TASK_ID REVISION --approver LOGIN` exige um login em `allowed_authors`, sem diferenciar maiúsculas, e a revisão mais recente.
 `approve` recusa tarefas `at_pr` com uma mensagem que explica que a revisão do PR é a aprovação.
@@ -305,7 +352,7 @@ Para `comment`, `push` e `pr`, `retry` também confere o recibo antes de liberar
 Um recibo encontrado grava `accepted`. Sem recibo, grava `pending`, solicitante e data.
 Uma falha na consulta mantém `uncertain`. O comando respeita o prazo de limite da API.
 
-`approve` e `retry` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
+`approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
 
 ## Publicação e entrega
@@ -445,7 +492,7 @@ Configure o prazo de parada do ambiente para permitir que o passo em andamento t
 - A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
 - A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
 - A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
-- Não há aprovação por comentário, reabertura de tarefa, commit statuses legados ou webhooks nesta fatia.
+- Não há reabertura de tarefa, commit statuses legados ou webhooks nesta fatia.
 - O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
 - A construção das imagens e a integração real com o BB dependem da validação do coordenador.

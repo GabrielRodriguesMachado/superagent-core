@@ -137,6 +137,7 @@ def sync(database: Path) -> dict:
                            ("\n".join(commands) if commands else None, task["id"]))
             file_changes_approved += approve_file_changes(db, task, failures)
         reconcile_approvals(db)
+        approve_comments(db, failures)
         counts = dict(db.execute("SELECT approval_state, COUNT(*) FROM plan_revisions GROUP BY approval_state"))
         return {"revisions_created": created, "approvals_accepted": counts.get("accepted", 0),
                 "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
@@ -163,24 +164,57 @@ def approve(config: Config, database: Path, task_id: str, revision: int, approve
         task = db.execute("SELECT approval FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if task is not None and task["approval"] == "at_pr":
             raise SuperagentError("Tarefa at_pr não aceita aprovação de plano; a revisão do PR é a aprovação.")
-        plan = current_plan(db, task_id, revision)
-        if plan["approval_state"] == "accepted":
-            return {**dict(plan), "message": "Revisão já aprovada."}
-        interactions = bb.pending_interactions(plan["thread_id"])
-        if not any(item["id"] == plan["interaction_id"] for item in interactions):
-            raise SuperagentError("A interação da revisão não está pendente. Execute sync.")
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            plan = current_plan(db, task_id, revision)
-            if plan["approval_state"] == "accepted":
-                return {**dict(plan), "message": "Revisão já aprovada."}
-            db.execute("""
-                UPDATE plan_revisions SET approval_state = 'inflight', approver = COALESCE(approver, ?),
-                    approval_requested_at = COALESCE(approval_requested_at, ?), error = NULL
-                WHERE task_id = ? AND revision = ?
-            """, (approver, datetime.now(UTC).isoformat(), task_id, revision))
-        send_approval(db, plan)
-        return dict(db.execute("SELECT * FROM plan_revisions WHERE task_id = ? AND revision = ?",
-                               (task_id, revision)).fetchone())
+        return approve_revision(db, task_id, revision, approver)
     finally:
         db.close()
+
+
+def approve_revision(db, task_id, revision, approver, *, only_unrequested=False):
+    plan = current_plan(db, task_id, revision)
+    if only_unrequested and plan["approval_state"] is not None:
+        return dict(plan)
+    if plan["approval_state"] == "accepted":
+        return {**dict(plan), "message": "Revisão já aprovada."}
+    interactions = bb.pending_interactions(plan["thread_id"])
+    if not any(item["id"] == plan["interaction_id"] for item in interactions):
+        raise SuperagentError("A interação da revisão não está pendente. Execute sync.")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        plan = current_plan(db, task_id, revision)
+        if only_unrequested and plan["approval_state"] is not None:
+            return dict(plan)
+        if plan["approval_state"] == "accepted":
+            return {**dict(plan), "message": "Revisão já aprovada."}
+        db.execute("""
+            UPDATE plan_revisions SET approval_state = 'inflight', approver = COALESCE(approver, ?),
+                approval_requested_at = COALESCE(approval_requested_at, ?), error = NULL
+            WHERE task_id = ? AND revision = ?
+        """, (approver, datetime.now(UTC).isoformat(), task_id, revision))
+    send_approval(db, plan)
+    return dict(db.execute("SELECT * FROM plan_revisions WHERE task_id = ? AND revision = ?",
+                           (task_id, revision)).fetchone())
+
+
+def approve_comments(db, failures):
+    plans = db.execute("""
+        SELECT plan_revisions.*, tasks.thread_id, tasks.conversation_url, effects.receipt AS comment_receipt
+        FROM plan_revisions JOIN tasks ON tasks.id = plan_revisions.task_id
+        JOIN effects ON effects.task_id = tasks.id AND effects.dedupe_key = 'plan:' || revision
+        WHERE tasks.closed_at IS NULL AND tasks.approval = 'before_code'
+        AND approval_state IS NULL AND effects.state = 'accepted'
+        AND revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
+        ORDER BY plan_revisions.rowid
+    """).fetchall()
+    for plan in plans:
+        comment_id = json.loads(plan["comment_receipt"])["id"]
+        command = db.execute("""
+            SELECT author FROM triggers WHERE conversation_url = ? AND kind = 'comment'
+            AND decision = 'ignored' AND reason = 'plan_approval' AND external_id > ?
+            ORDER BY external_id, rowid LIMIT 1
+        """, (plan["conversation_url"], comment_id)).fetchone()
+        if command is None:
+            continue
+        try:
+            approve_revision(db, plan["task_id"], plan["revision"], command["author"], only_unrequested=True)
+        except SuperagentError as failure:
+            failures.append({"task_id": plan["task_id"], "thread_id": plan["thread_id"], "error": str(failure)})
