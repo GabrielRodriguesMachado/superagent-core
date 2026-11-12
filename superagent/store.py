@@ -352,17 +352,41 @@ COMMIT;
 
 MIGRATION_V14 = """
 BEGIN IMMEDIATE;
+CREATE TABLE tasks_v14 (
+    id TEXT PRIMARY KEY,
+    conversation_url TEXT NOT NULL UNIQUE REFERENCES conversations(url),
+    trigger_id TEXT NOT NULL REFERENCES triggers(identity),
+    thread_id TEXT,
+    created_at TEXT NOT NULL,
+    pending_command TEXT,
+    pr_number INTEGER,
+    last_delivered_commit TEXT,
+    approval TEXT NOT NULL DEFAULT 'before_code' CHECK (approval IN ('before_code', 'at_pr')),
+    last_evaluated_turn_seq INTEGER,
+    closed_at TEXT,
+    closed_reason TEXT CHECK (closed_reason IN ('merged', 'closed', 'issue_closed'))
+);
+INSERT INTO tasks_v14 SELECT * FROM tasks ORDER BY rowid;
+DROP TABLE tasks;
+ALTER TABLE tasks_v14 RENAME TO tasks;
+PRAGMA user_version = 14;
+COMMIT;
+"""
+
+
+MIGRATION_V15 = """
+BEGIN IMMEDIATE;
 ALTER TABLE router_decisions ADD COLUMN publication_required INTEGER NOT NULL DEFAULT 0
     CHECK (publication_required IN (0, 1));
 UPDATE router_decisions SET publication_required = 1 WHERE action = 'ask';
-CREATE TABLE router_decision_events_v14 (
+CREATE TABLE router_decision_events_v15 (
     trigger_id TEXT NOT NULL REFERENCES triggers(identity),
     decision_id TEXT NOT NULL REFERENCES router_decisions(id),
     PRIMARY KEY (trigger_id, decision_id)
 );
-INSERT INTO router_decision_events_v14 SELECT * FROM router_decision_events ORDER BY rowid;
+INSERT INTO router_decision_events_v15 SELECT * FROM router_decision_events ORDER BY rowid;
 DROP TABLE router_decision_events;
-ALTER TABLE router_decision_events_v14 RENAME TO router_decision_events;
+ALTER TABLE router_decision_events_v15 RENAME TO router_decision_events;
 CREATE TABLE router_requeues (
     id TEXT PRIMARY KEY,
     conversation_url TEXT NOT NULL REFERENCES conversations(url),
@@ -370,7 +394,7 @@ CREATE TABLE router_requeues (
     requester TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-PRAGMA user_version = 14;
+PRAGMA user_version = 15;
 COMMIT;
 """
 
@@ -431,8 +455,13 @@ def connect(path: Path) -> sqlite3.Connection:
             db.executescript(MIGRATION_V13)
             version = 13
         if version == 13:
+            db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V14)
-        elif version != 14:
+            db.execute("PRAGMA foreign_keys = ON")
+            version = 14
+        if version == 14:
+            db.executescript(MIGRATION_V15)
+        elif version != 15:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

@@ -194,7 +194,7 @@ Os eventos recebem `ignored/router_invalid`; nenhuma tarefa ou pergunta é criad
 Para cada decisão inválida nova, o núcleo publica uma vez na issue:
 “Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @<agent_login>.”
 O núcleo substitui `<agent_login>` pelo login configurado. O aviso não inclui a causa do erro nem chama o modelo.
-O aviso não consome os limites do router. Decisões inválidas anteriores à migração 14 não recebem aviso.
+O aviso não consome os limites do router. Decisões inválidas anteriores à migração 15 não recebem aviso.
 O núcleo não devolve esses eventos à fila automaticamente. Uma exceção de execução mantém o tratamento descrito abaixo.
 Uma falha do SDK, da API, do prazo ou do limite de passos mantém os eventos pendentes, sem decisão gravada.
 O erro informa somente a classe da exceção, como `Falha na execução do router: AnthropicConnectionError.`
@@ -266,7 +266,7 @@ Uma decisão pode usar várias chamadas ao modelo; o limite diário continua con
 ## Memória entre tarefas
 
 Com `policy = "router"`, o passo `route` extrai notas depois da triagem e dos resumos.
-Cada tarefa encerrada como `merged` ou `closed` passa por essa extração uma vez, inclusive tarefas anteriores à migração.
+Cada tarefa encerrada como `merged`, `closed` ou `issue_closed` passa por essa extração uma vez, inclusive tarefas anteriores à migração.
 O núcleo processa as tarefas pelo encerramento mais antigo; em empate, usa a ordem de criação no banco.
 O agente usa o modelo de `[router]`, configurado como `anthropic:claude-haiku-5-5`.
 
@@ -371,7 +371,8 @@ A migração explícita de versão 11 para 12 acrescenta somente `worker_summari
 Ela preserva dados, ordem e vínculos. A tabela guarda tarefa, turno, efeito de comentário e resposta final limitada.
 Também guarda estado, modelo, instante da chamada, resumo ou erro. A chave primária é `(task_id, turn_seq)`.
 Essa persistência permite aguardar o `route` e impede repetir a chamada do mesmo turno após reiniciar o processo.
-A migração explícita de versão 13 para 14 preserva decisões e vínculos e permite várias decisões por evento.
+A migração explícita de versão 13 para 14 reconstrói `tasks` para aceitar `issue_closed`, preservando dados, ordem e vínculos existentes.
+A migração explícita de versão 14 para 15 preserva decisões e vínculos e permite várias decisões por evento.
 Ela acrescenta `router_requeues` e `router_decisions.publication_required`, inicialmente zero, exceto nas perguntas existentes.
 Novas perguntas e decisões inválidas gravam esse campo como 1; o recibo confirma a publicação.
 Assim, decisões inválidas antigas não recebem avisos, sem recibos artificiais nem comparação de datas.
@@ -775,6 +776,24 @@ O agente não recebe ferramentas próprias; o SDK exige apenas `read_file` no ba
 Ele não recebe `execute`, `task`, `delete`, `write_file` nem `edit_file`, nem acesso a arquivos reais.
 O comentário mantém o efeito `comment`, o marcador, o recibo e a reconciliação existentes.
 A chave do comentário usa o turno, sem depender do texto do resumo ou do commit, para impedir duplicatas.
+
+## Encerramento sem PR
+
+Se a tarefa estiver aberta, sem `pr_number`, e sua conversa de origem for uma issue, `ingest` considera o fechamento dessa issue.
+Se a issue vier com `state = closed`, seu `closed_at` deve ser posterior ao `created_at` da tarefa.
+Nesse caso, o núcleo grava `closed_reason = issue_closed` e `closed_at` com o início do ciclo, na mesma transação do cursor.
+A condição de data impede encerrar uma tarefa por um fechamento anterior à sua criação durante a sobreposição de 60 segundos.
+O estado vem da lista de issues já consultada com `state=all`; não há chamadas adicionais ao GitHub.
+Estado inválido impede a gravação do ciclo. Se a issue estiver fechada, uma data de fechamento inválida também impede a gravação.
+O fechamento não cria Trigger nem altera a identidade dos eventos. `tasks` mostra o motivo no formato existente.
+
+Uma tarefa com PR continua encerrando somente pelo PR. Uma issue aberta ou reaberta não encerra nem reabre tarefas.
+Após o encerramento, eventos novos recebem `ignored/closed`; não há tells, entregas, sincronização, resumos nem novos avisos do vigia.
+As ocorrências abertas do vigia fecham na avaliação existente. Com `policy = "router"`, a tarefa passa pela extração de memória.
+O núcleo não fecha a issue, não para a thread do worker e não cancela efeitos já enviados.
+A reconciliação de efeitos `inflight` e `uncertain` permanece igual. Não há comando local de encerramento nem encerramento por tempo.
+Uma issue fechada antes desta versão não encerra a tarefa retroativamente; o núcleo depende das issues recebidas pelo cursor existente.
+Uma tarefa encerrada não reabre.
 
 ## Acompanhamento do PR
 

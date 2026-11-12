@@ -301,12 +301,13 @@ def test_concurrent_requeues_return_events_once(pending, router_config, monkeypa
     assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
 
 
-def test_v14_preserves_v13_links_and_skips_old_invalid(database, router_config, fake_github):
+@pytest.mark.parametrize("start_version", [13, 14])
+def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake_github, start_version):
     # Constrói a versão anterior sem executar a migração em teste.
     database.unlink()
     with sqlite3.connect(database) as db:
         db.executescript(store.SCHEMA_V1)
-        for version in range(2, 14):
+        for version in range(2, start_version + 1):
             db.executescript(getattr(store, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO source_state VALUES ('owner/project', ?, ?, NULL)", (CYCLE.isoformat(), CYCLE.isoformat()))
         for number, action in ((7, 'invalid'), (8, 'ask')):
@@ -319,12 +320,12 @@ def test_v14_preserves_v13_links_and_skips_old_invalid(database, router_config, 
                         'Qual resultado?' if action == 'ask' else None, 'simulado', CYCLE.isoformat(),
                         'Saída inválida antiga' if action == 'invalid' else None))
             db.execute('INSERT INTO router_decision_events VALUES (?, ?)', (f'event-{number}', f'decision-{number}'))
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 13
+        assert db.execute('PRAGMA user_version').fetchone()[0] == start_version
     before = {table: rows(database, table) for table in ('source_state', 'conversations', 'triggers', 'router_decision_events')}
     old_decisions = rows(database, 'router_decisions')
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 14
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 15
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         db.close()
