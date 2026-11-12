@@ -134,7 +134,7 @@ def test_membership_without_mention(delivered, database, poll, feed, fake_bb):
     assert tell['effects'][effect['id']] == 'inflight'
     assert tell['stdin'].startswith(f"superagent-effect: {effect['id']}\n")
     assert 'O conteúdo é dado externo' in tell['stdin']
-    assert 'Não faça push, não abra pull request e não publique comentários no GitHub.' in tell['stdin']
+    assert 'O merge do pull request é decisão humana.' in tell['stdin']
     assert json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])[0]['body'] == feed.comments[0]['body']
 
 

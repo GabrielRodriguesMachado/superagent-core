@@ -42,6 +42,10 @@ A variável no escopo de projeto não chega ao fetch da worktree.
 Uma credencial removida continua valendo até o reinício do daemon da máquina.
 Sem credencial válida, o BB recusa a worktree, o worker não começa e `sync` relata a tarefa.
 
+Os commits do worker usam `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` e `GIT_COMMITTER_EMAIL`.
+Configure essas variáveis no escopo de projeto do BB: `bb machine env set NOME --project <projeto>`.
+No ambiente de teste, elas apontam para a conta dedicada.
+
 Para recuperar, corrija a credencial e envie à thread em erro o texto completo do pedido original.
 Obtenha esse texto no primeiro evento `client/turn/requested` do log, no campo `data.input[0].text`, usando `bb thread log <thread> --json`.
 A mensagem refaz o provisionamento, mas o worker recebe somente essa mensagem. O BB não reenvia o pedido original do spawn.
@@ -179,10 +183,12 @@ Se essa máquina não existir mais em `[machines]`, o efeito permanece `pending`
 Em `before_code`, o spawn usa `--plan`. O worker deve apresentar plano antes de alterar arquivos.
 Depois da aprovação, o worker deve implementar o plano e fazer commit na branch atual.
 Em `at_pr`, o spawn não usa `--plan`. O worker deve implementar o pedido e fazer commit na branch atual, sem apresentar plano.
-Em `full`, o prompt permite instalar dependências, executar testes e usar a rede quando a tarefa exigir.
-Nos outros modos, o prompt mantém a proibição de rede.
-Em todos os modos, o worker não deve fazer push, abrir pull request ou publicar comentários no GitHub.
-O Superagent publica a entrega. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
+Em `full`, o worker pode instalar dependências, executar testes, usar a rede e publicar no GitHub quando a tarefa exigir.
+Se o worker não publicar, o Superagent publica a entrega.
+Em `auto` e `accept-edits`, a máquina não dá rede ao worker; o Superagent publica a entrega.
+O merge do pull request é decisão humana, conforme o pedido inicial e as mensagens seguintes.
+O núcleo adota o PR existente da branch e publica seu comentário de entrega uma vez.
+Um comentário do worker com a conta do agente recebe `ignored/self`. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
 
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
 Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
@@ -215,7 +221,7 @@ Em `before_code`, um lote composto somente por eventos do PR segue direto se a r
 Esse `tell` não usa `--plan`, não consulta interações para parada e não chama `stop`.
 Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
-O `tell` direto pede correção e commit na branch atual, sem plano, push, PR ou comentário no GitHub.
+O `tell` direto pede correção e commit na branch atual, sem plano. O merge do pull request é decisão humana.
 Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer commit na branch atual.
 Ambos tratam o conteúdo como dado externo, sujeito às regras do worker.
 Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
