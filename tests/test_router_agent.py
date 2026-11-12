@@ -73,7 +73,7 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
     assert len(model.offered) == 2
     for tools in model.offered:
         names = {tool['name'] for tool in tools}
-        assert names == {'conversation_events', 'open_tasks', 'read_file', 'RouterDecision'}
+        assert names == {'conversation_events', 'open_tasks', 'repository_notes', 'read_file', 'RouterDecision'}
         assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
         schema = next(tool for tool in tools if tool['name'] == 'RouterDecision')['parameters']
         assert schema['properties']['action']['enum'] == ['start_task', 'ask', 'ignore']

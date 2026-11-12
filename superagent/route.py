@@ -9,6 +9,7 @@ from .config import Config, SuperagentError
 from .github import PublicationAPI, RateLimited
 from .store import connect
 from .worker_summary import daily_calls, route_summaries
+from .memory import repository_notes, route_memory
 
 
 REASON_LIMIT = 500
@@ -51,10 +52,11 @@ def conversation_context(db, conversation_url, repository):
         FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
         WHERE tasks.closed_at IS NULL AND lower(conversations.repository) = ? ORDER BY tasks.rowid
     """, (repository,))]
-    return {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks}
+    return {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks,
+            "notes": repository_notes(db, repository)}
 
 
-def route(config: Config, database: Path, *, decide=None, summarize=None, clock=lambda: datetime.now(UTC), transport=None):
+def route(config: Config, database: Path, *, decide=None, summarize=None, remember=None, clock=lambda: datetime.now(UTC), transport=None):
     if config.policy != "router":
         return {"status": "disabled"}
     if decide is None:
@@ -62,7 +64,7 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, clock=
         decide = decide_with_model
     result = {"conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
               "conversations_failed": [], "limit_reached": None, "questions_published": 0,
-              "summaries_written": 0, "summaries_failed": []}
+              "summaries_written": 0, "summaries_failed": [], "notes_written": 0, "memory_failed": []}
     db = connect(database)
     try:
         # Serializa route sem manter transação SQLite durante chamadas externas.
@@ -121,7 +123,8 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, clock=
                 result["conversations_decided"][action] += 1
                 if error:
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
-            route_summaries(db, config, result, calls, summarize, clock)
+            calls = route_summaries(db, config, result, calls, summarize, clock)
+            route_memory(db, config, result, calls, remember, clock)
             api = PublicationAPI(db, config, transport=transport, clock=clock)
             questions = db.execute("""SELECT router_decisions.*, conversations.number FROM router_decisions
                                       JOIN conversations ON conversation_url = url
