@@ -27,6 +27,7 @@ class Event:
     created_at: str
     path: str | None = None
     line: int | None = None
+    closed_at: datetime | None = None
 
 
 def identity(kind: str, item: dict) -> str:
@@ -51,6 +52,16 @@ def normalize(kind: str, item: dict) -> Event:
         raise ValueError("Data sem fuso horário")
     if not isinstance(item["id"], int) or isinstance(item["id"], bool):
         raise ValueError("ID inválido")
+    closed_at = None
+    if kind == "issue":
+        if item["state"] not in ("open", "closed"):
+            raise ValueError("Estado da issue inválido")
+        if item["state"] == "closed":
+            closed_at = datetime.fromisoformat(item["closed_at"])
+            if closed_at.tzinfo is None:
+                raise ValueError("Data sem fuso horário")
+        elif item["closed_at"] is not None:
+            raise ValueError("Issue aberta com data de fechamento")
     return Event(
         identity(kind, item), kind, item["id"], match[1], int(match[2]), url,
         "pull_request" in item if kind == "issue" else True if kind == "review_comment" else None,
@@ -60,6 +71,7 @@ def normalize(kind: str, item: dict) -> Event:
         item.get("path") if kind == "review_comment" else None,
         (item.get("line") if isinstance(item.get("line"), int) else item.get("original_line"))
         if kind == "review_comment" else None,
+        closed_at,
     )
 
 
