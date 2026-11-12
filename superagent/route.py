@@ -21,7 +21,7 @@ class InvalidRouterOutput(ValueError):
 
 
 def validate_decision(value):
-    if not isinstance(value, dict) or set(value) - {"action", "reason", "question"}:
+    if not isinstance(value, dict):
         raise InvalidRouterOutput("Objeto de decisão do router inválido.")
     action, reason, question = value.get("action"), value.get("reason"), value.get("question")
     if action not in ("start_task", "ask", "ignore"):
