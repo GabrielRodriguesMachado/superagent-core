@@ -187,7 +187,8 @@ def test_invalid_output_is_audited_without_effect(pending, router_config, value,
     saved, = rows(pending, 'router_decisions')
     assert (event['decision'], event['reason']) == ('ignored', 'router_invalid')
     assert saved['action'] == 'invalid' and saved['error'] == expected_error
-    assert saved['reason'] is saved['question'] is saved['receipt'] is None
+    assert saved['reason'] is saved['question'] is None
+    assert saved['receipt'] is not None
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected_error}]
     assert result['conversations_decided']['invalid'] == 1
     dispatch(router_config, pending)
@@ -254,7 +255,7 @@ def test_audit_and_events_arriving_during_call(pending, router_config, run_cycle
     saved, = rows(pending, 'router_decisions')
     assert saved == {'id': saved['id'], 'conversation_url': URL, 'action': 'ignore', 'reason': 'Não pede trabalho.',
                      'question': None, 'model': MODEL, 'created_at': CYCLE.isoformat(), 'error': None,
-                     'receipt': None, 'publication_error': None}
+                     'receipt': None, 'publication_error': None, 'publication_required': 0}
     assert rows(pending, 'router_decision_events') == [{'trigger_id': before['identity'], 'decision_id': saved['id']}]
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['ignored', 'router_pending']
 
@@ -417,7 +418,7 @@ def test_v10_preserves_populated_v9(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 14
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 15
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
     finally:

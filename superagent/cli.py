@@ -11,7 +11,7 @@ from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
 from .ingest import ingest
 from .plans import approve, sync
-from .route import route
+from .route import requeue, route
 from .memory import forget, list_notes
 from .store import list_effects, list_plans, list_tasks, list_triggers
 
@@ -69,6 +69,11 @@ def main(argv=None) -> int:
     route_parser = commands.add_parser("route", help="Executa um ciclo de triagem pelo router")
     route_parser.add_argument("--config", required=True, type=Path)
     route_parser.add_argument("--database", required=True, type=Path)
+    requeue_parser = commands.add_parser("requeue", help="Devolve à triagem eventos com decisão inválida do router")
+    requeue_parser.add_argument("number", type=int)
+    requeue_parser.add_argument("--requester", required=True)
+    requeue_parser.add_argument("--config", required=True, type=Path)
+    requeue_parser.add_argument("--database", required=True, type=Path)
     triggers_parser = commands.add_parser("triggers", help="Lista Triggers em JSON")
     triggers_parser.add_argument("--database", required=True, type=Path)
     triggers_parser.add_argument("--decision", choices=("candidate", "ignored", "router_pending"))
@@ -120,6 +125,8 @@ def main(argv=None) -> int:
             result = ingest(Config.load(args.config), args.database)
         elif args.command == "route":
             result = route(Config.load(args.config), args.database)
+        elif args.command == "requeue":
+            result = requeue(Config.load(args.config), args.database, args.number, args.requester)
         elif args.command == "dispatch":
             result = dispatch(Config.load(args.config), args.database)
         elif args.command == "sync":
@@ -149,7 +156,7 @@ def main(argv=None) -> int:
             return 1
         return 0
     except SuperagentError as error:
-        if args.command in ("approve", "retry", "recover", "forget"):
+        if args.command in ("approve", "retry", "recover", "forget", "requeue"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
     except (sqlite3.Error, OSError):
