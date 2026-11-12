@@ -51,15 +51,15 @@ def create_deliveries(db, api):
         try:
             first_revision_delivery = task["approval"] == "before_code" and not task["revision_delivered"]
             if not first_revision_delivery:
-                turn_seq = bb.completed_turn_seq(task["thread_id"])
-                if turn_seq is None or turn_seq == task["last_evaluated_turn_seq"]:
+                turn_seq = bb.completed_turn_seq(task["thread_id"], task["last_evaluated_turn_seq"])
+                if turn_seq is None:
                     continue
             env = bb.thread_environment(task["thread_id"])
             if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
             if first_revision_delivery:
-                turn_seq = bb.completed_turn_seq(task["thread_id"])
-                if turn_seq is None or turn_seq == task["last_evaluated_turn_seq"]:
+                turn_seq = bb.completed_turn_seq(task["thread_id"], task["last_evaluated_turn_seq"])
+                if turn_seq is None:
                     continue
             commit = bb.head_commit(env["id"])
             count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])

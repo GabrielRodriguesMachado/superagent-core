@@ -164,8 +164,7 @@ def tell_receipt(thread_id: str, marker: str) -> dict | None:
     return None
 
 
-def log_events(thread_id: str):
-    after = 0
+def log_events(thread_id: str, after: int = 0):
     while True:
         events = call(["thread", "log", thread_id, "--after-seq", str(after)])
         if not isinstance(events, list):
@@ -200,9 +199,9 @@ def thread_environment(thread_id: str):
     return env
 
 
-def completed_turn_seq(thread_id: str) -> int | None:
+def completed_turn_seq(thread_id: str, after: int | None) -> int | None:
     completed = None
-    for event in log_events(thread_id):
+    for event in log_events(thread_id, after or 0):
         if event["type"] == "turn/completed":
             completed = event["seq"] if event["data"].get("status") == "completed" else None
     return completed
