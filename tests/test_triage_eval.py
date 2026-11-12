@@ -347,8 +347,6 @@ assert len(calls) == 9 and all(model == 'provider:model' for model, _ in calls)
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError,
-                   reason='Temporário: o coordenador substituirá os casos reais pelo contexto referenced; remover esta marca.')
 def test_real_cases_validate():
     assert evaluation.load_cases(ROOT / 'evals/triagem/cases.jsonl')
 
