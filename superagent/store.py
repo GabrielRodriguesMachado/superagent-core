@@ -280,6 +280,24 @@ COMMIT;
 """
 
 
+MIGRATION_V11 = """
+BEGIN IMMEDIATE;
+CREATE TABLE watchdog_occurrences (
+    id INTEGER PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    reason TEXT NOT NULL CHECK (reason IN ('thread_error', 'pending_command', 'uncertain_effect')),
+    first_seen_at TEXT NOT NULL,
+    closed_at TEXT,
+    details TEXT NOT NULL,
+    effect_id TEXT REFERENCES effects(id)
+);
+CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
+    WHERE closed_at IS NULL;
+PRAGMA user_version = 11;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -325,7 +343,10 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V10)
             db.execute("PRAGMA foreign_keys = ON")
-        elif version != 10:
+            version = 10
+        if version == 10:
+            db.executescript(MIGRATION_V11)
+        elif version != 11:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -370,6 +391,9 @@ def list_tasks(path: Path) -> list[dict]:
             ORDER BY tasks.created_at, tasks.rowid
         """)]
         for task in tasks:
+            task["stalled_reasons"] = [dict(row) for row in db.execute(
+                """SELECT reason, first_seen_at FROM watchdog_occurrences
+                   WHERE task_id = ? AND closed_at IS NULL ORDER BY id""", (task["id"],))]
             task["pending_file_changes"] = [
                 {"interaction_id": row["interaction_id"], "subject": json.loads(row["subject"]), "error": row["error"]}
                 for row in db.execute("""SELECT interaction_id, subject, error FROM file_change_approvals

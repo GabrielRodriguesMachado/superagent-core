@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 
-from . import bb
+from . import bb, watchdog
 from .config import Config, SuperagentError
 from .store import connect
 from .publication import plan_comment
@@ -82,7 +82,7 @@ def approve_file_changes(db, task, failures):
     return approved
 
 
-def sync(database: Path) -> dict:
+def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
     db = connect(database)
     try:
         created = 0
@@ -91,9 +91,13 @@ def sync(database: Path) -> dict:
         tasks = db.execute("SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL AND closed_at IS NULL ORDER BY rowid").fetchall()
         for task in tasks:
             try:
+                thread_error = None
                 if bb.show_thread(task["thread_id"])["thread"]["status"] == "error":
+                    thread_error = {"error": "Thread em erro; causa ainda indisponível.", "started": None}
+                    started = False
                     error = "Thread em erro."
                     for event in bb.log_events(task["thread_id"]):
+                        started |= event["type"] == "turn/started"
                         if event["type"] == "system/error":
                             detail = event["data"].get("detail")
                             if not isinstance(detail, str):
@@ -101,23 +105,37 @@ def sync(database: Path) -> dict:
                             parts = [value for value in (event["data"].get("code"), detail)
                                      if isinstance(value, str) and value]
                             error = f"Thread em erro: {': '.join(parts)}" if parts else "Thread em erro."
-                    raise bb.BBError(error)
+                    thread_error = {"error": watchdog.redact(error), "started": started}
+                    failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": error})
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    watchdog.observe(db, task["id"], "thread_error", thread_error, clock())
                 interactions = bb.pending_interactions(task["thread_id"])
             except bb.BBError as failure:
+                if thread_error is not None:
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        watchdog.observe(db, task["id"], "thread_error", thread_error, clock())
                 failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
                 continue
-            commands = []
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                commands = [item["payload"]["subject"]["command"] for item in interactions
+                            if item["payload"].get("kind") == "approval"
+                            and item["payload"]["subject"].get("kind") == "command"]
+                command = "\n".join(commands) if commands else None
+                watchdog.observe(db, task["id"], "pending_command",
+                                 {"command": watchdog.redact(command)} if command else None, clock())
+                db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?", (command, task["id"]))
+                if thread_error:
+                    continue
                 db.execute("UPDATE file_change_approvals SET pending = 0 WHERE task_id = ?", (task["id"],))
                 for interaction in interactions:
                     payload = interaction["payload"]
                     if payload.get("kind") != "approval":
                         continue
                     subject = payload["subject"]
-                    if subject.get("kind") == "command":
-                        commands.append(subject["command"])
-                    elif subject.get("kind") == "file_change":
+                    if subject.get("kind") == "file_change":
                         db.execute("""INSERT INTO file_change_approvals (task_id, interaction_id, subject, pending)
                                       VALUES (?, ?, ?, 1)
                                       ON CONFLICT(task_id, interaction_id) DO UPDATE SET pending = 1""",
@@ -133,8 +151,6 @@ def sync(database: Path) -> dict:
                             plan = db.execute("SELECT * FROM plan_revisions WHERE task_id = ? AND interaction_id = ?",
                                               (task["id"], interaction["id"])).fetchone()
                             plan_comment(db, plan)
-                db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?",
-                           ("\n".join(commands) if commands else None, task["id"]))
             file_changes_approved += approve_file_changes(db, task, failures)
         reconcile_approvals(db)
         approve_comments(db, failures)

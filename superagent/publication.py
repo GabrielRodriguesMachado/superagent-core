@@ -43,7 +43,7 @@ def create_deliveries(db, api):
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
-                        AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'plan:%' AND state != 'accepted')
+                        AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%' AND state != 'accepted')
         ORDER BY tasks.rowid
     """).fetchall()
     failures = []

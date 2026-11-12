@@ -216,7 +216,7 @@ def test_v9_preserves_populated_v8_database(tmp_path):
               'plan_revisions', 'file_change_approvals')
     before = {table: rows(path, table) for table in tables}
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 10
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 11
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

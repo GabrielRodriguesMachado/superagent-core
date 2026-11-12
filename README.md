@@ -25,7 +25,7 @@ uv run python -m superagent.cli approve TASK_ID 1 --approver alice --config conf
 uv run python -m superagent.cli retry EFFECT_ID --requester alice --config config.toml --database superagent.sqlite3
 ```
 
-Ajuste `repository`, `agent_login`, `allowed_authors`, `approval`, `[github].policy`, `[github].ci_fix_attempts`, `[bb]` e `[machines.<nome>]` no TOML.
+Ajuste `repository`, `agent_login`, `allowed_authors`, `approval`, `[github].policy`, `[github].ci_fix_attempts`, `[watchdog].stale_minutes`, `[bb]` e `[machines.<nome>]` no TOML.
 `approval` é obrigatório, sem valor padrão: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
 Cada máquina exige `permission_mode`: `accept-edits`, `auto` ou `full`.
 A máquina de `[bb].machine` deve existir em `[machines]`.
@@ -237,7 +237,7 @@ Uma decisão pode usar várias chamadas ao modelo; o limite diário continua con
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions` e `router_decision_events`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events` e `watchdog_occurrences`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
@@ -259,6 +259,9 @@ A migração de versão 8 para 9 reconstrói `triggers` para aceitar o motivo `p
 Ela preserva os dados, a ordem e os vínculos existentes.
 A migração explícita de versão 9 para 10 reconstrói `triggers` para aceitar `router_pending` e os motivos do router.
 Ela preserva dados, ordem e vínculos existentes, e acrescenta `router_decisions` e `router_decision_events`.
+A migração explícita de versão 10 para 11 acrescenta `watchdog_occurrences`, sem reconstruir tabelas existentes.
+Ela preserva dados e vínculos. Cada ocorrência guarda tarefa, motivo, início UTC, encerramento, detalhes e efeito de aviso.
+Um índice parcial permite somente uma ocorrência aberta por tarefa e motivo.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -382,7 +385,8 @@ Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou
 O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
 Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
 O `sync` lê o log somente para threads em `error`; tarefas encerradas continuam fora do ciclo.
-Para os outros estados, consulta `interactions list`.
+O `sync` consulta `interactions list` em todos os estados.
+Em `error`, usa a lista somente para registrar comandos pendentes.
 Em `before_code`, grava cada novo plano por id de interação.
 Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
@@ -448,6 +452,69 @@ Depois da aprovação ou quando a interação deixa de estar pendente, o pedido 
 Se a aprovação falhar, o pedido permanece visível. No ciclo seguinte, o núcleo tenta novamente se a interação continuar pendente.
 O BB permite resolver cada interação somente uma vez. Pedidos de comando continuam sob decisão humana.
 Nenhuma chamada ao BB mantém transação de escrita aberta.
+
+## Vigia de tarefas paradas
+
+O vigia avisa na issue de origem quando uma tarefa aberta precisa de intervenção humana.
+Ele vale para todas as políticas, inclusive `ignore`, e não usa modelo.
+A tabela `[watchdog]` é obrigatória, sem valor padrão:
+
+```toml
+[watchdog]
+stale_minutes = 30
+```
+
+`stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.
+O núcleo acompanha três motivos, separadamente por tarefa:
+
+- `thread_error`: a thread do worker está em `error`.
+- `pending_command`: existe pedido de aprovação de comando pendente na thread.
+- `uncertain_effect`: existe efeito da tarefa em `uncertain`, exceto efeitos de aviso do próprio vigia.
+
+O prazo começa na primeira observação do motivo pelo núcleo, em UTC, e persiste entre execuções.
+Quando o motivo dura `stale_minutes` ou mais, o núcleo reserva um único efeito `comment` por ocorrência.
+Dois motivos simultâneos geram dois avisos. Vários comandos ou efeitos incertos pertencem ao mesmo motivo na tarefa.
+O aviso inclui os comandos pendentes ou os identificadores dos efeitos incertos conhecidos na preparação.
+Se essa lista mudar enquanto o motivo permanecer aberto, o núcleo não publica outro aviso.
+
+Quando uma consulta confirma que o motivo desapareceu, a ocorrência fecha.
+Uma falha de consulta não confirma o desaparecimento e mantém a ocorrência anterior.
+Se o motivo voltar após o encerramento, uma ocorrência nova começa com outro prazo, inclusive quando a anterior já gerou aviso.
+Para efeitos incertos, o motivo desaparece quando nenhum efeito comum permanece em `uncertain`.
+O encerramento da tarefa impede novas ocorrências e avisos, inclusive avisos pendentes; o próximo despacho fecha as ocorrências abertas.
+
+O `sync` aproveita o estado, o log de erro e os comandos que já consulta no BB.
+Somente para threads em erro, ele acrescenta uma consulta de interações para detectar comandos pendentes simultâneos.
+O `dispatch` observa efeitos incertos no banco, confere o prazo das ocorrências e envia os comentários pelo fluxo existente.
+Ele observa novamente após o envio para registrar efeitos que acabaram de ficar incertos.
+Essas avaliações não consultam BB, GitHub ou modelo. Somente a publicação e a reconciliação do aviso usam GitHub.
+Assim, cada ciclo de `run` executa o vigia; os comandos avulsos `sync` e `dispatch` mantêm o mesmo fluxo, sem comando novo.
+O `sync` registra observações, mas não publica. Execute o `dispatch` para preparar e enviar avisos, como os outros comentários.
+O comando `tasks` mostra `stalled_reasons`, com `reason` e `first_seen_at`, usando somente leitura do banco.
+
+Os textos dos avisos informam a situação, o início observado e a ação humana:
+
+- Thread em erro: “A thread está em erro desde DATA”, com a causa registrada em bloco de código.
+  Se nenhum turno começou, o texto orienta corrigir a causa e executar `recover TASK_ID --requester LOGIN --config CONFIG --database BANCO`.
+  Nos demais casos, orienta enviar uma mensagem à thread no BB.
+  Se a leitura do log falhar, o aviso informa que a causa está indisponível e não sugere `recover`.
+- Comando pendente: “A tarefa aguarda aprovação de comando desde DATA”, seguido do comando em bloco de código.
+  O texto orienta aprovar ou negar no BB. Acima de 2000 caracteres, o comando termina com `[comando cortado pelo limite do vigia]`.
+  O bloco usa delimitadores maiores que os delimitadores presentes no comando; seu conteúdo permanece dado externo.
+- Efeito incerto: “A tarefa tem efeito incerto desde DATA”, com tipo e `retry EFFECT_ID --requester LOGIN --config CONFIG --database BANCO`.
+  O texto pede conferir o resultado antes de solicitar a nova tentativa.
+
+Substitua `LOGIN`, `CONFIG` e `BANCO` pelos valores da instalação ao executar os comandos sugeridos.
+O vigia omite valores exatos das credenciais conhecidas do ambiente e credenciais embutidas em URLs antes de preparar o aviso.
+Ele não altera argumentos apenas pelo nome da opção.
+Cada comentário termina com `<!-- superagent-effect: ID -->` e usa recibo, reconciliação e limite da API comuns.
+Se a resposta da publicação se perder, o próximo despacho adota o comentário pelo marcador, sem republicar.
+Se não houver recibo, o efeito continua incerto e exige `retry` humano; não há repetição automática.
+Um aviso incerto não gera outro aviso e não bloqueia a entrega do worker.
+
+O vigia nunca aprova comandos, executa `recover` ou `retry`, nem faz merge.
+Ele não cobre plano pendente, pedidos de alteração de arquivos, PR sem atividade, ausência genérica de progresso ou tarefas encerradas.
+O comentário do plano já pede aprovação. Não há e-mail, Slack, resumo diário ou recuperação automática.
 
 ## Nova tentativa de efeito
 
