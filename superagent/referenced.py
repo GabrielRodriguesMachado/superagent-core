@@ -25,8 +25,9 @@ def referenced_conversations(db, config, current_number, events):
 
 
 def _conversation(db, repository, authors, number):
+    # O texto evita OverflowError para um número citado acima da faixa inteira do SQLite.
     conversation = db.execute('''SELECT * FROM conversations
-        WHERE lower(repository) = ? AND number = ?''', (repository, number)).fetchone()
+        WHERE lower(repository) = ? AND number = ?''', (repository, str(number))).fetchone()
     if conversation is None:
         return {'number': number, 'error': 'not_found'}
     events = [row for row in db.execute('''SELECT rowid, * FROM triggers
