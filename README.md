@@ -263,6 +263,76 @@ Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do gr
 Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
 Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.
 
+## Avaliação da triagem
+
+O executor em `evals/triagem/run.py` mede a triagem antes de mudar o prompt ou o modelo.
+Ele chama `router_agent.decide` e `route.validate_decision`, sem modelo juiz, banco, publicação ou execução de tarefas.
+A rodada paga não integra o pytest nem o CI. Os testes do executor usam uma função de triagem simulada.
+
+O conjunto real fica em `evals/triagem/cases.jsonl`; o coordenador escreve os casos e o usuário os revisa.
+Esse arquivo é separado dos três exemplos sintéticos em [examples.jsonl](evals/triagem/examples.jsonl), usados pelos testes.
+Cada linha contém um objeto JSON em UTF-8 com estes campos:
+
+| Campo | Conteúdo |
+| --- | --- |
+| `id` | Texto não vazio, único no arquivo. |
+| `tags` | Lista de textos para agrupar medidas; uma tag repetida conta uma vez por caso. |
+| `context` | Objeto recebido por `decide`: `conversation`, `events`, `decisions`, `open_tasks`, `notes` e `pending_event_ids`. |
+| `acceptable` | Lista não vazia das ações aceitas: `start_task`, `ask` e `ignore`. Pode aceitar mais de uma ação. |
+| `note` | Texto curto que explica o caso. |
+
+`conversation` é um objeto. `events`, `decisions`, `open_tasks` e `notes` são listas de objetos, na ordem recebida pela triagem.
+Cada evento contém `identity`, `kind`, `author`, `decision`, `title` e `body` textuais, além de `reason` textual ou nulo.
+Cada tarefa aberta contém `number` inteiro e `title` textual ou nulo. Cada nota contém `text` textual.
+`pending_event_ids` lista identidades presentes em `events`. O executor preserva os campos adicionais do contexto.
+Antes de chamar o modelo, o executor valida o arquivo inteiro. Um erro informa a linha e a causa, sem chamada paga.
+
+Execute pela imagem `tests`, que contém `evals/`. A imagem `app` não contém esse diretório.
+Forneça `ANTHROPIC_API_KEY` pelo ambiente e use um diretório de saída novo em cada rodada:
+
+```sh
+docker build --target tests -t superagent-core-tests .
+mkdir -p eval-results
+docker run --rm -e ANTHROPIC_API_KEY \
+  -v "$PWD/evals:/app/evals:ro" -v "$PWD/eval-results:/results" \
+  superagent-core-tests /app/.venv/bin/python -m evals.triagem.run \
+  --cases evals/triagem/cases.jsonl --model anthropic:claude-haiku-5-5 \
+  --repetitions 3 --output /results/rodada-1
+```
+
+Para experimentar o formato, substitua `cases.jsonl` por `examples.jsonl`; essa execução também gera custo.
+`--model` usa o formato de `router.model`. `--repetitions` exige inteiro positivo e tem padrão 3.
+As chamadas são sequenciais: todas as repetições de um caso precedem o próximo caso.
+A unidade avaliada é uma chamada de triagem com o contexto completo, independentemente da quantidade de eventos.
+
+`results.jsonl` registra caso, repetição iniciada em 1, resultado, motivo, pergunta, erro, acerto e duração em segundos.
+Os resultados são `start_task`, `ask`, `ignore`, `invalid` ou `failed`.
+`invalid` preserva a causa da validação. `failed` registra somente a classe da exceção. Ambos contam como incorretos; a rodada continua.
+O executor não grava mensagens internas de exceções de execução, pois elas podem conter credenciais.
+
+`summary.json` registra modelo, início UTC, quantidade de casos, repetições, medidas gerais, medidas por tag e `problem_cases`.
+Essa lista contém os identificadores dos casos com alguma chamada incorreta ou com resultados diferentes entre repetições.
+Cada medida contém `count`, `total` e `proportion`; quando `total` é zero, a proporção é `null`.
+
+| Medida | Numerador / denominador |
+| --- | --- |
+| `correct` | Ações presentes em `acceptable` / todas as chamadas. |
+| `undue_start` | `start_task` indevido / chamadas de casos que não aceitam `start_task`. |
+| `lost_request` | `ignore` indevido / chamadas de casos que não aceitam `ignore`. |
+| `invalid` | Saídas inválidas / todas as chamadas. |
+| `failed` | Falhas de execução / todas as chamadas. |
+| `stable_cases` | Casos com resultado igual em todas as repetições / todos os casos. |
+
+A estabilidade compara somente o resultado, sem comparar motivos, perguntas ou causas. Um caso sempre inválido pode ser estável, mas continua incorreto.
+As medidas por tag usam somente os casos daquela tag, com os mesmos denominadores condicionais.
+Uma rodada completa retorna código 0, mesmo com erros de triagem. Arquivo inválido ou falha de leitura ou gravação retorna código 1.
+O executor não sobrescreve saídas existentes. Uma falha de gravação pode deixar arquivos parciais; repita com outro diretório após corrigir a causa.
+
+Cada rodada faz `quantidade de casos × repetições` chamadas de triagem; cada chamada pode executar várias requisições pagas ao modelo.
+O executor não aplica os limites diários de `route`. O custo depende do modelo, dos contextos e das ferramentas consultadas.
+As respostas podem variar entre rodadas. A nota mede somente a ação aceita pelos casos, sem avaliar a qualidade dos textos.
+O executor não registra uso de tokens; essa limitação permanece na dívida D4.
+
 ## Memória entre tarefas
 
 Com `policy = "router"`, o passo `route` extrai notas depois da triagem e dos resumos.
