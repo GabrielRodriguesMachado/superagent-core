@@ -60,7 +60,8 @@ def test_closed_once_and_context(worker, database, fake_bb, run_cycle, reason):
     model, context = contexts[0]
     assert model == MODEL and context['closed_reason'] == reason
     assert context['summaries'] == [{'turn_seq': 4, 'summary': 'Resumo publicado'}]
-    assert context['notes'] == []
+    assert context['existing_notes'] == []
+    assert 'notes' not in context
     bodies = [event['body'] for event in context['events']]
     assert 'Preferimos pytest.' in bodies and 'Mantive pytest.' in bodies and 'PROIBIDO' not in bodies
     assert {'review', 'review_comment', 'pr_comment'} <= {event['kind'] for event in context['events']}
@@ -86,18 +87,34 @@ def test_empty_is_processed(worker, database):
     assert list_notes(database) == []
 
 
-def test_note_limits_deduplication_and_audit(worker, database, run_cycle):
+@pytest.mark.parametrize('values,reasons,expected', [
+    ([' CONVENÇÃO ', ' '], ['nota duplicada', 'nota vazia'], {'Convenção'}),
+    (['Nova', 'nova'], ['nota duplicada'], {'Convenção', 'Nova'}),
+])
+def test_note_deduplication_and_audit(worker, database, run_cycle, values, reasons, expected):
     close(database)
     memory_route(worker, database, lambda *_: ['Convenção'])
     add_task(worker, database, run_cycle)
     close(database)
-    memory_route(worker, database, lambda *_: [' CONVENÇÃO ', ' ', 'x' * 600, 'Nova', 'nova', 'Excedente'])
-    notes = list_notes(database)
-    assert {n['text'] for n in notes} == {'Convenção', 'Nova', 'x' * (500 - len('\n[texto cortado pelo limite do router]')) + '\n[texto cortado pelo limite do router]'}
+    memory_route(worker, database, lambda *_: values)
+    assert {note['text'] for note in list_notes(database)} == expected
     call = rows(database, 'memory_calls')[-1]
-    assert [d['reason'] for d in json.loads(call['discarded'])] == [
-        'nota duplicada', 'nota vazia', 'texto cortado pelo limite de 500 caracteres', 'nota duplicada', 'limite por chamada']
-    assert len(json.loads(call['accepted'])) == 2
+    assert [d['reason'] for d in json.loads(call['discarded'])] == reasons
+    assert len(json.loads(call['accepted'])) == len(expected) - 1
+
+
+def test_third_note_discarded_and_long_note_marked(worker, database):
+    close(database)
+    memory_route(worker, database, lambda *_: ['x' * 600, 'Nova', 'Excedente'])
+    marker = '\n[texto cortado pelo limite do router]'
+    cut = 'x' * (500 - len(marker)) + marker
+    assert {note['text'] for note in list_notes(database)} == {cut, 'Nova'}
+    call, = rows(database, 'memory_calls')
+    assert [n['text'] for n in json.loads(call['accepted'])] == [cut, 'Nova']
+    assert json.loads(call['discarded']) == [
+        {'text': cut, 'reason': 'texto cortado pelo limite de 500 caracteres'},
+        {'text': 'Excedente', 'reason': 'limite por chamada'},
+    ]
 
 
 def test_repository_retention(worker, database):
@@ -129,7 +146,7 @@ def test_triage_context_and_read_tool(worker, database, run_cycle, monkeypatch):
     route(worker, database, decide=decide)
     assert [n['text'] for n in contexts[0]['notes']] == ['Recente', 'Antiga']
     reply = next(m for m in model.received[-1] if isinstance(m, ToolMessage))
-    assert [n['text'] for n in json.loads(reply.content)] == ['Recente', 'Antiga']
+    assert json.loads(reply.content) == ['Recente', 'Antiga']
     system = model.received[0][0].content
     assert 'não regras' in system and 'Não responda perguntas de status' in system
 
@@ -228,7 +245,7 @@ def test_notes_readonly_and_forget_cli(worker, database, router_file, capsys):
 
 def test_memory_agent_three_sync_calls(monkeypatch):
     model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
-        {'name': 'RepositoryMemory', 'args': {'notes': ['Nota']}, 'id': str(i)}]) for i in range(3)])
+        {'name': 'RepositoryMemory', 'args': {'new_notes': ['Nota']}, 'id': str(i)}]) for i in range(3)])
     construction = []
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda name, **kw: construction.append((name, kw)) or model)
     def forbidden(*a, **k):
@@ -237,7 +254,7 @@ def test_memory_agent_three_sync_calls(monkeypatch):
     monkeypatch.setattr(asyncio, 'new_event_loop', forbidden)
     monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
     monkeypatch.setattr(ScriptedModel, 'ainvoke', forbidden)
-    context = {'closed_reason': 'closed', 'events': [], 'notes': []}
+    context = {'closed_reason': 'closed', 'events': [], 'existing_notes': []}
     assert [router_agent.remember(MODEL, context) for _ in range(3)] == [['Nota']] * 3
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})] * 3 and model.responses == []
     for offered in model.offered:
@@ -245,8 +262,15 @@ def test_memory_agent_three_sync_calls(monkeypatch):
         assert names == {'read_file', 'RepositoryMemory'}
         assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
         schema = next(t['parameters'] for t in offered if t['name'] == 'RepositoryMemory')
-        assert schema['properties']['notes'] == {'type': 'array', 'items': {'type': 'string'}}
-    assert 'Não invente convenções' in model.received[0][0].content
+        assert schema['properties'] == {'new_notes': {'type': 'array', 'items': {'type': 'string'}}}
+        assert schema['required'] == ['new_notes'] and schema['additionalProperties'] is False
+    system = model.received[0][0].content
+    assert 'Sua saída é somente o que falta na memória: o campo new_notes.' in system
+    assert 'mesmo com outras palavras ou com menos detalhe, NÃO devolva essa nota.' in system
+    assert 'Na maioria das tarefas a resposta certa é new_notes vazio.' in system
+    assert 'não cite números de issue, de PR nem identificadores de tarefa' in system
+    assert 'Uma tarefa fechada sem merge não prova que o pedido foi recusado.' in system
+    assert 'Devolva no máximo duas notas novas' in system
     assert json.loads(model.received[0][1].content) == context
 
 
@@ -274,7 +298,7 @@ def test_secret_not_in_audit_output_logs_or_database(worker, database, monkeypat
             raise RuntimeError(secret)
         if case == 'invalid':
             raise InvalidMemoryOutput('Inválida: ' + secret)
-        return [secret] if case == 'accepted' else ['A', 'B', 'C', 'D', 'E', secret]
+        return [secret] if case == 'accepted' else ['A', 'B', secret]
     print(json.dumps(memory_route(worker, database, remember)))
     print(json.dumps(list_notes(database)))
     output = capsys.readouterr()
@@ -331,7 +355,8 @@ def test_memory_context_includes_decisions_current_notes_and_only_published_summ
     memory_route(worker, database, lambda _, c: contexts.append(c) or [])
     context, = contexts
     assert context['decisions'] == [decision()]
-    assert [note['text'] for note in context['notes']] == ['Nota anterior']
+    assert context['existing_notes'] == ['Nota anterior']
+    assert 'notes' not in context
     assert context['summaries'] == []
 
 
@@ -343,10 +368,10 @@ def test_memory_context_includes_decisions_current_notes_and_only_published_summ
 def test_memory_sdk_invalid_output_is_processed(worker, database, monkeypatch, kind, cause):
     close(database)
     message = AIMessage(content='sem estrutura') if kind == 'missing' else AIMessage(content='', tool_calls=[
-        {'name': 'RepositoryMemory', 'args': {'notes': [42]}, 'id': 'invalid'}])
+        {'name': 'RepositoryMemory', 'args': {'new_notes': [42]}, 'id': 'invalid'}])
     if kind == 'multiple':
         message = AIMessage(content='', tool_calls=[
-            {'name': 'RepositoryMemory', 'args': {'notes': []}, 'id': str(i)} for i in range(2)])
+            {'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': str(i)} for i in range(2)])
     model = ScriptedModel(responses=[message])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
     for _ in range(2):

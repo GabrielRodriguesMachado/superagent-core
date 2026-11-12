@@ -219,7 +219,7 @@ O agente usa `create_deep_agent` com `response_format` estruturado e três ferra
 
 - `conversation_events`: eventos em ordem, com tipo, autor, decisão, motivo, título e corpo, mais decisões anteriores do router.
 - `open_tasks`: número da conversa e título das tarefas abertas do repositório.
-- `repository_notes`: notas do repositório, da mais nova para a mais antiga.
+- `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
 
 `FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
 O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subagentes, removendo `task`.
@@ -259,19 +259,24 @@ Os resumos e `closed_reason` nunca são retirados. Decisões e notas atuais tamb
 Se o contexto sem eventos ainda exceder o limite, o núcleo não chama o modelo e registra `MemoryContextTooLarge`.
 Essa falha usa as mesmas três tentativas existentes, sem recuperação adicional. O banco preserva os textos originais.
 
-Uma nota registra uma convenção, preferência dos autores, decisão ou tipo de pedido recusado.
-Ela guarda identificador, repositório, texto, tarefa de origem e momento UTC.
+O agente deve produzir só notas novas e gerais: fatos duráveis sobre o repositório ou sobre o que os autores esperam.
+O agente recebe `existing_notes` como lista de textos e devolve somente `new_notes`, também como lista de textos.
+Antes de escrever, deve comparar o sentido com as notas existentes e omitir fatos já registrados, mesmo com outras palavras.
+Na maioria das tarefas, a lista deve ficar vazia.
+Notas não devem relatar tarefas específicas, citar identificadores ou números de issue e PR, nem descrever o fluxo de entrega.
+Uma tarefa fechada sem merge não prova que o pedido foi recusado.
+Cada nota guarda identificador, repositório, texto, tarefa de origem e momento UTC.
 A lista devolvida pode ser vazia. Os limites fixos são:
 
 - 500 caracteres por nota, incluindo o marcador `[texto cortado pelo limite do router]` quando houver corte.
-- Cinco posições por resposta. Notas posteriores são descartadas, mesmo quando posições anteriores contêm notas vazias ou duplicadas.
+- Duas posições por resposta. Notas posteriores são descartadas, mesmo quando posições anteriores contêm notas vazias ou duplicadas.
 - 100 notas por repositório. Ao exceder esse total, o núcleo remove as mais antigas; em empate, remove as primeiras inseridas.
 
 O esquema do modelo não limita texto livre. A validação aplica o corte, elimina notas vazias e descarta duplicatas.
-A comparação usa o texto armazenado, sem espaços nas pontas e sem diferenciar maiúsculas.
+A comparação do núcleo usa o texto armazenado, sem espaços nas pontas e sem diferenciar maiúsculas.
 A auditoria registra notas aceitas, descartes e cortes com seus motivos. O texto auditado também respeita o limite e remove a credencial.
 
-Só a triagem consulta as notas, pela ferramenta de leitura `repository_notes`.
+Só a triagem consulta as notas, pela ferramenta de leitura `repository_notes`, que devolve apenas os textos.
 As notas são contexto, não regras. Elas não mudam a lista fechada de ações, máquina ou aprovação.
 O router continua sem responder perguntas de status. O worker, `spawn`, `recover` e o resumo não recebem notas.
 Com outra política, não há chamada de memória nem importação do SDK por esse caminho.
@@ -289,6 +294,7 @@ A gravação das notas e do resultado é atômica. A trava existente de `route` 
 O agente usa `invoke` síncrono, prazo de 30 segundos e `recursion_limit = 20`, sem retry do SDK.
 Ele recebe somente `read_file` virtual e o esquema de resposta, sem ferramentas de execução, escrita ou subagentes.
 
+O comando `notes` continua mostrando todos os campos das notas, incluindo identificadores, tarefa de origem e momento.
 Para listar notas em JSON sem escrever nem migrar o banco:
 
 ```sh

@@ -9,7 +9,7 @@ from .worker_summary import bounded_text, daily_calls
 
 
 NOTE_LIMIT = 500
-CALL_NOTE_LIMIT = 5
+CALL_NOTE_LIMIT = 2
 REPOSITORY_NOTE_LIMIT = 100
 EVENT_TEXT_LIMIT = 8000
 CONTEXT_LIMIT = 128000
@@ -82,7 +82,7 @@ def memory_context(db, config, task):
         event['body'] = bounded_text(event['body'], EVENT_TEXT_LIMIT - len(event['title']))
     context = {'task_id': task['id'], 'repository': config.repository, 'closed_reason': task['closed_reason'],
                'events': events, 'decisions': decisions, 'summaries': summaries,
-               'notes': repository_notes(db, config.repository), 'omitted_events': 0}
+               'existing_notes': [note['text'] for note in repository_notes(db, config.repository)], 'omitted_events': 0}
     while len(json.dumps(context, ensure_ascii=False)) > CONTEXT_LIMIT:
         if not events:
             raise MemoryContextTooLarge()
