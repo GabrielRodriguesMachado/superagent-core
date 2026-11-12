@@ -362,7 +362,8 @@ Em `at_pr`, a entrega não exige plano aprovado.
 Nos dois casos, a thread deve estar `idle` e não pode ter interações pendentes.
 O último evento `turn/completed` precisa ter `data.status: completed`.
 Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
-O núcleo lê todo o log, em páginas de até 100 eventos.
+Na avaliação da entrega, o núcleo lê somente eventos posteriores a `last_evaluated_turn_seq`, com `--after-seq`, em páginas de até 100 eventos.
+Sem `seq` gravado, o núcleo lê desde o início.
 Em `at_pr`, o núcleo grava o `seq` do último turno concluído avaliado, inclusive quando não há entrega nova.
 Em `before_code`, também grava esse `seq` e dispensa o terminal para turnos já avaliados, inclusive na primeira entrega de uma revisão.
 Essa gravação ocorre na mesma transação que prepara a entrega. Se a avaliação falhar, o núcleo não grava o `seq`.

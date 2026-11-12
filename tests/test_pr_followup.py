@@ -751,8 +751,8 @@ def fail_commit(config, database, fake_bb, feed, poll, commit):
 
 
 @pytest.mark.parametrize('delivered', ['before_code', 'at_pr'], indirect=True)
-@pytest.mark.parametrize('limit', [1, 3])
-def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github, feed, poll, limit):
+@pytest.mark.parametrize('limit, attempts_text', [(1, '1 tentativa'), (3, '3 tentativas')])
+def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github, feed, poll, limit, attempts_text):
     config_file.write_text(config_file.read_text().replace('ci_fix_attempts = 3', f'ci_fix_attempts = {limit}'))
     initial_comments = len(fake_github.posts('/issues/7/comments'))
     for index in range(limit + 2):
@@ -774,7 +774,7 @@ def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github
             posted, = [call for call in fake_github.posts('/issues/7/comments')
                        if 'A tarefa aguarda um humano' in call['body']['body']]
             assert posted['states'][comment_effect['id']] == 'inflight'
-            assert f'depois de {limit} tentativas' in posted['body']['body']
+            assert f'O CI continuou falhando depois de {attempts_text}. A tarefa aguarda um humano.' in posted['body']['body']
             assert f"superagent-effect: {comment_effect['id']}" in posted['body']['body']
         for _ in range(2):
             assert poll()['inserted'] == 0
