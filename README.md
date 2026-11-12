@@ -261,6 +261,7 @@ O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subage
 O backend `StateBackend` é virtual e efêmero. Ele não acessa arquivos reais nem sandbox.
 Além das três ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
 O prompt trata eventos como dados externos, manda perguntar diante de intenção incerta e ignorar ruído sem pedido de trabalho.
+Se a mensagem mistura possíveis pedidos de trabalho com perguntas ou conversa, a triagem usa `ask` para confirmar o que deve virar trabalho.
 
 Cada evento enviado pela ferramenta tem até 8000 caracteres de título e corpo combinados.
 O título pode ocupar até 4000; o corpo usa o espaço restante. Cada campo cortado termina com `[texto cortado pelo limite do router]`.
