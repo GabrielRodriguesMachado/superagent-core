@@ -11,6 +11,12 @@ from .worker_summary import bounded_text, daily_calls
 NOTE_LIMIT = 500
 CALL_NOTE_LIMIT = 5
 REPOSITORY_NOTE_LIMIT = 100
+EVENT_TEXT_LIMIT = 8000
+CONTEXT_LIMIT = 128000
+
+
+class MemoryContextTooLarge(RuntimeError):
+    pass
 
 
 class InvalidMemoryOutput(ValueError):
@@ -70,10 +76,19 @@ def memory_context(db, config, task):
     for record in events + decisions + summaries:
         for key, value in record.items():
             if isinstance(value, str):
-                record[key] = bounded_text(value, len(value))
-    return {'task_id': task['id'], 'repository': config.repository, 'closed_reason': task['closed_reason'],
-            'events': events, 'decisions': decisions, 'summaries': summaries,
-            'notes': repository_notes(db, config.repository)}
+                record[key] = bounded_text(value, EVENT_TEXT_LIMIT)
+    for event in events:
+        event['title'] = bounded_text(event['title'], EVENT_TEXT_LIMIT // 2)
+        event['body'] = bounded_text(event['body'], EVENT_TEXT_LIMIT - len(event['title']))
+    context = {'task_id': task['id'], 'repository': config.repository, 'closed_reason': task['closed_reason'],
+               'events': events, 'decisions': decisions, 'summaries': summaries,
+               'notes': repository_notes(db, config.repository), 'omitted_events': 0}
+    while len(json.dumps(context, ensure_ascii=False)) > CONTEXT_LIMIT:
+        if not events:
+            raise MemoryContextTooLarge()
+        events.pop(0)
+        context['omitted_events'] += 1
+    return context
 
 
 def route_memory(db, config, result, calls, remember, clock):

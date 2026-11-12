@@ -384,3 +384,70 @@ def test_forget_rejects_other_repository(worker, database):
     with pytest.raises(SuperagentError, match='inexistente'):
         forget(replace(worker, repository='other/repo'), database, note['id'], 'alice')
     assert list_notes(database) == [note] and rows(database, 'note_deletions') == []
+
+
+def test_memory_event_text_is_cut_before_call(worker, database, run_cycle):
+    run_cycle(comments=[comment(id=900, body='b' * 12000)], selected_config=worker)
+    run_cycle([issue(title='t' * 9000, body='@robot ' + 'c' * 12000)], selected_config=worker)
+    close(database)
+    contexts = []
+    memory_route(worker, database, lambda _, context: contexts.append(context) or [])
+    context, = contexts
+    large_comment = next(e for e in context['events'] if e['external_id'] == 900)
+    large_issue = next(e for e in context['events'] if e['title'].startswith('tt'))
+    marker = '[texto cortado pelo limite do router]'
+    assert len(large_comment['body']) == 8000 and large_comment['body'].endswith(marker)
+    assert len(large_issue['title']) == len(large_issue['body']) == 4000
+    assert large_issue['title'].endswith(marker) and large_issue['body'].endswith(marker)
+    assert context['omitted_events'] == 0
+    originals = rows(database, 'triggers')
+    assert next(e for e in originals if e['external_id'] == 900)['body'] == 'b' * 12000
+    assert any(e['title'] == 't' * 9000 for e in originals)
+
+
+@pytest.mark.parametrize('reason', ['merged', 'closed'])
+def test_memory_total_context_keeps_recent_events_summaries_and_reason(worker, database, fake_bb, run_cycle, reason):
+    turns(fake_bb, 'Resultado do primeiro turno')
+    dispatch(worker, database)
+    memory_route(worker, database, summarize=lambda *_: {'summary': 'Primeiro resumo publicado'})
+    dispatch(worker, database)
+    turns(fake_bb, 'Resultado do primeiro turno', 'Resultado do segundo turno')
+    dispatch(worker, database)
+    memory_route(worker, database, summarize=lambda *_: {'summary': 'Segundo resumo publicado'})
+    dispatch(worker, database)
+    comments = [comment(id=900 + i, body=f'evento-{i}:' + '\\"\n' * 2000,
+                        created_at=f'2026-01-01T14:{i:02d}:00Z') for i in range(40)]
+    run_cycle(comments=list(reversed(comments)), selected_config=worker)
+    close(database, reason=reason)
+    contexts = []
+    memory_route(worker, database, lambda _, context: contexts.append(context) or [])
+    context, = contexts
+    assert len(json.dumps(context, ensure_ascii=False)) <= 128000
+    assert context['omitted_events'] > 0
+    assert len(context['events']) + context['omitted_events'] == 41
+    expected_ids = [123, *range(900, 940)]
+    assert [event['external_id'] for event in context['events']] == expected_ids[context['omitted_events']:]
+    assert context['summaries'] == [
+        {'turn_seq': 4, 'summary': 'Primeiro resumo publicado'},
+        {'turn_seq': 8, 'summary': 'Segundo resumo publicado'},
+    ]
+    assert context['closed_reason'] == reason
+    assert len(rows(database, 'triggers')) == 41
+
+
+def test_memory_preserved_summaries_over_budget_never_call_model(worker, database, fake_bb):
+    fake_bb.configure(commit_count=0)
+    text = '\\"\n' * 666 + '.'
+    for index in range(34):
+        turns(fake_bb, *['Resultado'] * (index + 1))
+        dispatch(worker, database)
+        memory_route(worker, database, summarize=lambda *_: {'summary': text})
+        dispatch(worker, database)
+    saved = rows(database, 'worker_summaries')
+    assert len(saved) == 34 and all(item['summary'] == text for item in saved)
+    close(database)
+    result = memory_route(worker, database, lambda *_: pytest.fail('Contexto acima do limite chamou modelo'))
+    assert result['memory_failed'][0]['error'] == 'Falha na execução da memória: MemoryContextTooLarge.'
+    call, = rows(database, 'memory_calls')
+    assert call['state'] == 'error' and call['error'] == result['memory_failed'][0]['error']
+    assert rows(database, 'worker_summaries') == saved

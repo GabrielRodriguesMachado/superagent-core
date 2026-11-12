@@ -249,6 +249,16 @@ Inclui decisões de triagem da origem, resumos publicados de `worker_summaries.s
 Somente resumos com efeito de comentário aceito contam como publicados.
 O prompt proíbe inventar convenções sem evidência nos eventos e trata todo texto externo como dado.
 
+Cada evento tem até 8.000 caracteres de título e corpo combinados, no mesmo padrão da triagem.
+O título ocupa até 4.000 caracteres; o corpo usa o espaço restante. Campos cortados terminam com `[texto cortado pelo limite do router]`.
+Os demais campos textuais dos eventos, decisões e resumos também têm limite de 8.000 caracteres, incluindo o marcador.
+Resumos publicados já têm limite de 2.000 caracteres e permanecem completos.
+O JSON completo enviado ao agente tem até 128.000 caracteres, incluindo metadados e caracteres escapados.
+Para cumprir esse limite, o núcleo retira os eventos mais antigos primeiro. `omitted_events` informa quantos foram retirados.
+Os resumos e `closed_reason` nunca são retirados. Decisões e notas atuais também permanecem.
+Se o contexto sem eventos ainda exceder o limite, o núcleo não chama o modelo e registra `MemoryContextTooLarge`.
+Essa falha usa as mesmas três tentativas existentes, sem recuperação adicional. O banco preserva os textos originais.
+
 Uma nota registra uma convenção, preferência dos autores, decisão ou tipo de pedido recusado.
 Ela guarda identificador, repositório, texto, tarefa de origem e momento UTC.
 A lista devolvida pode ser vazia. Os limites fixos são:
