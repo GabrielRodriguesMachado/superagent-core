@@ -68,7 +68,8 @@ def create_tells(db, ci_fix_attempts: int):
                                             (task["conversation_url"],)).fetchone()[0]
                         effect_id = publication.enqueue(db, task["id"], "comment", "ci-limit", {
                             "number": number,
-                            "body": f"O CI continuou falhando depois de {accepted} tentativas. A tarefa aguarda um humano.",
+                            "body": (f"O CI continuou falhando depois de {accepted} "
+                                     f"{'tentativa' if accepted == 1 else 'tentativas'}. A tarefa aguarda um humano."),
                         })
                     else:
                         effect_id = exhausted["id"] if exhausted else None
