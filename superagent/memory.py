@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from .config import SuperagentError
 from .store import connect
+from .usage import InvalidAgentOutput, agent_result
 from .worker_summary import bounded_text, daily_calls
 
 
@@ -19,7 +20,7 @@ class MemoryContextTooLarge(RuntimeError):
     pass
 
 
-class InvalidMemoryOutput(ValueError):
+class InvalidMemoryOutput(InvalidAgentOutput):
     pass
 
 
@@ -118,11 +119,14 @@ def route_memory(db, config, result, calls, remember, clock):
                        (call_id, task['id'], config.router.model, now.isoformat()))
         calls += 1
         accepted, discarded, error, state = [], [], None, 'done'
+        input_tokens = output_tokens = None
         try:
             if remember is None:
                 from .router_agent import remember as remember_with_model
                 remember = remember_with_model
-            value = remember(config.router.model, memory_context(db, config, task))
+            response = agent_result(remember(config.router.model, memory_context(db, config, task)))
+            input_tokens, output_tokens = response.input_tokens, response.output_tokens
+            value = response.value
             if not isinstance(value, list):
                 raise InvalidMemoryOutput('Saída de memória inválida; esperada uma lista de textos.')
             if any(not isinstance(note, str) for note in value):
@@ -140,6 +144,8 @@ def route_memory(db, config, result, calls, remember, clock):
                 accepted.append({'id': str(uuid4()), 'text': note})
                 known.add(note.casefold())
         except InvalidMemoryOutput as failure:
+            if failure.input_tokens is not None:
+                input_tokens, output_tokens = failure.input_tokens, failure.output_tokens
             error = bounded_text(str(failure), 500)
         except Exception as failure:
             error = f'Falha na execução da memória: {type(failure).__name__}.'
@@ -152,8 +158,8 @@ def route_memory(db, config, result, calls, remember, clock):
             db.execute('''DELETE FROM repository_notes WHERE id IN
                           (SELECT id FROM repository_notes WHERE repository = ?
                            ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)''', (repository, REPOSITORY_NOTE_LIMIT))
-            db.execute('UPDATE memory_calls SET state = ?, accepted = ?, discarded = ?, error = ? WHERE id = ?',
-                       (state, json.dumps(accepted, ensure_ascii=False), json.dumps(discarded, ensure_ascii=False), error, call_id))
+            db.execute('UPDATE memory_calls SET state = ?, accepted = ?, discarded = ?, error = ?, input_tokens = ?, output_tokens = ? WHERE id = ?',
+                       (state, json.dumps(accepted, ensure_ascii=False), json.dumps(discarded, ensure_ascii=False), error, input_tokens, output_tokens, call_id))
         result['notes_written'] += len(accepted)
         if error:
             result['memory_failed'].append({'task_id': task['id'], 'error': error})

@@ -13,6 +13,7 @@ from .ingest import ingest
 from .plans import approve, sync
 from .route import requeue, route
 from .memory import forget, list_notes
+from .usage import usage
 from .store import list_effects, list_plans, list_tasks, list_triggers
 
 
@@ -69,6 +70,9 @@ def main(argv=None) -> int:
     route_parser = commands.add_parser("route", help="Executa um ciclo de triagem pelo router")
     route_parser.add_argument("--config", required=True, type=Path)
     route_parser.add_argument("--database", required=True, type=Path)
+    usage_parser = commands.add_parser("usage", help="Lista tokens e custo estimado em JSON, só leitura")
+    usage_parser.add_argument("--config", required=True, type=Path)
+    usage_parser.add_argument("--database", required=True, type=Path)
     requeue_parser = commands.add_parser("requeue", help="Devolve à triagem eventos com decisão inválida do router")
     requeue_parser.add_argument("number", type=int)
     requeue_parser.add_argument("--requester", required=True)
@@ -125,6 +129,8 @@ def main(argv=None) -> int:
             result = ingest(Config.load(args.config), args.database)
         elif args.command == "route":
             result = route(Config.load(args.config), args.database)
+        elif args.command == "usage":
+            result = usage(Config.load(args.config), args.database)
         elif args.command == "requeue":
             result = requeue(Config.load(args.config), args.database, args.number, args.requester)
         elif args.command == "dispatch":

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+import math
 import re
 import tomllib
 
@@ -21,6 +22,8 @@ class RouterConfig:
     model: str
     daily_event_limit: int
     cycle_event_limit: int
+    input_price_per_mtok: float
+    output_price_per_mtok: float
 
 
 @dataclass(frozen=True)
@@ -54,11 +57,14 @@ class Config:
             router = data.get("router")
             if policy == "router":
                 if (not isinstance(router, dict)
-                        or set(router) != {"model", "daily_event_limit", "cycle_event_limit"}
+                        or set(router) != {"model", "daily_event_limit", "cycle_event_limit",
+                                           "input_price_per_mtok", "output_price_per_mtok"}
                         or not isinstance(router["model"], str)
                         or not re.fullmatch(r"[a-zA-Z0-9_-]+:[^\s:]+", router["model"])
                         or any(type(router[key]) is not int or router[key] <= 0
-                               for key in ("daily_event_limit", "cycle_event_limit"))):
+                               for key in ("daily_event_limit", "cycle_event_limit"))
+                        or any(type(router[key]) not in (int, float) or not math.isfinite(router[key]) or router[key] < 0
+                               for key in ("input_price_per_mtok", "output_price_per_mtok"))):
                     raise ValueError("router")
             valid = (
                 isinstance(repository, str)
@@ -91,4 +97,4 @@ class Config:
                            RouterConfig(**router) if router is not None else None)
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit e cycle_event_limit).")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero).")

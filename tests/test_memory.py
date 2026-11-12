@@ -255,7 +255,7 @@ def test_memory_agent_three_sync_calls(monkeypatch):
     monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
     monkeypatch.setattr(ScriptedModel, 'ainvoke', forbidden)
     context = {'closed_reason': 'closed', 'events': [], 'existing_notes': []}
-    assert [router_agent.remember(MODEL, context) for _ in range(3)] == [['Nota']] * 3
+    assert [router_agent.remember(MODEL, context).value for _ in range(3)] == [['Nota']] * 3
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})] * 3 and model.responses == []
     for offered in model.offered:
         names = {t['name'] for t in offered}
@@ -320,6 +320,9 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
     close(database, first, when='2026-01-02T10:00:00+00:00')
     close(database, second, reason='closed', when='2026-01-01T10:00:00+00:00')
     with sqlite3.connect(database) as db:
+        for table in ('router_decisions', 'worker_summaries'):
+            db.execute(f'ALTER TABLE {table} DROP COLUMN input_tokens')
+            db.execute(f'ALTER TABLE {table} DROP COLUMN output_tokens')
         db.execute('ALTER TABLE router_decisions DROP COLUMN publication_required')
         for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
@@ -329,7 +332,7 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 15
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 16
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]

@@ -6,7 +6,9 @@ import re
 import sys
 from time import perf_counter
 
-from superagent.route import InvalidRouterOutput, validate_decision
+from superagent.route import InvalidRouterOutput, QUESTION_LIMIT, REASON_LIMIT, validate_decision
+from superagent.worker_summary import bounded_text
+from superagent.usage import agent_result
 
 
 ACTIONS = ('start_task', 'ask', 'ignore')
@@ -119,21 +121,32 @@ def run(cases_path, model, repetitions, output_dir, *, decide=None):
             for repetition in range(1, repetitions + 1):
                 started = perf_counter()
                 reason = question = error = None
+                input_tokens = output_tokens = None
                 try:
-                    value = decide(model, case['context'])
-                    action, reason, question = validate_decision(value)
+                    response = agent_result(decide(model, case['context']))
+                    input_tokens, output_tokens = response.input_tokens, response.output_tokens
+                    action, reason, question = validate_decision(response.value)
+                    reason = bounded_text(reason, REASON_LIMIT)
+                    if question is not None:
+                        question = bounded_text(question, QUESTION_LIMIT)
                 except InvalidRouterOutput as failure:
-                    action, error = 'invalid', str(failure)
+                    if failure.input_tokens is not None:
+                        input_tokens, output_tokens = failure.input_tokens, failure.output_tokens
+                    action, error = 'invalid', bounded_text(str(failure), 500)
                 except Exception as failure:
                     action, error = 'failed', type(failure).__name__
                 row = {'case_id': case['id'], 'repetition': repetition, 'result': action,
                        'reason': reason, 'question': question, 'error': error,
+                       'input_tokens': input_tokens, 'output_tokens': output_tokens,
                        'correct': action in case['acceptable'], 'duration_seconds': perf_counter() - started}
                 output.write(json.dumps(row, ensure_ascii=False) + '\n')
                 output.flush()
                 results.append(row)
         summary = {
             'model': model, 'started_at': started_at, 'case_count': len(cases), 'repetitions': repetitions,
+            'input_tokens': sum(row['input_tokens'] or 0 for row in results),
+            'output_tokens': sum(row['output_tokens'] or 0 for row in results),
+            'calls_without_usage': sum(row['input_tokens'] is None or row['output_tokens'] is None for row in results),
             'metrics': metrics(cases, results),
             'by_tag': {tag: metrics([case for case in cases if tag in case['tags']], results)
                        for tag in sorted({tag for case in cases for tag in case['tags']})},

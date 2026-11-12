@@ -27,3 +27,5 @@ permission_mode = "accept-edits"
 # model = "anthropic:claude-haiku-5-5"
 # daily_event_limit = 100
 # cycle_event_limit = 10
+# input_price_per_mtok = 0.10
+# output_price_per_mtok = 0.50

@@ -15,7 +15,7 @@ def request(fake_bb):
 
 @pytest.mark.parametrize('policy', ['explicit', 'candidate', 'router'])
 def test_comment_origin_keeps_order_author_filter_and_cutoff(config, database, run_cycle, fake_bb, policy):
-    config = replace(config, policy=policy, router=RouterConfig('anthropic:claude-haiku-5-5', 100, 10) if policy == 'router' else None)
+    config = replace(config, policy=policy, router=RouterConfig('anthropic:claude-haiku-5-5', 100, 10, 0.10, 0.50) if policy == 'router' else None)
     run_cycle([issue(body='Problema original', created_at='2025-12-31T12:00:00Z'),
                issue(id=8, number=8, url='https://api.github.com/repos/owner/project/issues/8',
                      body='Outra conversa', created_at='2025-12-31T12:00:00Z')], [

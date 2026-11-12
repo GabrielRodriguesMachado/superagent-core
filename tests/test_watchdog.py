@@ -358,12 +358,14 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
     approve(config, database, worker['id'], 1, 'alice')
     fake_bb.configure(interactions=[interaction('files', kind='file_change', text='edição')])
     sync(database, clock=lambda: at())
-    router_config = replace(config, policy='router', router=RouterConfig(MODEL, 10, 10))
+    router_config = replace(config, policy='router', router=RouterConfig(MODEL, 10, 10, 0.10, 0.50))
     run_cycle([issue(id=888, number=8, url='https://api.github.com/repos/owner/project/issues/8', body='Um pedido sem menção')],
               selected_config=router_config)
     route(router_config, database, decide=ask, clock=lambda: at())
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE worker_summaries')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN input_tokens')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN output_tokens')
         db.execute('ALTER TABLE router_decisions DROP COLUMN publication_required')
         for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
@@ -374,7 +376,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():

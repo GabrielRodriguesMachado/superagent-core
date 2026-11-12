@@ -284,22 +284,23 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         assert referencing == {'triggers', 'effects', 'plan_revisions', 'file_change_approvals', 'watchdog_occurrences',
                                'worker_summaries', 'memory_calls', 'repository_notes', 'note_deletions'}
         assert all(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] > 0 for table in referencing)
-        before = {table: db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
+        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
         foreign_keys = {table: db.execute(f'PRAGMA foreign_key_list({table})').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
-            assert [tuple(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] == before[table]
+            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
             assert [tuple(row) for row in db.execute(f'PRAGMA foreign_key_list({table})')] == foreign_keys[table]
         with db:
             db.execute("UPDATE tasks SET closed_reason = 'issue_closed', closed_at = 'later' WHERE id = 'task-2'")
         with pytest.raises(sqlite3.IntegrityError, match='CHECK'):
             db.execute("UPDATE tasks SET closed_reason = 'invalid' WHERE id = 'task-2'")
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-        print(f'v13 -> v14 -> v15: {len(referencing)} tabelas referenciam tasks; dados e vínculos preservados; '
+        print(f'v13 -> v14 -> v15 -> v16: {len(referencing)} tabelas referenciam tasks; dados e vínculos preservados; '
               'foreign_key_check=[]; issue_closed aceito; invalid recusado')
     finally:
         db.close()

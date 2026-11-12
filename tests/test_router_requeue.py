@@ -79,7 +79,7 @@ def test_invalid_notice_excludes_diagnostic_and_credentials(pending, router_conf
         raise InvalidRouterOutput(diagnostic)
     route(router_config, pending, decide=decide)
     saved, = rows(pending, 'router_decisions')
-    assert saved['error'] == diagnostic
+    assert saved['error'] == diagnostic.replace(secret, '[credencial removida]')
     published, = fake_github.comments
     assert published['body'] == f"{NOTICE}\n\n<!-- superagent-router: {saved['id']} -->"
     assert all(text not in published['body'] for text in (diagnostic, secret, TOKEN, 'texto externo'))
@@ -122,7 +122,8 @@ def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending,
         return decision()
     route(router_config, pending, decide=decide)
     assert len(contexts) == 1
-    assert contexts[0]['decisions'] == [invalid]
+    assert contexts[0]['decisions'] == [{key: value for key, value in invalid.items()
+                                          if key not in ('input_tokens', 'output_tokens')}]
     assert contexts[0]['pending_event_ids'] == event_ids
     decisions = rows(pending, 'router_decisions')
     assert [record['action'] for record in decisions] == ['invalid', 'start_task']
@@ -325,12 +326,12 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
     old_decisions = rows(database, 'router_decisions')
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 15
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         db.close()
     assert {table: rows(database, table) for table in before} == before
-    assert rows(database, 'router_decisions') == [dict(record, publication_required=int(record['action'] == 'ask')) for record in old_decisions]
+    assert rows(database, 'router_decisions') == [dict(record, publication_required=int(record['action'] == 'ask'), input_tokens=None, output_tokens=None) for record in old_decisions]
     for _ in range(3):
         route(router_config, database, decide=lambda *_: pytest.fail('Decisão antiga não volta à triagem'))
     assert fake_github.posts('/issues/7/comments') == []

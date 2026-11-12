@@ -399,6 +399,19 @@ COMMIT;
 """
 
 
+MIGRATION_V16 = """
+BEGIN IMMEDIATE;
+ALTER TABLE router_decisions ADD COLUMN input_tokens INTEGER;
+ALTER TABLE router_decisions ADD COLUMN output_tokens INTEGER;
+ALTER TABLE worker_summaries ADD COLUMN input_tokens INTEGER;
+ALTER TABLE worker_summaries ADD COLUMN output_tokens INTEGER;
+ALTER TABLE memory_calls ADD COLUMN input_tokens INTEGER;
+ALTER TABLE memory_calls ADD COLUMN output_tokens INTEGER;
+PRAGMA user_version = 16;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -461,7 +474,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 14
         if version == 14:
             db.executescript(MIGRATION_V15)
-        elif version != 15:
+            version = 15
+        if version == 15:
+            db.executescript(MIGRATION_V16)
+        elif version != 16:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
