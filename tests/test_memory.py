@@ -174,18 +174,27 @@ def test_worker_spawn_recover_and_summary_exclude_notes(worker, database, run_cy
     assert 'MEMORIA PRIVADA DO ROUTER' not in json.dumps(contexts)
 
 
-def test_other_open_task_request_stays_out_of_spawn_summary_and_memory(router_config, database, run_cycle, fake_bb):
+def test_recalled_request_stays_out_of_spawn_summary_and_memory(router_config, database, run_cycle, fake_bb, monkeypatch):
     config = replace(router_config, approval='at_pr')
     other_request = '@robot PEDIDO EXCLUSIVO DA OUTRA TAREFA'
     run_cycle([issue(body=other_request)], selected_config=config)
     dispatch(config, database)
-    task_id = add_task(config, database, run_cycle)
+    run_cycle([dict(other_issue(), body='outro pedido')], selected_config=config)
+    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
+        {'name': 'recall', 'args': {'id': 'conversation:7'}, 'id': 'read-origin'}]), output()])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    assert route(config, database)['conversations_decided']['start_task'] == 1
+    recalled = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
+    assert recalled[0]['events'][0]['text'] == other_request
+    dispatch(config, database)
+    task_id = rows(database, 'tasks')[-1]['id']
     db = store.connect(database)
     try:
-        context = conversation_context(db, other_issue()['url'], config.repository)
+        context = conversation_context(db, other_issue()['url'], config)
     finally:
         db.close()
-    assert [task['request'] for task in context['open_tasks']] == [other_request, '@robot outro pedido']
+    assert context['objects'].get('conversation:7')['events'][0]['text'] == other_request
+    assert [task['request'] for task in context['open_tasks']] == [other_request, 'outro pedido']
     spawn = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
     assert 'outro pedido' in spawn and other_request not in spawn
     fake_bb.configure(commit_count=0)
@@ -198,14 +207,14 @@ def test_other_open_task_request_stays_out_of_spawn_summary_and_memory(router_co
     assert 'outro pedido' in summaries[0]['conversation_request']
     assert summaries[0]['worker_final_response'] == 'Resposta da segunda tarefa'
     assert other_request not in json.dumps(summaries)
-    assert 'open_tasks' not in summaries[0]
+    assert 'open_tasks' not in summaries[0] and 'objects' not in summaries[0]
     close(database, task_id, reason='issue_closed')
     memories = []
     memory_route(config, database, remember=lambda _, c: memories.append(c) or [])
     assert len(memories) == 1 and memories[0]['task_id'] == task_id
     assert 'outro pedido' in json.dumps(memories)
     assert other_request not in json.dumps(memories)
-    assert 'open_tasks' not in memories[0]
+    assert 'open_tasks' not in memories[0] and 'objects' not in memories[0]
 
 
 def test_priority_cycle_and_daily_budget(worker, database, run_cycle, fake_bb):

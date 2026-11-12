@@ -250,16 +250,17 @@ A triagem recebe as decisões anteriores e grava outra decisão, preservando tod
 Se a decisão for inválida novamente, haverá outro aviso e será possível executar `requeue` outra vez.
 Sem triagem entre dois comandos, o segundo `requeue` é recusado. Não há nova tentativa automática de decisão inválida.
 
-O agente usa `create_deep_agent` com `response_format` estruturado e três ferramentas próprias de leitura:
+O agente usa `create_deep_agent` com `response_format` estruturado e quatro ferramentas próprias de leitura:
 
-- `conversation_events`: eventos em ordem, com tipo, autor, decisão, motivo, título e corpo, mais decisões anteriores do router.
+- `conversation_events`: `id` da conversa em análise (`conversation:<número>`), eventos em ordem, com tipo, autor, decisão, motivo, título e corpo, mais decisões anteriores do router.
 - `open_tasks`: `id` no formato `task:<id no banco>`, `number` da conversa, `title` da issue, `request` de origem e `pr_number` ou nulo.
 - `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
+- `recall(id)`: um objeto do repositório, lido pelo ID no banco do núcleo, sem consultar GitHub ou BB.
 
 `FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
 O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subagentes, removendo `task`.
 O backend `StateBackend` é virtual e efêmero. Ele não acessa arquivos reais nem sandbox.
-Além das três ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
+Além das quatro ferramentas próprias, o modelo recebe somente `read_file` virtual e o esquema `RouterDecision` para devolver a resposta.
 O prompt trata eventos como dados externos, manda perguntar diante de intenção incerta e ignorar ruído sem pedido de trabalho.
 
 Cada evento enviado pela ferramenta tem até 8000 caracteres de título e corpo combinados.
@@ -277,6 +278,49 @@ Cada requisição ao modelo usa prazo de 30 segundos, sem retry automático. Nã
 Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do grafo, incluindo ferramentas e middleware.
 Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
 Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.
+
+### Leitura por ID com recall
+
+A triagem pode seguir IDs quando o pedido cita outro objeto ou parece repetir um trabalho.
+Não existe busca por texto. O contexto inicial funciona como cache; `recall` recupera objetos que ficaram fora dele.
+`context.objects.get(id)` lê o banco no momento da chamada. Na avaliação, um dicionário fornece os objetos.
+A consulta não escreve no banco, e cada chamada usa uma conexão somente leitura.
+
+| ID | Campos do objeto |
+| --- | --- |
+| `conversation:<número>` | `id`, `type`, `number`, `kind`, `title`, `task`, `events`, `omitted_events`, `decisions`. |
+| `task:<id no banco>` | `id`, `type`, `state`, `closed_reason`, `created_at`, `closed_at`, `origin_conversation`, `origin_event`, `request`, `pr_number`, `pr_conversation`, `last_summary`. |
+| `event:<kind>:<external_id>` | `id`, `type`, `kind`, `author`, `created_at`, `conversation`, `title`, `text`. |
+
+`type` é `conversation`, `task` ou `event`. Uma referência `#47` corresponde a `conversation:47`, seja issue ou PR.
+Na conversa, `kind` é `issue`, `pull_request` ou `unknown`, conforme o tipo gravado no banco.
+O título vem do evento `issue` permitido mais recentemente gravado, ou fica vazio.
+`task` aponta para a tarefa da origem ou para a tarefa dona do PR; fica nulo quando não existe tarefa.
+A tarefa dona do PR tem precedência quando os dois vínculos existem.
+
+`events` contém os 20 registros permitidos mais recentes, em ordem cronológica; empates seguem a ordem de gravação.
+Cada registro contém `id`, `kind`, `author`, `created_at` e `text`, com até 300 caracteres de texto visível.
+`omitted_events` conta somente registros permitidos que ficaram fora desses 20.
+`decisions` contém `action`, `reason`, `question` e `created_at`, em ordem de gravação.
+`reason` e `question` têm até 300 caracteres; valores nulos permanecem nulos.
+
+A tarefa informa `state` como `open` ou `closed`. Na tarefa aberta, `closed_reason` e `closed_at` são nulos.
+`request` contém até 300 caracteres do texto visível do evento de origem, inclusive quando a origem é um comentário.
+`origin_conversation` e `origin_event` permitem seguir a origem. Se existir PR, `pr_conversation` aponta para ele; caso contrário, fica nulo.
+`last_summary` contém até 500 caracteres do último resumo com publicação confirmada, pela sequência do turno, ou nulo.
+
+O objeto `event` devolve até 8000 caracteres do texto visível completo. Se houver versões gravadas, usa a última gravação.
+A lista da conversa preserva os registros de versões; seus IDs levam à versão mais recente do evento.
+O texto visível usa `visible_text`, como `open_tasks.request`. Todo corte inclui `[texto cortado pelo limite do router]` dentro do limite.
+Eventos de autores fora de `allowed_authors` e da conta do agente não aparecem, não contam em `omitted_events` e não resolvem pelo ID.
+A comparação de autores e repositório não diferencia maiúsculas.
+
+Um ID malformado, inexistente, de outro repositório ou de evento não permitido devolve `{"id":"<id pedido>","error":"not_found"}`.
+Essa resposta é dado externo, não falha de execução.
+Cada decisão permite no máximo seis consultas, incluindo consultas sem resultado. A sétima e as seguintes devolvem `{"error":"recall_limit"}` sem consultar.
+Cada consulta acrescenta uma requisição ao modelo para continuar a mesma decisão, com custo de tokens; chamadas agrupadas compartilham essa continuação.
+Os limites de decisões, prazo, passos e registro de tokens permanecem iguais.
+O worker não recebe os objetos nem o conteúdo recuperado pela triagem. Resumo e memória também não recebem objetos nem a ferramenta `recall`.
 
 ## Uso de tokens e custo estimado
 
@@ -329,7 +373,7 @@ Cada linha contém um objeto JSON em UTF-8 com estes campos:
 | --- | --- |
 | `id` | Texto não vazio, único no arquivo. |
 | `tags` | Lista de textos para agrupar medidas; uma tag repetida conta uma vez por caso. |
-| `context` | Objeto recebido por `decide`: `conversation`, `events`, `decisions`, `open_tasks`, `notes` e `pending_event_ids`. |
+| `context` | Objeto recebido por `decide`: `conversation`, `events`, `decisions`, `open_tasks`, `notes`, `pending_event_ids` e `objects`. |
 | `acceptable` | Lista não vazia das ações aceitas: `start_task`, `ask` e `ignore`. Pode aceitar mais de uma ação. |
 | `note` | Texto curto que explica o caso. |
 
@@ -338,6 +382,8 @@ Cada evento contém `identity`, `kind`, `author`, `decision`, `title` e `body` t
 Cada tarefa aberta exige `id` textual não vazio, `number` inteiro, `title` textual ou nulo, `request` textual e `pr_number` inteiro ou nulo.
 Por exemplo: `{"id":"task:abc","number":55,"title":"A moda está com problema","request":"Em empate, devolver o menor valor, com teste.","pr_number":60}`.
 Cada nota contém `text` textual.
+`objects` é obrigatório e pode ser vazio. Cada chave é texto; cada valor é um objeto com `id` igual à chave.
+O campo `type` de cada valor deve ser `conversation`, `task` ou `event`. O executor entrega esse dicionário sem transformação.
 `pending_event_ids` lista identidades presentes em `events`. O executor preserva os campos adicionais do contexto.
 Antes de chamar o modelo, o executor valida o arquivo inteiro. Um erro informa a linha e a causa, sem chamada paga.
 
