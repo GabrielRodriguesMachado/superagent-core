@@ -176,8 +176,10 @@ O núcleo valida `action`, `reason` e `question` antes de executar:
 `reason` exige texto não vazio. O esquema enviado ao modelo não limita seu tamanho.
 Após remover espaços nas pontas, o núcleo corta motivos acima de 500 caracteres e acrescenta `[texto cortado pelo limite do router]`.
 O marcador entra no limite de 500 caracteres; o corte não altera a ação.
-Em `ask`, `question` é obrigatória, não vazia e limitada a 2000 caracteres.
-Em `start_task` e `ignore`, o núcleo desconsidera `question` e grava nulo. Campos adicionais são inválidos.
+No esquema enviado ao modelo, `question` é opcional e aceita somente texto, com limite de 2000 caracteres.
+Em `ask`, o núcleo exige `question` não vazia e dentro desse limite; ausência ou nulo são inválidos.
+Em `start_task` e `ignore`, o núcleo desconsidera `question` e grava nulo.
+O núcleo desconsidera campos adicionais, sem gravá-los, registrá-los em log ou incluí-los no resultado e no contexto das próximas triagens.
 O evento mais recente considera `created_at`; em empate, prevalece o último gravado.
 Após `start_task`, o próximo `dispatch` cria a tarefa pelo fluxo existente, com máquina e aprovação da configuração.
 O router não escolhe máquina, não muda aprovação, não dispensa plano e não executa trabalho.
@@ -186,7 +188,10 @@ Saída inválida recebe ação de auditoria `invalid`; o erro gravado e devolvid
 
 - `Saída estruturada recusada pelo SDK:` inclui os primeiros 300 caracteres da mensagem de validação do SDK.
 - `Agente terminou sem resposta estruturada.` identifica a ausência de resposta estruturada.
-- `Objeto de decisão do router inválido.` identifica objetos com tipo errado ou campos adicionais.
+- `Objeto de decisão do router inválido.` identifica um valor que não é objeto.
+- `Ação do router inválida.` identifica uma ação fora de `start_task`, `ask` e `ignore`.
+- `Motivo do router vazio ou inválido.` identifica `reason` ausente, sem texto ou vazio após remover espaços nas pontas.
+- `Pergunta do router vazia ou acima de 2000 caracteres.` identifica `ask` com pergunta ausente, nula, sem texto, vazia ou acima do limite.
 
 A mensagem de validação descreve dados externos do modelo; ela não é tratada como instrução.
 Ações e campos obrigatórios inválidos mantêm seus erros específicos. O núcleo não grava o objeto inválido completo.

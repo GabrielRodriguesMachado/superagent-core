@@ -21,16 +21,16 @@ Na dúvida sobre a intenção, use ask para perguntar. Ignore ruído e conversa 
 Use start_task para um pedido claro de trabalho. Considere tarefas abertas para reconhecer pedidos repetidos.
 Considere decisões anteriores para não repetir a mesma pergunta.
 Você não escolhe máquina ou aprovação, não dispensa plano e não executa trabalho.
-Devolva action, reason e question. question deve ser nula, exceto em ask.
+Devolva action e reason. Inclua question somente em ask.
 """
 RESPONSE_SCHEMA = {
     "title": "RouterDecision", "type": "object", "additionalProperties": False,
     "properties": {
         "action": {"type": "string", "enum": ["start_task", "ask", "ignore"]},
         "reason": {"type": "string", "minLength": 1},
-        "question": {"type": ["string", "null"], "maxLength": QUESTION_LIMIT},
+        "question": {"type": "string", "maxLength": QUESTION_LIMIT},
     },
-    "required": ["action", "reason", "question"],
+    "required": ["action", "reason"],
 }
 
 

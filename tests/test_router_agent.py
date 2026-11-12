@@ -78,6 +78,9 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
         schema = next(tool for tool in tools if tool['name'] == 'RouterDecision')['parameters']
         assert schema['properties']['action']['enum'] == ['start_task', 'ask', 'ignore']
         assert schema['properties']['reason'] == {'type': 'string', 'minLength': 1}
+        assert schema['properties']['question'] == {'type': 'string', 'maxLength': 2000}
+        assert schema['required'] == ['action', 'reason']
+        assert schema['additionalProperties'] is False
     replies = {message.name: json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)}
     assert replies['open_tasks'] == [{'number': 9, 'title': 'Outra tarefa'}]
     conversation = replies['conversation_events']
@@ -91,7 +94,20 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
     assert newest['body'].endswith('[texto cortado pelo limite do router]')
     system = model.received[0][0].content
     assert 'dados externos' in system and 'Na dúvida' in system
+    assert 'Devolva action e reason. Inclua question somente em ask.' in system
+    assert 'Devolva action, reason e question. question deve ser nula, exceto em ask.' not in system
     assert rows(pending, 'triggers')[-1]['body'] == 'x' * 9000
+
+
+@pytest.mark.parametrize('action', ['start_task', 'ask', 'ignore'])
+def test_agent_structured_output_with_optional_question(pending, monkeypatch, action):
+    value = {'action': action, 'reason': 'Motivo.'}
+    if action == 'ask':
+        value['question'] = 'Qual resultado?'
+    model = ScriptedModel(responses=[output(value)])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    assert router_agent.decide(MODEL, context_from(pending)) == value
+    assert len(model.offered) == 1 and model.responses == []
 
 
 def test_virtual_backend_cannot_read_local_file(pending, tmp_path):
