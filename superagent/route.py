@@ -9,6 +9,7 @@ from .config import Config, SuperagentError
 from .fast_path import visible_text
 from .github import PublicationAPI, RateLimited
 from .store import connect
+from .recall import RepositoryObjects
 from .usage import InvalidAgentOutput, agent_result
 from .worker_summary import daily_calls, route_summaries
 from .memory import repository_notes, route_memory
@@ -42,7 +43,8 @@ def validate_decision(value):
     return action, reason, question.strip() if question is not None else None
 
 
-def conversation_context(db, conversation_url, repository):
+def conversation_context(db, conversation_url, config):
+    repository = config.repository.casefold()
     conversation = dict(db.execute("SELECT * FROM conversations WHERE url = ?", (conversation_url,)).fetchone())
     events = [dict(row) for row in db.execute(
         "SELECT * FROM triggers WHERE conversation_url = ? ORDER BY created_at, rowid", (conversation_url,))]
@@ -59,7 +61,8 @@ def conversation_context(db, conversation_url, repository):
         WHERE tasks.closed_at IS NULL AND lower(conversations.repository) = ? ORDER BY tasks.rowid
     """, (repository,))]
     return {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks,
-            "notes": repository_notes(db, repository)}
+            "notes": repository_notes(db, repository),
+            "objects": RepositoryObjects(db.execute("PRAGMA database_list").fetchone()[2], config)}
 
 
 def requeue(config: Config, database: Path, number: int, requester: str, *, clock=lambda: datetime.now(UTC)):
@@ -127,7 +130,7 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                 if calls >= config.router.cycle_event_limit:
                     result["limit_reached"] = "cycle"
                     break
-                context = conversation_context(db, url, repository)
+                context = conversation_context(db, url, config)
                 context["pending_event_ids"] = event_ids
                 calls += 1
                 error = None

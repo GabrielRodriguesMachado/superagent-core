@@ -68,7 +68,7 @@ def test_open_tasks_origin_visibility_scope_and_order(router_config, database, r
               selected_config=router_config)
     db = store.connect(database)
     try:
-        context = conversation_context(db, origin_issue['url'], 'owner/project')
+        context = conversation_context(db, origin_issue['url'], router_config)
     finally:
         db.close()
     assert context['open_tasks'] == [
@@ -254,7 +254,9 @@ def test_extra_field_is_discarded_before_storage_and_next_context(
     with sqlite3.connect(pending) as db:
         dump = '\n'.join(db.iterdump())
     captured = capsys.readouterr()
-    observed = dump + json.dumps([result, following, contexts]) + caplog.text + captured.out + captured.err
+    serialized = [context | {'objects': {'conversation:7': context['objects'].get('conversation:7')}}
+                  for context in contexts]
+    observed = dump + json.dumps([result, following, serialized]) + caplog.text + captured.out + captured.err
     for text in ('action_check', 'extra-value-must-not-survive'):
         assert text not in observed
 
@@ -591,3 +593,40 @@ def test_long_reason_is_truncated_without_discarding_action(pending, router_conf
     assert len(fake_github.comments) == int(action == 'ask')
     dispatch(router_config, pending)
     assert len(rows(pending, 'tasks')) == int(action == 'start_task')
+
+
+def test_other_policies_never_import_or_call_sdk():
+    script = '''
+import builtins
+from dataclasses import replace
+from pathlib import Path
+from superagent.config import Config, BBConfig, RouterConfig
+from superagent.route import route
+original = builtins.__import__
+attempts = []
+def guarded(name, *args, **kwargs):
+    if name == 'router_agent' or name.startswith(('deepagents', 'langchain', 'anthropic')):
+        attempts.append(name)
+        raise ImportError('SDK bloqueado pelo teste')
+    return original(name, *args, **kwargs)
+builtins.__import__ = guarded
+config = Config('owner/project', 'robot', ('alice',), 'explicit',
+                BBConfig('project', 'machine', 'provider', 'model'), 'before_code', {}, 3, 30)
+def forbidden(*args):
+    raise AssertionError('Política desativada chamou modelo')
+for policy in ('explicit', 'candidate', 'ignore'):
+    selected = replace(config, policy=policy)
+    assert route(selected, Path('/inexistente')) == {'status': 'disabled'}
+    assert route(selected, Path('/inexistente'), decide=forbidden,
+                 summarize=forbidden, remember=forbidden) == {'status': 'disabled'}
+assert attempts == []
+try:
+    route(replace(config, policy='router', router=RouterConfig('provider:model', 10, 10, 0, 0)), Path('/inexistente'))
+except ImportError:
+    pass
+else:
+    raise AssertionError('Controle positivo não tentou importar o SDK')
+assert attempts == ['router_agent']
+'''
+    completed = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stdout + completed.stderr

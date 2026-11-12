@@ -32,9 +32,15 @@ def validate_case(case):
     context = case['context']
     require(isinstance(context, dict), 'context deve ser um objeto')
     for field, kind in (('conversation', dict), ('events', list), ('decisions', list),
-                        ('open_tasks', list), ('notes', list), ('pending_event_ids', list)):
+                        ('open_tasks', list), ('notes', list), ('pending_event_ids', list), ('objects', dict)):
         require(field in context, f'campo obrigatório: context.{field}')
         require(isinstance(context[field], kind), f'tipo inválido: context.{field}')
+    for id, value in context['objects'].items():
+        require(isinstance(id, str), 'context.objects exige chaves textuais')
+        require(isinstance(value, dict), 'context.objects exige valores objetos')
+        require(value.get('id') == id, 'context.objects exige id igual à chave')
+        require(value.get('type') in ('conversation', 'task', 'event'),
+                'context.objects exige type conversation, task ou event')
     for event in context['events']:
         require(isinstance(event, dict), 'context.events deve conter objetos')
         for field in ('identity', 'kind', 'author', 'decision', 'title', 'body'):

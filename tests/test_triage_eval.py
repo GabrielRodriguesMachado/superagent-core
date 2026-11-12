@@ -147,7 +147,7 @@ def test_extra_field_keeps_action_but_does_not_accept_unknown_action(tmp_path, a
 
 @pytest.mark.parametrize('path', [('id',), ('tags',), ('context',), ('acceptable',), ('note',),
                                   *[('context', field) for field in ('conversation', 'events', 'decisions',
-                                                                    'open_tasks', 'notes', 'pending_event_ids')]])
+                                                                    'open_tasks', 'notes', 'pending_event_ids', 'objects')]])
 def test_required_fields_rejected_before_any_call(tmp_path, capsys, path):
     invalid = case('two')
     parent = invalid if len(path) == 1 else invalid[path[0]]
@@ -180,6 +180,7 @@ def test_invalid_case_fields(tmp_path, capsys, field, value, cause):
 
 @pytest.mark.parametrize('field,value,cause', [
     ('conversation', [], 'tipo inválido: context.conversation'),
+    ('objects', [], 'tipo inválido: context.objects'),
     *[(field, {}, f'tipo inválido: context.{field}') for field in
       ('events', 'decisions', 'open_tasks', 'notes', 'pending_event_ids')],
     ('events', [None], 'context.events deve conter objetos'),
@@ -354,3 +355,36 @@ def test_examples_validate():
     cases = evaluation.load_cases(EXAMPLES)
     assert len(cases) == 3
     assert {action for item in cases for action in item['acceptable']} == {'start_task', 'ask', 'ignore'}
+
+
+@pytest.mark.parametrize('value,cause', [
+    (None, 'context.objects exige valores objetos'),
+    ([], 'context.objects exige valores objetos'),
+    ({}, 'context.objects exige id igual à chave'),
+    ({'id': 'conversation:2', 'type': 'conversation'}, 'context.objects exige id igual à chave'),
+    ({'id': 'conversation:1'}, 'context.objects exige type conversation, task ou event'),
+    *[({'id': 'conversation:1', 'type': kind}, 'context.objects exige type conversation, task ou event')
+      for kind in ('note', None, [])],
+])
+def test_invalid_objects_before_any_call(tmp_path, capsys, value, cause):
+    invalid = case('two')
+    invalid['context']['objects'] = {'conversation:1': value}
+    assert_invalid(tmp_path, capsys, [case(), invalid], cause)
+
+
+def test_object_keys_must_be_text():
+    # JSON só produz chaves textuais; validate_case também recebe objetos Python.
+    item = case()
+    item['context']['objects'] = {1: {'id': 1, 'type': 'event'}}
+    with pytest.raises(ValueError, match='context.objects exige chaves textuais'):
+        evaluation.validate_case(item)
+
+
+@pytest.mark.parametrize('kind', ['conversation', 'task', 'event'])
+def test_object_dictionary_reaches_triage_unchanged(tmp_path, kind):
+    item = case()
+    item['context']['objects'] = {'object:1': {'id': 'object:1', 'type': kind, 'text': 'Dado preservado'}}
+    rows, _, calls = execute(tmp_path, [item], ['ask'], repetitions=1)
+    assert rows[0]['correct']
+    assert calls[0][1]['objects'] == item['context']['objects']
+    assert calls[0][1]['objects'].get('object:1')['text'] == 'Dado preservado'
