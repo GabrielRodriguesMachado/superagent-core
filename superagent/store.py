@@ -235,6 +235,51 @@ COMMIT;
 """
 
 
+MIGRATION_V10 = """
+BEGIN IMMEDIATE;
+CREATE TABLE triggers_v10 (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment', 'pr_comment', 'review_comment', 'review', 'ci_failure')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored', 'router_pending')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline', 'closed', 'plan_approval', 'router_grouped', 'router_ask', 'router_ignore', 'router_invalid')),
+    task_id TEXT REFERENCES tasks(id),
+    path TEXT,
+    line INTEGER,
+    CHECK ((decision IN ('candidate', 'router_pending') AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+INSERT INTO triggers_v10 SELECT * FROM triggers ORDER BY rowid;
+DROP TABLE triggers;
+ALTER TABLE triggers_v10 RENAME TO triggers;
+CREATE TABLE router_decisions (
+    id TEXT PRIMARY KEY,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    action TEXT NOT NULL CHECK (action IN ('start_task', 'ask', 'ignore', 'invalid')),
+    reason TEXT,
+    question TEXT,
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    error TEXT,
+    receipt TEXT,
+    publication_error TEXT,
+    CHECK ((action = 'invalid' AND error IS NOT NULL) OR
+           (action != 'invalid' AND reason IS NOT NULL AND error IS NULL)),
+    CHECK ((action = 'ask' AND question IS NOT NULL) OR (action != 'ask' AND question IS NULL))
+);
+CREATE TABLE router_decision_events (
+    trigger_id TEXT PRIMARY KEY REFERENCES triggers(identity),
+    decision_id TEXT NOT NULL REFERENCES router_decisions(id)
+);
+PRAGMA user_version = 10;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -275,7 +320,12 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V9)
             db.execute("PRAGMA foreign_keys = ON")
-        elif version != 9:
+            version = 9
+        if version == 9:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V10)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 10:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

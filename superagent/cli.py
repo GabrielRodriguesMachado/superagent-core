@@ -11,6 +11,7 @@ from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
 from .ingest import ingest
 from .plans import approve, sync
+from .route import route
 from .store import list_effects, list_plans, list_tasks, list_triggers
 
 
@@ -35,6 +36,7 @@ def run(config: Config, database: Path, interval: int) -> int:
         while not stopped.is_set():
             for step, function, args in (
                 ("ingest", ingest, (config, database)),
+                *((("route", route, (config, database)),) if config.policy == "router" else ()),
                 ("sync", sync, (database,)),
                 ("dispatch", dispatch, (config, database)),
             ):
@@ -63,9 +65,12 @@ def main(argv=None) -> int:
     ingest_parser = commands.add_parser("ingest", help="Executa um ciclo de ingestão")
     ingest_parser.add_argument("--config", required=True, type=Path)
     ingest_parser.add_argument("--database", required=True, type=Path)
+    route_parser = commands.add_parser("route", help="Executa um ciclo de triagem pelo router")
+    route_parser.add_argument("--config", required=True, type=Path)
+    route_parser.add_argument("--database", required=True, type=Path)
     triggers_parser = commands.add_parser("triggers", help="Lista Triggers em JSON")
     triggers_parser.add_argument("--database", required=True, type=Path)
-    triggers_parser.add_argument("--decision", choices=("candidate", "ignored"))
+    triggers_parser.add_argument("--decision", choices=("candidate", "ignored", "router_pending"))
     dispatch_parser = commands.add_parser("dispatch", help="Executa um ciclo de despacho ao BB")
     dispatch_parser.add_argument("--config", required=True, type=Path)
     dispatch_parser.add_argument("--database", required=True, type=Path)
@@ -105,6 +110,8 @@ def main(argv=None) -> int:
     try:
         if args.command == "ingest":
             result = ingest(Config.load(args.config), args.database)
+        elif args.command == "route":
+            result = route(Config.load(args.config), args.database)
         elif args.command == "dispatch":
             result = dispatch(Config.load(args.config), args.database)
         elif args.command == "sync":
@@ -125,6 +132,8 @@ def main(argv=None) -> int:
             result = list_triggers(args.database, args.decision)
         print(json.dumps(result, ensure_ascii=False))
         if args.command in ("ingest", "sync", "dispatch") and result.get("tasks_failed"):
+            return 1
+        if args.command == "route" and result.get("conversations_failed"):
             return 1
         return 0
     except SuperagentError as error:
