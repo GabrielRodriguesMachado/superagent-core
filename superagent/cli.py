@@ -133,7 +133,7 @@ def main(argv=None) -> int:
         print(json.dumps(result, ensure_ascii=False))
         if args.command in ("ingest", "sync", "dispatch") and result.get("tasks_failed"):
             return 1
-        if args.command == "route" and result.get("conversations_failed"):
+        if args.command == "route" and (result.get("conversations_failed") or result.get("summaries_failed")):
             return 1
         return 0
     except SuperagentError as error:

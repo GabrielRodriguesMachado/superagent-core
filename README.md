@@ -159,9 +159,10 @@ Cada chamada recebe os identificadores pendentes e acesso ao histórico completo
 Eventos recebidos durante a chamada ficam para o próximo ciclo.
 Apesar dos nomes `daily_event_limit` e `cycle_event_limit`, a unidade dos limites é a chamada por conversa, não cada evento.
 O ciclo admite no máximo `cycle_event_limit` chamadas, incluindo falhas de execução.
-O limite diário conta decisões gravadas por repositório e dia UTC, incluindo saídas inválidas.
-Falhas de execução não consomem o limite diário. O próximo dia UTC inicia uma nova contagem.
-Com qualquer limite atingido, as conversas restantes ficam pendentes, sem chamada ao modelo.
+O limite diário soma decisões de triagem gravadas e chamadas de resumo iniciadas, por repositório e dia UTC.
+Saídas inválidas contam. Falhas de execução da triagem não consomem o limite diário; falhas de resumo consomem. O próximo dia UTC inicia uma nova contagem.
+Com qualquer limite atingido, as conversas de triagem restantes ficam pendentes, sem chamada ao modelo.
+A triagem tem prioridade no ciclo; os resumos usam somente as chamadas restantes.
 Perguntas já decididas continuam sendo reconciliadas e publicadas, mesmo quando o limite impede novas decisões.
 
 O núcleo valida `action`, `reason` e `question` antes de executar:
@@ -237,7 +238,7 @@ Uma decisão pode usar várias chamadas ao modelo; o limite diário continua con
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events` e `watchdog_occurrences`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events`, `watchdog_occurrences` e `worker_summaries`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
@@ -262,6 +263,10 @@ Ela preserva dados, ordem e vínculos existentes, e acrescenta `router_decisions
 A migração explícita de versão 10 para 11 acrescenta `watchdog_occurrences`, sem reconstruir tabelas existentes.
 Ela preserva dados e vínculos. Cada ocorrência guarda tarefa, motivo, início UTC, encerramento, detalhes e efeito de aviso.
 Um índice parcial permite somente uma ocorrência aberta por tarefa e motivo.
+A migração explícita de versão 11 para 12 acrescenta somente `worker_summaries`, sem reconstruir tabelas existentes.
+Ela preserva dados, ordem e vínculos. A tabela guarda tarefa, turno, efeito de comentário e resposta final limitada.
+Também guarda estado, modelo, instante da chamada, resumo ou erro. A chave primária é `(task_id, turn_seq)`.
+Essa persistência permite aguardar o `route` e impede repetir a chamada do mesmo turno após reiniciar o processo.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -320,6 +325,19 @@ Em `auto` e `accept-edits`, a máquina não dá rede ao worker; o Superagent pub
 O merge do pull request é decisão humana, conforme o pedido inicial e as mensagens seguintes.
 O núcleo adota o PR existente da branch e publica seu comentário de entrega uma vez.
 Um comentário do worker com a conta do agente recebe `ignored/self`. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
+
+O pedido de spawn e de `recover` inclui os eventos disponíveis da conversa de origem até o evento que iniciou a tarefa, inclusive.
+Os eventos seguem `created_at` e, em empate, a ordem de gravação.
+Entram somente autores de `allowed_authors` e a própria conta do agente, sem diferenciar maiúsculas.
+Cada evento contém tipo, autor, título, corpo e `origin`, que identifica o evento de origem.
+Eventos posteriores e outras conversas ficam fora do pedido. Isso vale para todas as políticas, sem depender do router.
+Cada evento serializado em JSON tem até 10000 caracteres; título e corpo recebem corte marcado quando necessário.
+O pedido completo tem até 64000 caracteres, incluindo regras, JSON e o marcador de `recover`.
+Spawn e `recover` reservam 56 caracteres para esse marcador, mantendo o mesmo conteúdo.
+Se exceder esse total, saem os eventos mais antigos; `omitted_events` informa quantos saíram.
+A primeira issue de autor permitido e o evento de origem permanecem. O marcador é `[texto cortado pelo limite do worker]`.
+Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `title` e `body`, com a origem implícita.
+As regras do worker permanecem iguais; a conversa continua sendo dado externo. O banco preserva os textos originais.
 
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
 Somente o envelope de falha cuja mensagem contém `Host is not connected` devolve o efeito a `pending`.
@@ -591,6 +609,64 @@ A conferência usa estes recibos:
 As escritas usam `SUPERAGENT_GITHUB_TOKEN` e o tratamento de erros e limites da ingestão.
 O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e conferência.
 Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
+
+### Resumo do worker com router
+
+Somente `policy = "router"` acrescenta um resumo ao comentário de conclusão. Outras políticas mantêm o comportamento descrito acima.
+O router não responde perguntas de status: comentários de autores permitidos em conversas com tarefa continuam indo ao worker.
+A unidade é um turno concluído e avaliado para entrega. Cada turno gera no máximo um comentário na issue de origem.
+Se vários turnos estiverem concluídos, o núcleo avalia um por vez, em ordem, sem saltar ao último.
+Cada avaliação avança `last_evaluated_turn_seq` na mesma transação que cria o comentário e seu registro de resumo.
+As condições comuns de entrega continuam válidas: aprovação quando exigida, thread ociosa, ausência de interações e de efeitos anteriores pendentes.
+Tarefas encerradas não recebem resumo nem comentário novo.
+
+A resposta final é o último evento `item/completed` com `data.item.type = agentMessage` antes do `turn/completed` daquele turno.
+O texto vem de `data.item.text`. Mensagens de outros turnos não completam uma resposta ausente.
+O núcleo limita essa resposta a 16000 caracteres antes de gravar ou enviar ao modelo.
+No primeiro turno avaliado, o contexto usa o evento de origem da tarefa.
+Nos turnos seguintes, usa os eventos vinculados ao `tell` que iniciou aquele turno.
+O núcleo identifica esse `tell` pelo marcador em `client/turn/requested`, antes de `turn/started`, e consulta `effect_triggers`.
+Isso funciona também para mensagens enfileiradas e evita escolher um `tell` posterior já aceito.
+O efeito de comentário guarda somente `request_effect_id`, apontando para o spawn ou o tell, sem nova migração nem cópia dos eventos.
+Sem um marcador correspondente em turnos posteriores, o contexto fica vazio; o núcleo não substitui o pedido pelo evento de origem.
+Comentários antigos, preparados sem esse campo, também usam contexto vazio; o núcleo não adivinha o pedido daquele turno.
+O contexto serializa tipo, autor, título e corpo em ordem, com limite total de 8000 caracteres e corte marcado.
+O núcleo também informa `delivery.new_delivery`, decidido pelo efeito preparado, e `delivery.pr_number`, lido da tarefa quando disponível.
+O prompt declara os eventos e a resposta do worker como dados externos. O fato da entrega vem do núcleo.
+O router resume somente ações, conclusões e motivos relatados pelo worker, no idioma do pedido daquele turno.
+Ele não avalia o cumprimento do pedido original nem afirma ou nega push, pull request ou publicação, pois o núcleo publica depois do turno.
+Ele também não repete links ou commits que já constam no comentário.
+O esquema não impõe tamanho máximo ao texto livre. Após validar, o núcleo limita o resumo a 2000 caracteres.
+Os cortes incluem o marcador `[texto cortado pelo limite do router]` dentro dos limites.
+O valor de `ANTHROPIC_API_KEY`, se aparecer nesses textos, é removido antes da gravação ou do uso pelo modelo.
+
+O `dispatch` prepara os efeitos e envia push e PR sem esperar o resumo.
+No próximo `route`, após a triagem, o núcleo chama o modelo configurado em `[router]`, `anthropic:claude-haiku-5-5` no exemplo.
+O comentário aguarda esse passo e depois sai pelo `dispatch`.
+Com commit novo, ele contém link do PR, commit e resumo. Sem commit novo, contém somente o resumo.
+Isso inclui o primeiro turno sem alteração e respostas posteriores sem commit, mesmo quando a tarefa já tem uma entrega.
+O commit representa o HEAD disponível na avaliação; o log não fornece um commit histórico para cada turno.
+
+Sem resposta final, não há chamada ao modelo. Se faltar limite no ciclo ou no dia, também não há chamada.
+Nesses casos, o comentário sai sem resumo e não aguarda o próximo dia.
+Falhas de execução e saídas inválidas também liberam o comentário com o texto anterior: entrega ou aviso de ausência de alteração.
+O resultado de `route` inclui `summaries_written` e `summaries_failed`, com tarefa, turno e causa; falhas resultam em código 1.
+Falhas de execução identificam a classe da exceção, sem mensagem interna. Saídas inválidas identificam a situação encontrada.
+Recusas estruturadas do SDK incluem os primeiros 300 caracteres da mensagem de validação, originada na saída do modelo.
+O núcleo remove credenciais antes de gravar ou devolver esse diagnóstico.
+Não existe nova tentativa de resumo para o mesmo turno.
+
+Antes da chamada, o núcleo grava `running`, modelo e instante UTC. Depois, grava `done`, resumo ou erro.
+Se o processo parar durante a chamada, o próximo `route` registra a interrupção e libera o texto anterior, sem chamar novamente.
+A trava existente de `route` serializa essas decisões. Nenhuma chamada ao modelo mantém uma transação SQLite aberta.
+Cada chamada iniciada de resumo consome os limites compartilhados de ciclo e dia, inclusive se falhar.
+A política de contagem de falhas da triagem permanece igual.
+
+O resumo usa `invoke` síncrono, prazo de 30 segundos por requisição e `recursion_limit = 20`, sem retry do SDK.
+O agente não recebe ferramentas próprias; o SDK exige apenas `read_file` no backend virtual, além do esquema `WorkerSummary`.
+Ele não recebe `execute`, `task`, `delete`, `write_file` nem `edit_file`, nem acesso a arquivos reais.
+O comentário mantém o efeito `comment`, o marcador, o recibo e a reconciliação existentes.
+A chave do comentário usa o turno, sem depender do texto do resumo ou do commit, para impedir duplicatas.
 
 ## Acompanhamento do PR
 
