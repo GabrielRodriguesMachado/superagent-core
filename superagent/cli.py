@@ -1,8 +1,11 @@
 import argparse
+from datetime import UTC, datetime
 import json
 from pathlib import Path
+import signal
 import sqlite3
 import sys
+from threading import Event
 
 from .config import Config, SuperagentError
 from .dispatch import dispatch, retry_effect
@@ -11,9 +14,52 @@ from .plans import approve, sync
 from .store import list_effects, list_plans, list_tasks, list_triggers
 
 
+def positive_interval(value):
+    try:
+        interval = int(value)
+        if interval > 0:
+            return interval
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("--interval deve ser um inteiro maior que zero.")
+
+
+def run(config: Config, database: Path, interval: int) -> int:
+    stopped = Event()
+
+    def stop(signum, frame):
+        stopped.set()
+
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        while not stopped.is_set():
+            for step, function, args in (
+                ("ingest", ingest, (config, database)),
+                ("sync", sync, (database,)),
+                ("dispatch", dispatch, (config, database)),
+            ):
+                if stopped.is_set():
+                    break
+                try:
+                    outcome = {"result": function(*args)}
+                except SuperagentError as error:
+                    outcome = {"error": str(error)}
+                print(json.dumps({"time": datetime.now(UTC).isoformat(), "step": step, **outcome},
+                                 ensure_ascii=False), flush=True)
+            stopped.wait(interval)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
+    run_parser = commands.add_parser("run", help="Executa ingest, sync e dispatch continuamente")
+    run_parser.add_argument("--config", required=True, type=Path)
+    run_parser.add_argument("--database", required=True, type=Path)
+    run_parser.add_argument("--interval", required=True, type=positive_interval)
     ingest_parser = commands.add_parser("ingest", help="Executa um ciclo de ingestão")
     ingest_parser.add_argument("--config", required=True, type=Path)
     ingest_parser.add_argument("--database", required=True, type=Path)
@@ -44,6 +90,13 @@ def main(argv=None) -> int:
     retry_parser.add_argument("--config", required=True, type=Path)
     retry_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.command == "run":
+        try:
+            config = Config.load(args.config)
+        except SuperagentError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        return run(config, args.database, args.interval)
     try:
         if args.command == "ingest":
             result = ingest(Config.load(args.config), args.database)

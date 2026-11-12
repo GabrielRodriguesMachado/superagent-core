@@ -52,7 +52,7 @@ def no_network(monkeypatch):
 def config():
     return Config("owner/project", "robot", ("alice",), "explicit",
                   BBConfig("proj_test", "dev-mac", "claude-code", "claude-haiku-5-5"),
-                  "before_code", {"dev-mac": "accept-edits"})
+                  "before_code", {"dev-mac": "accept-edits"}, 3)
 
 
 @pytest.fixture
@@ -121,6 +121,7 @@ approval = "before_code"
 allowed_authors = ["alice"]
 [github]
 policy = "explicit"
+ci_fix_attempts = 3
 [bb]
 project = "proj_test"
 machine = "dev-mac"
