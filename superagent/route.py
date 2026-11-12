@@ -14,20 +14,28 @@ REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
 
 
+class InvalidRouterOutput(ValueError):
+    pass
+
+
 def validate_decision(value):
     if not isinstance(value, dict) or set(value) - {"action", "reason", "question"}:
-        raise ValueError("Objeto de decisão do router inválido.")
+        raise InvalidRouterOutput("Objeto de decisão do router inválido.")
     action, reason, question = value.get("action"), value.get("reason"), value.get("question")
     if action not in ("start_task", "ask", "ignore"):
-        raise ValueError("Ação do router inválida.")
-    if not isinstance(reason, str) or not reason.strip() or len(reason) > REASON_LIMIT:
-        raise ValueError("Motivo do router vazio ou acima de 500 caracteres.")
+        raise InvalidRouterOutput("Ação do router inválida.")
+    if not isinstance(reason, str) or not reason.strip():
+        raise InvalidRouterOutput("Motivo do router vazio ou inválido.")
+    reason = reason.strip()
+    if len(reason) > REASON_LIMIT:
+        marker = "\n[texto cortado pelo limite do router]"
+        reason = reason[:REASON_LIMIT - len(marker)] + marker
     if action == "ask":
         if not isinstance(question, str) or not question.strip() or len(question) > QUESTION_LIMIT:
-            raise ValueError("Pergunta do router vazia ou acima de 2000 caracteres.")
+            raise InvalidRouterOutput("Pergunta do router vazia ou acima de 2000 caracteres.")
     else:
         question = None
-    return action, reason.strip(), question.strip() if question is not None else None
+    return action, reason, question.strip() if question is not None else None
 
 
 def conversation_context(db, conversation_url, repository):
@@ -81,18 +89,17 @@ def route(config: Config, database: Path, *, decide=None, clock=lambda: datetime
                 context = conversation_context(db, url, repository)
                 context["pending_event_ids"] = event_ids
                 calls += 1
+                error = None
                 try:
                     value = decide(config.router.model, context)
+                    action, reason, question = validate_decision(value)
+                except InvalidRouterOutput as invalid:
+                    action, reason, question, error = "invalid", None, None, str(invalid)
                 except Exception as failure:
                     # Erros do SDK podem conter credenciais ou o corpo da requisição.
                     error = f"Falha na execução do router: {type(failure).__name__}."
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
                     continue
-                error = None
-                try:
-                    action, reason, question = validate_decision(value)
-                except ValueError as invalid:
-                    action, reason, question, error = "invalid", None, None, str(invalid)
                 decision_id = str(uuid4())
                 try:
                     with db:

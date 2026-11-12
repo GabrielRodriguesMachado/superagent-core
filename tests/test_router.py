@@ -169,18 +169,26 @@ def test_grouping_and_conversation_order(router_config, database, run_cycle):
     assert (events['comment']['decision'], events['comment']['reason']) == ('candidate', None)
 
 
-@pytest.mark.parametrize('value', [None, 'start_task', {}, decision('execute'), decision('ask'),
-    decision('ask', question=' '), decision(reason='x' * 501), decision(reason=''),
-    decision('ask', question='x' * 2001), decision(machine='other'),
+@pytest.mark.parametrize('value,expected_error', [
+    (None, 'Objeto de decisão do router inválido.'),
+    ('start_task', 'Objeto de decisão do router inválido.'),
+    ({}, 'Ação do router inválida.'),
+    (decision('execute'), 'Ação do router inválida.'),
+    (decision('ask'), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
+    (decision('ask', question=' '), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
+    (decision(reason=''), 'Motivo do router vazio ou inválido.'),
+    ({'action': 'ignore'}, 'Motivo do router vazio ou inválido.'),
+    (decision('ask', question='x' * 2001), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
+    (decision(machine='other'), 'Objeto de decisão do router inválido.'),
 ])
-def test_invalid_output_is_audited_without_effect(pending, router_config, value, fake_bb):
+def test_invalid_output_is_audited_without_effect(pending, router_config, value, expected_error, fake_bb):
     result = route(router_config, pending, decide=lambda *_: value)
     event, = rows(pending, 'triggers')
     saved, = rows(pending, 'router_decisions')
     assert (event['decision'], event['reason']) == ('ignored', 'router_invalid')
-    assert saved['action'] == 'invalid' and saved['error']
+    assert saved['action'] == 'invalid' and saved['error'] == expected_error
     assert saved['reason'] is saved['question'] is saved['receipt'] is None
-    assert len(result['conversations_failed']) == 1
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected_error}]
     assert result['conversations_decided']['invalid'] == 1
     dispatch(router_config, pending)
     assert rows(pending, 'effects') == rows(pending, 'tasks') == fake_bb.calls() == []
@@ -365,11 +373,16 @@ def test_no_sdk_import_on_existing_commands():
     assert result.returncode == 0, result.stderr
 
 
-def test_model_secret_not_in_results_logs_or_database(pending, router_config, router_file, monkeypatch, capsys, caplog):
+@pytest.mark.parametrize('error_type,expected_error', [
+    (RuntimeError, 'Falha na execução do router: RuntimeError.'),
+    (ValueError, 'Falha na execução do router: ValueError.'),
+])
+def test_model_secret_not_in_results_logs_or_database(pending, router_config, router_file, monkeypatch, capsys, caplog,
+                                                     error_type, expected_error):
     secret = 'test-anthropic-secret-never-disclose'
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
     def decide(*args):
-        raise RuntimeError('SDK request failed: ' + secret)
+        raise error_type('SDK request failed: ' + secret)
     monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide))
     assert cli.main(['route', '--config', str(router_file), '--database', str(pending)]) == 1
     failed = capsys.readouterr()
@@ -379,7 +392,7 @@ def test_model_secret_not_in_results_logs_or_database(pending, router_config, ro
         dump = '\n'.join(db.iterdump())
     assert secret not in failed.out + failed.err + success.out + success.err + caplog.text + dump
     assert json.loads(failed.out)['conversations_failed'] == [
-        {'conversation_url': URL, 'error': 'Falha na execução do router: RuntimeError.'}]
+        {'conversation_url': URL, 'error': expected_error}]
 
 
 def test_v10_preserves_populated_v9(tmp_path):
@@ -490,3 +503,24 @@ def test_question_ignored_outside_ask(pending, router_config, action, question, 
     assert (event['decision'], event['reason']) == (
         ('candidate', None) if action == 'start_task' else ('ignored', 'router_ignore'))
     assert fake_github.calls == []
+
+
+@pytest.mark.parametrize('action', ['start_task', 'ask', 'ignore'])
+@pytest.mark.parametrize('length', [501, 5000])
+def test_long_reason_is_truncated_without_discarding_action(pending, router_config, fake_github, action, length):
+    question = 'Qual resultado você espera?' if action == 'ask' else None
+    result = route(router_config, pending, decide=lambda *_: decision(action, reason='r' * length, question=question))
+    assert result['conversations_decided'][action] == 1
+    assert result['conversations_failed'] == []
+    saved, = rows(pending, 'router_decisions')
+    marker = '\n[texto cortado pelo limite do router]'
+    assert saved['reason'] == 'r' * (500 - len(marker)) + marker
+    assert len(saved['reason']) == 500
+    assert saved['action'] == action and saved['error'] is None
+    assert saved['question'] == question
+    event, = rows(pending, 'triggers')
+    expected = {'start_task': ('candidate', None), 'ask': ('ignored', 'router_ask'), 'ignore': ('ignored', 'router_ignore')}
+    assert (event['decision'], event['reason']) == expected[action]
+    assert len(fake_github.comments) == int(action == 'ask')
+    dispatch(router_config, pending)
+    assert len(rows(pending, 'tasks')) == int(action == 'start_task')

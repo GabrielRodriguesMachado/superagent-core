@@ -77,6 +77,7 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
         assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
         schema = next(tool for tool in tools if tool['name'] == 'RouterDecision')['parameters']
         assert schema['properties']['action']['enum'] == ['start_task', 'ask', 'ignore']
+        assert schema['properties']['reason'] == {'type': 'string', 'minLength': 1}
     replies = {message.name: json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)}
     assert replies['open_tasks'] == [{'number': 9, 'title': 'Outra tarefa'}]
     conversation = replies['conversation_events']
@@ -148,6 +149,38 @@ def test_invalid_structured_response_reaches_core(pending, router_config, monkey
     model = ScriptedModel(responses=[output(decision('execute'))])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_config, pending)
+    assert result['conversations_decided']['invalid'] == 1
+    assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
+    assert rows(pending, 'effects') == []
+    assert len(model.offered) == 1
+
+
+@pytest.mark.parametrize('count', [2, 20])
+def test_sdk_structured_error_is_audited_with_bounded_message(pending, router_config, monkeypatch, count):
+    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
+        {'name': 'RouterDecision', 'args': decision(), 'id': f'decision-{index}'} for index in range(count)])])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    result = route(router_config, pending)
+    message = ('Model incorrectly returned multiple structured responses (' + ', '.join(['RouterDecision'] * count)
+               + ') when only one is expected.')
+    expected = 'Saída estruturada recusada pelo SDK: ' + message[:300]
+    saved, = rows(pending, 'router_decisions')
+    assert saved['action'] == 'invalid' and saved['error'] == expected
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected}]
+    assert result['conversations_decided']['invalid'] == 1
+    assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
+    assert rows(pending, 'effects') == []
+    assert len(model.offered) == 1
+
+
+def test_missing_structured_response_has_own_diagnostic(pending, router_config, monkeypatch):
+    model = ScriptedModel(responses=[AIMessage(content='Não há pedido de trabalho.')])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    result = route(router_config, pending)
+    expected = 'Agente terminou sem resposta estruturada.'
+    saved, = rows(pending, 'router_decisions')
+    assert saved['action'] == 'invalid' and saved['error'] == expected
+    assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected}]
     assert result['conversations_decided']['invalid'] == 1
     assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
     assert rows(pending, 'effects') == []

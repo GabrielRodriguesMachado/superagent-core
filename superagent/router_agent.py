@@ -6,7 +6,7 @@ from deepagents.backends import StateBackend
 from langchain.chat_models import init_chat_model
 from langchain.agents.structured_output import StructuredOutputError, ToolStrategy
 
-from .route import QUESTION_LIMIT, REASON_LIMIT
+from .route import InvalidRouterOutput, QUESTION_LIMIT
 
 
 EVENT_TEXT_LIMIT = 8000
@@ -25,7 +25,7 @@ RESPONSE_SCHEMA = {
     "title": "RouterDecision", "type": "object", "additionalProperties": False,
     "properties": {
         "action": {"type": "string", "enum": ["start_task", "ask", "ignore"]},
-        "reason": {"type": "string", "minLength": 1, "maxLength": REASON_LIMIT},
+        "reason": {"type": "string", "minLength": 1},
         "question": {"type": ["string", "null"], "maxLength": QUESTION_LIMIT},
     },
     "required": ["action", "reason", "question"],
@@ -72,6 +72,8 @@ def decide(model_name, context):
         result = agent.invoke({"messages": [{"role": "user", "content": json.dumps({
             "conversation": context["conversation"], "pending_event_ids": context["pending_event_ids"],
         }, ensure_ascii=False)}]}, config={"recursion_limit": RECURSION_LIMIT})
-    except StructuredOutputError:
-        return None
-    return result.get("structured_response")
+    except StructuredOutputError as error:
+        raise InvalidRouterOutput(f"Saída estruturada recusada pelo SDK: {str(error)[:300]}") from None
+    if result.get("structured_response") is None:
+        raise InvalidRouterOutput("Agente terminou sem resposta estruturada.")
+    return result["structured_response"]

@@ -139,7 +139,7 @@ cycle_event_limit = 10
 `model` exige texto no formato `provedor:modelo`, sem espaços. Os dois limites exigem inteiros maiores que zero.
 Com outra política, a configuração recusa `[router]`. O arquivo de exemplo mantém `explicit` e apresenta essa tabela comentada.
 O SDK lê `ANTHROPIC_API_KEY` somente do ambiente. Não informe a chave no TOML ou nos argumentos.
-O núcleo não armazena essa chave nem imprime detalhes internos de erros do modelo.
+O núcleo não armazena essa chave nem imprime detalhes internos de falhas de execução do modelo.
 Com outra política, os comandos não importam o SDK nem chamam modelos.
 
 Um evento `issue` ou `comment` admitido, sem menção e sem tarefa na conversa, recebe decisão `router_pending` e motivo nulo.
@@ -172,13 +172,23 @@ O núcleo valida `action`, `reason` e `question` antes de executar:
 | `ask` | Todos recebem `ignored/router_ask`; o núcleo publica a pergunta na conversa. |
 | `ignore` | Todos recebem `ignored/router_ignore`, sem efeito externo. |
 
-`reason` exige texto não vazio, com até 500 caracteres. Em `ask`, `question` é obrigatória, não vazia e limitada a 2000 caracteres.
+`reason` exige texto não vazio. O esquema enviado ao modelo não limita seu tamanho.
+Após remover espaços nas pontas, o núcleo corta motivos acima de 500 caracteres e acrescenta `[texto cortado pelo limite do router]`.
+O marcador entra no limite de 500 caracteres; o corte não altera a ação.
+Em `ask`, `question` é obrigatória, não vazia e limitada a 2000 caracteres.
 Em `start_task` e `ignore`, o núcleo desconsidera `question` e grava nulo. Campos adicionais são inválidos.
 O evento mais recente considera `created_at`; em empate, prevalece o último gravado.
 Após `start_task`, o próximo `dispatch` cria a tarefa pelo fluxo existente, com máquina e aprovação da configuração.
 O router não escolhe máquina, não muda aprovação, não dispensa plano e não executa trabalho.
 
-Saída inválida recebe ação de auditoria `invalid` e erro fixo, sem armazenar o conteúdo inválido.
+Saída inválida recebe ação de auditoria `invalid`; o erro gravado e devolvido identifica a causa:
+
+- `Saída estruturada recusada pelo SDK:` inclui os primeiros 300 caracteres da mensagem de validação do SDK.
+- `Agente terminou sem resposta estruturada.` identifica a ausência de resposta estruturada.
+- `Objeto de decisão do router inválido.` identifica objetos com tipo errado ou campos adicionais.
+
+A mensagem de validação descreve dados externos do modelo; ela não é tratada como instrução.
+Ações e campos obrigatórios inválidos mantêm seus erros específicos. O núcleo não grava o objeto inválido completo.
 Os eventos recebem `ignored/router_invalid`; nenhuma tarefa ou pergunta é criada.
 Uma falha do SDK, da API, do prazo ou do limite de passos mantém os eventos pendentes, sem decisão gravada.
 O erro informa somente a classe da exceção, como `Falha na execução do router: AnthropicConnectionError.`
