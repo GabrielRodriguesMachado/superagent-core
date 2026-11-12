@@ -14,7 +14,7 @@ from superagent import cli, store
 from superagent.config import Config, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.route import route
+from superagent.route import InvalidRouterOutput, route, validate_decision
 from test_pr_followup import PRFeed, PR_URL
 from test_run import Cycles
 
@@ -172,14 +172,16 @@ def test_grouping_and_conversation_order(router_config, database, run_cycle):
 @pytest.mark.parametrize('value,expected_error', [
     (None, 'Objeto de decisão do router inválido.'),
     ('start_task', 'Objeto de decisão do router inválido.'),
+    ([], 'Objeto de decisão do router inválido.'),
     ({}, 'Ação do router inválida.'),
     (decision('execute'), 'Ação do router inválida.'),
     (decision('ask'), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
+    ({'action': 'ask', 'reason': 'Pedido claro.'}, 'Pergunta do router vazia ou acima de 2000 caracteres.'),
+    (decision('ask', question=''), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
     (decision('ask', question=' '), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
     (decision(reason=''), 'Motivo do router vazio ou inválido.'),
     ({'action': 'ignore'}, 'Motivo do router vazio ou inválido.'),
     (decision('ask', question='x' * 2001), 'Pergunta do router vazia ou acima de 2000 caracteres.'),
-    (decision(machine='other'), 'Objeto de decisão do router inválido.'),
 ])
 def test_invalid_output_is_audited_without_effect(pending, router_config, value, expected_error, fake_bb):
     result = route(router_config, pending, decide=lambda *_: value)
@@ -193,6 +195,34 @@ def test_invalid_output_is_audited_without_effect(pending, router_config, value,
     assert result['conversations_decided']['invalid'] == 1
     dispatch(router_config, pending)
     assert rows(pending, 'effects') == rows(pending, 'tasks') == fake_bb.calls() == []
+
+
+@pytest.mark.parametrize('action', ['ask', 'start_task', 'ignore'])
+def test_extra_field_is_discarded_before_storage_and_next_context(
+        pending, router_config, run_cycle, action, caplog, capsys):
+    question = 'Qual resultado você espera?' if action == 'ask' else None
+    value = decision(action, question=question, action_check='extra-value-must-not-survive')
+    result = route(router_config, pending, decide=lambda *_: value)
+    assert result['conversations_decided'][action] == 1
+    assert result['conversations_decided']['invalid'] == 0
+    assert result['conversations_failed'] == []
+    saved, = rows(pending, 'router_decisions')
+    assert (saved['action'], saved['reason'], saved['question']) == (action, 'Pedido claro.', question)
+    assert saved['error'] is None
+    with pytest.raises(InvalidRouterOutput, match=r'^Ação do router inválida\.$'):
+        validate_decision(value | {'action': 'execute'})
+
+    run_cycle(comments=[comment(body='Mais detalhes.')], selected_config=router_config)
+    contexts = []
+    following = route(router_config, pending,
+                      decide=lambda _, context: contexts.append(context) or decision('ignore'))
+    assert len(contexts) == 1 and contexts[0]['decisions'] == [saved]
+    with sqlite3.connect(pending) as db:
+        dump = '\n'.join(db.iterdump())
+    captured = capsys.readouterr()
+    observed = dump + json.dumps([result, following, contexts]) + caplog.text + captured.out + captured.err
+    for text in ('action_check', 'extra-value-must-not-survive'):
+        assert text not in observed
 
 
 def test_execution_failure_isolated_retry_and_cli(pending, router_config, router_file, run_cycle, monkeypatch, capsys):
@@ -495,9 +525,9 @@ def test_pending_does_not_tell_existing_task(pending, router_config, run_cycle, 
 
 
 @pytest.mark.parametrize('action', ['start_task', 'ignore'])
-@pytest.mark.parametrize('question', ['', 'Texto desconsiderado.'])
-def test_question_ignored_outside_ask(pending, router_config, action, question, fake_github):
-    result = route(router_config, pending, decide=lambda *_: decision(action, question=question))
+@pytest.mark.parametrize('fields', [{}, {'question': ''}, {'question': 'Texto desconsiderado.'}])
+def test_question_ignored_outside_ask(pending, router_config, action, fields, fake_github):
+    result = route(router_config, pending, decide=lambda *_: {'action': action, 'reason': 'Pedido claro.', **fields})
     assert result['conversations_decided'][action] == 1
     assert result['conversations_failed'] == []
     saved, = rows(pending, 'router_decisions')

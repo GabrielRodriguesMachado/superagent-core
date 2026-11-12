@@ -125,13 +125,24 @@ def test_exact_context_model_and_real_validator(tmp_path):
     item['context']['notes'] = [{'text': 'Convenção.'}]
     item['context']['open_tasks'] = [{'number': 9, 'title': None}]
     rows, _, calls = execute(tmp_path, [item], [decision('ask', question='  Detalhe?  ', reason='  Motivo.  '),
-                                              decision('ask', extra='proibido'),
+                                              decision('ask', extra='descartado'),
                                               decision('ignore', reason='r' * 600, question='descartada')])
     assert calls == [(MODEL, item['context'])] * 3
     assert rows[0]['question'] == 'Detalhe?' and rows[0]['reason'] == 'Motivo.'
-    assert rows[1]['result'] == 'invalid' and rows[1]['error'] == 'Objeto de decisão do router inválido.'
+    assert rows[1]['result'] == 'ask' and rows[1]['error'] is None
     assert rows[2]['result'] == 'ignore' and rows[2]['question'] is None
     assert len(rows[2]['reason']) == 500 and rows[2]['reason'].endswith('[texto cortado pelo limite do router]')
+
+
+@pytest.mark.parametrize('action', ['start_task', 'ask', 'ignore'])
+def test_extra_field_keeps_action_but_does_not_accept_unknown_action(tmp_path, action):
+    value = decision(action, action_check='descartado')
+    rows, summary, _ = execute(tmp_path, [case(acceptable=[action])],
+                               [value, value | {'action': 'execute'}], repetitions=2)
+    assert [row['result'] for row in rows] == [action, 'invalid']
+    assert [row['correct'] for row in rows] == [True, False]
+    assert [row['error'] for row in rows] == [None, 'Ação do router inválida.']
+    assert summary['metrics']['invalid'] == {'count': 1, 'total': 2, 'proportion': .5}
 
 
 @pytest.mark.parametrize('path', [('id',), ('tags',), ('context',), ('acceptable',), ('note',),
