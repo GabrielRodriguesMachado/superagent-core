@@ -94,11 +94,14 @@ def test_core_records_usage_and_preserves_errors(worker, database, fake_bb, run_
         assert saved == []
         assert rows(database, 'triggers')[-1]['decision'] == 'router_pending'
         assert result['conversations_failed'][0]['error'] == 'Falha na execução do router: TimeoutError.'
-        return
+        saved = rows(database, 'router_failures')
     saved, = saved
     expected = (None, None) if outcome in ('legacy', 'execution') else (1200, 90)
     assert (saved['input_tokens'], saved['output_tokens']) == expected
     assert bool(saved['error']) == (outcome in ('invalid', 'execution'))
+    report = next(row for row in usage(worker, database) if row['kind'] == kind)
+    assert report['calls'] == 1
+    assert report['failed_calls'] == int(outcome in ('invalid', 'execution'))
     if outcome == 'invalid':
         assert 'inválid' in saved['error'].lower() or 'não textual' in saved['error']
     if kind == 'memory':
@@ -137,7 +140,7 @@ def test_agent_usage_on_success_and_failure(worker, database, fake_bb, run_cycle
     saved = rows(database, table)
     if kind == 'triage' and outcome == 'execution':
         assert saved == [] and result['conversations_failed']
-        return
+        saved = rows(database, 'router_failures')
     saved, = saved
     expected = (None, None) if outcome in ('sdk_refusal', 'execution') else (321, 45)
     assert (saved['input_tokens'], saved['output_tokens']) == expected
@@ -216,7 +219,8 @@ def test_usage_by_day_type_total_current_price_readonly(usage_data, database, ro
     ]
     for row, values in zip(result, expected, strict=True):
         day, kind, count, missing, inputs, outputs, cost = values
-        assert row == {'day': day, 'kind': kind, 'calls': count, 'calls_without_usage': missing,
+        assert row == {'day': day, 'kind': kind, 'calls': count, 'failed_calls': int(kind in ('memory', 'total')),
+                       'calls_without_usage': missing,
                        'input_tokens': inputs, 'output_tokens': outputs, 'estimated_cost_usd': pytest.approx(cost)}
     router_file.write_text(router_file.read_text().replace('0.10', '0.20').replace('0.50', '1.00'))
     assert cli.main(['usage', '--config', str(router_file), '--database', str(database)]) == 0
@@ -241,7 +245,7 @@ def test_usage_missing_database_and_empty_database(router_file, database, tmp_pa
     assert cli.main(['usage', '--config', str(router_file), '--database', str(missing)]) == 1
     assert not missing.exists()
     assert usage(Config.load(router_file), database) == [
-        {'day': None, 'kind': 'total', 'calls': 0, 'calls_without_usage': 0,
+        {'day': None, 'kind': 'total', 'calls': 0, 'failed_calls': 0, 'calls_without_usage': 0,
          'input_tokens': 0, 'output_tokens': 0, 'estimated_cost_usd': 0}]
 
 

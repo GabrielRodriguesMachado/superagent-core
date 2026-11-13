@@ -158,6 +158,17 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                     # Erros do SDK podem conter credenciais ou o corpo da requisição.
                     error = f"Falha na execução do router: {type(failure).__name__}."
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
+                    tokens = [getattr(failure, key, None) for key in ('input_tokens', 'output_tokens')]
+                    tokens = [value if type(value) is int and value >= 0 else None for value in tokens]
+                    try:
+                        with db:
+                            db.execute("""INSERT INTO router_failures
+                                          (id, conversation_url, model, created_at, error, input_tokens, output_tokens)
+                                          VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                       (str(uuid4()), url, config.router.model,
+                                        clock().astimezone(UTC).isoformat(), error, *tokens))
+                    except sqlite3.Error:
+                        result["conversations_failed"].append({"conversation_url": url, "error": "Falha ao gravar falha do router."})
                     continue
                 decision_id = str(uuid4())
                 try:

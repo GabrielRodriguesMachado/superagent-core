@@ -371,13 +371,14 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
         for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
         restore_v16_plans(db)
+        db.execute("DROP TABLE router_failures")
         db.execute('PRAGMA user_version = 12')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 20
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 21
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]

@@ -378,12 +378,13 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
             db.execute(f'DROP TABLE {table}')
         db.execute('DROP TABLE worker_summaries')
         restore_v16_plans(db)
+        db.execute("DROP TABLE router_failures")
         db.execute('PRAGMA user_version = 11')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 20
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 21
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
