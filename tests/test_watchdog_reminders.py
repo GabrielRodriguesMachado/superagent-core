@@ -70,6 +70,7 @@ def test_plan_deadline_and_receipt_once(published_plan, config, database, fake_g
     assert notice['state'] == 'accepted'
     assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']
     body = fake_github.comments[-1]['body']
+    assert 'desde 02/01/2026 às 00:00 UTC.' in body
     assert 'revisão 1' in body and 'somente `/aprovar`' in body and 'pedir revisão' in body
     assert body.endswith(f"<!-- superagent-effect: {notice['id']} -->")
     for minute in (31, 60, 120):
@@ -186,6 +187,7 @@ def test_pr_deadline_and_notice_do_not_restart_inactivity(pr_task, database, fak
     notice, = warnings(database)
     assert notice['state'] == 'accepted'
     body = fake_github.comments[-1]['body']
+    assert 'desde 02/01/2026 às 00:00 UTC.' in body
     assert 'PR #12' in body and 'Revise' in body and 'comente nele' in body and 'merge' in body
     assert fake_github.comments[-1]['issue_url'].endswith('/7')
     assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']

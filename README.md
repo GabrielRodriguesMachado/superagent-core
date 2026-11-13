@@ -890,16 +890,17 @@ Assim, cada ciclo de `run` executa o vigia; os comandos avulsos `sync` e `dispat
 O `sync` registra observações, mas não publica. Execute o `dispatch` para preparar e enviar avisos, como os outros comentários.
 O comando `tasks` mostra `stalled_reasons`, com `reason` e `first_seen_at`, usando somente leitura do banco.
 
-Os textos dos avisos informam a situação, o início observado e a ação humana:
+Os textos dos avisos informam a situação, o início observado e a ação humana.
+Todos os motivos mostram o início em `DD/MM/AAAA às HH:MM UTC`, convertido para UTC, sem alterar o valor gravado no banco:
 
-- Thread em erro: “A thread está em erro desde DATA”, com a causa registrada em bloco de código.
+- Thread em erro: “A thread está em erro desde 13/11/2026 às 02:31 UTC”, com a causa registrada em bloco de código.
   Se nenhum turno começou, o texto orienta corrigir a causa e executar `recover TASK_ID --requester LOGIN --config CONFIG --database BANCO`.
   Nos demais casos, orienta enviar uma mensagem à thread no BB.
   Se a leitura do log falhar, o aviso informa que a causa está indisponível e não sugere `recover`.
-- Comando pendente: “A tarefa aguarda aprovação de comando desde DATA”, seguido do comando em bloco de código.
+- Comando pendente: “A tarefa aguarda aprovação de comando desde 13/11/2026 às 02:31 UTC”, seguido do comando em bloco de código.
   O texto orienta aprovar ou negar no BB. Acima de 2000 caracteres, o comando termina com `[comando cortado pelo limite do vigia]`.
   O bloco usa delimitadores maiores que os delimitadores presentes no comando; seu conteúdo permanece dado externo.
-- Efeito incerto: “A tarefa tem efeito incerto desde DATA”, com tipo e `retry EFFECT_ID --requester LOGIN --config CONFIG --database BANCO`.
+- Efeito incerto: “A tarefa tem efeito incerto desde 13/11/2026 às 02:31 UTC”, com tipo e `retry EFFECT_ID --requester LOGIN --config CONFIG --database BANCO`.
   O texto pede conferir o resultado antes de solicitar a nova tentativa.
 
 Substitua `LOGIN`, `CONFIG` e `BANCO` pelos valores da instalação ao executar os comandos sugeridos.

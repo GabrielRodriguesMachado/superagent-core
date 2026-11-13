@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import json
 import os
 import re
@@ -40,7 +40,7 @@ def observe(db, task_id, reason, details, now):
 
 def warning(occurrence, thread_id):
     details = json.loads(occurrence["details"])
-    since = occurrence["first_seen_at"]
+    since = datetime.fromisoformat(occurrence["first_seen_at"]).astimezone(UTC).strftime("%d/%m/%Y às %H:%M UTC")
     if occurrence["reason"] == "pending_plan":
         return (f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n"
                 "Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão.")

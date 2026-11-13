@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import sqlite3
 
@@ -36,6 +36,52 @@ def failed(fake_bb, *, started=False, detail='Falha ao preparar a worktree'):
     fake_bb.configure(thread_status='error', logs={'thr_test_1': events})
 
 
+@pytest.mark.parametrize('first_seen_at', [
+    '2026-11-13T02:31:08.687196+00:00',
+    '2026-11-12T23:31:08.687196-03:00',
+])
+@pytest.mark.parametrize('reason, details, expected', [
+    ('pending_plan', {'revision': 2},
+     'O plano da revisão 2 aguarda aprovação desde DATA.\n\n'
+     'Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão.'),
+    ('stale_pr', {'pr_number': 12},
+     'A tarefa do PR #12 está sem atividade desde DATA.\n\n'
+     'Revise o PR #12, comente nele ou faça o merge.'),
+    ('thread_error', {'started': False, 'error': 'Falha registrada'},
+     'A thread está em erro desde DATA.\n\nCausa registrada:\n```\nFalha registrada\n```\n\n'
+     'Corrija a causa e execute recover task-1 --requester LOGIN --config CONFIG --database BANCO.'),
+    ('thread_error', {'started': True, 'error': 'Falha registrada'},
+     'A thread está em erro desde DATA.\n\nCausa registrada:\n```\nFalha registrada\n```\n\n'
+     'Envie uma mensagem à thread thr_test_1 no BB para continuar.'),
+    ('thread_error', {'started': None, 'error': 'causa ainda indisponível'},
+     'A thread está em erro desde DATA.\n\nCausa registrada:\n```\ncausa ainda indisponível\n```\n\n'
+     'Envie uma mensagem à thread thr_test_1 no BB para continuar.'),
+    ('pending_command', {'command': 'git status'},
+     'A tarefa aguarda aprovação de comando desde DATA.\n\n'
+     'Comando pedido (dado externo):\n```\ngit status\n```\n\n'
+     'Aprove ou negue o comando no BB, na thread thr_test_1.'),
+    ('uncertain_effect', [{'kind': 'tell', 'id': 'effect-1'}],
+     'A tarefa tem efeito incerto desde DATA.\n\n'
+     'Efeito tell: retry effect-1 --requester LOGIN --config CONFIG --database BANCO.\n\n'
+     'Confira o resultado e solicite a nova tentativa. O núcleo confere o recibo antes de liberar o envio.'),
+])
+def test_warning_text_formats_date_in_utc(first_seen_at, reason, details, expected):
+    occurrence = {'task_id': 'task-1', 'reason': reason, 'details': json.dumps(details),
+                  'first_seen_at': first_seen_at}
+    assert watchdog.warning(occurrence, 'thr_test_1') == expected.replace('DATA', '13/11/2026 às 02:31 UTC')
+
+
+def test_notice_converts_stored_offset_without_changing_timestamp(worker, config, database, fake_bb, fake_github):
+    first_seen_at = '2026-11-12T23:31:08.687196-03:00'
+    now = datetime.fromisoformat(first_seen_at)
+    failed(fake_bb)
+    sync(database, clock=lambda: now)
+    assert rows(database, 'watchdog_occurrences')[0]['first_seen_at'] == first_seen_at
+    dispatch(config, database, clock=lambda: now + timedelta(minutes=30))
+    assert 'desde 13/11/2026 às 02:31 UTC.' in fake_github.comments[0]['body']
+    assert rows(database, 'watchdog_occurrences')[0]['first_seen_at'] == first_seen_at
+
+
 @pytest.mark.parametrize('section', ['', '[watchdog]\n', '[watchdog]\nstale_minutes = 0\n',
                                     '[watchdog]\nstale_minutes = -1\n', '[watchdog]\nstale_minutes = "texto"\n',
                                     '[watchdog]\nstale_minutes = true\n', '[watchdog]\nstale_minutes = 1.5\n'])
@@ -61,7 +107,7 @@ def test_error_deadline_and_unique_notice(worker, config, database, fake_bb, fak
     assert notice['state'] == 'accepted'
     body = fake_github.comments[0]['body']
     assert 'provision_failed: Falha ao preparar a worktree' in body
-    assert at().isoformat() in body
+    assert '02/01/2026 às 00:00 UTC' in body
     assert ('recover ' + worker['id'] in body) == (not started)
     assert ('Envie uma mensagem à thread thr_test_1' in body) == started
     assert f'<!-- superagent-effect: {notice["id"]} -->' in body
@@ -187,7 +233,7 @@ def test_uncertain_effect_needs_human_retry(worker, config, database, run_cycle,
     assert len(warnings(database)) == 1
     body = fake_github.comments[0]['body']
     assert f"Efeito tell: retry {effect['id']}" in body
-    assert at().isoformat() in body
+    assert '02/01/2026 às 00:00 UTC' in body
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
     cycle(config, database, 60)
     assert len(fake_github.comments) == 1
@@ -485,5 +531,5 @@ def test_error_observed_even_when_log_fails(worker, config, database, fake_bb, f
     body = fake_github.comments[0]['body']
     assert ('recover ' in body) == log_recovers
     assert ('causa ainda indisponível' in body) == (not log_recovers)
-    assert at().isoformat() in body
+    assert '02/01/2026 às 00:00 UTC' in body
     assert rows(database, 'watchdog_occurrences')[0]['id'] == occurrence['id']
