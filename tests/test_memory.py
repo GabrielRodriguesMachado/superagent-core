@@ -214,7 +214,7 @@ def test_v22_migration_preserves_existing_rows(worker, database):
     for _ in range(2):
         db = store.connect(database)
         try:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
@@ -474,7 +474,7 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]

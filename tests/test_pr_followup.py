@@ -729,7 +729,7 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     for effect in expected['effects']:
         effect['tell_plan'] = 1 if effect['kind'] == 'tell' else None
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()
@@ -1004,7 +1004,7 @@ def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github
     assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
     assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
     with sqlite3.connect(database) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('''SELECT COUNT(*) FROM triggers JOIN effect_triggers ON identity = trigger_id
                              JOIN effects ON effect_id = effects.id WHERE dedupe_key = 'ci-limit' ''').fetchone()[0] == 2
@@ -1343,7 +1343,7 @@ def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     for _ in range(2):
         with store.connect(path) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
             for table in tables:

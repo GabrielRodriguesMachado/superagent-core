@@ -5,6 +5,9 @@ from pathlib import Path
 from .config import SuperagentError
 
 
+SCHEMA_VERSION = 27
+
+
 SCHEMA_V1 = """
 BEGIN;
 CREATE TABLE source_state (
@@ -697,7 +700,7 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 26
         if version == 26:
             db.executescript(MIGRATION_V27)
-        elif version != 27:
+        elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

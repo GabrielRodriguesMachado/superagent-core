@@ -590,7 +590,7 @@ def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, h
     for task in before['tasks']:
         task['pr_read_pending'] = 0
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     for plan in before['plan_revisions']:

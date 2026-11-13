@@ -207,7 +207,7 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
     for _ in range(2):
         db = store.connect(database)
         try:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 27
+            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(tables) | {'webhook_deliveries'}
             for table in tables:

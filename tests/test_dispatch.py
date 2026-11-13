@@ -9,7 +9,7 @@ import pytest
 from superagent import bb, cli
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import create_tasks, dispatch, recover, retry_effect
-from superagent.store import MIGRATION_V2, SCHEMA_V1, connect, list_triggers
+from superagent.store import SCHEMA_VERSION, MIGRATION_V2, SCHEMA_V1, connect, list_triggers
 from conftest import comment, issue, rows
 
 
@@ -328,7 +328,7 @@ def test_migration_from_v1_preserves_triggers_and_creates_tasks(tmp_path, config
     before = {table: rows(path, table) for table in ("source_state", "conversations", "triggers")}
     before['triggers'][0].update(task_id=None, path=None, line=None)
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 27
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     db.close()
     assert {table: rows(path, table) for table in before} == before
     assert rows(path, "tasks") == rows(path, "effects") == []
@@ -480,7 +480,7 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 27
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
