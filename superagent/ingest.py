@@ -95,7 +95,7 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
         count = 0
         db.executemany("UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = ? AND closed_at IS NULL", closures)
         for event in events:
-            if (event.kind == "issue" and not event.is_pull_request and event.closed_at is not None
+            if (event.kind == "issue" and event.closed_at is not None
                     and event.repository.casefold() == repository):
                 task = db.execute("""SELECT id, created_at FROM tasks WHERE conversation_url = ?
                                      AND closed_at IS NULL AND pr_number IS NULL""",
