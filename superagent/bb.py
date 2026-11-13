@@ -209,6 +209,13 @@ def completed_turn_seq(thread_id: str, after: int | None) -> int | None:
 
 
 def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):
+    for seq, status, final, request_effect_id in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
+        if status == "completed":
+            return seq, final, request_effect_id
+    return None, None, None
+
+
+def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None):
     final = request_effect_id = None
     # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
     next_request = initial_effect_id
@@ -229,10 +236,8 @@ def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=
             if item.get("type") == "agentMessage":
                 final = item.get("text")
         elif event["type"] == "turn/completed":
-            if event["data"].get("status") == "completed":
-                return event["seq"], final, request_effect_id
+            yield event["seq"], event["data"].get("status"), final, request_effect_id
             final = request_effect_id = None
-    return None, None, None
 
 
 def terminal(environment: str, command: list[str]) -> str:

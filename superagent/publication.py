@@ -37,7 +37,7 @@ def plan_comment(db, plan, *, changed_before_approval=False):
 
 def create_deliveries(db, api):
     tasks = db.execute("""
-        SELECT tasks.*, plan.revision, plan.plan, conversations.number,
+        SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number,
                EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                        AND dedupe_key = 'delivery:' || plan.revision) AS revision_delivered,
                (SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
@@ -57,7 +57,30 @@ def create_deliveries(db, api):
     for task in tasks:
         try:
             first_revision_delivery = not router and task["approval"] == "before_code" and not task["revision_delivered"]
-            if router:
+            message_plans = task["approval"] == "before_code" and task["interaction_id"] is None
+            if message_plans:
+                plan_effects = {row[0] for row in db.execute(
+                    "SELECT id FROM effects WHERE task_id = ? AND (kind = 'spawn' OR (kind = 'tell' AND tell_plan = 1))",
+                    (task["id"],),
+                )}
+                selected = None
+                # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
+                for seq, status, text, effect_id in bb.turn_results(task["thread_id"], task["last_evaluated_turn_seq"]):
+                    if status != "completed":
+                        if not router:
+                            selected = None
+                        continue
+                    if effect_id in plan_effects:
+                        if text:
+                            selected = None
+                            break
+                        continue
+                    if selected is None or not router:
+                        selected = seq, text, effect_id
+                if selected is None:
+                    continue
+                turn_seq, final_text, request_effect_id = selected
+            elif router:
                 turn_seq, final_text, request_effect_id = bb.next_completed_turn(task["thread_id"], task["last_evaluated_turn_seq"])
                 if turn_seq is None:
                     continue
@@ -68,7 +91,7 @@ def create_deliveries(db, api):
             env = bb.thread_environment(task["thread_id"])
             if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
-            if first_revision_delivery:
+            if first_revision_delivery and not message_plans:
                 turn_seq = bb.completed_turn_seq(task["thread_id"], task["last_evaluated_turn_seq"])
                 if turn_seq is None:
                     continue
