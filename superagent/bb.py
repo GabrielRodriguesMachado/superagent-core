@@ -66,6 +66,7 @@ def spawn(config: BBConfig, machine: str, title: str, prompt: str, *, base_branc
     result = call([
         "thread", "spawn", "--project", config.project, "--machine", machine,
         "--new-environment", "worktree", "--base-branch", base_branch, "--provider", config.provider, "--model", config.model,
+        *(["--reasoning-level", config.reasoning_level] if config.reasoning_level is not None else []),
         "--permission-mode", permission_mode, *(["--plan"] if plan else []), "--title", title, "--prompt-file", "-",
     ], prompt=prompt)
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:

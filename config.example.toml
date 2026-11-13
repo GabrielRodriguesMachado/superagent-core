@@ -15,6 +15,7 @@ project = "proj_3kn2zgan5c"
 machine = "dev-linux"
 provider = "claude-code"
 model = "claude-haiku-5-5"
+# reasoning_level = "high"
 
 [machines.dev-linux]
 permission_mode = "full"

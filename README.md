@@ -32,6 +32,10 @@ A máquina de `[bb].machine` deve existir em `[machines]`.
 Configurações antigas são recusadas com uma mensagem que cita `approval` e `machines`.
 O exemplo usa `at_pr`, `dev-linux` em `full` e `dev-mac` em `accept-edits`.
 A tabela `[bb]` exige `project`, `machine`, `provider` e `model`. Chaves desconhecidas são recusadas.
+A chave opcional `reasoning_level` aceita texto não vazio, sem espaços; por exemplo, `reasoning_level = "high"`.
+Não há nível padrão. Sem a chave, o comando de spawn permanece igual.
+Com a chave, o spawn envia `--reasoning-level <valor>`. Os tells não enviam essa opção.
+O nível vale para a thread inteira, inclusive os turnos seguintes.
 Informe `BB_SERVER_URL` no ambiente de execução para selecionar o servidor BB.
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
