@@ -1385,9 +1385,11 @@ A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
 O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
 Os testes de queda encerram o despacho após criar a thread ou entregar a mensagem simulada e verificam a recuperação do recibo.
 
-O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.49.0`, instalado por npm.
+O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.49.0`.
 Ele mantém as dependências do grupo `router` e suporta todas as políticas.
 O alvo `app-core` contém os mesmos executáveis, mas não instala o grupo `router`; use as políticas `explicit`, `candidate` ou `ignore`.
+Nos dois alvos, `uv` e `npm` ficam nos estágios de construção; as imagens finais recebem os artefatos instalados, sem essas ferramentas.
+O alvo `tests` mantém o `uv` e todos os grupos de dependências.
 `BB_DATA_DIR` aponta para `/var/lib/superagent/bb`; `BB_SERVER_URL` deve ser fornecido na execução.
 O banco deve ficar em um volume persistente. `ingest`, `sync` e `dispatch` executam somente um ciclo.
 Para manter o laço ativo e reiniciar após uma falha inesperada:
