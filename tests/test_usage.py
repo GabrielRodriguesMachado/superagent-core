@@ -221,14 +221,41 @@ def test_usage_by_day_type_total_current_price_readonly(usage_data, database, ro
         day, kind, count, missing, inputs, outputs, cost = values
         assert row == {'day': day, 'kind': kind, 'calls': count, 'failed_calls': int(kind in ('memory', 'total')),
                        'calls_without_usage': missing,
-                       'input_tokens': inputs, 'output_tokens': outputs, 'estimated_cost_usd': pytest.approx(cost)}
+                       'input_tokens': inputs, 'output_tokens': outputs, 'estimated_cost_usd': cost}
     router_file.write_text(router_file.read_text().replace('0.10', '0.20').replace('0.50', '1.00'))
     assert cli.main(['usage', '--config', str(router_file), '--database', str(database)]) == 0
     repriced = json.loads(capsys.readouterr().out)
     for old, new in zip(result, repriced, strict=True):
-        assert new == old | {'estimated_cost_usd': pytest.approx(2 * old['estimated_cost_usd'])}
+        assert new == old | {'estimated_cost_usd': 2 * old['estimated_cost_usd']}
     assert (database.read_bytes(), database.stat().st_mtime_ns) == before
     assert sqlite3.SQLITE_READ in actions
+
+
+@pytest.mark.parametrize('inputs,outputs,cost,total_cost', [
+    (4, 0, 0.0, 0.000001),
+    (8119, 1, 0.000812, 0.001625),
+    (8121, 1, 0.000813, 0.001625),
+])
+def test_usage_rounds_cost_after_summing_tokens(pending, router_config, router_file, run_cycle, capsys,
+                                              inputs, outputs, cost, total_cost):
+    route(router_config, pending, decide=lambda *_: AgentResult(decision('ignore'), inputs, outputs),
+          clock=lambda: CYCLE)
+    run_cycle([other_issue()], selected_config=router_config)
+    route(router_config, pending, decide=lambda *_: AgentResult(decision('ignore'), inputs, outputs),
+          clock=lambda: CYCLE + timedelta(days=1))
+
+    assert cli.main(['usage', '--config', str(router_file), '--database', str(pending)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == [
+        {'day': day, 'kind': kind, 'calls': count, 'failed_calls': 0, 'calls_without_usage': 0,
+         'input_tokens': count * inputs, 'output_tokens': count * outputs, 'estimated_cost_usd': expected_cost}
+        for day, kind, count, expected_cost in [
+            ('2026-01-02', 'triage', 1, cost),
+            ('2026-01-03', 'triage', 1, cost),
+            (None, 'total', 2, total_cost),
+        ]
+    ]
+    assert total_cost != sum(row['estimated_cost_usd'] for row in result[:-1])
 
 
 @pytest.mark.parametrize('policy', ['explicit', 'candidate', 'ignore'])

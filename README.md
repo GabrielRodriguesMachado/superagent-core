@@ -385,8 +385,11 @@ Com outra política, o comando retorna código 1 e `usage exige a política rout
 Se o banco estiver em uma versão anterior à 21, execute um ciclo normal para migrá-lo antes da consulta.
 
 O custo estimado usa `(input_tokens × input_price_per_mtok + output_tokens × output_price_per_mtok) / 1.000.000`.
+O campo `estimated_cost_usd` é arredondado para 6 casas decimais em cada linha e no total.
+O total é calculado sobre os tokens somados, antes do arredondamento, e não pela soma dos custos arredondados das linhas.
 A estimativa usa os preços da configuração atual, inclusive para chamadas antigas.
-Ela não considera os preços diferentes de leitura e escrita de cache, nem o custo de chamadas sem uso informado.
+Ela não distingue tokens de cache nem aplica preços específicos de leitura e escrita de cache.
+Chamadas sem uso informado não entram no custo estimado.
 Alterar os preços muda somente a estimativa; os tokens permanecem iguais.
 
 ## Avaliação da triagem

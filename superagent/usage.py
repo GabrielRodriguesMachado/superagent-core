@@ -75,6 +75,6 @@ def usage(config, database):
         for key in ('calls', 'failed_calls', 'calls_without_usage', 'input_tokens', 'output_tokens')
     }})
     for row in records:
-        row['estimated_cost_usd'] = (row['input_tokens'] * config.router.input_price_per_mtok
-                                     + row['output_tokens'] * config.router.output_price_per_mtok) / 1_000_000
+        row['estimated_cost_usd'] = round((row['input_tokens'] * config.router.input_price_per_mtok
+                                          + row['output_tokens'] * config.router.output_price_per_mtok) / 1_000_000, 6)
     return records
