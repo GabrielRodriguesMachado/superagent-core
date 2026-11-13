@@ -6,7 +6,7 @@ from uuid import uuid4
 from . import bb, publication, watchdog
 from .config import Config, SuperagentError
 from .store import connect
-from .github import PublicationAPI
+from .github import PublicationAPI, WORKER_EVENT_LIMIT
 
 
 def create_tasks(db, machine: str, approval: str) -> int:
@@ -206,7 +206,6 @@ PLAN_AUTHORIZATION = (
 )
 
 
-WORKER_EVENT_LIMIT = 10000
 WORKER_REQUEST_LIMIT = 64000
 WORKER_CUT = "\n[texto cortado pelo limite do worker]"
 

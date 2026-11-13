@@ -12,6 +12,11 @@ import httpx
 from .config import SuperagentError
 
 
+WORKER_EVENT_LIMIT = 10000
+CI_LOG_LIMIT = 3000
+CI_LOG_CUT = "[início do log cortado]\n"
+
+
 @dataclass(frozen=True)
 class Event:
     identity: str
@@ -152,7 +157,72 @@ def fetch_is_pull_request(client, repository, number, clock):
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
 
 
-def fetch_task_events(client, repository, task, clock):
+def fetch_job_log_tail(client, repository, check, clock):
+    try:
+        if (check.get("app") or {}).get("slug") != "github-actions":
+            return None
+        details = urlsplit(check.get("details_url") or "")
+        job = re.fullmatch(rf"/{re.escape(repository)}/(?:actions/runs/[0-9]+/job|runs/[0-9]+/jobs)/([0-9]+)",
+                           details.path, re.IGNORECASE)
+        if details.scheme != "https" or details.netloc != "github.com" or not job:
+            return None
+        response = client.get(f"https://api.github.com/repos/{repository}/actions/jobs/{job[1]}/logs",
+                              timeout=30, follow_redirects=False)
+        check_response(response, clock(), accepted=(302,))
+        if response.status_code != 302:
+            return None
+        location = httpx.URL(response.headers["location"])
+        if location.scheme != "https" or not location.host or location.userinfo:
+            return None
+        request = client.build_request("GET", location, timeout=30)
+        # O destino assinado não recebe a credencial, mesmo quando mantém o host.
+        del request.headers["authorization"]
+        response = client.send(request, auth=None, follow_redirects=False)
+        check_response(response, clock())
+        if response.headers.get("content-type", "").split(";")[0].strip() not in (
+                "text/plain", "application/octet-stream"):
+            return None
+        text = response.content.decode("utf-8")
+        if "\x00" in text:
+            return None
+        if len(text) > CI_LOG_LIMIT:
+            text = CI_LOG_CUT + text[-(CI_LOG_LIMIT - len(CI_LOG_CUT)):]
+        return text or None
+    except RateLimited:
+        raise
+    except (SuperagentError, httpx.HTTPError, httpx.InvalidURL,
+            ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return None
+
+
+def ci_failure_body(checks):
+    omitted = 0
+    while True:
+        body = json.dumps(checks + ([{"omitted_checks": omitted}] if omitted else []), ensure_ascii=False)
+        # body é JSON dentro de uma string JSON; o limite inclui os dois escapes.
+        event = {"kind": "ci_failure", "author": "", "title": "", "body": body}
+        excess = len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT
+        if excess <= 0:
+            return body
+        logs = [check for check in checks if "log_tail" in check]
+        if logs:
+            check = max(logs, key=lambda item: len(item["log_tail"]))
+            text = check["log_tail"].removeprefix(CI_LOG_CUT)
+            # Um caractere ocupa até sete posições após os dois escapes.
+            keep = len(check["log_tail"]) - max(1, excess // (7 * len(logs))) - len(CI_LOG_CUT)
+            if keep > 0:
+                check["log_tail"] = CI_LOG_CUT + text[-keep:]
+            else:
+                del check["log_tail"]
+        elif any("title" in check for check in checks):
+            check = max((check for check in checks if "title" in check), key=lambda item: len(item["title"]))
+            del check["title"]
+        else:
+            checks.pop()
+            omitted += 1
+
+
+def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
     endpoint = f"https://api.github.com/repos/{repository}"
     number = task["pr_number"]
     conversation = f"{endpoint}/issues/{number}"
@@ -177,10 +247,15 @@ def fetch_task_events(client, repository, task, clock):
                                 clock, key="check_runs")
             failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
             if failed and all(check["status"] == "completed" for check in checks):
-                body = json.dumps([{
+                failures = [{
                     "name": check["name"], "conclusion": check["conclusion"], "html_url": check["html_url"],
                     **({"title": check["output"]["title"]} if isinstance((check.get("output") or {}).get("title"), str) else {}),
-                } for check in failed], ensure_ascii=False)
+                } for check in failed]
+                if include_ci_logs:
+                    for check, failure in zip(failed, failures):
+                        if tail := fetch_job_log_tail(client, repository, check, clock):
+                            failure["log_tail"] = tail
+                body = ci_failure_body(failures)
                 # CI tem identidade por tarefa e commit, mesmo se o conjunto de falhas mudar.
                 event_id = identity("ci_failure", {"id": number, "body": [task["id"], commit]})
                 events.append(Event(event_id, "ci_failure", number, repository, number, conversation,
