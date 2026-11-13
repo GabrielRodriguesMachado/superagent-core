@@ -340,11 +340,13 @@ def test_notice_preserves_commands_and_redacts_known_values(worker, config, data
         assert command not in notice['body']
 
 
-def test_plan_approval_is_not_a_reason(worker, config, database, fake_bb):
+def test_at_pr_plan_interaction_is_not_a_reason(worker, config, database, fake_bb):
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET approval = 'at_pr'")
     fake_bb.configure(interactions=[interaction()])
     cycle(config, database, 0)
     cycle(config, database, 31)
-    assert len(rows(database, 'plan_revisions')) == 1
+    assert not rows(database, 'plan_revisions')
     assert not warnings(database) and not rows(database, 'watchdog_occurrences')
 
 
@@ -378,7 +380,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 19
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():

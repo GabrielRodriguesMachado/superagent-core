@@ -326,7 +326,7 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
     old_decisions = rows(database, 'router_decisions')
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 19
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         db.close()

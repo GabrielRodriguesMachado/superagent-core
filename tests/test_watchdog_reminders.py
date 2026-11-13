@@ -1,0 +1,311 @@
+from dataclasses import replace
+from datetime import datetime
+import importlib
+import json
+import sqlite3
+
+import httpx
+import pytest
+
+from conftest import comment, rows
+from superagent import store
+from superagent.config import Config, SuperagentError
+from superagent.dispatch import dispatch
+from superagent.plans import approve, sync
+from superagent.publication import enqueue
+from test_message_plans import finish
+from test_plans import interaction, worker
+from test_publication import completed
+from test_watchdog import at, failed, warnings
+
+
+@pytest.fixture(autouse=True)
+def advance(monkeypatch):
+    class Clock(datetime):
+        instant = at()
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+
+    for name in ('dispatch', 'publication', 'plans'):
+        monkeypatch.setattr(importlib.import_module(f'superagent.{name}'), 'datetime', Clock)
+
+    def move(minutes):
+        Clock.instant = at(minutes)
+    return move
+
+
+@pytest.fixture(params=['interaction', 'message'])
+def published_plan(request, worker, config, database, fake_bb):
+    if request.param == 'interaction':
+        fake_bb.configure(interactions=[interaction()])
+    else:
+        fake_bb.configure(commit_count=0)
+        finish(fake_bb)
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    return rows(database, 'plan_revisions')[0]
+
+
+@pytest.fixture
+def pr_task(worker, config, database, fake_bb):
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET approval = 'at_pr'")
+    completed(fake_bb)
+    config = replace(config, pr_stale_minutes=20)
+    dispatch(config, database)
+    assert rows(database, 'tasks')[0]['pr_number'] == 12
+    return config
+
+
+def test_plan_deadline_and_receipt_once(published_plan, config, database, fake_github, advance):
+    for minute in (0, 29.999):
+        advance(minute)
+        dispatch(config, database)
+        assert warnings(database) == []
+    advance(30)
+    dispatch(config, database)
+    notice, = warnings(database)
+    assert notice['state'] == 'accepted'
+    assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']
+    body = fake_github.comments[-1]['body']
+    assert 'revisão 1' in body and 'somente `/aprovar`' in body and 'pedir revisão' in body
+    assert body.endswith(f"<!-- superagent-effect: {notice['id']} -->")
+    for minute in (31, 60, 120):
+        advance(minute)
+        dispatch(config, database)
+    assert len(warnings(database)) == 1 and len(fake_github.comments) == 2
+
+
+@pytest.mark.parametrize('revision_at', [10, 40])
+def test_new_revision_restarts_plan_deadline(published_plan, config, database, fake_bb, fake_github, advance, revision_at):
+    if revision_at == 40:
+        advance(30)
+        dispatch(config, database)
+    notice_count = int(revision_at == 40)
+    first = rows(database, 'watchdog_occurrences')[0]
+    advance(revision_at)
+    if published_plan['interaction_id']:
+        fake_bb.configure(interactions=[interaction('plan-2')])
+    else:
+        db = store.connect(database)
+        with db:
+            effect_id = enqueue(db, published_plan['task_id'], 'tell', 'revision-request', {})
+            db.execute("UPDATE effects SET tell_plan = 1, state = 'accepted' WHERE id = ?", (effect_id,))
+        db.close()
+        finish(fake_bb, request_effect=effect_id)
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(revision_at).isoformat()
+    advance(revision_at + 29.999)
+    dispatch(config, database)
+    assert len(warnings(database)) == notice_count
+    advance(revision_at + 30)
+    dispatch(config, database)
+    assert len(warnings(database)) == notice_count + 1
+    assert 'revisão 2' in fake_github.comments[-1]['body']
+    second = rows(database, 'watchdog_occurrences')[-1]
+    assert second['id'] != first['id'] and second['first_seen_at'] == at(revision_at).isoformat()
+
+
+def test_requested_approval_stops_plan_reminder(published_plan, config, database, fake_bb, advance):
+    advance(10)
+    if published_plan['interaction_id']:
+        fake_bb.configure(approve={'raw': 'resposta perdida'})
+    approve(config, database, published_plan['task_id'], 1, 'alice')
+    assert rows(database, 'plan_revisions')[0]['approval_requested_at'] == at(10).isoformat()
+    advance(60)
+    dispatch(config, database)
+    assert warnings(database) == []
+    occurrence, = rows(database, 'watchdog_occurrences')
+    assert occurrence['closed_at'] == at(60).isoformat()
+
+
+def test_plan_deadline_starts_when_publication_is_confirmed(worker, config, database, fake_bb, advance):
+    fake_bb.configure(interactions=[interaction()])
+    sync(database)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+    advance(40)
+    dispatch(config, database)
+    assert not rows(database, 'watchdog_occurrences')
+    advance(60)
+    dispatch(config, database)
+    assert rows(database, 'watchdog_occurrences')[0]['first_seen_at'] == at(60).isoformat()
+    advance(89.999)
+    dispatch(config, database)
+    assert not warnings(database)
+    advance(90)
+    dispatch(config, database)
+    assert len(warnings(database)) == 1
+
+
+@pytest.mark.parametrize('end', ['approval', 'revision', 'closed'])
+def test_queued_plan_notice_loses_validity(published_plan, config, database, fake_bb, advance, end):
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+    advance(30)
+    dispatch(config, database)
+    notice, = warnings(database)
+    assert notice['state'] == 'pending'
+    advance(40)
+    if end == 'approval':
+        approve(config, database, published_plan['task_id'], 1, 'alice')
+    elif end == 'revision':
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT INTO plan_revisions(task_id, revision, interaction_id, plan) VALUES (?, 2, 'new', 'Novo plano')",
+                       (published_plan['task_id'],))
+    else:
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(40).isoformat(),))
+    advance(61)
+    dispatch(config, database)
+    assert warnings(database)[0]['state'] == 'pending'
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(61).isoformat()
+
+
+@pytest.mark.parametrize('value', ['0', '-1', 'true', '1.5', '"texto"'])
+def test_invalid_pr_timeout_is_rejected(config_file, value):
+    config_file.write_text(config_file.read_text().replace('stale_minutes = 30', f'stale_minutes = 30\npr_stale_minutes = {value}'))
+    with pytest.raises(SuperagentError, match='watchdog.pr_stale_minutes'):
+        Config.load(config_file)
+
+
+def test_pr_timeout_is_optional(config_file):
+    assert Config.load(config_file).pr_stale_minutes is None
+    config_file.write_text(config_file.read_text().replace('stale_minutes = 30', 'stale_minutes = 30\npr_stale_minutes = 20'))
+    assert Config.load(config_file).pr_stale_minutes == 20
+
+
+def test_pr_reminder_disabled_without_setting(pr_task, database, fake_github, advance):
+    advance(100)
+    dispatch(replace(pr_task, pr_stale_minutes=None), database)
+    assert not warnings(database)
+    assert len(fake_github.comments) == 1
+
+
+def test_pr_deadline_and_notice_do_not_restart_inactivity(pr_task, database, fake_github, run_cycle, advance):
+    advance(19.999)
+    dispatch(pr_task, database)
+    assert not warnings(database)
+    advance(20)
+    dispatch(pr_task, database)
+    notice, = warnings(database)
+    assert notice['state'] == 'accepted'
+    body = fake_github.comments[-1]['body']
+    assert 'PR #12' in body and 'Revise' in body and 'comente nele' in body and 'merge' in body
+    assert fake_github.comments[-1]['issue_url'].endswith('/7')
+    assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']
+    run_cycle(comments=[comment(**fake_github.comments[-1], created_at=at(20).isoformat())], now=at(21), selected_config=pr_task)
+    for minute in (21, 40, 100):
+        advance(minute)
+        dispatch(pr_task, database)
+    assert len(warnings(database)) == 1
+    occurrence, = rows(database, 'watchdog_occurrences')
+    assert occurrence['closed_at'] is None and occurrence['first_seen_at'] == at().isoformat()
+
+
+@pytest.mark.parametrize('activity', ['issue_event', 'pr_event', 'effect', 'edited_event'])
+def test_activity_closes_occurrence_and_next_idle_period_warns(pr_task, database, fake_github, run_cycle, advance, activity):
+    advance(20)
+    dispatch(pr_task, database)
+    advance(25)
+    if activity == 'effect':
+        db = store.connect(database)
+        with db:
+            enqueue(db, rows(database, 'tasks')[0]['id'], 'comment', 'activity', {'number': 7, 'body': 'Atualização'})
+        db.close()
+    else:
+        event = comment(id=999, user={'login': 'observer'}, body='Atividade nova', created_at=at(25).isoformat())
+        if activity == 'pr_event':
+            event['issue_url'] = 'https://api.github.com/repos/owner/project/issues/12'
+        if activity == 'edited_event':
+            event['created_at'] = at(-60).isoformat()
+        run_cycle(comments=[event], now=at(25), selected_config=pr_task)
+    dispatch(pr_task, database)
+    first, second = rows(database, 'watchdog_occurrences')
+    assert first['closed_at'] == at(25).isoformat()
+    assert second['first_seen_at'] == at(25).isoformat() and second['effect_id'] is None
+    advance(44.999)
+    dispatch(pr_task, database)
+    assert len(warnings(database)) == 1
+    advance(45)
+    dispatch(pr_task, database)
+    assert len(warnings(database)) == 2
+    advance(80)
+    dispatch(pr_task, database)
+    assert len(warnings(database)) == 2
+
+
+@pytest.mark.parametrize('merged', [False, True])
+def test_closed_pr_never_warns(pr_task, database, fake_github, run_cycle, advance, merged):
+    fake_github.failures[('GET', '/pulls/12')] = httpx.Response(200, json={'state': 'closed', 'merged': merged})
+    run_cycle(now=at(10), selected_config=pr_task)
+    assert rows(database, 'tasks')[0]['closed_reason'] == ('merged' if merged else 'closed')
+    advance(30)
+    dispatch(pr_task, database)
+    assert not warnings(database)
+    assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
+
+
+def test_queued_pr_notice_is_not_sent_after_activity(pr_task, database, run_cycle, fake_github, advance):
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(40).isoformat(),))
+    advance(20)
+    dispatch(pr_task, database)
+    assert warnings(database)[0]['state'] == 'pending'
+    run_cycle(comments=[comment(created_at=at(40).isoformat())], now=at(40), selected_config=pr_task)
+    advance(40)
+    dispatch(pr_task, database)
+    assert warnings(database)[0]['state'] == 'pending'
+    assert len(fake_github.comments) == 1
+
+
+def test_activity_prepared_during_dispatch_invalidates_notice(pr_task, database, fake_github, advance, monkeypatch):
+    from superagent import publication
+
+    def prepare(db, api):
+        with db:
+            enqueue(db, rows(database, 'tasks')[0]['id'], 'comment', 'new-delivery', {'number': 7, 'body': 'Entrega nova'})
+        return []
+    monkeypatch.setattr(publication, 'create_deliveries', prepare)
+    advance(20)
+    dispatch(pr_task, database)
+    assert warnings(database)[0]['state'] == 'pending'
+    assert len(fake_github.comments) == 2
+    assert fake_github.comments[-1]['body'].startswith('Entrega nova')
+
+
+def test_v19_migration_preserves_occurrences_and_constraints(worker, config, database, fake_bb, advance):
+    failed(fake_bb)
+    sync(database)
+    dispatch(config, database)
+    advance(30)
+    dispatch(config, database)
+    with sqlite3.connect(database) as db:
+        db.executescript('DROP TABLE watchdog_occurrences;')
+        db.executescript(store.MIGRATION_V11)
+        db.execute("INSERT INTO watchdog_occurrences VALUES (7, ?, 'thread_error', ?, ?, '{}', ?)",
+                   (worker['id'], at().isoformat(), at(30).isoformat(), warnings(database)[0]['id']))
+        db.execute("INSERT INTO watchdog_occurrences VALUES (12, ?, 'pending_command', ?, NULL, '{}', NULL)",
+                   (worker['id'], at(30).isoformat()))
+        db.execute('PRAGMA user_version = 18')
+        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+    db = store.connect(database)
+    try:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 19
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        for table, records in before.items():
+            assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == records
+        for reason in ('pending_plan', 'stale_pr'):
+            db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                       (worker['id'], reason, at(30).isoformat(), '{}'))
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                           (worker['id'], reason, at(30).isoformat(), '{}'))
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES ('missing', 'stale_pr', 'now', '{}')")
+    finally:
+        db.close()

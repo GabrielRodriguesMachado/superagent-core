@@ -467,6 +467,27 @@ COMMIT;
 """
 
 
+MIGRATION_V19 = """
+BEGIN IMMEDIATE;
+CREATE TABLE watchdog_occurrences_v19 (
+    id INTEGER PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    reason TEXT NOT NULL CHECK (reason IN ('thread_error', 'pending_command', 'uncertain_effect', 'pending_plan', 'stale_pr')),
+    first_seen_at TEXT NOT NULL,
+    closed_at TEXT,
+    details TEXT NOT NULL,
+    effect_id TEXT REFERENCES effects(id)
+);
+INSERT INTO watchdog_occurrences_v19 SELECT * FROM watchdog_occurrences;
+DROP TABLE watchdog_occurrences;
+ALTER TABLE watchdog_occurrences_v19 RENAME TO watchdog_occurrences;
+CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
+    WHERE closed_at IS NULL;
+PRAGMA user_version = 19;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -542,7 +563,10 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V18)
             db.execute("PRAGMA foreign_keys = ON")
-        elif version != 18:
+            version = 18
+        if version == 18:
+            db.executescript(MIGRATION_V19)
+        elif version != 19:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

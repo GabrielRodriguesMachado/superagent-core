@@ -40,6 +40,7 @@ class Config:
     stale_minutes: int
     router: RouterConfig | None = None
     network_machines: frozenset[str] = frozenset()
+    pr_stale_minutes: int | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -56,6 +57,7 @@ class Config:
             machines = data["machines"]
             watchdog = data["watchdog"]
             stale_minutes = watchdog["stale_minutes"]
+            pr_stale_minutes = watchdog.get("pr_stale_minutes")
             router = data.get("router")
             if policy == "router":
                 if (not isinstance(router, dict)
@@ -78,8 +80,9 @@ class Config:
                 and policy in ("explicit", "candidate", "ignore", "router")
                 and set(data) == ({"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                                   | ({"router"} if policy == "router" else set()))
-                and set(watchdog) == {"stale_minutes"}
+                and set(watchdog) - {"pr_stale_minutes"} == {"stale_minutes"}
                 and type(stale_minutes) is int and stale_minutes > 0
+                and (pr_stale_minutes is None or type(pr_stale_minutes) is int and pr_stale_minutes > 0)
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int and ci_fix_attempts > 0
                 and isinstance(bb, dict)
@@ -99,7 +102,8 @@ class Config:
                 return cls(repository, login, tuple(authors), policy, BBConfig(**bb), approval,
                            {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts, stale_minutes,
                            RouterConfig(**router) if router is not None else None,
-                           frozenset(name for name, machine in machines.items() if machine.get("network", False)))
+                           frozenset(name for name, machine in machines.items() if machine.get("network", False)),
+                           pr_stale_minutes)
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero).")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero).")
