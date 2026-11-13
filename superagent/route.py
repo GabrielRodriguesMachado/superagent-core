@@ -109,10 +109,21 @@ def requeue(config: Config, database: Path, number: int, requester: str, *, cloc
         db.close()
 
 
+def require_router_dependencies():
+    try:
+        import deepagents
+        import langchain_anthropic
+    except ModuleNotFoundError as error:
+        if error.name not in ("deepagents", "langchain_anthropic"):
+            raise
+        raise SuperagentError("Dependências do grupo router ausentes; instale com uv sync --group router.") from None
+
+
 def route(config: Config, database: Path, *, decide=None, summarize=None, remember=None, clock=lambda: datetime.now(UTC), transport=None):
     if config.policy != "router":
         return {"status": "disabled"}
     if decide is None:
+        require_router_dependencies()
         from .router_agent import decide as decide_with_model
         decide = decide_with_model
     result = {"conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},

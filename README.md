@@ -216,6 +216,12 @@ Falhas nessa consulta preservam o cursor e os eventos anteriores; limites da API
 
 ## Triagem com router
 
+As dependências do SDK pertencem ao grupo opcional `router`. Instale com `uv sync --frozen --group router`.
+Ao executar pelo `uv run`, inclua `--group router` para manter esse grupo instalado.
+As políticas `explicit`, `candidate` e `ignore` funcionam sem esse grupo.
+Sem essas dependências, `run` e `route` com `policy = "router"` falham na partida, antes de qualquer chamada de modelo.
+A mensagem indica o grupo `router` e o comando de instalação.
+
 Com `github.policy = "router"`, a tabela `[router]` é obrigatória. As cinco chaves não têm valor padrão:
 
 ```toml
@@ -1285,20 +1291,23 @@ O núcleo não arquiva a thread, não comenta o encerramento e não faz merge.
 O CI executa a suíte com Python 3.12 em cada pull request e push para `main`, pelo workflow `.github/workflows/ci.yml`.
 
 ```sh
-uv run --frozen python -m pytest -q
+uv run --frozen --all-groups python -m pytest -q
 docker build --target tests -t superagent-core-tests .
 docker run --rm --network none superagent-core-tests
 docker build --target app -t superagent-core-app .
+docker build --target app-core -t superagent-core-app-core .
 docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
   dispatch --config /data/config.toml --database /data/superagent.sqlite3
 ```
 
-O alvo padrão `tests` executa a suíte com Python 3.12 e o lock de dependências.
+O alvo padrão `tests` e o CI instalam todos os grupos e executam a suíte completa com Python 3.12 e o lock de dependências.
 A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
 O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
 Os testes de queda encerram o despacho após criar a thread ou entregar a mensagem simulada e verificam a recuperação do recibo.
 
 O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.49.0`, instalado por npm.
+Ele mantém as dependências do grupo `router` e suporta todas as políticas.
+O alvo `app-core` contém os mesmos executáveis, mas não instala o grupo `router`; use as políticas `explicit`, `candidate` ou `ignore`.
 `BB_DATA_DIR` aponta para `/var/lib/superagent/bb`; `BB_SERVER_URL` deve ser fornecido na execução.
 O banco deve ficar em um volume persistente. `ingest`, `sync` e `dispatch` executam somente um ciclo.
 Para manter o laço ativo e reiniciar após uma falha inesperada:

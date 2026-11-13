@@ -630,7 +630,7 @@ except ImportError:
     pass
 else:
     raise AssertionError('Controle positivo não tentou importar o SDK')
-assert attempts == ['router_agent']
+assert attempts == ['deepagents']
 '''
     completed = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stdout + completed.stderr
