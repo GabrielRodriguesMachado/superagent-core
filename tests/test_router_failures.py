@@ -173,6 +173,7 @@ def test_failure_write_error_is_sanitized_and_other_conversations_continue(pendi
 def test_v21_migration_preserves_existing_rows_and_usage(usage_data, database):
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE router_failures')
+        db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('PRAGMA user_version = 20')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid').fetchall() for table in tables}
@@ -182,7 +183,10 @@ def test_v21_migration_preserves_existing_rows_and_usage(usage_data, database):
     with pytest.raises(sqlite3.OperationalError, match='no such table: router_failures'):
         usage(usage_data, database)
     assert database.read_bytes() == original
-    db = store.connect(database)
+    db = sqlite3.connect(database)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    db.executescript(store.MIGRATION_V21)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 21
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []

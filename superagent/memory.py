@@ -155,11 +155,14 @@ def route_memory(db, config, result, calls, remember, clock):
             for note in accepted:
                 db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
                            (note['id'], repository, note['text'], task['id'], now.isoformat()))
-            db.execute('''DELETE FROM repository_notes WHERE id IN
+            evicted = [dict(note) for note in db.execute('''DELETE FROM repository_notes WHERE id IN
                           (SELECT id FROM repository_notes WHERE repository = ?
-                           ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)''', (repository, REPOSITORY_NOTE_LIMIT))
-            db.execute('UPDATE memory_calls SET state = ?, accepted = ?, discarded = ?, error = ?, input_tokens = ?, output_tokens = ? WHERE id = ?',
-                       (state, json.dumps(accepted, ensure_ascii=False), json.dumps(discarded, ensure_ascii=False), error, input_tokens, output_tokens, call_id))
+                           ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)
+                          RETURNING id, text, created_at''', (repository, REPOSITORY_NOTE_LIMIT))]
+            db.execute('UPDATE memory_calls SET state = ?, accepted = ?, discarded = ?, evicted = ?, error = ?, input_tokens = ?, output_tokens = ? WHERE id = ?',
+                       (state, json.dumps(accepted, ensure_ascii=False), json.dumps(discarded, ensure_ascii=False),
+                        json.dumps(evicted, ensure_ascii=False), error, input_tokens, output_tokens, call_id))
         result['notes_written'] += len(accepted)
+        result['notes_evicted'] += len(evicted)
         if error:
             result['memory_failed'].append({'task_id': task['id'], 'error': error})

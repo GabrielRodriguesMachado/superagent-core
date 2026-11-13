@@ -117,7 +117,7 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
         decide = decide_with_model
     result = {"conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
               "conversations_failed": [], "limit_reached": None, "questions_published": 0, "invalid_notices_published": 0,
-              "summaries_written": 0, "summaries_failed": [], "notes_written": 0, "memory_failed": []}
+              "summaries_written": 0, "summaries_failed": [], "notes_written": 0, "notes_evicted": 0, "memory_failed": []}
     db = connect(database)
     try:
         # Serializa route sem manter transação SQLite durante chamadas externas.

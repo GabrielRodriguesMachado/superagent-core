@@ -384,7 +384,7 @@ def test_v12_migration_preserves_application_data(worker, database, fake_bb, run
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 21
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 22
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
