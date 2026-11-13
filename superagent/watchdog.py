@@ -113,6 +113,38 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
     observe_reminder(db, task_id, "stale_pr", details, since, now)
 
 
+def observe_uncertain(db, task_id, now):
+    uncertain = {row['id']: dict(row) for row in db.execute("""
+        SELECT id, kind FROM effects WHERE task_id = ? AND state = 'uncertain'
+        AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
+        ORDER BY rowid
+    """, (task_id,))}
+    tracked = set()
+    for occurrence in db.execute("""SELECT watchdog_occurrences.*, effects.payload FROM watchdog_occurrences
+                                    LEFT JOIN effects ON effects.id = watchdog_occurrences.effect_id
+                                    WHERE watchdog_occurrences.task_id = ?
+                                    AND reason = 'uncertain_effect' AND closed_at IS NULL""",
+                                 (task_id,)).fetchall():
+        if occurrence['effect_id'] is None:
+            remaining = [effect for effect in json.loads(occurrence['details']) if effect['id'] in uncertain]
+        else:
+            # Versões anteriores alteravam details após o aviso; o payload preserva os efeitos realmente citados.
+            body = json.loads(occurrence['payload'])['body']
+            remaining = [effect for effect in uncertain.values()
+                         if f"Efeito {effect['kind']}: retry {effect['id']} --requester " in body]
+        tracked.update(effect['id'] for effect in remaining)
+        if not remaining:
+            db.execute("UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), occurrence['id']))
+        elif occurrence['effect_id'] is None:
+            db.execute("UPDATE watchdog_occurrences SET details = ? WHERE id = ?",
+                       (json.dumps(remaining, ensure_ascii=False), occurrence['id']))
+    new = [effect for effect_id, effect in uncertain.items() if effect_id not in tracked]
+    if new:
+        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+                      VALUES (?, 'uncertain_effect', ?, ?)""",
+                   (task_id, now.isoformat(), json.dumps(new, ensure_ascii=False)))
+
+
 def evaluate(db, stale_minutes, now, pr_stale_minutes=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -121,12 +153,7 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None):
         tasks = db.execute("""SELECT tasks.id, tasks.thread_id, conversations.number FROM tasks
                               JOIN conversations ON conversation_url = url WHERE closed_at IS NULL""").fetchall()
         for task in tasks:
-            uncertain = [dict(row) for row in db.execute("""
-                SELECT id, kind FROM effects WHERE task_id = ? AND state = 'uncertain'
-                AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
-                ORDER BY rowid
-            """, (task["id"],))]
-            observe(db, task["id"], "uncertain_effect", uncertain or None, now)
+            observe_uncertain(db, task["id"], now)
             observe_reminders(db, task["id"], now, pr_stale_minutes)
             for occurrence in db.execute("""SELECT * FROM watchdog_occurrences
                                             WHERE task_id = ? AND closed_at IS NULL AND effect_id IS NULL""",

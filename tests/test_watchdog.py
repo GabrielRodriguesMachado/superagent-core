@@ -11,6 +11,7 @@ from superagent import cli, store, watchdog
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import sync
+from superagent.publication import enqueue
 from superagent.store import list_tasks
 from test_plans import interaction, worker
 from test_run import Cycles
@@ -245,6 +246,139 @@ def test_uncertain_effect_needs_human_retry(worker, config, database, run_cycle,
     assert occurrence['closed_at'] == at(61).isoformat()
 
 
+def uncertain_comment(database, task_id, key):
+    db = store.connect(database)
+    try:
+        with db:
+            effect_id = enqueue(db, task_id, 'comment', key, {'number': 7, 'body': key})
+            db.execute("UPDATE effects SET state = 'uncertain' WHERE id = ?", (effect_id,))
+        return effect_id
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize('resolve_first', [True, False])
+@pytest.mark.parametrize('legacy_details', [False, True])
+def test_new_uncertain_effect_gets_its_own_notice(worker, config, database, run_cycle, fake_bb, fake_github,
+                                               resolve_first, legacy_details):
+    first = uncertain_tell(config, database, run_cycle, fake_bb)
+    cycle(config, database, 30)
+    assert len(fake_github.comments) == 1
+    assert f"retry {first['id']} " in fake_github.comments[0]['body']
+    if resolve_first:
+        assert retry_effect(config, database, first['id'], 'alice')['state'] == 'pending'
+        fake_bb.configure(tell={})
+    second = uncertain_comment(database, worker['id'], 'second')
+    if legacy_details:
+        details = ([] if resolve_first else [{'id': first['id'], 'kind': 'tell'}]) + [{'id': second, 'kind': 'comment'}]
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE watchdog_occurrences SET details = ? WHERE reason = 'uncertain_effect'", (json.dumps(details),))
+    cycle(config, database, 31)
+    cycle(config, database, 60.999)
+    assert len(fake_github.comments) == 1
+    cycle(config, database, 61)
+    assert len(fake_github.comments) == 2
+    body = fake_github.comments[1]['body']
+    assert f'Efeito comment: retry {second} --requester LOGIN --config CONFIG --database BANCO.' in body
+    assert first['id'] not in body
+    for minute in (62, 91, 150):
+        cycle(config, database, minute)
+    assert len(warnings(database)) == len(fake_github.comments) == 2
+
+
+@pytest.mark.parametrize('resolved_count', [0, 1, 2])
+def test_uncertain_group_omits_effects_resolved_before_deadline(worker, config, database, fake_github, resolved_count):
+    effects = [uncertain_comment(database, worker['id'], key) for key in ('first', 'second')]
+    cycle(config, database, 0)
+    for effect_id in effects[:resolved_count]:
+        assert retry_effect(config, database, effect_id, 'alice')['state'] == 'pending'
+    cycle(config, database, 10)
+    cycle(config, database, 29.999)
+    assert not warnings(database)
+    cycle(config, database, 30)
+    notices = warnings(database)
+    assert len(notices) == int(resolved_count < 2)
+    if notices:
+        body = json.loads(notices[0]['payload'])['body']
+        for effect_id in effects[resolved_count:]:
+            assert f'retry {effect_id} ' in body
+        for effect_id in effects[:resolved_count]:
+            assert effect_id not in body
+        assert fake_github.comments[-1]['body'].startswith(body)
+    cycle(config, database, 90)
+    assert warnings(database) == notices
+
+
+def test_new_uncertain_effect_does_not_inherit_pending_deadline(worker, config, database, fake_github):
+    first = uncertain_comment(database, worker['id'], 'first')
+    cycle(config, database, 0)
+    second = uncertain_comment(database, worker['id'], 'second')
+    cycle(config, database, 20)
+    cycle(config, database, 29.999)
+    assert not warnings(database)
+    cycle(config, database, 30)
+    assert len(fake_github.comments) == 1
+    assert f'retry {first} ' in fake_github.comments[0]['body']
+    assert second not in fake_github.comments[0]['body']
+    cycle(config, database, 49.999)
+    assert len(fake_github.comments) == 1
+    cycle(config, database, 50)
+    assert len(fake_github.comments) == 2
+    assert f'retry {second} ' in fake_github.comments[1]['body']
+    assert first not in fake_github.comments[1]['body']
+
+
+@pytest.mark.parametrize('close_at', [10, 31])
+def test_closed_task_does_not_send_uncertain_notice(worker, config, database, fake_github, close_at):
+    uncertain_comment(database, worker['id'], 'first')
+    cycle(config, database, 0)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+    cycle(config, database, close_at - 1)
+    assert len(warnings(database)) == int(close_at == 31)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(close_at).isoformat(),))
+    cycle(config, database, 61)
+    assert not fake_github.comments
+    assert all(row['closed_at'] is not None for row in rows(database, 'watchdog_occurrences'))
+    assert all(row['state'] == 'pending' for row in warnings(database))
+
+
+def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker, config, database):
+    uncertain_comment(database, worker['id'], 'first')
+    cycle(config, database, 0)
+    cycle(config, database, 30)
+    with sqlite3.connect(database) as db:
+        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, closed_at, details)
+                      VALUES (?, 'thread_error', ?, ?, '{}')""", (worker['id'], at().isoformat(), at(1).isoformat()))
+        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+                      VALUES (?, 'pending_command', ?, '{"command": "ls"}')""", (worker['id'], at().isoformat()))
+        db.execute('DROP INDEX one_open_watchdog_reason')
+        db.execute('CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason) WHERE closed_at IS NULL')
+        db.execute('PRAGMA user_version = 19')
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+    db = store.connect(database)
+    try:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 20
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        for table, records in before.items():
+            assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == records
+        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+                      VALUES (?, 'uncertain_effect', ?, '[]')""", (worker['id'], at(31).isoformat()))
+        for reason in ('thread_error', 'pending_plan', 'stale_pr'):
+            db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                       (worker['id'], reason, at(31).isoformat(), '{}'))
+        for reason in ('thread_error', 'pending_command', 'pending_plan', 'stale_pr'):
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                           (worker['id'], reason, at(31).isoformat(), '{}'))
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES ('missing', 'uncertain_effect', 'now', '[]')")
+    finally:
+        db.close()
+
+
 def test_uncertain_notice_does_not_warn_about_itself(worker, config, database, fake_bb, fake_github):
     failed(fake_bb)
     cycle(config, database, 0)
@@ -426,7 +560,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 19
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 20
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():
