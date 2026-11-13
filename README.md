@@ -970,6 +970,12 @@ Na avaliação da entrega, o núcleo lê somente eventos posteriores a `last_eva
 Sem `seq` gravado, o núcleo lê desde o início.
 Ao capturar uma revisão por mensagem, o núcleo avança `last_evaluated_turn_seq` até o turno do plano na mesma transação.
 Assim, turnos usados como plano não geram entrega, aviso de execução sem alteração nem resumo do router.
+Na avaliação da entrega, o núcleo também identifica os pedidos de plano por mensagem nos turnos lidos do log.
+Se encontrar um plano concluído com resposta final ainda sem revisão, não prepara push, PR, comentário de turno nem resumo.
+Essa proteção cobre planos concluídos entre o `sync` e o `dispatch`, inclusive quando o worker fez commit durante o plano.
+O próximo `sync` cria a revisão, que mantém a entrega bloqueada até sua aprovação.
+Turnos de plano sem resposta final não geram entrega nem revisão e não bloqueiam os turnos seguintes.
+A proteção vale para `explicit` e `router`; planos por interação e tarefas `at_pr` mantêm o fluxo existente.
 Mesmo após aceitar a aprovação, a entrega espera um turno de implementação concluído posterior ao último plano.
 Em `at_pr`, o núcleo grava o `seq` do último turno concluído avaliado, inclusive quando não há entrega nova.
 Em `before_code`, também grava esse `seq` e dispensa o terminal para turnos já avaliados, inclusive na primeira entrega de uma revisão.
