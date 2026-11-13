@@ -258,16 +258,64 @@ def ci_failure_body(checks):
             omitted += 1
 
 
-def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
+def fetch_task_pr(client, repository, task, clock):
     endpoint = f"https://api.github.com/repos/{repository}"
-    number = task["pr_number"]
-    conversation = f"{endpoint}/issues/{number}"
     try:
-        response = client.get(f"{endpoint}/pulls/{number}", timeout=30, follow_redirects=False)
+        response = client.get(f"{endpoint}/pulls/{task['pr_number']}", timeout=30, follow_redirects=False)
         check_response(response, clock())
         pr = response.json()
         if pr["state"] not in ("open", "closed") or not isinstance(pr["merged"], bool):
             raise ValueError("Estado do PR inválido")
+        delivered = task["last_delivered_commit"]
+        head = (pr.get("head") or {}).get("sha")
+        base = pr.get("base") or {}
+        if (pr["state"] != "open" or not delivered or not head or head == delivered
+                or not base.get("ref")):
+            return pr, None
+        response = client.get(endpoint, timeout=30, follow_redirects=False)
+        check_response(response, clock())
+        default_branch = response.json()["default_branch"]
+        if not isinstance(default_branch, str) or not default_branch:
+            raise ValueError("Branch padrão inválida")
+        if base["ref"] != default_branch:
+            return pr, None
+        if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                   for sha in (head, base["sha"])):
+            raise ValueError("Commits do PR inválidos")
+        commit = head
+        for _ in range(10):
+            response = client.get(f"{endpoint}/commits/{commit}", timeout=30, follow_redirects=False)
+            check_response(response, clock())
+            parents = response.json()["parents"]
+            if not isinstance(parents, list):
+                raise ValueError("Pais do commit inválidos")
+            if len(parents) != 2:
+                return pr, None
+            first, second = (parent["sha"] for parent in parents)
+            if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                       for sha in (first, second)):
+                raise ValueError("Pais do commit inválidos")
+            if second != base["sha"]:
+                response = client.get(f"{endpoint}/compare/{second}...{base['sha']}",
+                                      params={"per_page": 1}, timeout=30, follow_redirects=False)
+                check_response(response, clock())
+                if response.json()["merge_base_commit"]["sha"] != second:
+                    return pr, None
+            if first == delivered:
+                return pr, head
+            commit = first
+        return pr, None
+    except httpx.HTTPError:
+        raise SuperagentError("Falha de comunicação com o GitHub.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        raise SuperagentError("Resposta inválida do GitHub.") from None
+
+
+def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
+    endpoint = f"https://api.github.com/repos/{repository}"
+    number = task["pr_number"]
+    conversation = f"{endpoint}/issues/{number}"
+    try:
         if pr["state"] == "closed":
             return "merged" if pr["merged"] else "closed", [], True
         events = []

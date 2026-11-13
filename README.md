@@ -185,7 +185,7 @@ Sem tarefa marcada e sem conferência, não faz leituras por tarefa no GitHub.
 Cada leitura reutiliza estado do PR, revisões, checks, trecho do log e detecção de conflito existentes.
 A identidade do aviso de CI continua por tarefa e commit. Um aviso já persistido impede nova leitura do log.
 O GitHub não envia evento quando surge conflito; as marcações por push e PR e a conferência permitem detectá-lo.
-Se a leitura concluir com `mergeable` booleano, a marca sai junto da gravação dos resultados.
+Se a leitura concluir com `mergeable` booleano e sem adoção de atualização pendente, a marca sai junto da gravação dos resultados.
 Se o estado de merge continuar desconhecido, a tarefa fica marcada para o próximo ciclo, inclusive após uma conferência.
 O encerramento da tarefa também retira a marca. Falha de leitura mantém a marca e entra em `tasks_failed`, sem bloquear outras tarefas.
 Limite de taxa não apaga marcas nem impede processar entregas; mantém o tratamento e a atomicidade atuais da API.
@@ -1246,6 +1246,25 @@ Mudanças de localização não geram outro Trigger. Uma edição do corpo gera 
 A mensagem inclui `path` e a linha: `line` quando for número, ou `original_line` caso contrário.
 Revisões incluem corpo e estado na identidade.
 Uma edição gera outro Trigger; reler conteúdo igual não duplica o evento.
+
+Antes de consultar o CI, o núcleo pode adotar uma atualização de branch já existente no PR, como a criada por `Update branch` no GitHub.
+O PR deve estar aberto, usar a branch padrão como base e ter head diferente de `last_delivered_commit`.
+A partir do head, a cadeia pelo primeiro pai deve chegar ao commit entregue em até 10 commits.
+Cada commit deve ter exatamente dois pais, e o segundo deve pertencer ao histórico da branch padrão.
+A aceitação usa essa estrutura do histórico; autor, committer e assinatura não acrescentam critérios.
+Commits de outra origem que não atendam a essa estrutura, incluindo commits comuns com um pai, mantêm o comportamento anterior.
+
+Para adotar, a thread deve estar ociosa, a worktree deve estar limpa e o HEAD local deve ser igual a `last_delivered_commit`.
+O núcleo executa `git fetch origin` e `git merge --ff-only <head-do-PR>` pelo terminal do BB, no mesmo ambiente usado pelo push.
+Esse avanço não cria commit de merge, não executa rebase e não resolve conflitos.
+Somente após o fast-forward bem-sucedido, o núcleo grava o novo `last_delivered_commit` e passa a acompanhar seu CI.
+Se o fetch ou o fast-forward falhar, o commit entregue não muda; `tasks_failed` registra a falha e outras tarefas continuam.
+Se uma condição local impedir o avanço, o núcleo tenta novamente no próximo ciclo, sem criar evento para o worker.
+No modo webhook, a tarefa permanece com `pr_read_pending`, inclusive quando a reconciliação periódica detectou a atualização.
+A adoção já concluída permanece gravada se uma consulta posterior falhar; a leitura pendente permite acompanhar o CI no ciclo seguinte disponível.
+As novas consultas preservam o tratamento de limite de taxa e de falhas por tarefa.
+A regra também vale sem webhook, quando todas as tarefas abertas com PR são consultadas a cada ciclo.
+Os avisos de CI com log, a detecção de conflito e a publicação da entrega seguinte mantêm suas regras existentes.
 
 Uma falha de CI exige todos os check runs concluídos e ao menos um com `failure` ou `timed_out`.
 Sem check runs, com algum em andamento ou sem falha, o núcleo não cria Trigger de CI.
