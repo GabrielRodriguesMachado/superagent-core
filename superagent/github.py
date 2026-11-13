@@ -269,7 +269,7 @@ def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
         if pr["state"] not in ("open", "closed") or not isinstance(pr["merged"], bool):
             raise ValueError("Estado do PR inválido")
         if pr["state"] == "closed":
-            return "merged" if pr["merged"] else "closed", []
+            return "merged" if pr["merged"] else "closed", [], True
         events = []
         if pr.get("mergeable") is False:
             commits = {"head_sha": pr["head"]["sha"], "base_sha": pr["base"]["sha"]}
@@ -301,7 +301,7 @@ def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
                 event_id = identity("ci_failure", {"id": number, "body": [task["id"], commit]})
                 events.append(Event(event_id, "ci_failure", number, repository, number, conversation,
                                     True, "", "", body, clock().isoformat()))
-        return None, events
+        return None, events, isinstance(pr.get("mergeable"), bool)
     except httpx.HTTPError:
         raise SuperagentError("Falha de comunicação com o GitHub.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):

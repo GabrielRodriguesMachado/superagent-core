@@ -339,11 +339,11 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
         plan.update(turn_seq=None, approval_effect_id=None)
     expected['tasks'][0]['approval'] = 'before_code'
     expected['tasks'][0]['last_evaluated_turn_seq'] = None
-    expected['tasks'][0].update(closed_at=None, closed_reason=None)
+    expected['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0)
     expected['triggers'][0].update(task_id=None, path=None, line=None)
     expected['effects'][0]['tell_plan'] = None
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 25
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 26
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == expected
