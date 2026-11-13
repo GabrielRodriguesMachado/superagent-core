@@ -120,7 +120,8 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
             behavior = state.get("count", {})
             output = str(state.get("commit_count", 1))
-        elif command == ["git", "status", "--porcelain"]:
+        elif command in (["git", "status", "--porcelain"],
+                         ["git", "status", "--porcelain", "--untracked-files=no"]):
             behavior = state.get("git_status", {})
             output = state.get("dirty", "")
         elif command == ["git", "fetch", "origin"]:

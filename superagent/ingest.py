@@ -155,7 +155,7 @@ def advance_worktree(task, head):
     env = bb.thread_environment(task["thread_id"])
     if env is None:
         return False
-    if bb.terminal(env["id"], ["git", "status", "--porcelain"]):
+    if bb.terminal(env["id"], ["git", "status", "--porcelain", "--untracked-files=no"]):
         return False
     if bb.head_commit(env["id"]) != task["last_delivered_commit"]:
         return False

@@ -129,7 +129,7 @@ def test_local_condition_defers_until_next_cycle(delivered, database, fake_bb, u
         with sqlite3.connect(database) as db:
             db.execute('UPDATE tasks SET pr_read_pending = 1')
     fake_bb.configure(thread_status='running' if condition == 'running' else 'idle',
-                      dirty='?? pending.txt' if condition == 'dirty' else '',
+                      dirty=' M worker.txt' if condition == 'dirty' else '',
                       commit='d' * 40 if condition == 'different_head' else DELIVERED)
     assert poll(delivered, database, update_feed, schedule)['tasks_failed'] == []
     task, = rows(database, 'tasks')
@@ -246,7 +246,10 @@ def test_adoption_keeps_conflict_detection(delivered, database, update_feed):
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
 
 
-def test_next_delivery_pushes_after_real_fast_forward(delivered, database, fake_bb, update_feed, tmp_path, monkeypatch):
+@pytest.mark.parametrize('tracked_change', [None, 'unstaged', 'staged'],
+                         ids=['untracked-only', 'tracked-unstaged', 'tracked-staged'])
+def test_next_delivery_pushes_after_real_fast_forward(delivered, database, fake_bb, update_feed, tmp_path, monkeypatch,
+                                                     tracked_change):
     remote = tmp_path / 'origin.git'
     author = tmp_path / 'author'
     worker = tmp_path / 'worker'
@@ -271,6 +274,10 @@ def test_next_delivery_pushes_after_real_fast_forward(delivered, database, fake_
     previous = git(author, 'rev-parse', 'HEAD')
     git(author, 'push', '-u', 'origin', 'worker')
     git(tmp_path, 'clone', '--branch', 'worker', str(remote), str(worker))
+    cache = worker / '__pycache__' / 'cached.pyc'
+    cache.parent.mkdir()
+    cache.write_bytes(b'untracked cache')
+    assert git(worker, 'status', '--porcelain') == '?? __pycache__/'
     git(author, 'switch', 'main')
     (author / 'base.txt').write_text('updated\n')
     git(author, 'commit', '-am', 'advance base')
@@ -302,8 +309,17 @@ def test_next_delivery_pushes_after_real_fast_forward(delivered, database, fake_
         return {'status': 'exited', 'exitCode': result.returncode, 'output': result.stdout + result.stderr}
 
     monkeypatch.setattr(bb, 'call', call)
+    if tracked_change:
+        (worker / 'worker.txt').write_text('pending tracked change\n')
+        if tracked_change == 'staged':
+            git(worker, 'add', 'worker.txt')
+        assert poll(delivered, database, update_feed)['tasks_failed'] == []
+        assert git(worker, 'rev-parse', 'HEAD') == rows(database, 'tasks')[0]['last_delivered_commit'] == previous
+        assert ['git', 'merge', '--ff-only', updated] not in terminal_calls
+        git(worker, 'restore', '--staged', '--worktree', 'worker.txt')
     assert poll(delivered, database, update_feed)['tasks_failed'] == []
     assert git(worker, 'rev-parse', 'HEAD') == rows(database, 'tasks')[0]['last_delivered_commit'] == updated
+    assert cache.read_bytes() == b'untracked cache'
     assert (worker / 'base.txt').read_text() == 'updated\n'
     for key, value in [('user.name', 'Test'), ('user.email', 'test@example.com')]:
         git(worker, 'config', key, value)

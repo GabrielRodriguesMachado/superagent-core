@@ -1254,7 +1254,9 @@ Cada commit deve ter exatamente dois pais, e o segundo deve pertencer ao histór
 A aceitação usa essa estrutura do histórico; autor, committer e assinatura não acrescentam critérios.
 Commits de outra origem que não atendam a essa estrutura, incluindo commits comuns com um pai, mantêm o comportamento anterior.
 
-Para adotar, a thread deve estar ociosa, a worktree deve estar limpa e o HEAD local deve ser igual a `last_delivered_commit`.
+Para adotar, a thread deve estar ociosa e o HEAD local deve ser igual a `last_delivered_commit`.
+Arquivos rastreados não podem ter alterações, preparadas ou não.
+Arquivos não rastreados não adiam a adoção; se houver colisão, o próprio fast-forward falha e segue o tratamento existente.
 O núcleo executa `git fetch origin` e `git merge --ff-only <head-do-PR>` pelo terminal do BB, no mesmo ambiente usado pelo push.
 Esse avanço não cria commit de merge, não executa rebase e não resolve conflitos.
 Somente após o fast-forward bem-sucedido, o núcleo grava o novo `last_delivered_commit` e passa a acompanhar seu CI.
