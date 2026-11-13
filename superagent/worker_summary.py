@@ -26,13 +26,15 @@ def daily_calls(db, repository, day):
     return db.execute("""SELECT
         (SELECT COUNT(*) FROM router_decisions JOIN conversations ON conversation_url = url
          WHERE lower(repository) = ? AND substr(created_at, 1, 10) = ?) +
+        (SELECT COUNT(*) FROM router_failures JOIN conversations ON conversation_url = url
+         WHERE lower(repository) = ? AND substr(created_at, 1, 10) = ?) +
         (SELECT COUNT(*) FROM worker_summaries JOIN tasks ON tasks.id = worker_summaries.task_id
          JOIN conversations ON conversation_url = url
          WHERE lower(repository) = ? AND substr(attempted_at, 1, 10) = ?) +
         (SELECT COUNT(*) FROM memory_calls JOIN tasks ON tasks.id = memory_calls.task_id
          JOIN conversations ON conversation_url = url
          WHERE lower(repository) = ? AND substr(attempted_at, 1, 10) = ?)""",
-        (repository, day, repository, day, repository, day)).fetchone()[0]
+        (repository, day, repository, day, repository, day, repository, day)).fetchone()[0]
 
 
 def route_summaries(db, config, result, calls, summarize, clock):

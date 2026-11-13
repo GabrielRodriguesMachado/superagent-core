@@ -548,6 +548,17 @@ COMMIT;
 """
 
 
+MIGRATION_V24 = """
+BEGIN IMMEDIATE;
+ALTER TABLE router_failures ADD COLUMN publication_required INTEGER NOT NULL DEFAULT 0
+    CHECK (publication_required IN (0, 1));
+ALTER TABLE router_failures ADD COLUMN receipt TEXT;
+ALTER TABLE router_failures ADD COLUMN publication_error TEXT;
+PRAGMA user_version = 24;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -640,7 +651,10 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V23)
             db.execute("PRAGMA foreign_keys = ON")
-        elif version != 23:
+            version = 23
+        if version == 23:
+            db.executescript(MIGRATION_V24)
+        elif version != 24:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

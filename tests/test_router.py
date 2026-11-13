@@ -269,14 +269,14 @@ def test_execution_failure_isolated_retry_and_cli(pending, router_config, router
         if context['conversation']['number'] == 7:
             raise RuntimeError('falha interna')
         return decision('ignore')
-    monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide))
+    monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide, clock=lambda: CYCLE))
     assert cli.main(['route', '--config', str(router_file), '--database', str(pending)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert calls == [7, 8]
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha na execução do router: RuntimeError.'}]
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['router_pending', 'ignored']
     assert len(rows(pending, 'router_decisions')) == 1
-    result = route(router_config, pending, decide=lambda *_: decision())
+    result = route(router_config, pending, decide=lambda *_: decision(), clock=lambda: CYCLE + timedelta(minutes=1))
     assert result['conversations_decided']['start_task'] == 1
     assert len(rows(pending, 'router_decisions')) == 2
 
@@ -452,7 +452,7 @@ def test_model_secret_not_in_results_logs_or_database(pending, router_config, ro
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
     def decide(*args):
         raise error_type('SDK request failed: ' + secret)
-    monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide))
+    monkeypatch.setattr(cli, 'route', lambda config, path: route(config, path, decide=decide, clock=lambda: CYCLE))
     assert cli.main(['route', '--config', str(router_file), '--database', str(pending)]) == 1
     failed = capsys.readouterr()
     route(router_config, pending, decide=ask)
@@ -488,7 +488,7 @@ def test_v10_preserves_populated_v9(tmp_path):
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 23
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 24
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
     finally:

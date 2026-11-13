@@ -171,11 +171,11 @@ Cada chamada recebe os identificadores pendentes e acesso ao histórico completo
 Eventos recebidos durante a chamada ficam para o próximo ciclo.
 Apesar dos nomes `daily_event_limit` e `cycle_event_limit`, a unidade dos limites é a chamada por conversa, não cada evento.
 O ciclo admite no máximo `cycle_event_limit` chamadas, incluindo falhas de execução.
-O limite diário soma decisões de triagem gravadas, chamadas de resumo iniciadas e chamadas de memória iniciadas, por repositório e dia UTC.
-Saídas inválidas contam. Falhas de execução da triagem não consomem o limite diário; falhas de resumo e memória consomem. O próximo dia UTC inicia uma nova contagem.
+O limite diário soma decisões e falhas de triagem gravadas, chamadas de resumo iniciadas e chamadas de memória iniciadas, por repositório e dia UTC.
+Saídas inválidas e falhas de execução da triagem, do resumo e da memória consomem o limite diário. O próximo dia UTC inicia uma nova contagem.
 Com qualquer limite atingido, as conversas de triagem restantes ficam pendentes, sem chamada ao modelo.
 A prioridade do ciclo é triagem, resumos e memória, nessa ordem.
-Perguntas e avisos de decisão inválida continuam sendo reconciliados e publicados, mesmo quando o limite impede novas decisões.
+Perguntas e avisos de decisão inválida ou de falhas seguidas continuam sendo reconciliados e publicados, mesmo quando o limite impede novas decisões.
 
 O núcleo valida `action`, `reason` e `question` antes de executar:
 
@@ -217,7 +217,12 @@ O núcleo não devolve esses eventos à fila automaticamente. Uma exceção de e
 Uma falha do SDK, da API, do prazo ou do limite de passos mantém os eventos pendentes, sem decisão gravada.
 O erro informa somente a classe da exceção, como `Falha na execução do router: AnthropicConnectionError.`
 A saída não inclui mensagem interna da exceção, corpo da requisição ou cabeçalhos.
-O próximo ciclo tenta novamente. O SDK não repete requisições automaticamente.
+Após uma falha gravada, a próxima tentativa da conversa espera 1, 2, 4, 8, 16, 32 e, depois, no máximo 60 minutos.
+A espera conta desde a última falha. Só as falhas posteriores à última decisão gravada da conversa entram na sequência.
+Qualquer decisão gravada zera a contagem. Novos eventos na mesma conversa não antecipam a tentativa.
+Uma conversa em espera não consome o limite do ciclo nem impede a triagem das outras conversas.
+Os eventos continuam em `router_pending` até uma decisão. O SDK não repete requisições automaticamente.
+Resumo e memória mantêm sua política de falhas, sem novas tentativas.
 As demais conversas continuam após falhas de execução ou de gravação de uma decisão.
 
 `router_decisions` guarda conversa, ação, motivo, pergunta, modelo, momento UTC, erro, recibo e erro de publicação.
@@ -232,6 +237,14 @@ Antes de publicar, `PublicationAPI.comment_receipt` procura esse marcador nos co
 Se encontrar, o núcleo adota o recibo sem publicar novamente.
 Se a publicação falhar, a decisão permanece sem recibo; o próximo ciclo reconcilia antes de tentar publicar.
 O tratamento existente de limite do GitHub usa `source_state.next_poll_at` e impede consultas antes do prazo.
+Na terceira falha seguida, o núcleo marca um aviso para publicação na issue:
+“A triagem deste pedido falhou 3 vezes seguidas. O Superagent continua tentando com intervalo crescente de até 60 minutos. Nenhuma ação é necessária.”
+O aviso não inclui erro bruto, credenciais ou corpo da requisição.
+Ele usa o mesmo fluxo de reconciliação, com o marcador `<!-- superagent-router-failure: <id da terceira falha> -->`.
+`router_failures` guarda a indicação de publicação, o recibo e o erro de publicação.
+O aviso sai uma vez por sequência, inclusive após reiniciar o processo ou perder a resposta de publicação.
+Depois de uma decisão gravada, uma nova sequência pode gerar outro aviso.
+Avisos pendentes continuam sendo reconciliados durante a espera da conversa e quando o limite impede chamadas ao modelo.
 O comentário publicado recebe `ignored/self` na ingestão.
 A resposta posterior do autor, sem menção, fica pendente; a próxima triagem recebe também a pergunta e a decisão anterior.
 
@@ -357,8 +370,8 @@ O erro contém somente o tipo da exceção, sem sua mensagem, credenciais ou cor
 Os callbacks do SDK preservam tokens válidos recebidos antes da exceção, inclusive de respostas parciais quando disponíveis.
 Se o SDK não informar tokens, os campos ficam nulos. O núcleo não reconstrói uso a partir do texto do erro.
 Cada tentativa por conversa conta como uma chamada, mesmo quando agrupa vários eventos ou solicita o modelo várias vezes.
-Essas falhas entram em `usage`, mas continuam sem decisão e fora do limite diário.
-Os eventos permanecem em `router_pending`, e o próximo ciclo tenta novamente. O limite por ciclo continua incluindo essas tentativas.
+Essas falhas entram em `usage` e no limite diário, mas continuam sem decisão.
+Os eventos permanecem em `router_pending`. Após a espera, um novo ciclo pode tentar novamente, respeitando os limites diário e por ciclo.
 A migração não recupera falhas de execução anteriores, pois elas não foram persistidas.
 A migração de versão 15 para 16 deixou tokens nulos nas linhas antigas.
 O valor em dólar não é gravado no banco. Os limites diários e por ciclo continuam contando chamadas.
@@ -597,6 +610,8 @@ A migração de versão 19 para 20 altera somente esse índice para permitir vá
 Os registros e vínculos permanecem intactos. Os demais motivos continuam limitados a uma ocorrência aberta por tarefa.
 A migração de versão 20 para 21 acrescenta somente `router_failures`, preservando tabelas, registros e vínculos existentes.
 A migração de versão 21 para 22 acrescenta `memory_calls.evicted`, inicialmente `[]`, preservando os registros e vínculos existentes.
+A migração de versão 23 para 24 acrescenta `publication_required`, `receipt` e `publication_error` a `router_failures`, sem criar tabela.
+Os registros e vínculos existentes permanecem. Os campos novos começam com zero, nulo e nulo, respectivamente.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
