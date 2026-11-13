@@ -197,6 +197,7 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
     with sqlite3.connect(database) as db:
         for column in ('publication_required', 'receipt', 'publication_error'):
             db.execute(f'ALTER TABLE router_failures DROP COLUMN {column}')
+        db.execute('DROP TABLE webhook_deliveries')
         db.execute('PRAGMA user_version = 23')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(row[1] for row in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
@@ -205,9 +206,9 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
     for _ in range(2):
         db = store.connect(database)
         try:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 24
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 25
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-            assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(tables)
+            assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(tables) | {'webhook_deliveries'}
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
             assert [tuple(row) for row in db.execute('SELECT publication_required, receipt, publication_error FROM router_failures')] == [(0, None, None)] * 2

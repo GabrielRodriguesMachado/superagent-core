@@ -204,6 +204,7 @@ def test_v22_migration_preserves_existing_rows(worker, database):
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         for column in ('publication_required', 'receipt', 'publication_error'):
             db.execute(f'ALTER TABLE router_failures DROP COLUMN {column}')
+        db.execute('DROP TABLE webhook_deliveries')
         db.execute('PRAGMA user_version = 21')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
@@ -212,7 +213,7 @@ def test_v22_migration_preserves_existing_rows(worker, database):
     for _ in range(2):
         db = store.connect(database)
         try:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 24
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 25
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
@@ -464,13 +465,14 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
             db.execute(f'DROP TABLE {table}')
         restore_v16_plans(db)
         db.execute("DROP TABLE router_failures")
+        db.execute('DROP TABLE webhook_deliveries')
         db.execute('PRAGMA user_version = 12')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 24
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 25
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]

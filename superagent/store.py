@@ -559,6 +559,23 @@ COMMIT;
 """
 
 
+MIGRATION_V25 = """
+BEGIN IMMEDIATE;
+CREATE TABLE webhook_deliveries (
+    sequence INTEGER PRIMARY KEY,
+    delivery_id TEXT NOT NULL UNIQUE,
+    event_type TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    payload TEXT,
+    received_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processed', 'failed')),
+    CHECK ((state = 'pending' AND payload IS NOT NULL) OR (state != 'pending' AND payload IS NULL))
+);
+PRAGMA user_version = 25;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -654,7 +671,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 23
         if version == 23:
             db.executescript(MIGRATION_V24)
-        elif version != 24:
+            version = 24
+        if version == 24:
+            db.executescript(MIGRATION_V25)
+        elif version != 25:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

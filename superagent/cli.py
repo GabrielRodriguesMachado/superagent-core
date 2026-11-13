@@ -1,6 +1,7 @@
 import argparse
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -9,11 +10,12 @@ from threading import Event
 
 from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
-from .ingest import ingest
+from .ingest import Reconciliation, ingest
 from .plans import approve, sync
 from .route import requeue, route
 from .memory import forget, list_notes
 from .usage import usage
+from .webhook import WebhookServer
 from .store import list_effects, list_plans, list_tasks, list_triggers
 
 
@@ -24,18 +26,41 @@ def positive_interval(value):
             return interval
     except ValueError:
         pass
-    raise argparse.ArgumentTypeError("--interval deve ser um inteiro maior que zero.")
+    raise argparse.ArgumentTypeError("O valor deve ser um inteiro maior que zero.")
 
 
-def run(config: Config, database: Path, interval: int) -> int:
+def positive_port(value):
+    port = positive_interval(value)
+    if port > 65535:
+        raise argparse.ArgumentTypeError("--webhook-port deve estar entre 1 e 65535.")
+    return port
+
+
+def run(config: Config, database: Path, interval: int, *, webhook_port=None, reconcile_interval=None) -> int:
+    secret = os.environ.get("SUPERAGENT_WEBHOOK_SECRET") if webhook_port is not None else None
+    if webhook_port is not None and not secret:
+        raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
     stopped = Event()
+    wake = Event() if webhook_port is not None else stopped
+    reconciliation = Reconciliation(reconcile_interval) if webhook_port is not None else None
+    server = None
+    thread = None
 
     def stop(signum, frame):
         stopped.set()
+        wake.set()
 
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
+        if webhook_port is not None:
+            try:
+                server = WebhookServer(webhook_port, database, config.repository, secret, wake)
+                thread = server.start()
+            except (OSError, sqlite3.Error):
+                raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
         while not stopped.is_set():
+            if reconciliation is not None:
+                wake.clear()
             for step, function, args in (
                 ("ingest", ingest, (config, database)),
                 *((("route", route, (config, database)),) if config.policy == "router" else ()),
@@ -45,13 +70,22 @@ def run(config: Config, database: Path, interval: int) -> int:
                 if stopped.is_set():
                     break
                 try:
-                    outcome = {"result": function(*args)}
+                    kwargs = {"reconciliation": reconciliation} if step == "ingest" and reconciliation is not None else {}
+                    outcome = {"result": function(*args, **kwargs)}
                 except SuperagentError as error:
                     outcome = {"error": str(error)}
+                    if hasattr(error, "ingest_result"):
+                        outcome["result"] = error.ingest_result
                 print(json.dumps({"time": datetime.now(UTC).isoformat(), "step": step, **outcome},
                                  ensure_ascii=False), flush=True)
-            stopped.wait(interval)
+            if not stopped.is_set():
+                wake.wait(interval)
     finally:
+        if server is not None:
+            if thread is not None:
+                server.shutdown()
+                thread.join()
+            server.server_close()
         for sig, handler in previous.items():
             signal.signal(sig, handler)
     return 0
@@ -64,6 +98,8 @@ def main(argv=None) -> int:
     run_parser.add_argument("--config", required=True, type=Path)
     run_parser.add_argument("--database", required=True, type=Path)
     run_parser.add_argument("--interval", required=True, type=positive_interval)
+    run_parser.add_argument("--webhook-port", type=positive_port)
+    run_parser.add_argument("--reconcile-interval", type=positive_interval)
     ingest_parser = commands.add_parser("ingest", help="Executa um ciclo de ingestão")
     ingest_parser.add_argument("--config", required=True, type=Path)
     ingest_parser.add_argument("--database", required=True, type=Path)
@@ -118,12 +154,15 @@ def main(argv=None) -> int:
     forget_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.command == "run":
+        if (args.webhook_port is None) != (args.reconcile_interval is None):
+            parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
         try:
             config = Config.load(args.config)
+            return run(config, args.database, args.interval,
+                       webhook_port=args.webhook_port, reconcile_interval=args.reconcile_interval)
         except SuperagentError as error:
             print(str(error), file=sys.stderr)
             return 1
-        return run(config, args.database, args.interval)
     try:
         if args.command == "ingest":
             result = ingest(Config.load(args.config), args.database)
@@ -156,12 +195,14 @@ def main(argv=None) -> int:
         else:
             result = list_triggers(args.database, args.decision)
         print(json.dumps(result, ensure_ascii=False))
-        if args.command in ("ingest", "sync", "dispatch") and result.get("tasks_failed"):
+        if args.command in ("ingest", "sync", "dispatch") and (result.get("tasks_failed") or result.get("deliveries_failed")):
             return 1
         if args.command == "route" and (result.get("conversations_failed") or result.get("summaries_failed") or result.get("memory_failed")):
             return 1
         return 0
     except SuperagentError as error:
+        if hasattr(error, "ingest_result"):
+            print(json.dumps(error.ingest_result, ensure_ascii=False))
         if args.command in ("approve", "retry", "recover", "forget", "requeue"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
