@@ -321,7 +321,7 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         foreign_keys = {table: db.execute(f'PRAGMA foreign_key_list({table})').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 27
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:

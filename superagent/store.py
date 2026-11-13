@@ -585,6 +585,14 @@ COMMIT;
 """
 
 
+MIGRATION_V27 = """
+BEGIN IMMEDIATE;
+ALTER TABLE webhook_deliveries ADD COLUMN error TEXT;
+PRAGMA user_version = 27;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -686,7 +694,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 25
         if version == 25:
             db.executescript(MIGRATION_V26)
-        elif version != 26:
+            version = 26
+        if version == 26:
+            db.executescript(MIGRATION_V27)
+        elif version != 27:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
@@ -704,6 +715,20 @@ def save_event(db, event, decision, reason, task_id=None):
         ON CONFLICT(identity) DO NOTHING
     """, (event.identity, event.kind, event.external_id, event.conversation_url, event.author,
           event.title, event.body, event.created_at, decision, reason, task_id, event.path, event.line)).rowcount
+
+
+def list_deliveries(path: Path, state: str | None = None) -> list[dict]:
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        db.row_factory = sqlite3.Row
+        query = "SELECT delivery_id, event_type, received_at, state, error FROM webhook_deliveries"
+        params = ()
+        if state:
+            query += " WHERE state = ?"
+            params = (state,)
+        return [dict(row) for row in db.execute(query + " ORDER BY sequence", params)]
+    finally:
+        db.close()
 
 
 def list_triggers(path: Path, decision: str | None = None) -> list[dict]:

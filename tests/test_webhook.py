@@ -11,7 +11,7 @@ from threading import Event
 
 import pytest
 
-from conftest import BASELINE, CYCLE, comment, issue, rows
+from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
 from superagent import cli, webhook
 from superagent.config import SuperagentError
 from superagent.ingest import Reconciliation, ingest
@@ -245,21 +245,42 @@ def test_unmapped_and_empty_reviews_processed(config, database, kind, action, pa
     assert result['deliveries_processed'] == 1 and result['deliveries_failed'] == []
     assert rows(database, 'triggers') == []
     saved, = rows(database, 'webhook_deliveries')
-    assert saved['state'] == 'processed' and saved['payload'] is None
+    assert saved['state'] == 'processed' and saved['payload'] is None and saved['error'] is None
 
 
 def test_malformed_delivery_isolated_and_never_reprocessed(config, database):
     enqueue(database, delivery='first', issue=issue(body='@robot Primeiro'))
-    enqueue(database, delivery='broken', issue=issue(created_at='invalid'))
+    enqueue(database, delivery='broken', issue=issue(created_at=TOKEN))
     enqueue(database, delivery='last', issue=issue(body='@robot Último'))
     result = poll(config, database)
     assert result['deliveries_processed'] == 2
-    assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': 'Formato da entrega inválido.'}]
+    assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': 'normalize_delivery: ValueError'}]
     assert [t['body'] for t in rows(database, 'triggers')] == ['@robot Primeiro', '@robot Último']
     assert [d['state'] for d in rows(database, 'webhook_deliveries')] == ['processed', 'failed', 'processed']
     assert all(d['payload'] is None for d in rows(database, 'webhook_deliveries'))
+    assert [d['error'] for d in rows(database, 'webhook_deliveries')] == [None, 'normalize_delivery: ValueError', None]
+    assert TOKEN not in json.dumps(result)
     result = poll(config, database)
     assert result['deliveries_processed'] == 0 and result['deliveries_failed'] == []
+
+
+@pytest.mark.parametrize('payload,expected', [
+    (TOKEN, 'json.loads: JSONDecodeError'),
+    ('null', 'normalize_delivery: TypeError'),
+    (json.dumps({'secret': TOKEN}), 'normalize_delivery: KeyError'),
+    (json.dumps({'issue': issue(user=TOKEN)}), 'normalize_delivery: AttributeError'),
+    (json.dumps({'issue': issue(title=[TOKEN])}), 'validate_event: ValueError'),
+])
+def test_delivery_error_records_stage_and_class_without_payload(config, database, payload, expected):
+    enqueue(database)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE webhook_deliveries SET payload = ?', (payload,))
+    result = poll(config, database)
+    saved, = rows(database, 'webhook_deliveries')
+    assert saved['state'] == 'failed' and saved['payload'] is None
+    assert saved['error'] == expected
+    assert result['deliveries_failed'] == [{'delivery_id': 'delivery-1', 'error': saved['error']}]
+    assert TOKEN not in saved['error'] and TOKEN not in json.dumps(result)
 
 
 @pytest.mark.parametrize('merged', [False, True])
@@ -375,6 +396,7 @@ def test_delivery_database_failure_is_not_marked_malformed(config, database):
         poll(config, database)
     saved, = rows(database, 'webhook_deliveries')
     assert saved['state'] == 'pending' and saved['payload'] is not None
+    assert saved['error'] is None
     assert rows(database, 'triggers') == rows(database, 'conversations') == []
 
 
@@ -466,7 +488,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 27
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
@@ -759,45 +781,50 @@ def test_without_webhook_reads_every_cycle_without_marking(config, database):
     assert feed.calls == []
 
 
-@pytest.mark.parametrize('kind,payload', [
-    ('check_run', {'action': 'completed', 'check_run': {'head_sha': None}}),
-    ('check_suite', {'action': 'completed'}),
-    ('push', {'ref': 'refs/heads/main'}),
-    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': True}}),
+@pytest.mark.parametrize('kind,payload,error_class', [
+    ('check_run', {'action': 'completed', 'check_run': {'head_sha': None}}, 'ValueError'),
+    ('check_suite', {'action': 'completed'}, 'KeyError'),
+    ('push', {'ref': 'refs/heads/main'}, 'KeyError'),
+    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': True}}, 'ValueError'),
 ])
-def test_malformed_marking_delivery_does_not_block_next(config, database, kind, payload):
+def test_malformed_marking_delivery_does_not_block_next(config, database, kind, payload, error_class):
     task(database)
     enqueue(database, kind, delivery='broken', **payload)
     enqueue(database, 'check_run', delivery='valid', action='completed', check_run={'head_sha': 'a' * 40})
     result = poll(config, database, schedule=Reconciliation(600, CYCLE))
-    assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': 'Formato da entrega inválido.'}]
+    assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': f'mark_task_reads: {error_class}'}]
+    assert [d['error'] for d in rows(database, 'webhook_deliveries')] == [f'mark_task_reads: {error_class}', None]
     assert result['deliveries_processed'] == result['tasks_read'] == 1
     assert rows(database, 'tasks')[0]['pr_read_pending'] == 1
 
 
-def test_migration_25_preserves_rows_and_initializes_marks(tmp_path):
+@pytest.mark.parametrize('version', [25, 26])
+def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_path, version):
     from superagent import store
-    path = tmp_path / 'migration-25.sqlite3'
+    path = tmp_path / f'migration-{version}.sqlite3'
     with sqlite3.connect(path) as db:
         db.executescript(store.SCHEMA_V1)
-        for version in range(2, 26):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        for migration in range(2, version + 1):
+            db.executescript(getattr(store, f'MIGRATION_V{migration}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute("""INSERT INTO triggers VALUES ('trigger', 'issue', 1, 'url', 'alice', 'title', 'body',
                       'created', 'candidate', NULL, NULL, NULL, NULL)""")
         db.execute("""INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, last_delivered_commit)
                       VALUES ('task', 'url', 'trigger', 'now', 12, 'commit')""")
         db.execute("UPDATE triggers SET task_id = 'task'")
-        db.execute("""INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at)
-                      VALUES ('delivery', 'push', 'owner/project', '{}', 'now')""")
+        db.executemany("""INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at, state)
+                          VALUES (?, 'push', 'owner/project', ?, 'now', ?)""",
+                       [('pending', '{"ref":"sensitive"}', 'pending'),
+                        ('processed', None, 'processed'), ('failed', None, 'failed')])
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     for _ in range(2):
         with store.connect(path) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 27
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0) if table == 'tasks' else row for row in before[table]]
+                    (*row, 0) if table == 'tasks' and version == 25 else
+                    (*row, None) if table == 'webhook_deliveries' else row for row in before[table]]
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute('UPDATE tasks SET pr_read_pending = 2')

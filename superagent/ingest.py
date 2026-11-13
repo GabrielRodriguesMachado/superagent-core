@@ -105,12 +105,17 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
             continue
         db.execute("SAVEPOINT delivery")
         count = 0
+        error = None
         try:
+            stage = "json.loads"
             payload = json.loads(delivery["payload"])
+            stage = "normalize_delivery"
             event, closure = normalize_delivery(delivery["event_type"], payload)
             if mark_reads:
+                stage = "mark_task_reads"
                 mark_task_reads(db, config.repository.casefold(), delivery["event_type"], payload)
             if event is not None:
+                stage = "validate_event"
                 if (not all(isinstance(value, str) for value in (event.author, event.title, event.body))
                         or (event.path is not None and not isinstance(event.path, str))
                         or (event.line is not None and type(event.line) is not int)):
@@ -118,24 +123,27 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
                 if event.repository.casefold() != config.repository.casefold():
                     raise ValueError("Repositório do objeto inválido")
                 if closure:
+                    stage = "close_conversation"
                     db.execute("""UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
                                   WHERE closed_at IS NULL AND pr_number = ? AND conversation_url IN
                                   (SELECT url FROM conversations WHERE lower(repository) = ?)""",
                                (started_at.isoformat(), closure, event.number, config.repository.casefold()))
                     close_conversation(db, event, started_at)
                 else:
+                    stage = "apply_events"
                     count = apply_events(db, config, [event], baseline, started_at)
             state = "processed"
-        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
             db.execute("ROLLBACK TO delivery")
             state = "failed"
+            error = f"{stage}: {type(exc).__name__}"
         db.execute("RELEASE delivery")
-        db.execute("UPDATE webhook_deliveries SET state = ?, payload = NULL WHERE sequence = ?",
-                   (state, delivery["sequence"]))
+        db.execute("UPDATE webhook_deliveries SET state = ?, error = ?, payload = NULL WHERE sequence = ?",
+                   (state, error, delivery["sequence"]))
         db.commit()
         if state == "failed":
             result["deliveries_failed"].append({"delivery_id": delivery["delivery_id"],
-                                                "error": "Formato da entrega inválido."})
+                                                "error": error})
         else:
             result["deliveries_processed"] += 1
             result["inserted"] += count
