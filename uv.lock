@@ -1224,9 +1224,7 @@ name = "superagent-core"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "deepagents" },
     { name = "httpx" },
-    { name = "langchain-anthropic" },
     { name = "markdown-it-py" },
 ]
 
@@ -1234,17 +1232,23 @@ dependencies = [
 dev = [
     { name = "pytest" },
 ]
+router = [
+    { name = "deepagents" },
+    { name = "langchain-anthropic" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "deepagents", specifier = "==0.7.35" },
     { name = "httpx", specifier = ">=0.28,<0.29" },
-    { name = "langchain-anthropic", specifier = "==1.7.10" },
     { name = "markdown-it-py", specifier = ">=4,<5" },
 ]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8,<10" }]
+router = [
+    { name = "deepagents", specifier = "==0.7.35" },
+    { name = "langchain-anthropic", specifier = "==1.7.10" },
+]
 
 [[package]]
 name = "tenacity"

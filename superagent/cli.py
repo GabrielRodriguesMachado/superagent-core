@@ -12,7 +12,7 @@ from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
 from .ingest import Reconciliation, ingest
 from .plans import approve, sync
-from .route import requeue, route
+from .route import requeue, require_router_dependencies, route
 from .memory import forget, list_notes
 from .usage import usage
 from .webhook import WebhookServer
@@ -37,6 +37,8 @@ def positive_port(value):
 
 
 def run(config: Config, database: Path, interval: int, *, webhook_port=None, reconcile_interval=None) -> int:
+    if config.policy == "router":
+        require_router_dependencies()
     secret = os.environ.get("SUPERAGENT_WEBHOOK_SECRET") if webhook_port is not None else None
     if webhook_port is not None and not secret:
         raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
