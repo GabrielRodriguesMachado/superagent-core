@@ -111,9 +111,9 @@ A credencial continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
 - `candidate`: dispensa a menção e mantém as regras comuns.
 - `router`: preserva o caminho de menções e tarefas existentes; encaminha pedidos admitidos sem menção para triagem por conversa.
 
-O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, menção quando exigida e referência inicial.
+O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, PR sem tarefa dona, menção quando exigida e referência inicial.
 O evento criado antes da referência inicial, ou no mesmo instante, recebe motivo `baseline`.
-Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline`, `closed` e `plan_approval`.
+Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline`, `closed`, `plan_approval` e `unowned_pr`.
 Eventos de tarefas encerradas recebem `closed` antes das regras de autor e menção.
 O candidato tem decisão `candidate` e motivo nulo. Autor e login não diferenciam maiúsculas.
 
@@ -129,7 +129,9 @@ Retornar exatamente a um conteúdo anterior também mantém a identidade anterio
 Comentários usam `issue_url` para identificar a conversa.
 Um comentário de outro repositório fica registrado como ignorado, com motivo `repository`.
 Issues com `pull_request` marcam a conversa como PR.
-Se apenas um comentário apresentar a conversa, seu tipo fica desconhecido até uma issue fornecer essa informação.
+Nas políticas `explicit` e `router`, comentários de autores permitidos sem menção precisam do tipo da conversa.
+A ingestão usa os metadados do lote ou do banco; se faltarem, consulta a issue no GitHub.
+Falhas nessa consulta preservam o cursor e os eventos anteriores; limites da API mantêm o adiamento existente.
 
 ## Triagem com router
 
@@ -570,6 +572,7 @@ Ela usa `ALTER TABLE ADD COLUMN`, sem reconstruir tabelas. Os dados e vínculos 
 A migração explícita de versão 16 para 17 reconstrói `plan_revisions`, preservando dados e vínculos das revisões por interação.
 A revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interaction_id` nulo.
 `approval_effect_id` vincula a revisão ao efeito `tell` de aprovação. As duas colunas novas começam nulas nas revisões existentes.
+A migração de versão 17 para 18 reconstrói `triggers` para aceitar `unowned_pr`, preservando registros, ordem e vínculos.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -1040,8 +1043,12 @@ Também lê `pulls/comments` com paginação, cursor e sobreposição de 60 segu
 
 Comentários na conversa do PR, comentários em linha e revisões pertencem à tarefa dona do PR.
 Eles dispensam menção, mantêm os filtros `self`, `author` e `baseline`, e geram `tell` para o mesmo worker.
-Comentários na conversa de PR sem tarefa mantêm a política de menção existente.
-Comentários de revisão em linha sem tarefa dona não são gravados, com ou sem menção.
+Nas políticas `explicit` e `router`, eventos de PR sem tarefa do Superagent e sem menção explícita recebem `ignored/unowned_pr`.
+A regra cobre abertura, comentários, revisões recebidas e comentários de revisão, antes de encaminhar eventos ao router ou criar tarefas.
+A ingestão considera a tarefa dona pelo repositório e `tasks.pr_number`, ou a tarefa originada na conversa do PR.
+Se a tarefa estiver aberta, comentários e revisões sem menção continuam chegando ao worker; se estiver encerrada, recebem `ignored/closed`.
+Menções explícitas preservam o comportamento anterior, inclusive o descarte de comentários de revisão em linha sem tarefa dona.
+A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
 Os tipos são `pr_comment`, `review_comment`, `review` e `ci_failure`.
 Comentários em linha usam somente `id` e corpo na identidade, além da fonte e do tipo.

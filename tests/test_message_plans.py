@@ -429,7 +429,7 @@ def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, h
     tables = ('tasks', 'triggers', 'effects', 'effect_triggers', 'plan_revisions', 'file_change_approvals')
     before = {table: rows(path, table) for table in tables}
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     for plan in before['plan_revisions']:
