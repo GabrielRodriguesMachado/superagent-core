@@ -500,6 +500,9 @@ A lista devolvida pode ser vazia. Os limites fixos são:
 - Duas posições por resposta. Notas posteriores são descartadas, mesmo quando posições anteriores contêm notas vazias ou duplicadas.
 - 100 notas por repositório. Ao exceder esse total, o núcleo remove as mais antigas; em empate, remove as primeiras inseridas.
 
+Cada remoção pelo limite fica em `memory_calls.evicted`, na chamada responsável, com `id`, `text` e `created_at` da nota removida.
+Sem remoção, esse campo contém `[]`. O comando `forget` mantém sua auditoria em `note_deletions` e não entra nesse registro.
+
 O esquema do modelo não limita texto livre. A validação aplica o corte, elimina notas vazias e descarta duplicatas.
 A comparação do núcleo usa o texto armazenado, sem espaços nas pontas e sem diferenciar maiúsculas.
 A auditoria registra notas aceitas, descartes e cortes com seus motivos. O texto auditado também respeita o limite e remove a credencial.
@@ -516,9 +519,10 @@ Cada tarefa admite até três tentativas, uma por ciclo. A terceira falha encerr
 Uma chamada interrompida também consome uma tentativa; o próximo ciclo registra a interrupção antes de continuar.
 Saída inválida encerra o processamento sem notas, com a causa exata. Uma tarefa com falha não impede as outras.
 
-`memory_calls` registra tarefa, modelo, momento, estado, notas aceitas, descartes e erro de cada chamada.
-O resultado de `route` informa `notes_written` e `memory_failed`; falhas retornam código 1, depois de processar as outras tarefas.
-A gravação das notas e do resultado é atômica. A trava existente de `route` serializa chamadas sem manter transação durante o modelo.
+`memory_calls` registra tarefa, modelo, momento, estado, notas aceitas, descartes, notas removidas pelo limite e erro de cada chamada.
+O resultado de `route` informa `notes_written`, `notes_evicted` e `memory_failed`; falhas retornam código 1, depois de processar as outras tarefas.
+`notes_evicted` soma as notas removidas pelo limite naquele ciclo e vale zero quando nenhuma nota foi removida.
+A gravação das notas, das remoções e do resultado é atômica. A trava existente de `route` serializa chamadas sem manter transação durante o modelo.
 O agente usa `invoke` síncrono, prazo de 30 segundos e `recursion_limit = 20`, sem retry do SDK.
 Ele recebe somente `read_file` virtual e o esquema de resposta, sem ferramentas de execução, escrita ou subagentes.
 
@@ -589,6 +593,7 @@ Ela preserva registros, identificadores, recibos vinculados e o índice de uma o
 A migração de versão 19 para 20 altera somente esse índice para permitir várias ocorrências abertas de `uncertain_effect` por tarefa.
 Os registros e vínculos permanecem intactos. Os demais motivos continuam limitados a uma ocorrência aberta por tarefa.
 A migração de versão 20 para 21 acrescenta somente `router_failures`, preservando tabelas, registros e vínculos existentes.
+A migração de versão 21 para 22 acrescenta `memory_calls.evicted`, inicialmente `[]`, preservando os registros e vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.

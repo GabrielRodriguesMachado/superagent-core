@@ -514,6 +514,14 @@ COMMIT;
 """
 
 
+MIGRATION_V22 = """
+BEGIN IMMEDIATE;
+ALTER TABLE memory_calls ADD COLUMN evicted TEXT NOT NULL DEFAULT '[]';
+PRAGMA user_version = 22;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -598,7 +606,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 20
         if version == 20:
             db.executescript(MIGRATION_V21)
-        elif version != 21:
+            version = 21
+        if version == 21:
+            db.executescript(MIGRATION_V22)
+        elif version != 22:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

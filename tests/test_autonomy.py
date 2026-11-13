@@ -343,7 +343,7 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
     expected['triggers'][0].update(task_id=None, path=None, line=None)
     expected['effects'][0]['tell_plan'] = None
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 21
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 22
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == expected

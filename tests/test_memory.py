@@ -75,7 +75,8 @@ def test_closed_once_and_context(worker, database, fake_bb, run_cycle, reason):
 
 
 def test_open_task_no_call(worker, database):
-    memory_route(worker, database, lambda *_: pytest.fail('Tarefa aberta'))
+    result = memory_route(worker, database, lambda *_: pytest.fail('Tarefa aberta'))
+    assert result['notes_evicted'] == 0
     assert rows(database, 'memory_calls') == rows(database, 'repository_notes') == []
 
 
@@ -117,19 +118,105 @@ def test_third_note_discarded_and_long_note_marked(worker, database):
     ]
 
 
-def test_repository_retention(worker, database):
+@pytest.mark.parametrize('oldest_date,evicted_ids', [('2025-01-01', {'0', '1'}), ('2024-01-01', {'0', '99'})])
+def test_repository_retention(worker, database, oldest_date, evicted_ids):
+    task = rows(database, 'tasks')[0]['id']
+    with sqlite3.connect(database) as db:
+        for i in range(100):
+            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                       (str(i), 'owner/project', f'Nota {i}', task, oldest_date if i == 99 else '2025-01-01'))
+        db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)', ('other', 'other/repo', 'Outra', task, '2024'))
+    close(database)
+    result = memory_route(worker, database, lambda *_: ['Nova', 'Segunda'])
+    notes = list_notes(database)
+    assert len(notes) == 101
+    call, = rows(database, 'memory_calls')
+    assert {n['id'] for n in notes} == ({str(i) for i in range(100)} - evicted_ids
+                                      | {'other'} | {n['id'] for n in json.loads(call['accepted'])})
+    assert {n['text'] for n in json.loads(call['accepted'])} == {'Nova', 'Segunda'}
+    assert sorted(json.loads(call['evicted']), key=lambda n: n['id']) == [
+        {'id': i, 'text': f'Nota {i}', 'created_at': oldest_date if i == '99' else '2025-01-01'}
+        for i in sorted(evicted_ids)]
+    assert result['notes_written'] == result['notes_evicted'] == 2
+    assert rows(database, 'note_deletions') == []
+    assert memory_route(worker, database)['notes_evicted'] == 0
+    assert rows(database, 'memory_calls') == [call]
+
+
+@pytest.mark.parametrize('count', [0, 97, 98])
+def test_no_eviction_at_or_below_limit(worker, database, count):
+    task = rows(database, 'tasks')[0]['id']
+    with sqlite3.connect(database) as db:
+        for i in range(count):
+            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                       (str(i), 'owner/project', f'Nota {i}', task, '2025-01-01'))
+    before = rows(database, 'repository_notes')
+    close(database)
+    result = memory_route(worker, database, lambda *_: ['Nova', 'Segunda'])
+    call, = rows(database, 'memory_calls')
+    assert json.loads(call['evicted']) == []
+    assert result['notes_evicted'] == 0 and result['notes_written'] == 2
+    assert len(list_notes(database)) == count + 2
+    assert rows(database, 'repository_notes')[:count] == before
+    assert rows(database, 'note_deletions') == []
+
+
+def test_evictions_accumulate_per_cycle(worker, database, run_cycle):
+    first = rows(database, 'tasks')[0]['id']
+    second = add_task(worker, database, run_cycle)
+    with sqlite3.connect(database) as db:
+        for i in range(100):
+            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                       (str(i), 'owner/project', f'Nota {i}', first, '2025-01-01'))
+    close(database)
+    result = memory_route(worker, database, lambda _, context: [f"Nova {context['task_id']}"])
+    calls = rows(database, 'memory_calls')
+    assert [call['task_id'] for call in calls] == [first, second]
+    assert [json.loads(call['evicted']) for call in calls] == [
+        [{'id': str(i), 'text': f'Nota {i}', 'created_at': '2025-01-01'}] for i in range(2)]
+    assert result['notes_evicted'] == 2 and len(list_notes(database)) == 100
+
+
+def test_eviction_and_new_notes_roll_back_if_audit_fails(worker, database):
     task = rows(database, 'tasks')[0]['id']
     with sqlite3.connect(database) as db:
         for i in range(100):
             db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
                        (str(i), 'owner/project', f'Nota {i}', task, '2025-01-01'))
-        db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)', ('other', 'other/repo', 'Outra', task, '2024'))
+        db.execute('''CREATE TRIGGER fail_memory_audit BEFORE UPDATE OF evicted ON memory_calls
+                      BEGIN SELECT RAISE(ABORT, 'audit failed'); END''')
+    before = list_notes(database)
     close(database)
-    memory_route(worker, database, lambda *_: ['Nova'])
-    notes = list_notes(database)
-    assert len(notes) == 101
-    assert '0' not in {n['id'] for n in notes} and '1' in {n['id'] for n in notes}
-    assert 'other' in {n['id'] for n in notes} and notes[0]['text'] == 'Nova'
+    with pytest.raises(sqlite3.IntegrityError, match='audit failed'):
+        memory_route(worker, database, lambda *_: ['Nova', 'Segunda'])
+    assert list_notes(database) == before
+    call, = rows(database, 'memory_calls')
+    assert call['state'] == 'running'
+    assert json.loads(call['accepted']) == json.loads(call['evicted']) == []
+
+
+def test_v22_migration_preserves_existing_rows(worker, database):
+    close(database)
+    memory_route(worker, database, lambda *_: ['Mantida', 'Esquecida'])
+    note = next(note for note in list_notes(database) if note['text'] == 'Esquecida')
+    forget(worker, database, note['id'], 'alice')
+    with sqlite3.connect(database) as db:
+        db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
+        db.execute('PRAGMA user_version = 21')
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
+        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
+    assert all(before[table] for table in ('tasks', 'memory_calls', 'repository_notes', 'note_deletions'))
+    for _ in range(2):
+        db = store.connect(database)
+        try:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 22
+            assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+            for table in tables:
+                assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
+            assert [row['evicted'] for row in db.execute('SELECT evicted FROM memory_calls')] == ['[]']
+        finally:
+            db.close()
 
 
 def test_triage_context_and_read_tool(worker, database, run_cycle, monkeypatch):
@@ -271,6 +358,7 @@ def test_invalid_processed_without_notes(worker, database, value, cause):
 def test_notes_readonly_and_forget_cli(worker, database, router_file, capsys):
     close(database)
     memory_route(worker, database, lambda *_: ['Nota humana'])
+    calls = rows(database, 'memory_calls')
     before = database.read_bytes(), database.stat().st_mtime_ns
     assert cli.main(['notes', '--database', str(database)]) == 0
     note, = json.loads(capsys.readouterr().out)
@@ -285,6 +373,8 @@ def test_notes_readonly_and_forget_cli(worker, database, router_file, capsys):
     assert deletion['text'] == 'Nota humana' and deletion['task_id'] == note['task_id']
     assert cli.main(args + ['alice']) == 1
     assert len(rows(database, 'note_deletions')) == 1
+    assert rows(database, 'memory_calls') == calls
+    assert memory_route(worker, database)['notes_evicted'] == 0
 
 
 def test_memory_agent_three_sync_calls(monkeypatch):
@@ -378,7 +468,7 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 21
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 22
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
