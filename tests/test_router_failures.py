@@ -131,7 +131,7 @@ def test_usage_mixed_failures_days_and_repositories(usage_data, database, run_cy
         ('2026-01-03', 'triage', 2, 1, 0, 130, 24),
         (None, 'total', 10, 4, 3, 5500, 763),
     ]
-    assert report[-1]['estimated_cost_usd'] == pytest.approx(0.0009315)
+    assert report[-1]['estimated_cost_usd'] == 0.000932
     assert (database.read_bytes(), database.stat().st_mtime_ns) == before
 
 
