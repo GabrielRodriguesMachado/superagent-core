@@ -68,6 +68,10 @@ class PRFeed:
             data = self.comments
         elif suffix == '/pulls/comments':
             data = self.inline
+        elif suffix.startswith('/issues/'):
+            number = int(suffix.split('/')[2])
+            return httpx.Response(200, json=issue(number=number,
+                url=f'https://api.github.com/repos/owner/project/issues/{number}', pull_request={}))
         elif suffix.startswith('/pulls/'):
             number = int(suffix.split('/')[2])
             if suffix.endswith('/reviews'):
@@ -214,7 +218,7 @@ def test_unowned_pr_keeps_policy(database, config, poll, feed, fake_bb, mention)
     poll()
     trigger, = rows(database, 'triggers')
     assert (trigger['kind'], trigger['decision'], trigger['reason']) == (
-        'comment', 'candidate' if mention else 'ignored', None if mention else 'mention')
+        'comment', 'candidate' if mention else 'ignored', None if mention else 'unowned_pr')
     assert trigger['task_id'] is None
     result = dispatch(config, database)
     assert result['tasks_created'] == len(fake_bb.calls(['thread', 'spawn'])) == int(mention)
@@ -515,7 +519,7 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     for effect in expected['effects']:
         effect['tell_plan'] = 1 if effect['kind'] == 'tell' else None
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 17
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 18
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()
@@ -676,10 +680,15 @@ def test_new_revision_first_delivery_keeps_revision_key(delivered, database, fak
 
 
 @pytest.mark.parametrize('mention', [False, True])
-def test_unowned_inline_is_not_ingested(database, config, poll, feed, fake_bb, mention):
+def test_unowned_inline_is_ignored_without_mention(database, config, poll, feed, fake_bb, mention):
     feed.inline = [inline(body='@robot corrija esta linha' if mention else 'corrija esta linha')]
-    assert poll()['inserted'] == 0
-    assert rows(database, 'triggers') == []
+    assert poll()['inserted'] == int(not mention)
+    triggers = rows(database, 'triggers')
+    if mention:
+        assert triggers == []
+    else:
+        trigger, = triggers
+        assert (trigger['decision'], trigger['reason']) == ('ignored', 'unowned_pr')
     assert dispatch(config, database)['tasks_created'] == 0
     assert rows(database, 'tasks') == []
     assert fake_bb.calls(['thread', 'spawn']) == []
@@ -785,7 +794,7 @@ def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github
     assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
     assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
     with sqlite3.connect(database) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 18
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('''SELECT COUNT(*) FROM triggers JOIN effect_triggers ON identity = trigger_id
                              JOIN effects ON effect_id = effects.id WHERE dedupe_key = 'ci-limit' ''').fetchone()[0] == 2

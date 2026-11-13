@@ -62,7 +62,7 @@ def normalize(kind: str, item: dict) -> Event:
                 raise ValueError("Data sem fuso horário")
     return Event(
         identity(kind, item), kind, item["id"], match[1], int(match[2]), url,
-        "pull_request" in item if kind == "issue" else True if kind == "review_comment" else None,
+        "pull_request" in item if kind == "issue" else True if kind in ("review_comment", "review") else None,
         (item.get("user") or {}).get("login") or "",
         item.get("title", "") if kind == "issue" else "", item.get("body") or "",
         created_at.astimezone(UTC).isoformat(),
@@ -131,6 +131,21 @@ def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) 
             }, clock)
             events.extend(normalize(kind, item) for item in items)
         return events
+    except httpx.HTTPError:
+        raise SuperagentError("Falha de comunicação com o GitHub; ciclo não gravado.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
+
+
+def fetch_is_pull_request(client, repository, number, clock):
+    try:
+        response = client.get(f"https://api.github.com/repos/{repository}/issues/{number}",
+                              timeout=30, follow_redirects=False)
+        check_response(response, clock())
+        event = normalize("issue", response.json())
+        if event.repository.casefold() != repository.casefold() or event.number != number:
+            raise ValueError("Conversa diferente da solicitada")
+        return event.is_pull_request
     except httpx.HTTPError:
         raise SuperagentError("Falha de comunicação com o GitHub; ciclo não gravado.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):

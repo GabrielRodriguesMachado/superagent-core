@@ -56,6 +56,10 @@ class FakeGitHub:
                 data = comments[(page - 1) * 100:page * 100]
                 headers = {'Link': f'<https://api.github.com/repos/owner/project{suffix}?per_page=100&page={page + 1}>; rel="next"'} if len(comments) > page * 100 else {}
                 return httpx.Response(200, json=data, headers=headers)
+            elif suffix.startswith('/issues/'):
+                from conftest import issue
+                number = int(suffix.split('/')[2])
+                data = issue(number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')
             else:
                 raise AssertionError(str(request.url))
             return httpx.Response(200, json=data)

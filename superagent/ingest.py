@@ -6,8 +6,8 @@ from pathlib import Path
 import httpx
 
 from .config import Config, SuperagentError
-from .fast_path import decide, visible_text
-from .github import RateLimited, fetch_events, fetch_task_events, identity
+from .fast_path import decide, has_mention, visible_text
+from .github import RateLimited, fetch_events, fetch_is_pull_request, fetch_task_events, identity
 from .store import connect, save_event
 
 
@@ -54,6 +54,24 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                     if reason:
                         closures.append((started_at.isoformat(), reason, task["id"]))
                     events.extend(task_events)
+                conversation_types = dict(db.execute("""SELECT number, is_pull_request FROM conversations
+                                                        WHERE lower(repository) = ? AND is_pull_request IS NOT NULL""",
+                                                     (repository,)))
+                conversation_types.update((event.number, event.is_pull_request) for event in events
+                                          if event.repository.casefold() == repository and event.is_pull_request is not None)
+                conversation_types.update((row[0], True) for row in db.execute("""
+                    SELECT pr_number FROM tasks JOIN conversations ON conversation_url = url
+                    WHERE lower(repository) = ? AND pr_number IS NOT NULL""", (repository,)))
+                for index, event in enumerate(events):
+                    if event.kind != "comment" or event.repository.casefold() != repository:
+                        continue
+                    if (event.number not in conversation_types and config.policy in ("explicit", "router")
+                            and event.author.casefold() != config.agent_login.casefold()
+                            and event.author.casefold() in {author.casefold() for author in config.allowed_authors}
+                            and not has_mention(event.body, config.agent_login)
+                            and not db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone()):
+                        conversation_types[event.number] = fetch_is_pull_request(client, config.repository, event.number, clock)
+                    events[index] = replace(event, is_pull_request=conversation_types.get(event.number))
         except RateLimited as error:
             db.execute("BEGIN IMMEDIATE")
             next_poll_at = db.execute("SELECT next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()[0]
@@ -84,7 +102,8 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             owner = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
                                   WHERE lower(repository) = ? AND pr_number = ?""",
                                (event.repository.casefold(), event.number)).fetchone()
-            if event.kind == "review_comment" and owner is None:
+            if (event.kind == "review_comment" and owner is None
+                    and (config.policy not in ("explicit", "router") or has_mention(event.body, config.agent_login))):
                 continue
             if owner is not None and event.kind == "comment":
                 event = replace(event, kind="pr_comment", is_pull_request=True,
@@ -98,7 +117,8 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             elif event.kind == "ci_failure":
                 decision, reason = "candidate", None
             else:
-                decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]), has_task=task is not None)
+                decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]),
+                                          has_task=task is not None, has_pr_owner=owner is not None)
             if (decision == "candidate" and event.kind == "comment" and task is not None
                     and task["approval"] == "before_code"
                     and visible_text(event.body).strip().casefold() == "/aprovar"):
