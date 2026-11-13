@@ -39,6 +39,7 @@ class Config:
     ci_fix_attempts: int
     stale_minutes: int
     router: RouterConfig | None = None
+    network_machines: frozenset[str] = frozenset()
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -89,14 +90,16 @@ class Config:
                 and isinstance(machines, dict)
                 and bb["machine"] in machines
                 and all(name.strip() and isinstance(machine, dict)
-                        and set(machine) == {"permission_mode"}
+                        and set(machine) - {"network"} == {"permission_mode"}
                         and machine["permission_mode"] in ("accept-edits", "auto", "full")
+                        and isinstance(machine.get("network", False), bool)
                         for name, machine in machines.items())
             )
             if valid:
                 return cls(repository, login, tuple(authors), policy, BBConfig(**bb), approval,
                            {name: machine["permission_mode"] for name, machine in machines.items()}, ci_fix_attempts, stale_minutes,
-                           RouterConfig(**router) if router is not None else None)
+                           RouterConfig(**router) if router is not None else None,
+                           frozenset(name for name, machine in machines.items() if machine.get("network", False)))
         except (OSError, ValueError, KeyError, TypeError):
             pass
         raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero).")

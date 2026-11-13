@@ -28,6 +28,8 @@ uv run python -m superagent.cli retry EFFECT_ID --requester alice --config confi
 Ajuste `repository`, `agent_login`, `allowed_authors`, `approval`, `[github].policy`, `[github].ci_fix_attempts`, `[watchdog].stale_minutes`, `[bb]` e `[machines.<nome>]` no TOML.
 `approval` é obrigatório, sem valor padrão: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
 Cada máquina exige `permission_mode`: `accept-edits`, `auto` ou `full`.
+A chave opcional `network` aceita apenas booleanos e assume `false` quando ausente.
+Fora de `full`, `network = true` informa no prompt de spawn e recover que o worker tem rede para instalar dependências e executar testes.
 A máquina de `[bb].machine` deve existir em `[machines]`.
 Configurações antigas são recusadas com uma mensagem que cita `approval` e `machines`.
 O exemplo usa `at_pr`, `dev-linux` em `full` e `dev-mac` em `accept-edits`.

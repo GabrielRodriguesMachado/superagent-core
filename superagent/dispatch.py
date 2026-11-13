@@ -233,7 +233,7 @@ def worker_request(db, task_id, config):
     return events
 
 
-def worker_prompt(effect, permission_mode: str, events) -> str:
+def worker_prompt(effect, permission_mode: str, events, network: bool) -> str:
     approval_instruction = (
         "Apresente um plano antes de alterar qualquer arquivo.\n"
         "Depois da aprovação do plano, implemente o plano e faça commit na branch atual.\n"
@@ -245,6 +245,8 @@ def worker_prompt(effect, permission_mode: str, events) -> str:
         "Você pode instalar dependências, executar testes, usar a rede e publicar no GitHub quando a tarefa exigir.\n"
         "Se você não publicar, o Superagent publica a entrega.\n"
         if permission_mode == "full" else
+        "A máquina dá rede ao worker. Você pode instalar dependências e executar testes. O Superagent publica a entrega.\n"
+        if network else
         "A máquina não dá rede ao worker. O Superagent publica a entrega.\n"
     )
     rules = (
@@ -346,7 +348,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 try:
                     thread_id = bb.spawn(config.bb, effect["machine"],
                                          f"GitHub #{effect['number']} · {effect['id']}",
-                                         worker_prompt(effect, permission_mode, worker_request(db, effect["task_id"], config)),
+                                         worker_prompt(effect, permission_mode, worker_request(db, effect["task_id"], config),
+                                                       effect["machine"] in config.network_machines),
                                          base_branch=base_branch, permission_mode=permission_mode, plan=effect["approval"] == "before_code")
                 except bb.BBError as failure:
                     state = "pending" if isinstance(failure, bb.HostDisconnected) else "uncertain"
@@ -441,7 +444,9 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
         if task["machine"] not in config.machines:
             raise SuperagentError(f"Máquina {task['machine']} ausente de machines.")
         effect_id = str(uuid4())
-        message = f"superagent-effect: {effect_id}\n" + worker_prompt(task, config.machines[task["machine"]], worker_request(db, task_id, config))
+        message = f"superagent-effect: {effect_id}\n" + worker_prompt(
+            task, config.machines[task["machine"]], worker_request(db, task_id, config),
+            task["machine"] in config.network_machines)
         now = datetime.now(UTC).isoformat()
         with db:
             db.execute("BEGIN IMMEDIATE")
