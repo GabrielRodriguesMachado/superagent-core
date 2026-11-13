@@ -1325,6 +1325,20 @@ Eventos novos da origem ou do PR encontrados nas listas do repositório ficam `i
 Efeitos `inflight` e `uncertain` continuam na reconciliação existente.
 O núcleo não arquiva a thread, não comenta o encerramento e não faz merge.
 
+## Limpeza de imagens Docker
+
+Os alvos `app-core`, `app` e `tests` declaram a etiqueta `io.superagent.project=superagent-core`.
+Ao destruir a worktree de um worker, o BB executa `.bb-env-teardown.sh`, rastreado na raiz.
+O script remove somente imagens com essa etiqueta que nenhum contêiner utiliza, parado ou em execução.
+Ele preserva imagens sem a etiqueta, contêineres, volumes e cache de build.
+Procura `docker` no `PATH`, em `$HOME/.docker/bin`, em `/usr/local/bin` e em `/opt/homebrew/bin`, nessa ordem.
+Se o executável faltar, o serviço estiver parado ou a remoção falhar, informa o problema e retorna código 0.
+O comando manual equivalente é:
+
+```sh
+docker image prune --all --force --filter 'label=io.superagent.project=superagent-core'
+```
+
 ## Imagens e testes
 
 O CI executa a suíte com Python 3.12 em cada pull request e push para `main`, pelo workflow `.github/workflows/ci.yml`.
