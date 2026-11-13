@@ -1,8 +1,5 @@
 FROM node:22.19.0-bookworm-slim AS bb-build
-RUN npm install -g bb-app@0.49.0 \
-    && rm -rf /usr/local/lib/node_modules/bb-app/node_modules/npm \
-    && rm /usr/local/lib/node_modules/bb-app/node_modules/.bin/npm \
-          /usr/local/lib/node_modules/bb-app/node_modules/.bin/npx
+RUN npm install -g bb-app@0.49.0
 
 FROM python:3.12-slim-bookworm AS core-deps
 WORKDIR /app
