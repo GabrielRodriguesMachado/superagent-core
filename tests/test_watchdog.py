@@ -258,9 +258,8 @@ def uncertain_comment(database, task_id, key):
 
 
 @pytest.mark.parametrize('resolve_first', [True, False])
-@pytest.mark.parametrize('legacy_details', [False, True])
 def test_new_uncertain_effect_gets_its_own_notice(worker, config, database, run_cycle, fake_bb, fake_github,
-                                               resolve_first, legacy_details):
+                                               resolve_first):
     first = uncertain_tell(config, database, run_cycle, fake_bb)
     cycle(config, database, 30)
     assert len(fake_github.comments) == 1
@@ -269,10 +268,6 @@ def test_new_uncertain_effect_gets_its_own_notice(worker, config, database, run_
         assert retry_effect(config, database, first['id'], 'alice')['state'] == 'pending'
         fake_bb.configure(tell={})
     second = uncertain_comment(database, worker['id'], 'second')
-    if legacy_details:
-        details = ([] if resolve_first else [{'id': first['id'], 'kind': 'tell'}]) + [{'id': second, 'kind': 'comment'}]
-        with sqlite3.connect(database) as db:
-            db.execute("UPDATE watchdog_occurrences SET details = ? WHERE reason = 'uncertain_effect'", (json.dumps(details),))
     cycle(config, database, 31)
     cycle(config, database, 60.999)
     assert len(fake_github.comments) == 1

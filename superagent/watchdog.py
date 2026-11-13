@@ -120,18 +120,10 @@ def observe_uncertain(db, task_id, now):
         ORDER BY rowid
     """, (task_id,))}
     tracked = set()
-    for occurrence in db.execute("""SELECT watchdog_occurrences.*, effects.payload FROM watchdog_occurrences
-                                    LEFT JOIN effects ON effects.id = watchdog_occurrences.effect_id
-                                    WHERE watchdog_occurrences.task_id = ?
-                                    AND reason = 'uncertain_effect' AND closed_at IS NULL""",
+    for occurrence in db.execute("""SELECT * FROM watchdog_occurrences
+                                    WHERE task_id = ? AND reason = 'uncertain_effect' AND closed_at IS NULL""",
                                  (task_id,)).fetchall():
-        if occurrence['effect_id'] is None:
-            remaining = [effect for effect in json.loads(occurrence['details']) if effect['id'] in uncertain]
-        else:
-            # Versões anteriores alteravam details após o aviso; o payload preserva os efeitos realmente citados.
-            body = json.loads(occurrence['payload'])['body']
-            remaining = [effect for effect in uncertain.values()
-                         if f"Efeito {effect['kind']}: retry {effect['id']} --requester " in body]
+        remaining = [effect for effect in json.loads(occurrence['details']) if effect['id'] in uncertain]
         tracked.update(effect['id'] for effect in remaining)
         if not remaining:
             db.execute("UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), occurrence['id']))
