@@ -1106,7 +1106,7 @@ Se a tarefa estiver aberta, comentários e revisões sem menção continuam cheg
 Menções explícitas preservam o comportamento anterior, inclusive o descarte de comentários de revisão em linha sem tarefa dona.
 A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
-Os tipos são `pr_comment`, `review_comment`, `review` e `ci_failure`.
+Os tipos são `pr_comment`, `review_comment`, `review`, `ci_failure` e `pr_conflict`.
 Comentários em linha usam somente `id` e corpo na identidade, além da fonte e do tipo.
 Mudanças de localização não geram outro Trigger. Uma edição do corpo gera outro Trigger.
 A mensagem inclui `path` e a linha: `line` quando for número, ou `original_line` caso contrário.
@@ -1114,7 +1114,7 @@ Revisões incluem corpo e estado na identidade.
 Uma edição gera outro Trigger; reler conteúdo igual não duplica o evento.
 
 Uma falha de CI exige todos os check runs concluídos e ao menos um com `failure` ou `timed_out`.
-Sem check runs, com algum em andamento ou sem falha, o núcleo não cria Trigger.
+Sem check runs, com algum em andamento ou sem falha, o núcleo não cria Trigger de CI.
 O Trigger de CI é único por tarefa e commit, mesmo se a lista de falhas mudar.
 Ele não tem autor humano nem exige menção.
 Seu corpo lista `name`, `conclusion`, `html_url` e, quando for texto, `output.title` de cada check run com falha.
@@ -1129,19 +1129,35 @@ Falhas de leitura não impedem o aviso; limites de taxa preservam o adiamento co
 O download do endereço indicado pelo redirecionamento não recebe o cabeçalho de autorização do GitHub.
 Tokens granulares precisam de `Actions: read` para consultar logs privados; sem acesso, o aviso segue sem o trecho.
 Os logs continuam dentro dos dados externos da mensagem, sem alterar a identidade por tarefa e commit.
-A mensagem pede reprodução local com os testes do projeto, correção e commit.
+A mensagem pede incorporação da branch padrão atual antes da reprodução local, correção e commit.
+A reprodução usa os testes do projeto.
+
+Se o PR aberto tiver `mergeable: false`, o núcleo cria um evento `pr_conflict` para a tarefa.
+O evento é único por tarefa e pelo par `head.sha` e `base.sha` retornado pelo GitHub.
+O corpo contém esses commits em `head_sha` e `base_sha`, sem autor humano nem exigência de menção.
+Reler o mesmo par não repete o evento; mudar qualquer commit permite um novo evento se o conflito persistir.
+Enquanto `mergeable` estiver desconhecido, o núcleo não cria evento de conflito e aguarda o próximo ciclo.
+A mensagem pede incorporar a branch padrão atual, resolver os conflitos, rodar os testes do projeto e fazer commit.
+O núcleo não faz merge, rebase nem resolve conflitos.
+
+Antes de enviar um `tell` com falha de CI ou conflito, o núcleo executa `git fetch origin` na worktree da tarefa.
+O fetch usa o terminal do BB, pelo mesmo caminho do push, uma vez por aviso, inclusive em lotes com ambos os eventos.
+Se o fetch falhar, o aviso sai mesmo assim e `tasks_failed` registra a falha da tarefa no ciclo de `dispatch`.
+PR sem conflito e com CI verde não gera esses eventos nem fetch.
 
 `[github].ci_fix_attempts` é obrigatório, inteiro maior que zero, sem valor padrão. O exemplo usa `ci_fix_attempts = 3`.
-Uma tentativa é um aviso `tell` com falha de CI, mesmo quando o lote contém várias falhas.
+Uma tentativa é um aviso `tell` com falha de CI ou conflito, mesmo quando o lote contém vários desses eventos.
 O núcleo conta esses efeitos por tarefa, usando `effects` e `effect_triggers`; reiniciar o processo não zera a contagem.
 Efeitos pendentes ou sem recibo reservam tentativas para impedir envios além do limite, inclusive com comandos concorrentes.
-Enquanto falta confirmar esses avisos, novas falhas de CI aguardam; a política existente de reconciliação e `retry` permanece.
+Enquanto falta confirmar esses avisos, novas falhas de CI e conflitos aguardam; a política existente de reconciliação e `retry` permanece.
 
-Após confirmar N avisos, uma falha nova gera um único comentário na issue de origem:
+Após confirmar N avisos, uma falha de CI ou conflito novo gera um único comentário na issue de origem:
 “O CI continuou falhando depois de N tentativas. A tarefa aguarda um humano.”
-O núcleo não envia essa falha ao worker. Falhas seguintes ficam vinculadas ao mesmo comentário, sem novo aviso ou comentário.
-O comentário usa efeito, marcador, recibo e reconciliação comuns. Não há migração de banco; a versão permanece 8.
-Comentários, comentários de revisão e revisões de autores permitidos continuam chegando ao worker, inclusive em lotes com CI bloqueado.
+O núcleo não envia esse evento ao worker nem executa fetch para ele.
+Falhas de CI e conflitos seguintes ficam vinculados ao mesmo comentário, sem novo aviso ou comentário.
+O comentário usa efeito, marcador, recibo e reconciliação comuns.
+A migração v23 permite `pr_conflict` em `triggers` e preserva os registros e vínculos existentes.
+Comentários, comentários de revisão e revisões de autores permitidos continuam chegando ao worker, inclusive em lotes com CI ou conflito bloqueado.
 O limite não encerra a tarefa nem impede a entrega de correções solicitadas por humanos.
 
 Se o PR estiver fechado, o núcleo grava `closed_at` e `closed_reason`: `merged` se mesclado, ou `closed` caso contrário.

@@ -704,7 +704,7 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     for effect in expected['effects']:
         effect['tell_plan'] = 1 if effect['kind'] == 'tell' else None
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 22
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 23
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()
@@ -979,7 +979,7 @@ def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github
     assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
     assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
     with sqlite3.connect(database) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 22
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 23
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('''SELECT COUNT(*) FROM triggers JOIN effect_triggers ON identity = trigger_id
                              JOIN effects ON effect_id = effects.id WHERE dedupe_key = 'ci-limit' ''').fetchone()[0] == 2
@@ -1133,3 +1133,197 @@ def test_human_feedback_does_not_spend_ci_attempt(delivered, database, fake_bb, 
     fail_commit(config, database, fake_bb, feed, poll, 'b' * 40)
     assert len(fake_bb.calls(['thread', 'tell'])) == 2
     assert len([effect for effect in effects(database) if effect['dedupe_key'] == 'ci-limit']) == 1
+
+
+def conflicting_pr(**changes):
+    return {'state': 'open', 'merged': False, 'mergeable': False,
+            'head': {'sha': 'b' * 40}, 'base': {'sha': 'c' * 40}, **changes}
+
+
+def fetches(fake_bb):
+    return [call for call in fake_bb.calls(['terminal', 'run']) if call['args'][-3:] == ['git', 'fetch', 'origin']]
+
+
+@pytest.mark.parametrize('kinds', [('ci_failure',), ('pr_conflict',), ('ci_failure', 'pr_conflict')])
+@pytest.mark.parametrize('thread_status', ['idle', 'running'])
+@pytest.mark.parametrize('fetch_fails', [False, True])
+def test_fetch_before_fix_tell(delivered, database, poll, feed, fake_bb, kinds, thread_status, fetch_fails):
+    if 'ci_failure' in kinds:
+        feed.checks['a' * 40] = [check()]
+    if 'pr_conflict' in kinds:
+        feed.states[12] = conflicting_pr()
+    assert poll()['inserted'] == len(kinds)
+    fake_bb.configure(thread_status=thread_status,
+                      fetch={'response': {'exitCode': 1, 'output': 'fetch failed', 'status': 'exited'}} if fetch_fails else {})
+    result = dispatch(delivered, database)
+    task, = rows(database, 'tasks')
+    assert result['tasks_failed'] == ([{'task_id': task['id'], 'thread_id': task['thread_id'],
+        'error': 'Falha no git fetch: Comando no terminal do BB não concluiu com sucesso.'}] if fetch_fails else [])
+    fetch, = fetches(fake_bb)
+    tell, = fake_bb.calls(['thread', 'tell'])
+    calls = fake_bb.calls()
+    assert calls.index(fetch) < calls.index(tell)
+    effect, = effects(database, 'tell')
+    assert fetch['effects'][effect['id']] == 'inflight'
+    assert effect['state'] == 'accepted'
+    events = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert {event['kind'] for event in events} == set(kinds)
+    if 'ci_failure' in kinds:
+        assert 'incorpore a branch padrão atual antes de reproduzir a falha' in tell['stdin']
+        assert 'reproduza a falha localmente com os testes do projeto, corrija e faça commit' in tell['stdin']
+    if 'pr_conflict' in kinds:
+        assert 'incorpore a branch padrão atual, resolva os conflitos, rode os testes do projeto e faça commit' in tell['stdin']
+    assert poll()['inserted'] == 0
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert len(fetches(fake_bb)) == len(fake_bb.calls(['thread', 'tell'])) == 1
+
+
+@pytest.mark.parametrize('mergeable', [True, None, 'missing'])
+def test_no_fix_event_or_fetch_for_nonconflicting_green_pr(delivered, database, poll, feed, fake_bb, mergeable):
+    feed.states[12] = {'state': 'open', 'merged': False}
+    if mergeable != 'missing':
+        feed.states[12]['mergeable'] = mergeable
+    feed.checks['a' * 40] = [check(conclusion='success')]
+    assert poll()['inserted'] == 0
+    assert dispatch(delivered, database)['tasks_failed'] == []
+    assert fetches(fake_bb) == fake_bb.calls(['thread', 'tell']) == []
+
+
+def test_conflict_dedupe_uses_live_head_and_base(delivered, database, poll, feed, fake_bb):
+    task, = rows(database, 'tasks')
+    assert task['last_delivered_commit'] == 'a' * 40
+    pairs = [('b' * 40, 'c' * 40), ('d' * 40, 'c' * 40), ('d' * 40, 'e' * 40)]
+    for index, (head, base) in enumerate(pairs, 1):
+        feed.states[12] = conflicting_pr(head={'sha': head}, base={'sha': base})
+        assert poll()['inserted'] == 1
+        dispatch(delivered, database)
+        assert len(fake_bb.calls(['thread', 'tell'])) == index
+        trigger = rows(database, 'triggers')[-1]
+        assert (trigger['kind'], trigger['task_id'], trigger['decision'], trigger['author']) == (
+            'pr_conflict', task['id'], 'candidate', '')
+        assert json.loads(trigger['body']) == {'head_sha': head, 'base_sha': base}
+        for _ in range(2):
+            assert poll()['inserted'] == 0
+            dispatch(delivered, database)
+        assert len(fetches(fake_bb)) == len(fake_bb.calls(['thread', 'tell'])) == index
+    feed.states[12] = conflicting_pr()
+    assert poll()['inserted'] == 0
+    dispatch(delivered, database)
+    assert len(fetches(fake_bb)) == len(fake_bb.calls(['thread', 'tell'])) == 3
+
+
+@pytest.mark.parametrize('delivered', ['before_code', 'at_pr'], indirect=True)
+@pytest.mark.parametrize('first_kind', ['ci_failure', 'pr_conflict'])
+def test_conflict_and_ci_share_limit(delivered, database, poll, feed, fake_bb, fake_github, first_kind):
+    config = replace(delivered, ci_fix_attempts=1)
+    if first_kind == 'ci_failure':
+        feed.checks['a' * 40] = [check()]
+    else:
+        feed.states[12] = conflicting_pr()
+    assert poll()['inserted'] == 1
+    dispatch(config, database)
+    feed.checks['a' * 40] = [check()]
+    feed.states[12] = conflicting_pr()
+    assert poll()['inserted'] == 1
+    dispatch(config, database)
+    tell, = fake_bb.calls(['thread', 'tell'])
+    events = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert [event['kind'] for event in events] == [first_kind]
+    assert len(fetches(fake_bb)) == 1
+    warning, = [effect for effect in effects(database, 'comment') if effect['dedupe_key'] == 'ci-limit']
+    assert warning['state'] == 'accepted'
+    feed.states[12]['base']['sha'] = 'd' * 40
+    feed.comments = [pr_comment()]
+    assert poll()['inserted'] == 2
+    dispatch(config, database)
+    human_tell = fake_bb.calls(['thread', 'tell'])[-1]
+    events = json.loads(human_tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert [event['kind'] for event in events] == ['pr_comment']
+    assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert len(fetches(fake_bb)) == 1
+    warnings = [call for call in fake_github.posts('/issues/7/comments') if 'A tarefa aguarda um humano.' in call['body']['body']]
+    assert len(warnings) == 1
+    assert 'depois de 1 tentativa' in warnings[0]['body']['body']
+    with store.connect(database) as db:
+        assert db.execute('SELECT COUNT(*) FROM effect_triggers WHERE effect_id = ?', (warning['id'],)).fetchone()[0] == 2
+
+
+def test_mixed_ci_conflict_tell_counts_once(delivered, database, poll, feed, fake_bb):
+    config = replace(delivered, ci_fix_attempts=2)
+    feed.states[12] = conflicting_pr()
+    feed.checks['a' * 40] = [check()]
+    assert poll()['inserted'] == 2
+    dispatch(config, database)
+    tell, = fake_bb.calls(['thread', 'tell'])
+    events = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert {event['kind'] for event in events} == {'pr_conflict', 'ci_failure'}
+    feed.states[12]['head']['sha'] = 'd' * 40
+    assert poll()['inserted'] == 1
+    dispatch(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert not any(effect['dedupe_key'] == 'ci-limit' for effect in effects(database))
+    feed.states[12]['base']['sha'] = 'e' * 40
+    assert poll()['inserted'] == 1
+    dispatch(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == len(fetches(fake_bb)) == 2
+    assert len([effect for effect in effects(database) if effect['dedupe_key'] == 'ci-limit']) == 1
+
+
+@pytest.mark.parametrize('state', ['pending', 'uncertain'])
+def test_conflict_reserves_unconfirmed_attempt(delivered, database, poll, feed, fake_bb, state):
+    config = replace(delivered, ci_fix_attempts=1)
+    feed.states[12] = conflicting_pr()
+    assert poll()['inserted'] == 1
+    with store.connect(database) as db:
+        create_tells(db, config.ci_fix_attempts)
+    if state == 'uncertain':
+        fake_bb.configure(tell={'deliver': False, 'raw': 'recibo perdido'})
+        dispatch(config, database)
+    effect, = effects(database, 'tell')
+    assert effect['state'] == state
+    feed.checks['a' * 40] = [check()]
+    feed.states[12]['base']['sha'] = 'd' * 40
+    assert poll()['inserted'] == 2
+    dispatch(config, database)
+    assert len(effects(database, 'tell')) == len(fake_bb.calls(['thread', 'tell'])) == 1
+    assert not any(effect['dedupe_key'] == 'ci-limit' for effect in effects(database))
+    if state == 'uncertain':
+        assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'pending'
+        fake_bb.configure(tell={})
+        dispatch(config, database)
+    dispatch(config, database)
+    assert len(effects(database, 'tell')) == 1
+    warning, = [effect for effect in effects(database) if effect['dedupe_key'] == 'ci-limit']
+    assert warning['state'] == 'accepted'
+
+
+def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
+    path = tmp_path / 'v22.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 23):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
+        db.execute("INSERT INTO triggers VALUES ('origin', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL, NULL, NULL, NULL)")
+        db.execute("INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('task', 'url', 'origin', 'now')")
+        db.execute("INSERT INTO triggers VALUES ('review', 'review_comment', 456, 'url', 'Alice', '', 'corrija', 'later', 'ignored', 'closed', 'task', 'app.py', 42)")
+        db.execute("INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at) VALUES ('spawn', 'task', 'spawn', 'accepted', 'dev-mac', 'now', 'now')")
+        db.execute("INSERT INTO effect_triggers VALUES ('origin', 'spawn')")
+        db.execute("INSERT INTO router_decisions (id, conversation_url, action, reason, model, created_at) VALUES ('decision', 'url', 'ignore', 'feito', 'model', 'now')")
+        db.execute("INSERT INTO router_decision_events VALUES ('review', 'decision')")
+        db.execute("INSERT INTO triggers VALUES ('pending', 'comment', 457, 'url', 'Alice', '', 'avalie', 'later', 'router_pending', NULL, NULL, NULL, NULL)")
+        db.execute("INSERT INTO triggers VALUES ('ci', 'ci_failure', 12, 'url', '', '', '[]', 'later', 'candidate', NULL, 'task', NULL, NULL)")
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 22
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+    for _ in range(2):
+        with store.connect(path) as db:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 23
+            assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+            assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+            for table in tables:
+                assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == before[table]
+    with store.connect(path) as db:
+        db.execute("INSERT INTO triggers VALUES ('conflict', 'pr_conflict', 12, 'url', '', '', '{}', 'later', 'candidate', NULL, 'task', NULL, NULL)")
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO triggers VALUES ('invalid', 'unknown', 12, 'url', '', '', '{}', 'later', 'candidate', NULL, 'task', NULL, NULL)")

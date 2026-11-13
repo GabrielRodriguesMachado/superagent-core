@@ -122,6 +122,9 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command == ["git", "status", "--porcelain"]:
             behavior = state.get("git_status", {})
             output = state.get("dirty", "")
+        elif command == ["git", "fetch", "origin"]:
+            behavior = state.get("fetch", {})
+            output = ""
         elif command == ["git", "push", "-u", "origin", "HEAD"]:
             behavior = state.get("push", {})
             output = "branch 'bb/worker' set up to track 'origin/bb/worker'."

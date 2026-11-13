@@ -522,6 +522,32 @@ COMMIT;
 """
 
 
+MIGRATION_V23 = """
+BEGIN IMMEDIATE;
+CREATE TABLE triggers_v23 (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment', 'pr_comment', 'review_comment', 'review', 'ci_failure', 'pr_conflict')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored', 'router_pending')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline', 'closed', 'plan_approval', 'router_grouped', 'router_ask', 'router_ignore', 'router_invalid', 'unowned_pr')),
+    task_id TEXT REFERENCES tasks(id),
+    path TEXT,
+    line INTEGER,
+    CHECK ((decision IN ('candidate', 'router_pending') AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+INSERT INTO triggers_v23 SELECT * FROM triggers ORDER BY rowid;
+DROP TABLE triggers;
+ALTER TABLE triggers_v23 RENAME TO triggers;
+PRAGMA user_version = 23;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -609,7 +635,12 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 21
         if version == 21:
             db.executescript(MIGRATION_V22)
-        elif version != 22:
+            version = 22
+        if version == 22:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V23)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 23:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

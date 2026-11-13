@@ -119,7 +119,7 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                                                               (event.conversation_url,)).fetchone()
             if task is not None and task["closed_at"]:
                 decision, reason = "ignored", "closed"
-            elif event.kind == "ci_failure":
+            elif event.kind in ("ci_failure", "pr_conflict"):
                 decision, reason = "candidate", None
             else:
                 decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]),

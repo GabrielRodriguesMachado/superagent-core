@@ -50,13 +50,13 @@ def create_tells(db, ci_fix_attempts: int):
                 AND NOT EXISTS (SELECT 1 FROM effect_triggers WHERE trigger_id = triggers.identity)
                 ORDER BY created_at, rowid
             """, (task["conversation_url"], task["id"])).fetchall()
-            ci = [trigger for trigger in triggers if trigger["kind"] == "ci_failure"]
+            ci = [trigger for trigger in triggers if trigger["kind"] in ("ci_failure", "pr_conflict")]
             if ci:
                 attempts, accepted = db.execute("""
                     SELECT COUNT(*), COUNT(CASE WHEN state = 'accepted' THEN 1 END) FROM effects
                     WHERE task_id = ? AND kind = 'tell' AND EXISTS (
                         SELECT 1 FROM effect_triggers JOIN triggers ON trigger_id = identity
-                        WHERE effect_id = effects.id AND triggers.kind = 'ci_failure'
+                        WHERE effect_id = effects.id AND triggers.kind IN ('ci_failure', 'pr_conflict')
                     )
                 """, (task["id"],)).fetchone()
                 exhausted = db.execute("SELECT id FROM effects WHERE task_id = ? AND dedupe_key = 'ci-limit'",
@@ -76,7 +76,7 @@ def create_tells(db, ci_fix_attempts: int):
                     if effect_id:
                         db.executemany("INSERT INTO effect_triggers VALUES (?, ?)",
                                        [(trigger["identity"], effect_id) for trigger in ci])
-                    triggers = [trigger for trigger in triggers if trigger["kind"] != "ci_failure"]
+                    triggers = [trigger for trigger in triggers if trigger["kind"] not in ("ci_failure", "pr_conflict")]
             if not triggers:
                 continue
             plan = db.execute("SELECT approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
@@ -162,7 +162,11 @@ def tell_message(db, effect) -> str:
     else:
         instruction += "Não apresente plano.\n"
     if any(trigger["kind"] == "ci_failure" for trigger in triggers):
-        instruction += "Para falhas de CI, reproduza a falha localmente com os testes do projeto, corrija e faça commit.\n"
+        instruction += ("Para falhas de CI, incorpore a branch padrão atual antes de reproduzir a falha. "
+                        "Depois, reproduza a falha localmente com os testes do projeto, corrija e faça commit.\n")
+    if any(trigger["kind"] == "pr_conflict" for trigger in triggers):
+        instruction += ("Para conflitos do PR, incorpore a branch padrão atual, resolva os conflitos, "
+                        "rode os testes do projeto e faça commit.\n")
     return (
         f"superagent-effect: {effect['id']}\n"
         + instruction +
@@ -190,12 +194,21 @@ def send_tell(db, effect):
     except bb.BBError as failure:
         record_failure(db, effect, "pending", str(failure))
         return
+    fetch_error = None
+    if db.execute("""SELECT 1 FROM effect_triggers JOIN triggers ON trigger_id = identity
+                     WHERE effect_id = ? AND kind IN ('ci_failure', 'pr_conflict')""", (effect["id"],)).fetchone():
+        try:
+            environment = bb.thread_environment(effect["thread_id"], require_idle=False)
+            bb.terminal(environment["id"], ["git", "fetch", "origin"])
+        except bb.BBError as failure:
+            fetch_error = f"Falha no git fetch: {failure}"
     try:
         receipt = bb.tell(effect["thread_id"], tell_message(db, effect), plan=bool(effect["tell_plan"]))
     except bb.BBError as failure:
         record_failure(db, effect, "uncertain", str(failure))
     else:
         accept(db, effect, receipt)
+    return fetch_error
 
 
 PLAN_AUTHORIZATION = (
@@ -344,7 +357,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                         accept(db, effect, receipt)
                     continue
                 if effect["kind"] == "tell":
-                    send_tell(db, effect)
+                    if failure := send_tell(db, effect):
+                        failures.append({"task_id": effect["task_id"], "thread_id": effect["thread_id"], "error": failure})
                     continue
                 try:
                     thread_id = bb.spawn(config.bb, effect["machine"],
