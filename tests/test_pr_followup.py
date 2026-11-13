@@ -507,13 +507,15 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers',
               'plan_revisions', 'file_change_approvals')
     expected = {table: rows(path, table) for table in tables}
+    for plan in expected['plan_revisions']:
+        plan.update(turn_seq=None, approval_effect_id=None)
     expected['tasks'][0].update(closed_at=None, closed_reason=None)
     for trigger in expected['triggers']:
         trigger.update(task_id=None, path=None, line=None)
     for effect in expected['effects']:
         effect['tell_plan'] = 1 if effect['kind'] == 'tell' else None
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 17
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()
@@ -783,7 +785,7 @@ def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github
     assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
     assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
     with sqlite3.connect(database) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('''SELECT COUNT(*) FROM triggers JOIN effect_triggers ON identity = trigger_id
                              JOIN effects ON effect_id = effects.id WHERE dedupe_key = 'ci-limit' ''').fetchone()[0] == 2

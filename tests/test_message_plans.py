@@ -1,0 +1,446 @@
+from dataclasses import replace
+import json
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+
+from superagent import bb, store
+from superagent.config import SuperagentError
+from superagent.dispatch import dispatch, retry_effect
+from superagent.plans import approve, sync
+from conftest import comment, issue, rows
+from test_plans import calls, interaction, worker
+from test_publication import effects, pushes
+from test_router import router_config
+from test_worker_summary import route_summary, summary
+
+
+WARNING = 'Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.'
+AUTHORIZATION = ('Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. '
+                 'Um comentário de aprovação em texto livre não autoriza.')
+
+
+def finish(fake_bb, text='Plano final', *, thread='thr_test_1', status='completed', request_effect=None):
+    logs = fake_bb.state().get('logs', {})
+    events = logs.setdefault(thread, [])
+    def append(kind, data):
+        events.append({'seq': events[-1]['seq'] + 1 if events else 1, 'type': kind, 'data': data})
+    if request_effect is not None:
+        append('client/turn/requested', {'input': [{'type': 'text', 'text': f'superagent-effect: {request_effect}'}]})
+    append('turn/started', {})
+    if text is not None:
+        for value in ('Mensagem intermediária', text):
+            append('item/completed', {'item': {'type': 'agentMessage', 'text': value}})
+    append('turn/completed', {'status': status})
+    fake_bb.configure(logs=logs)
+    return events[-1]['seq']
+
+
+@pytest.fixture
+def message_plan(worker, database, config, fake_bb):
+    fake_bb.configure(commit_count=0)
+    spawn, = [effect for effect in rows(database, 'effects') if effect['kind'] == 'spawn']
+    finish(fake_bb, request_effect=spawn['id'])
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    return rows(database, 'plan_revisions')[0]
+
+
+@pytest.mark.parametrize('status', ['idle', 'active'])
+def test_spawn_message_captured_once_across_processes(worker, database, config, fake_bb, fake_github, status):
+    fake_bb.configure(thread_status=status)
+    seq = finish(fake_bb)
+    fake_bb.configure(commit_count=0)
+    for cycle in range(3):
+        result = subprocess.run([sys.executable, '-m', 'superagent.cli', 'sync', '--database', str(database)],
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)['revisions_created'] == int(cycle == 0)
+        dispatch(config, database)
+    plan, = rows(database, 'plan_revisions')
+    assert (plan['plan'], plan['interaction_id'], plan['turn_seq']) == ('Plano final', None, seq)
+    published, = fake_github.posts('/issues/7/comments')
+    assert 'Plano — revisão 1\n\nPlano final' in published['body']['body']
+    assert WARNING not in published['body']['body']
+    assert len(fake_bb.calls(['terminal', 'run'])) == 2
+    assert rows(database, 'worker_summaries') == []
+    assert effects(database, 'push') == effects(database, 'pr') == []
+
+
+def test_pending_interaction_takes_precedence(worker, database, fake_bb):
+    finish(fake_bb, 'Resposta que não deve virar revisão')
+    fake_bb.configure(interactions=[interaction(text='Plano pela interação')])
+    for cycle in range(3):
+        assert sync(database)['revisions_created'] == int(cycle == 0)
+    plan, = rows(database, 'plan_revisions')
+    assert (plan['plan'], plan['interaction_id'], plan['turn_seq']) == ('Plano pela interação', 'plan-1', None)
+    assert fake_bb.calls(['terminal', 'run']) == []
+
+
+@pytest.mark.parametrize('condition', ['no_final', 'at_pr', 'closed', 'failed_spawn_then_unrequested'])
+def test_message_capture_requires_plan_turn(worker, database, fake_bb, condition):
+    if condition in ('at_pr', 'closed'):
+        with sqlite3.connect(database) as db:
+            if condition == 'at_pr':
+                db.execute("UPDATE tasks SET approval = 'at_pr'")
+            else:
+                db.execute("UPDATE tasks SET closed_at = 'now', closed_reason = 'issue_closed'")
+    if condition == 'failed_spawn_then_unrequested':
+        finish(fake_bb, 'Plano incompleto', status='failed')
+    finish(fake_bb, None if condition == 'no_final' else 'Uma resposta')
+    assert sync(database)['revisions_created'] == 0
+    assert rows(database, 'plan_revisions') == []
+    assert effects(database, 'comment') == []
+    assert fake_bb.calls(['terminal', 'run']) == []
+
+
+@pytest.mark.parametrize('dirty,count,warn', [('', 0, False), (' M app.py', 0, True), ('', 1, True)])
+def test_warning_checks_worktree_and_delivery_base(config, database, run_cycle, fake_bb, fake_github, dirty, count, warn):
+    run_cycle([issue()])
+    dispatch(config, database)
+    fake_bb.configure(dirty=dirty, commit_count=count)
+    finish(fake_bb)
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    body = fake_github.posts('/issues/7/comments')[0]['body']['body']
+    assert (WARNING in body) == warn
+    if warn:
+        assert body.index(WARNING) < body.index('A execução aguarda aprovação.')
+    terminal = fake_bb.calls(['terminal', 'run'])
+    assert terminal[-1]['args'][8:] == ['git', 'rev-list', '--count', 'origin/HEAD..HEAD']
+    for _ in range(2):
+        sync(database)
+    assert fake_bb.calls(['terminal', 'run']) == terminal
+
+
+@pytest.mark.parametrize('failed_check', ['git_status', 'count'])
+def test_check_failure_is_isolated_and_next_cycle_captures(worker, config, database, run_cycle, fake_bb, failed_check):
+    run_cycle([issue(id=124, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
+    dispatch(config, database)
+    finish(fake_bb)
+    fake_bb.configure(**{failed_check: {'raw': 'falha'}},
+                      interactions=[interaction('other-plan', threadId='thr_test_2')])
+    result = sync(database)
+    assert result['revisions_created'] == 1
+    failure, = result['tasks_failed']
+    assert failure['task_id'] == worker['id']
+    assert 'JSON' in failure['error']
+    other, = rows(database, 'plan_revisions')
+    assert other['interaction_id'] == 'other-plan' and other['task_id'] != worker['id']
+    fake_bb.configure(**{failed_check: {}})
+    result = sync(database)
+    assert result['tasks_failed'] == [] and result['revisions_created'] == 1
+    assert len(rows(database, 'plan_revisions')) == 2
+
+
+@pytest.mark.parametrize('source', ['comment', 'approve'])
+def test_message_approval_uses_one_persisted_tell(message_plan, config, database, run_cycle, fake_bb, fake_github, source):
+    if source == 'comment':
+        run_cycle(comments=[comment(id=fake_github.comments[-1]['id'] + 1, body='/aprovar', user={'login': 'ALIce'})])
+        sync(database)
+    else:
+        assert approve(config, database, message_plan['task_id'], 1, 'ALIce')['approval_state'] == 'inflight'
+    effect, = effects(database, 'tell')
+    assert effect['state'] == 'pending' and effect['tell_plan'] == 0
+    plan, = rows(database, 'plan_revisions')
+    assert plan['approval_effect_id'] == effect['id'] and plan['approval_requested_at']
+    assert fake_bb.calls(['thread', 'tell']) == []
+    for _ in range(3):
+        dispatch(config, database)
+        sync(database)
+    sent, = fake_bb.calls(['thread', 'tell'])
+    assert '--plan' not in sent['args']
+    assert sent['stdin'] == (
+        f"superagent-effect: {effect['id']}\n"
+        'O plano da revisão 1 foi aprovado por ALIce. Implemente esse plano e faça commit na branch atual.\n'
+        'Não apresente plano.\n'
+        'O merge do pull request é decisão humana.'
+    )
+    assert sent['effects'][effect['id']] == 'inflight'
+    plan, = rows(database, 'plan_revisions')
+    assert plan['approval_state'] == 'accepted'
+    assert json.loads(plan['receipt']) == {'delivery': 'sent'}
+    assert calls(fake_bb, 'approve') == []
+    assert len(effects(database, 'tell')) == 1
+
+
+@pytest.mark.parametrize('condition', ['author', 'old_comment', 'closed'])
+def test_comment_cannot_approve_message_plan(message_plan, config, database, run_cycle, fake_bb, fake_github, condition):
+    if condition == 'closed':
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tasks SET closed_at = 'now', closed_reason = 'issue_closed'")
+    command = comment(id=fake_github.comments[-1]['id'] + (0 if condition == 'old_comment' else 1),
+                      body='/aprovar', user={'login': 'mallory' if condition == 'author' else 'alice'})
+    run_cycle(comments=[command])
+    sync(database)
+    dispatch(config, database)
+    assert rows(database, 'plan_revisions')[0]['approval_state'] is None
+    assert fake_bb.calls(['thread', 'tell']) == []
+    if condition != 'old_comment':
+        with pytest.raises(SuperagentError, match='allowed_authors' if condition == 'author' else 'encerrada'):
+            approve(config, database, message_plan['task_id'], 1, command['user']['login'])
+
+
+@pytest.mark.parametrize('delivered', [True, False])
+def test_uncertain_approval_reconciles_or_requires_retry(message_plan, config, database, fake_bb, delivered):
+    approve(config, database, message_plan['task_id'], 1, 'alice')
+    fake_bb.configure(tell={'raw': 'resposta perdida', 'deliver': delivered})
+    dispatch(config, database)
+    plan, = rows(database, 'plan_revisions')
+    assert plan['approval_state'] == 'uncertain'
+    effect, = effects(database, 'tell')
+    assert effect['state'] == 'uncertain'
+    fake_bb.configure(tell={})
+    for _ in range(2):
+        approve(config, database, message_plan['task_id'], 1, 'alice')
+        sync(database)
+        dispatch(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+    plan, = rows(database, 'plan_revisions')
+    assert plan['approval_state'] == ('accepted' if delivered else 'uncertain')
+    if delivered:
+        assert 'seq' in json.loads(plan['receipt'])
+    else:
+        assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'pending'
+        dispatch(config, database)
+        assert rows(database, 'plan_revisions')[0]['approval_state'] == 'accepted'
+        assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert len(effects(database, 'tell')) == 1
+
+
+@pytest.mark.parametrize('policy', ['explicit', 'router'])
+@pytest.mark.parametrize('commit_count', [0, 1])
+def test_only_implementation_turn_delivers(worker, config, router_config, database, fake_bb, fake_github, policy, commit_count):
+    config = router_config if policy == 'router' else config
+    fake_bb.configure(commit_count=commit_count)
+    plan_seq = finish(fake_bb)
+    sync(database)
+    for _ in range(2):
+        dispatch(config, database)
+    assert len(effects(database, 'comment')) == 1
+    assert pushes(fake_bb) == fake_github.posts('/pulls') == []
+    assert rows(database, 'worker_summaries') == []
+    approve(config, database, worker['id'], 1, 'alice')
+    for _ in range(2):
+        dispatch(config, database)
+    assert rows(database, 'plan_revisions')[0]['approval_state'] == 'accepted'
+    assert len(effects(database, 'comment')) == 1
+    assert rows(database, 'worker_summaries') == []
+    assert pushes(fake_bb) == fake_github.posts('/pulls') == []
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == plan_seq
+    implementation_seq = finish(fake_bb, 'Implementação concluída')
+    assert sync(database)['revisions_created'] == 0
+    dispatch(config, database)
+    if policy == 'router':
+        saved, = rows(database, 'worker_summaries')
+        assert saved['turn_seq'] == implementation_seq and saved['final_text'] == 'Implementação concluída'
+        route_summary(config, database, summary)
+        dispatch(config, database)
+    assert len(effects(database, 'comment')) == len(fake_github.posts('/issues/7/comments')) == 2
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == commit_count
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == implementation_seq
+    assert len(rows(database, 'plan_revisions')) == 1
+
+
+def test_revised_plan_from_tell_supersedes_first(message_plan, config, database, run_cycle, fake_bb, fake_github):
+    run_cycle(comments=[comment(body='Inclua o segundo caso.')])
+    dispatch(config, database)
+    sent, = fake_bb.calls(['thread', 'tell'])
+    assert '--plan' in sent['args'] and AUTHORIZATION in sent['stdin']
+    seq = finish(fake_bb, 'Plano revisado')
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    first, second = rows(database, 'plan_revisions')
+    assert (second['revision'], second['plan'], second['turn_seq']) == (2, 'Plano revisado', seq)
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+    with pytest.raises(SuperagentError, match='mais recente'):
+        approve(config, database, first['task_id'], 1, 'alice')
+    run_cycle(comments=[comment(id=fake_github.comments[-1]['id'] + 1, body='/aprovar')])
+    sync(database)
+    dispatch(config, database)
+    first, second = rows(database, 'plan_revisions')
+    assert first['approval_state'] is None and second['approval_state'] == 'accepted'
+    assert 'O plano da revisão 2 foi aprovado por Alice.' in fake_bb.calls(['thread', 'tell'])[-1]['stdin']
+    assert len(fake_bb.calls(['thread', 'tell'])) == 2
+    assert rows(database, 'worker_summaries') == []
+
+
+@pytest.mark.parametrize('policy', ['explicit', 'router'])
+def test_new_issue_plan_after_delivery_requires_new_approval(message_plan, config, router_config, database,
+                                                          run_cycle, fake_bb, fake_github, policy):
+    config = router_config if policy == 'router' else config
+    task_id = message_plan['task_id']
+    approve(config, database, task_id, 1, 'alice')
+    dispatch(config, database)
+    approval1, = effects(database, 'tell')
+    fake_bb.configure(commit_count=1)
+    implemented1 = finish(fake_bb, 'Primeira implementação')
+    assert bb.next_completed_turn('thr_test_1', message_plan['turn_seq']) == (
+        implemented1, 'Primeira implementação', approval1['id'])
+    assert sync(database)['revisions_created'] == 0
+    dispatch(config, database)
+    if policy == 'router':
+        route_summary(config, database, summary)
+        dispatch(config, database)
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+    summaries_before = rows(database, 'worker_summaries')
+    assert len(summaries_before) == int(policy == 'router')
+
+    run_cycle(comments=[comment(body='Inclua outro caso na issue.')], selected_config=config)
+    dispatch(config, database)
+    plan_tell = effects(database, 'tell')[-1]
+    assert plan_tell['tell_plan'] == 1
+    fake_bb.configure(commit='b' * 40, commit_count=2)
+    plan_seq = finish(fake_bb, 'Segundo plano')
+    assert bb.next_completed_turn('thr_test_1', implemented1) == (plan_seq, 'Segundo plano', plan_tell['id'])
+    assert sync(database)['revisions_created'] == 1
+    for _ in range(2):
+        dispatch(config, database)
+        assert sync(database)['revisions_created'] == 0
+    first, second = rows(database, 'plan_revisions')
+    assert first['approval_state'] == 'accepted'
+    assert (second['revision'], second['plan'], second['turn_seq'], second['approval_state']) == (
+        2, 'Segundo plano', plan_seq, None)
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+    assert len(effects(database, 'push')) == len(effects(database, 'pr')) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == len(effects(database, 'comment')) == 3
+    assert 'Plano — revisão 2' in fake_github.posts('/issues/7/comments')[-1]['body']['body']
+    assert rows(database, 'worker_summaries') == summaries_before
+
+    run_cycle(comments=[comment(id=fake_github.comments[-1]['id'] + 1, body='/aprovar')], selected_config=config)
+    for _ in range(3):
+        sync(database)
+        dispatch(config, database)
+    approval2 = effects(database, 'tell')[-1]
+    assert approval2['dedupe_key'] == 'approve:2' and approval2['tell_plan'] == 0
+    assert rows(database, 'plan_revisions')[-1]['approval_state'] == 'accepted'
+    assert len(fake_bb.calls(['thread', 'tell'])) == 3
+    assert 'O plano da revisão 2 foi aprovado por Alice.' in fake_bb.calls(['thread', 'tell'])[-1]['stdin']
+    assert len(pushes(fake_bb)) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == 3
+    assert rows(database, 'worker_summaries') == summaries_before
+
+    implemented2 = finish(fake_bb, 'Segunda implementação')
+    assert bb.next_completed_turn('thr_test_1', plan_seq) == (implemented2, 'Segunda implementação', approval2['id'])
+    assert sync(database)['revisions_created'] == 0
+    dispatch(config, database)
+    if policy == 'router':
+        route_summary(config, database, summary)
+        dispatch(config, database)
+    assert len(pushes(fake_bb)) == 2 and len(fake_github.posts('/pulls')) == 1
+    assert len(fake_github.posts('/issues/7/comments')) == 4
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'b' * 40
+    assert [row['turn_seq'] for row in rows(database, 'worker_summaries')] == (
+        [implemented1, implemented2] if policy == 'router' else [])
+
+    run_cycle(comments=[comment(id=501, issue_url='https://api.github.com/repos/owner/project/issues/12',
+                               body='Corrija este detalhe no PR.')], selected_config=config)
+    dispatch(config, database)
+    direct = effects(database, 'tell')[-1]
+    assert direct['tell_plan'] == 0 and direct['id'] != approval2['id']
+    direct_seq = finish(fake_bb, 'Resposta ao PR')
+    assert bb.next_completed_turn('thr_test_1', implemented2) == (direct_seq, 'Resposta ao PR', direct['id'])
+    assert sync(database)['revisions_created'] == 0
+    assert len(rows(database, 'plan_revisions')) == 2
+
+
+def test_plan_revision_can_arrive_while_previous_approval_is_inflight(message_plan, config, database,
+                                                                    run_cycle, fake_bb, fake_github):
+    run_cycle(comments=[comment(body='Revise o plano.')])
+    dispatch(config, database)
+    plan_tell, = effects(database, 'tell')
+    assert plan_tell['tell_plan'] == 1
+    approve(config, database, message_plan['task_id'], 1, 'alice')
+    fake_bb.configure(commit_count=1)
+    seq = finish(fake_bb, 'Plano com alteração nova')
+    assert bb.next_completed_turn('thr_test_1', message_plan['turn_seq']) == (
+        seq, 'Plano com alteração nova', plan_tell['id'])
+    assert sync(database)['revisions_created'] == 1
+    first, second = rows(database, 'plan_revisions')
+    assert first['approval_state'] == 'inflight'
+    assert second['revision'] == 2 and second['approval_state'] is None
+    for _ in range(2):
+        dispatch(config, database)
+        sync(database)
+    first, second = rows(database, 'plan_revisions')
+    assert first['approval_state'] == 'accepted' and second['approval_state'] is None
+    assert pushes(fake_bb) == fake_github.posts('/pulls') == []
+    assert len(fake_github.posts('/issues/7/comments')) == 2
+    assert rows(database, 'worker_summaries') == []
+    approve(config, database, message_plan['task_id'], 2, 'alice')
+    dispatch(config, database)
+    assert rows(database, 'plan_revisions')[-1]['approval_state'] == 'accepted'
+    assert pushes(fake_bb) == []
+    approval = effects(database, 'tell')[-1]
+    implemented = finish(fake_bb, 'Implementação aprovada')
+    assert bb.next_completed_turn('thr_test_1', seq) == (implemented, 'Implementação aprovada', approval['id'])
+    assert sync(database)['revisions_created'] == 0
+    dispatch(config, database)
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+
+
+def test_accepted_interaction_plan_does_not_capture_spawn_final(worker, config, database, fake_bb):
+    fake_bb.configure(interactions=[interaction()])
+    assert sync(database)['revisions_created'] == 1
+    assert approve(config, database, worker['id'], 1, 'alice')['approval_state'] == 'accepted'
+    spawn, = [effect for effect in rows(database, 'effects') if effect['kind'] == 'spawn']
+    seq = finish(fake_bb, 'Implementação após a interação', request_effect=spawn['id'])
+    assert bb.next_completed_turn('thr_test_1', None) == (seq, 'Implementação após a interação', spawn['id'])
+    before = rows(database, 'plan_revisions')
+    assert before[0]['interaction_id'] == 'plan-1' and before[0]['approval_state'] == 'accepted'
+    assert sync(database)['revisions_created'] == 0
+    assert rows(database, 'plan_revisions') == before
+    assert len(effects(database, 'comment')) == 1
+    assert fake_bb.calls(['terminal', 'run']) == []
+
+
+@pytest.mark.parametrize('approval', ['before_code', 'at_pr'])
+def test_authorization_line_only_in_plan_requests(config, database, run_cycle, fake_bb, approval):
+    config = replace(config, approval=approval)
+    run_cycle([issue()])
+    dispatch(config, database)
+    run_cycle(comments=[comment(body='Inclua outro caso.')])
+    dispatch(config, database)
+    for command in ('spawn', 'tell'):
+        sent, = fake_bb.calls(['thread', command])
+        assert (AUTHORIZATION in sent['stdin']) == (approval == 'before_code')
+        assert ('--plan' in sent['args']) == (approval == 'before_code')
+
+
+@pytest.mark.parametrize('has_plan', [True, False])
+def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, has_plan):
+    path = tmp_path / 'v16.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 17):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
+        db.execute("INSERT INTO triggers VALUES ('origin', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL, NULL, NULL, NULL)")
+        db.execute("INSERT INTO tasks (id, conversation_url, trigger_id, thread_id, created_at) VALUES ('task', 'url', 'origin', 'thread', 'now')")
+        db.execute("INSERT INTO effects (id, task_id, kind, state, machine, receipt, created_at, updated_at) VALUES ('spawn', 'task', 'spawn', 'accepted', 'dev-mac', 'thread', 'now', 'now')")
+        db.execute("INSERT INTO effect_triggers VALUES ('origin', 'spawn')")
+        if has_plan:
+            db.execute("INSERT INTO plan_revisions VALUES ('task', 1, 'interaction', 'Plano real por interação', 'accepted', 'Alice', 'now', '{\"id\":\"interaction\",\"status\":\"resolving\"}', NULL)")
+            db.execute("INSERT INTO file_change_approvals VALUES ('task', 'file', '{}', 0, 1, 'now', '{}', NULL)")
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+    tables = ('tasks', 'triggers', 'effects', 'effect_triggers', 'plan_revisions', 'file_change_approvals')
+    before = {table: rows(path, table) for table in tables}
+    with store.connect(path) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+    for plan in before['plan_revisions']:
+        plan.update(turn_seq=None, approval_effect_id=None)
+    assert {table: rows(path, table) for table in tables} == before
+    if not has_plan:
+        fake_bb.configure(threads=[{'id': 'thread'}])
+        assert rows(path, 'effects')[0]['payload'] is None
+        seq = finish(fake_bb, thread='thread', request_effect='spawn')
+        result = sync(path)
+        assert result['revisions_created'] == 1
+        assert result['tasks_failed'] == []
+        plan, = rows(path, 'plan_revisions')
+        assert (plan['turn_seq'], plan['plan'], plan['approval_state']) == (seq, 'Plano final', None)

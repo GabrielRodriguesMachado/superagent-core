@@ -6,7 +6,7 @@ import sqlite3
 import httpx
 import pytest
 
-from conftest import CYCLE, TOKEN, comment, issue, rows
+from conftest import restore_v16_plans, CYCLE, TOKEN, comment, issue, rows
 from superagent import cli, store, watchdog
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
@@ -267,7 +267,7 @@ def test_tasks_lists_open_reasons_read_only(worker, config, database, fake_bb, c
     assert list_tasks(database)[0]['stalled_reasons'] == []
 
 
-def test_healthy_cycle_has_unchanged_external_cost(worker, config, database, fake_bb, fake_github, monkeypatch):
+def test_healthy_cycle_only_reads_message_plan_log(worker, config, database, fake_bb, fake_github, monkeypatch):
     def calls():
         return [call['args'] for call in fake_bb.calls()], [(c['method'], c['suffix']) for c in fake_github.calls]
     before_bb, before_gh = calls()
@@ -280,7 +280,8 @@ def test_healthy_cycle_has_unchanged_external_cost(worker, config, database, fak
     plain_bb, plain_gh = calls()
     assert actual == (plain_bb[len(after_bb):], plain_gh[len(after_gh):])
     assert actual == ([['thread', 'show', worker['thread_id'], '--json'],
-                       ['thread', 'interactions', 'list', worker['thread_id'], '--json']], [])
+                       ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
+                       ['thread', 'log', worker['thread_id'], '--after-seq', '0', '--json']], [])
     assert not rows(database, 'watchdog_occurrences')
 
 
@@ -370,13 +371,14 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         for table in ('router_requeues', 'note_deletions', 'repository_notes', 'memory_calls'):
             db.execute(f'DROP TABLE {table}')
         db.execute('DROP TABLE watchdog_occurrences')
+        restore_v16_plans(db)
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():

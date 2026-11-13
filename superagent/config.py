@@ -15,6 +15,7 @@ class BBConfig:
     machine: str
     provider: str
     model: str
+    reasoning_level: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,8 +82,9 @@ class Config:
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int and ci_fix_attempts > 0
                 and isinstance(bb, dict)
-                and set(bb) == {"project", "machine", "provider", "model"}
+                and set(bb) - {"reasoning_level"} == {"project", "machine", "provider", "model"}
                 and all(isinstance(value, str) and value.strip() for value in bb.values())
+                and ("reasoning_level" not in bb or re.fullmatch(r"\S+", bb["reasoning_level"]))
                 and approval in ("before_code", "at_pr")
                 and isinstance(machines, dict)
                 and bb["machine"] in machines
@@ -97,4 +99,4 @@ class Config:
                            RouterConfig(**router) if router is not None else None)
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero).")
+        raise SuperagentError("Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes (inteiro maior que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero).")

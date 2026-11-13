@@ -32,6 +32,10 @@ A máquina de `[bb].machine` deve existir em `[machines]`.
 Configurações antigas são recusadas com uma mensagem que cita `approval` e `machines`.
 O exemplo usa `at_pr`, `dev-linux` em `full` e `dev-mac` em `accept-edits`.
 A tabela `[bb]` exige `project`, `machine`, `provider` e `model`. Chaves desconhecidas são recusadas.
+A chave opcional `reasoning_level` aceita texto não vazio, sem espaços; por exemplo, `reasoning_level = "high"`.
+Não há nível padrão. Sem a chave, o comando de spawn permanece igual.
+Com a chave, o spawn envia `--reasoning-level <valor>`. Os tells não enviam essa opção.
+O nível vale para a thread inteira, inclusive os turnos seguintes.
 Informe `BB_SERVER_URL` no ambiente de execução para selecionar o servidor BB.
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
@@ -561,6 +565,9 @@ Novas perguntas e decisões inválidas gravam esse campo como 1; o recibo confir
 Assim, decisões inválidas antigas não recebem avisos, sem recibos artificiais nem comparação de datas.
 A migração explícita de versão 15 para 16 acrescenta somente `input_tokens` e `output_tokens` às três tabelas de chamadas.
 Ela usa `ALTER TABLE ADD COLUMN`, sem reconstruir tabelas. Os dados e vínculos permanecem, e as colunas novas começam nulas.
+A migração explícita de versão 16 para 17 reconstrói `plan_revisions`, preservando dados e vínculos das revisões por interação.
+A revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interaction_id` nulo.
+`approval_effect_id` vincula a revisão ao efeito `tell` de aprovação. As duas colunas novas começam nulas nas revisões existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -696,10 +703,35 @@ O erro usa os campos textuais `code` e `detail` do último evento `system/error`
 Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou sem esse evento, informa somente que a thread está em erro.
 O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
 Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
-O `sync` lê o log somente para threads em `error`; tarefas encerradas continuam fora do ciclo.
+O `sync` lê o log para diagnosticar threads em `error` e capturar planos por mensagem; tarefas encerradas continuam fora do ciclo.
 O `sync` consulta `interactions list` em todos os estados.
 Em `error`, usa a lista somente para registrar comandos pendentes.
 Em `before_code`, grava cada novo plano por id de interação.
+Se houver uma interação de plano pendente, esse caminho tem prioridade. Captura, aprovação e reconciliação do Claude Code permanecem iguais.
+Sem interação de plano pendente, o núcleo procura turnos de plano concluídos ainda sem revisão.
+São turnos pedidos pelo núcleo: o primeiro turno do spawn `before_code` ou um turno identificado pelo marcador de um `tell_plan`.
+Se a revisão mais recente veio de interação, o núcleo não captura revisões por mensagem, mesmo depois da aprovação.
+Nos demais casos, a captura continua depois do último `turn_seq` registrado, qualquer que seja o estado da aprovação.
+Um novo turno de `tell_plan` cria uma revisão sem aprovação, inclusive após uma entrega ou enquanto uma aprovação anterior está em curso.
+Os turnos do tell de aprovação e dos tells diretos não viram revisões. A entrega exige que a revisão mais recente esteja `accepted`.
+O plano é o último `agentMessage` antes do `turn/completed` com status `completed`. Sem resposta final, o núcleo não cria revisão.
+Cada turno gera no máximo uma revisão, mesmo após reiniciar o processo.
+Um evento novo na issue gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
+Somente a revisão mais recente pode receber aprovação.
+
+Antes de gravar cada revisão por mensagem, o núcleo verifica alterações sem commit e conta commits com `origin/HEAD..HEAD`, como na avaliação de entrega.
+Essa conferência também funciona para tarefas anteriores à versão 17; ela não exige dados adicionais no efeito de spawn.
+Se encontrar alguma alteração, inclui esta linha antes da orientação sobre `/aprovar`:
+
+> Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.
+
+Se a consulta ao BB falhar, não grava a revisão naquele ciclo e inclui a falha em `tasks_failed`.
+As outras tarefas continuam; o ciclo seguinte tenta capturar novamente. Após gravar a revisão, não repete essa conferência.
+O modo de plano do Codex não impede a escrita. A garantia do núcleo é não publicar sem plano aprovado.
+Os pedidos de plano do spawn e dos tells incluem:
+
+> Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. Um comentário de aprovação em texto livre não autoriza.
+
 Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
 Uma revisão nova não herda a aprovação anterior.
@@ -738,14 +770,29 @@ O comando local `approve` continua disponível com o mesmo comportamento.
 `approve TASK_ID REVISION --approver LOGIN` exige um login em `allowed_authors`, sem diferenciar maiúsculas, e a revisão mais recente.
 `approve` recusa tarefas `at_pr` com uma mensagem que explica que a revisão do PR é a aprovação.
 Uma revisão já aceita retorna sucesso sem consultar o BB.
-A interação precisa continuar pendente no BB. Se ela não estiver pendente, o comando recusa e orienta executar `sync`.
+Para revisões por interação, a interação precisa continuar pendente no BB. Se ela não estiver pendente, o comando recusa e orienta executar `sync`.
 O núcleo grava aprovador, data e estado `inflight` antes de chamar `interactions approve`.
 Uma resposta `resolving`, ou `resolved` com decisão `allow_once`, grava `accepted` e o recibo.
 O recibo contém somente `id`, `status` e `decision`; ele não duplica o texto do plano.
 Falha, prazo esgotado ou saída inválida grava `uncertain` e o motivo.
 A primeira solicitação fornece o aprovador e a data preservados nas novas tentativas da mesma revisão.
 
-`sync` também confere cada aprovação `inflight` ou `uncertain` por `interactions show`:
+Para revisões por mensagem, `/aprovar` e `approve` criam o mesmo efeito `tell`, sem `--plan`:
+
+```text
+superagent-effect: <id>
+O plano da revisão <N> foi aprovado por <login>. Implemente esse plano e faça commit na branch atual.
+Não apresente plano.
+O merge do pull request é decisão humana.
+```
+
+A criação grava `approval_state = inflight`, aprovador, data e vínculo com o efeito na mesma transação.
+O próximo `dispatch` envia a mensagem. Um recibo válido grava `accepted` no efeito e na revisão.
+Uma falha de envio grava `uncertain` nos dois registros. A reconciliação procura o marcador na fila e no log antes de qualquer nova tentativa.
+Se encontrar o marcador, aceita sem reenviar. Sem marcador, exige `retry` para liberar o mesmo efeito; não cria outra mensagem.
+Repetir `/aprovar` ou `approve` não cria outro efeito para a revisão. Tarefas encerradas não recebem aprovação.
+
+`sync` também confere cada aprovação por interação `inflight` ou `uncertain` por `interactions show`:
 
 - `resolving`, ou `resolved` com `allow_once`: grava `accepted` e o recibo.
 - `pending`: chama `approve` novamente, uma vez por ciclo. O BB permite resolver cada interação somente uma vez.
@@ -857,6 +904,9 @@ O último evento `turn/completed` precisa ter `data.status: completed`.
 Nenhum `tell` da tarefa pode estar `pending`, `inflight` ou `uncertain`.
 Na avaliação da entrega, o núcleo lê somente eventos posteriores a `last_evaluated_turn_seq`, com `--after-seq`, em páginas de até 100 eventos.
 Sem `seq` gravado, o núcleo lê desde o início.
+Ao capturar uma revisão por mensagem, o núcleo avança `last_evaluated_turn_seq` até o turno do plano na mesma transação.
+Assim, turnos usados como plano não geram entrega, aviso de execução sem alteração nem resumo do router.
+Mesmo após aceitar a aprovação, a entrega espera um turno de implementação concluído posterior ao último plano.
 Em `at_pr`, o núcleo grava o `seq` do último turno concluído avaliado, inclusive quando não há entrega nova.
 Em `before_code`, também grava esse `seq` e dispensa o terminal para turnos já avaliados, inclusive na primeira entrega de uma revisão.
 Essa gravação ocorre na mesma transação que prepara a entrega. Se a avaliação falhar, o núcleo não grava o `seq`.

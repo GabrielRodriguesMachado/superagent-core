@@ -287,7 +287,9 @@ def test_v16_migration_preserves_populated_v15(usage_data, database):
     with pytest.raises(sqlite3.OperationalError, match='no such column'):
         usage(usage_data, database)
     assert database.read_bytes() == original
-    db = store.connect(database)
+    db = sqlite3.connect(database)
+    db.execute("PRAGMA foreign_keys = ON")
+    db.executescript(store.MIGRATION_V16)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 16
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []

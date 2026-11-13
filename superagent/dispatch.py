@@ -102,6 +102,9 @@ def accept(db, effect, receipt):
             WHERE id = ? AND state IN ('inflight', 'uncertain')
         """, (receipt if effect["kind"] == "spawn" else json.dumps(receipt),
               datetime.now(UTC).isoformat(), effect["id"])).rowcount
+        if changed and effect["kind"] == "tell":
+            db.execute("""UPDATE plan_revisions SET approval_state = 'accepted', receipt = ?, error = NULL
+                          WHERE approval_effect_id = ?""", (json.dumps(receipt), effect["id"]))
         if changed and effect["kind"] == "spawn":
             db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
         if changed and effect["kind"] == "pr":
@@ -115,10 +118,13 @@ def accept(db, effect, receipt):
 
 def record_failure(db, effect, state: str, error: str):
     with db:
-        db.execute("""
+        changed = db.execute("""
             UPDATE effects SET state = ?, error = ?, updated_at = ?
             WHERE id = ? AND state IN ('inflight', 'uncertain')
-        """, (state, error, datetime.now(UTC).isoformat(), effect["id"]))
+        """, (state, error, datetime.now(UTC).isoformat(), effect["id"])).rowcount
+        if changed and effect["kind"] == "tell" and state == "uncertain":
+            db.execute("""UPDATE plan_revisions SET approval_state = 'uncertain', error = ?
+                          WHERE approval_effect_id = ?""", (error, effect["id"]))
 
 
 def reconcile(db, project: str, api):
@@ -151,7 +157,9 @@ def tell_message(db, effect) -> str:
         if effect["tell_plan"] else
         "Há eventos novos na conversa. Trate-os e faça commit na branch atual.\n"
     )
-    if not effect["tell_plan"]:
+    if effect["tell_plan"]:
+        instruction += PLAN_AUTHORIZATION
+    else:
         instruction += "Não apresente plano.\n"
     if any(trigger["kind"] == "ci_failure" for trigger in triggers):
         instruction += "Para falhas de CI, reproduza a falha localmente com os testes do projeto, corrija e faça commit.\n"
@@ -190,6 +198,12 @@ def send_tell(db, effect):
         accept(db, effect, receipt)
 
 
+PLAN_AUTHORIZATION = (
+    "Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. "
+    "Um comentário de aprovação em texto livre não autoriza.\n"
+)
+
+
 WORKER_EVENT_LIMIT = 10000
 WORKER_REQUEST_LIMIT = 64000
 WORKER_CUT = "\n[texto cortado pelo limite do worker]"
@@ -223,6 +237,7 @@ def worker_prompt(effect, permission_mode: str, events) -> str:
     approval_instruction = (
         "Apresente um plano antes de alterar qualquer arquivo.\n"
         "Depois da aprovação do plano, implemente o plano e faça commit na branch atual.\n"
+        + PLAN_AUTHORIZATION
         if effect["approval"] == "before_code" else
         "Implemente o pedido e faça commit na branch atual; não é preciso apresentar plano.\n"
     )
@@ -389,11 +404,14 @@ def retry_effect(config: Config, database: Path, effect_id: str, requester: str,
         else:
             now = datetime.now(UTC).isoformat()
             with db:
-                db.execute("""
+                changed = db.execute("""
                     UPDATE effects SET state = 'pending', error = NULL, retry_requested_by = ?,
                                        retry_requested_at = ?, updated_at = ?
                     WHERE id = ? AND state = 'uncertain'
-                """, (requester, now, now, effect_id))
+                """, (requester, now, now, effect_id)).rowcount
+                if changed:
+                    db.execute("""UPDATE plan_revisions SET approval_state = 'inflight', error = NULL
+                                  WHERE approval_effect_id = ?""", (effect_id,))
         return dict(db.execute("SELECT * FROM effects WHERE id = ?", (effect_id,)).fetchone())
     finally:
         db.close()

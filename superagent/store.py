@@ -412,6 +412,35 @@ COMMIT;
 """
 
 
+MIGRATION_V17 = """
+BEGIN IMMEDIATE;
+CREATE TABLE plan_revisions_v17 (
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    revision INTEGER NOT NULL,
+    interaction_id TEXT,
+    plan TEXT NOT NULL,
+    approval_state TEXT CHECK (approval_state IN ('inflight', 'accepted', 'uncertain')),
+    approver TEXT,
+    approval_requested_at TEXT,
+    receipt TEXT,
+    error TEXT,
+    turn_seq INTEGER,
+    approval_effect_id TEXT UNIQUE REFERENCES effects(id),
+    PRIMARY KEY (task_id, revision),
+    UNIQUE (task_id, interaction_id),
+    UNIQUE (task_id, turn_seq),
+    CHECK ((interaction_id IS NOT NULL AND turn_seq IS NULL) OR
+           (interaction_id IS NULL AND turn_seq IS NOT NULL))
+);
+INSERT INTO plan_revisions_v17
+    SELECT *, NULL, NULL FROM plan_revisions ORDER BY rowid;
+DROP TABLE plan_revisions;
+ALTER TABLE plan_revisions_v17 RENAME TO plan_revisions;
+PRAGMA user_version = 17;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -477,7 +506,12 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 15
         if version == 15:
             db.executescript(MIGRATION_V16)
-        elif version != 16:
+            version = 16
+        if version == 16:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V17)
+            db.execute("PRAGMA foreign_keys = ON")
+        elif version != 17:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

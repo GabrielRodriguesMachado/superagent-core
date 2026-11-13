@@ -118,12 +118,14 @@ def test_migration_v5_preserves_existing_data(tmp_path):
         db.execute("INSERT INTO plan_revisions VALUES ('task', 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)")
     tables = ('conversations', 'triggers', 'tasks', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
+    for plan in before['plan_revisions']:
+        plan.update(turn_seq=None, approval_effect_id=None)
     before['tasks'][0]['approval'] = 'before_code'
     before['tasks'][0]['last_evaluated_turn_seq'] = None
     before['tasks'][0].update(closed_at=None, closed_reason=None)
     before['triggers'][0].update(task_id=None, path=None, line=None)
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 17
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

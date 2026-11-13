@@ -166,3 +166,26 @@ httpx.HTTPTransport.handle_request = respond
 raise SystemExit(main(sys.argv[1:]))
 '''
     return [sys.executable, '-c', script, 'dispatch', '--config', str(config_file), '--database', str(database)]
+
+
+def restore_v16_plans(db):
+    db.executescript("""
+        CREATE TABLE plan_revisions_v16 (
+            task_id TEXT NOT NULL REFERENCES tasks(id),
+            revision INTEGER NOT NULL,
+            interaction_id TEXT NOT NULL,
+            plan TEXT NOT NULL,
+            approval_state TEXT CHECK (approval_state IN ('inflight', 'accepted', 'uncertain')),
+            approver TEXT,
+            approval_requested_at TEXT,
+            receipt TEXT,
+            error TEXT,
+            PRIMARY KEY (task_id, revision),
+            UNIQUE (task_id, interaction_id)
+        );
+        INSERT INTO plan_revisions_v16
+            SELECT task_id, revision, interaction_id, plan, approval_state, approver,
+                   approval_requested_at, receipt, error FROM plan_revisions;
+        DROP TABLE plan_revisions;
+        ALTER TABLE plan_revisions_v16 RENAME TO plan_revisions;
+    """)
