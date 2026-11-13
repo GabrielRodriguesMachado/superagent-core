@@ -1081,6 +1081,8 @@ O núcleo não arquiva a thread, não comenta o encerramento e não faz merge.
 
 ## Imagens e testes
 
+O CI executa a suíte com Python 3.12 em cada pull request e push para `main`, pelo workflow `.github/workflows/ci.yml`.
+
 ```sh
 uv run --frozen python -m pytest -q
 docker build --target tests -t superagent-core-tests .
