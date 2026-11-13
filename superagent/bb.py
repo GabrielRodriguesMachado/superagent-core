@@ -188,9 +188,9 @@ def show_thread(thread_id: str):
     return result
 
 
-def thread_environment(thread_id: str):
+def thread_environment(thread_id: str, *, require_idle=True):
     result = show_thread(thread_id)
-    if result["thread"]["status"] != "idle":
+    if require_idle and result["thread"]["status"] != "idle":
         return None
     env = result.get("environment")
     if not isinstance(env, dict) or not all(isinstance(env.get(key), str) and env[key]
@@ -207,11 +207,13 @@ def completed_turn_seq(thread_id: str, after: int | None) -> int | None:
     return completed
 
 
-def next_completed_turn(thread_id: str, after: int | None):
-    final = request_effect_id = next_request = None
+def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):
+    final = request_effect_id = None
+    # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
+    next_request = initial_effect_id
     for event in log_events(thread_id, after or 0):
         if event["type"] == "client/turn/requested":
-            next_request = None
+            next_request, initial_effect_id = initial_effect_id, None
             for block in event["data"].get("input", []):
                 if block.get("type") == "text":
                     line = block["text"].removeprefix("/plan ").partition("\n")[0]
@@ -220,6 +222,7 @@ def next_completed_turn(thread_id: str, after: int | None):
         elif event["type"] == "turn/started":
             final = None
             request_effect_id, next_request = next_request, None
+            initial_effect_id = None
         elif event["type"] == "item/completed":
             item = event["data"].get("item", {})
             if item.get("type") == "agentMessage":

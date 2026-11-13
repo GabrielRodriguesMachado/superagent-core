@@ -116,9 +116,13 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         if command == ["git", "rev-parse", "HEAD"]:
             behavior = state.get("head", {})
             output = state.get("commit", "a" * 40)
-        elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
+        elif command[:3] == ["git", "rev-list", "--count"]:
+            assert command[3] == state.get("expected_base", "origin/HEAD") + "..HEAD" or command[3] == "origin/main..HEAD"
             behavior = state.get("count", {})
             output = str(state.get("commit_count", 1))
+        elif command == ["git", "status", "--porcelain"]:
+            behavior = state.get("git_status", {})
+            output = state.get("dirty", "")
         elif command == ["git", "push", "-u", "origin", "HEAD"]:
             behavior = state.get("push", {})
             output = "branch 'bb/worker' set up to track 'origin/bb/worker'."

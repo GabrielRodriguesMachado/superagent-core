@@ -21,12 +21,14 @@ def enqueue(db, task_id, kind, key, payload, depends_on=None):
     return effect_id
 
 
-def plan_comment(db, plan):
+def plan_comment(db, plan, *, changed_before_approval=False):
     number = db.execute("""SELECT conversations.number FROM tasks JOIN conversations ON conversation_url = url
                            WHERE tasks.id = ?""", (plan["task_id"],)).fetchone()[0]
+    warning = ("Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.\n"
+               if changed_before_approval else "")
     enqueue(db, plan["task_id"], "comment", f"plan:{plan['revision']}", {
         "number": number,
-        "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\nA execução aguarda aprovação. Um autor permitido pode aprovar com /aprovar.",
+        "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}A execução aguarda aprovação. Um autor permitido pode aprovar com /aprovar.",
     })
 
 

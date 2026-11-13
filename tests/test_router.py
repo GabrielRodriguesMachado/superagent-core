@@ -484,9 +484,11 @@ def test_v10_preserves_populated_v9(tmp_path):
         assert db.execute('PRAGMA user_version').fetchone()[0] == 9
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions', 'file_change_approvals')
     before = {table: rows(path, table) for table in tables}
+    for plan in before['plan_revisions']:
+        plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
     finally:

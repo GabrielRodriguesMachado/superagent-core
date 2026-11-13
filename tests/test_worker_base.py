@@ -170,16 +170,17 @@ def test_sync_recovers_when_thread_is_idle(worker, database, fake_bb):
     before_logs = fake_bb.calls(['thread', 'log'])
     fake_bb.configure(thread_status='idle')
     assert sync(database)['tasks_failed'] == []
-    assert fake_bb.calls(['thread', 'log']) == before_logs
+    assert len(fake_bb.calls(['thread', 'log'])) == len(before_logs) + 1
     assert rows(database, 'effects') == effects
     assert fake_bb.calls(['thread', 'tell']) == []
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
 
 
-def test_sync_idle_thread_does_not_read_log(worker, database, fake_bb):
+def test_sync_idle_thread_reads_log_for_message_plan(worker, database, fake_bb):
     fake_bb.configure(logs={worker['thread_id']: [PROVISIONING_ERROR]})
     assert sync(database)['tasks_failed'] == []
-    assert fake_bb.calls(['thread', 'log']) == []
+    assert [call['args'] for call in fake_bb.calls(['thread', 'log'])] == [
+        ['thread', 'log', worker['thread_id'], '--after-seq', '0', '--json']]
     assert len(fake_bb.calls(['thread', 'show'])) == 1
 
 

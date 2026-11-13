@@ -12,6 +12,7 @@ class FakeGitHub:
     def __init__(self, bb, database):
         self.bb = bb
         self.database = database
+        self.default_branch = "main"
         self.comments = []
         self.prs = []
         self.calls = []
@@ -36,7 +37,7 @@ class FakeGitHub:
             return failure
         if request.method == 'GET':
             if not suffix:
-                data = {'default_branch': 'main'}
+                data = {'default_branch': self.default_branch}
             elif suffix.startswith('/branches/'):
                 commit = self.bb.state().get('remote_commit')
                 return httpx.Response(200, json={'commit': {'sha': commit}}) if commit else httpx.Response(404)

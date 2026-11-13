@@ -289,18 +289,21 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         foreign_keys = {table: db.execute(f'PRAGMA foreign_key_list({table})').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 16
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 17
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
-            assert [tuple(row) for row in db.execute(f'PRAGMA foreign_key_list({table})')] == foreign_keys[table]
+            expected = {row[2:] for row in foreign_keys[table]}
+            if table == 'plan_revisions':
+                expected.add(('effects', 'approval_effect_id', 'id', 'NO ACTION', 'NO ACTION', 'NONE'))
+            assert {tuple(row)[2:] for row in db.execute(f'PRAGMA foreign_key_list({table})')} == expected
         with db:
             db.execute("UPDATE tasks SET closed_reason = 'issue_closed', closed_at = 'later' WHERE id = 'task-2'")
         with pytest.raises(sqlite3.IntegrityError, match='CHECK'):
             db.execute("UPDATE tasks SET closed_reason = 'invalid' WHERE id = 'task-2'")
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-        print(f'v13 -> v14 -> v15 -> v16: {len(referencing)} tabelas referenciam tasks; dados e vínculos preservados; '
+        print(f'v13 -> v14 -> v15 -> v16 -> v17: {len(referencing)} tabelas referenciam tasks; dados e vínculos preservados; '
               'foreign_key_check=[]; issue_closed aceito; invalid recusado')
     finally:
         db.close()
