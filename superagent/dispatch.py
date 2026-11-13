@@ -328,14 +328,6 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                                        (base_error, datetime.now(UTC).isoformat(), effect["id"]))
                         continue
                 with db:
-                    reminder = db.execute("""SELECT id FROM watchdog_occurrences WHERE effect_id = ?
-                                             AND reason IN ('pending_plan', 'stale_pr')""", (effect["id"],)).fetchone()
-                    if reminder:
-                        db.execute("BEGIN IMMEDIATE")
-                        watchdog.observe_reminders(db, effect["task_id"], clock(), config.pr_stale_minutes)
-                        if db.execute("SELECT closed_at FROM watchdog_occurrences WHERE id = ?",
-                                      (reminder["id"],)).fetchone()[0] is not None:
-                            continue
                     claimed = db.execute("""
                         UPDATE effects SET state = 'inflight', error = NULL, updated_at = ?
                         WHERE id = ? AND state = 'pending'

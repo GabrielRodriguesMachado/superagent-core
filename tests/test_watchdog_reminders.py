@@ -141,8 +141,7 @@ def test_plan_deadline_starts_when_publication_is_confirmed(worker, config, data
     assert len(warnings(database)) == 1
 
 
-@pytest.mark.parametrize('end', ['approval', 'revision', 'closed'])
-def test_queued_plan_notice_loses_validity(published_plan, config, database, fake_bb, advance, end):
+def test_queued_plan_notice_is_not_sent_after_task_closes(published_plan, config, database, advance):
     with sqlite3.connect(database) as db:
         db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
     advance(30)
@@ -150,15 +149,8 @@ def test_queued_plan_notice_loses_validity(published_plan, config, database, fak
     notice, = warnings(database)
     assert notice['state'] == 'pending'
     advance(40)
-    if end == 'approval':
-        approve(config, database, published_plan['task_id'], 1, 'alice')
-    elif end == 'revision':
-        with sqlite3.connect(database) as db:
-            db.execute("INSERT INTO plan_revisions(task_id, revision, interaction_id, plan) VALUES (?, 2, 'new', 'Novo plano')",
-                       (published_plan['task_id'],))
-    else:
-        with sqlite3.connect(database) as db:
-            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(40).isoformat(),))
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(40).isoformat(),))
     advance(61)
     dispatch(config, database)
     assert warnings(database)[0]['state'] == 'pending'
@@ -247,34 +239,6 @@ def test_closed_pr_never_warns(pr_task, database, fake_github, run_cycle, advanc
     dispatch(pr_task, database)
     assert not warnings(database)
     assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
-
-
-def test_queued_pr_notice_is_not_sent_after_activity(pr_task, database, run_cycle, fake_github, advance):
-    with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(40).isoformat(),))
-    advance(20)
-    dispatch(pr_task, database)
-    assert warnings(database)[0]['state'] == 'pending'
-    run_cycle(comments=[comment(created_at=at(40).isoformat())], now=at(40), selected_config=pr_task)
-    advance(40)
-    dispatch(pr_task, database)
-    assert warnings(database)[0]['state'] == 'pending'
-    assert len(fake_github.comments) == 1
-
-
-def test_activity_prepared_during_dispatch_invalidates_notice(pr_task, database, fake_github, advance, monkeypatch):
-    from superagent import publication
-
-    def prepare(db, api):
-        with db:
-            enqueue(db, rows(database, 'tasks')[0]['id'], 'comment', 'new-delivery', {'number': 7, 'body': 'Entrega nova'})
-        return []
-    monkeypatch.setattr(publication, 'create_deliveries', prepare)
-    advance(20)
-    dispatch(pr_task, database)
-    assert warnings(database)[0]['state'] == 'pending'
-    assert len(fake_github.comments) == 2
-    assert fake_github.comments[-1]['body'].startswith('Entrega nova')
 
 
 def test_v19_migration_preserves_occurrences_and_constraints(worker, config, database, fake_bb, advance):

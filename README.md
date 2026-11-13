@@ -878,7 +878,7 @@ O vigia também acompanha dois motivos de espera por uma pessoa:
   O estado do PR usa o encerramento registrado pela ingestão, sem consulta adicional do vigia ao GitHub.
 
 Os dois lembretes usam ocorrências persistidas e efeitos `comment` com recibo, como os três avisos existentes.
-Se a condição deixar de valer antes da publicação, o núcleo não envia o lembrete pendente.
+Um lembrete já enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar; tarefas encerradas continuam sem envio.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
 O `sync` aproveita o estado, o log de erro e os comandos que já consulta no BB.
