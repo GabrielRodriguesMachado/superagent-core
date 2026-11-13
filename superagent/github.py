@@ -222,7 +222,7 @@ def ci_failure_body(checks):
             omitted += 1
 
 
-def fetch_task_events(client, repository, task, clock):
+def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
     endpoint = f"https://api.github.com/repos/{repository}"
     number = task["pr_number"]
     conversation = f"{endpoint}/issues/{number}"
@@ -251,9 +251,10 @@ def fetch_task_events(client, repository, task, clock):
                     "name": check["name"], "conclusion": check["conclusion"], "html_url": check["html_url"],
                     **({"title": check["output"]["title"]} if isinstance((check.get("output") or {}).get("title"), str) else {}),
                 } for check in failed]
-                for check, failure in zip(failed, failures):
-                    if tail := fetch_job_log_tail(client, repository, check, clock):
-                        failure["log_tail"] = tail
+                if include_ci_logs:
+                    for check, failure in zip(failed, failures):
+                        if tail := fetch_job_log_tail(client, repository, check, clock):
+                            failure["log_tail"] = tail
                 body = ci_failure_body(failures)
                 # CI tem identidade por tarefa e commit, mesmo se o conjunto de falhas mudar.
                 event_id = identity("ci_failure", {"id": number, "body": [task["id"], commit]})

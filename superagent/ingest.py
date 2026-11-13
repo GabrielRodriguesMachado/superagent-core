@@ -45,7 +45,12 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                                       AND lower(repository) = ? ORDER BY tasks.rowid""", (repository,)).fetchall()
                 for task in tasks:
                     try:
-                        reason, task_events = fetch_task_events(client, config.repository, task, clock)
+                        ci_id = identity("ci_failure", {"id": task["pr_number"],
+                            "body": [task["id"], task["last_delivered_commit"]]})
+                        include_ci_logs = db.execute("SELECT 1 FROM triggers WHERE identity = ?",
+                                                     (ci_id,)).fetchone() is None
+                        reason, task_events = fetch_task_events(client, config.repository, task, clock,
+                                                               include_ci_logs=include_ci_logs)
                     except RateLimited:
                         raise
                     except SuperagentError as error:

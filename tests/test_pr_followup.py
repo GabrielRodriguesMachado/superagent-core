@@ -433,6 +433,30 @@ def test_ci_log_changes_do_not_change_identity(delivered, database, poll, feed, 
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
 
 
+def test_ci_persisted_failure_skips_log_on_next_cycle(delivered, database, poll, feed, fake_bb):
+    feed.checks['a' * 40] = [actions_check(feed)]
+    for day in (1, 2):
+        assert poll(CYCLE + timedelta(days=day))['tasks_failed'] == []
+    assert feed.paths().count(f"/commits/{'a' * 40}/check-runs") == 2
+    assert feed.paths().count('/actions/jobs/9001/logs') == 1
+    assert len([call for call in feed.calls if call.url.host == 'logs.example']) == 1
+    trigger, = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    assert json.loads(trigger['body'])[0]['log_tail'] == 'AssertionError: esperado 2, recebido 1\n'
+
+    dispatch(delivered, database)
+    fake_bb.configure(commit='b' * 40)
+    next_completed(fake_bb)
+    dispatch(delivered, database)
+    feed.checks['b' * 40] = [actions_check(feed, text='Erro no novo commit')]
+    assert poll(CYCLE + timedelta(days=3))['tasks_failed'] == []
+    assert feed.paths().count(f"/commits/{'b' * 40}/check-runs") == 1
+    assert feed.paths().count('/actions/jobs/9001/logs') == 2
+    assert len([call for call in feed.calls if call.url.host == 'logs.example']) == 2
+    triggers = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    assert len(triggers) == 2
+    assert json.loads(triggers[-1]['body'])[0]['log_tail'] == 'Erro no novo commit'
+
+
 @pytest.mark.parametrize('condition', ['approved', 'mixed', 'pending'])
 def test_tell_direct_conditions(delivered, database, poll, feed, fake_bb, condition):
     feed.comments = [pr_comment()]
