@@ -12,7 +12,7 @@ from superagent import bb, cli
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.github import RateLimited
 from superagent.plans import approve, sync
-from superagent.store import connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4
+from superagent.store import SCHEMA_VERSION, connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4
 from conftest import CYCLE, TOKEN, comment, rows
 from fake_github import Crash
 from test_plans import interaction, worker
@@ -382,7 +382,7 @@ def test_migration_v4_preserves_all_data(tmp_path):
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+    assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()

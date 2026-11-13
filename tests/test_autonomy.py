@@ -11,6 +11,7 @@ from superagent.config import Config, SuperagentError
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.plans import sync
 from superagent.store import (
+    SCHEMA_VERSION,
     SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, connect,
 )
 from test_file_changes import file_change
@@ -343,7 +344,7 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
     expected['triggers'][0].update(task_id=None, path=None, line=None)
     expected['effects'][0]['tell_plan'] = None
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+    assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == expected

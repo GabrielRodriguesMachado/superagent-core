@@ -6,7 +6,7 @@ import pytest
 from conftest import rows
 from superagent import cli
 from superagent.plans import approve, sync
-from superagent.store import connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5
+from superagent.store import SCHEMA_VERSION, connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5
 from test_plans import calls, interaction, plan, worker
 
 
@@ -125,7 +125,7 @@ def test_migration_v5_preserves_existing_data(tmp_path):
     before['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0)
     before['triggers'][0].update(task_id=None, path=None, line=None)
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+    assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

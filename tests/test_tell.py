@@ -10,7 +10,7 @@ from superagent import bb, cli
 from superagent.config import SuperagentError
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.plans import approve, sync
-from superagent.store import MIGRATION_V2, MIGRATION_V3, SCHEMA_V1, connect, list_effects, list_tasks
+from superagent.store import SCHEMA_VERSION, MIGRATION_V2, MIGRATION_V3, SCHEMA_V1, connect, list_effects, list_tasks
 from conftest import comment, issue, rows
 from test_plans import interaction
 
@@ -331,7 +331,7 @@ def test_migration_v3_preserves_approved_plan_and_spawn(tmp_path):
     before = {table: rows(path, table) for table in tables}
     db = connect(path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 26
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert {table: [{key: row[key] for key in before[table][0]} for row in rows(path, table)]
                 for table in tables} == before
