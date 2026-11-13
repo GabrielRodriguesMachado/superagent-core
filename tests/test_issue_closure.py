@@ -28,6 +28,19 @@ def task(config, database, run_cycle):
     return task
 
 
+@pytest.fixture
+def pr_task(config, database, run_cycle):
+    run_cycle([issue(pull_request={}, user={'login': 'Bob'}, body='Mudança de outra pessoa.')],
+              comments=[comment()])
+    dispatch(config, database)
+    task, = rows(database, 'tasks')
+    origin, = [event for event in rows(database, 'triggers') if event['identity'] == task['trigger_id']]
+    assert origin['kind'] == 'comment' and origin['author'] == 'Alice'
+    assert task['pr_number'] is None and task['closed_at'] is None
+    assert rows(database, 'conversations')[0]['is_pull_request'] == 1
+    return task
+
+
 def closure(task, **changes):
     return issue(state='closed', closed_at=(datetime.fromisoformat(task['created_at']) + timedelta(seconds=1)).isoformat(),
                  **changes)
@@ -69,11 +82,13 @@ def test_closure_compares_instants_not_strings(task, database, run_cycle):
     assert rows(database, 'tasks')[0]['closed_reason'] == 'issue_closed'
 
 
-def test_issue_does_not_close_task_with_pr(task, config, database):
+@pytest.mark.parametrize('origin_fixture', ['task', 'pr_task'])
+def test_origin_does_not_close_task_with_pr(request, origin_fixture, config, database):
+    task = request.getfixturevalue(origin_fixture)
     with sqlite3.connect(database) as db:
         db.execute('UPDATE tasks SET pr_number = 12')
     feed = PRFeed()
-    feed.issues = [closure(task)]
+    feed.issues = [closure(task, **({'pull_request': {}} if origin_fixture == 'pr_task' else {}))]
     ingest(config, database, transport=feed.transport, clock=lambda: cycle_at(task))
     assert rows(database, 'tasks')[0]['closed_at'] is None
     assert '/pulls/12' in feed.paths()
@@ -84,15 +99,32 @@ def test_issue_does_not_close_task_with_pr(task, config, database):
     assert saved['closed_at'] == (cycle_at(task) + timedelta(minutes=1)).isoformat()
 
 
-def test_pr_origin_without_owned_pr_is_not_issue_closure(config, database, run_cycle):
-    pr = {'url': 'https://api.github.com/repos/owner/project/pulls/7'}
-    run_cycle([issue(pull_request=pr)])
-    dispatch(config, database)
-    task, = rows(database, 'tasks')
-    run_cycle([closure(task, pull_request=pr)],
-              now=cycle_at(task))
-    assert rows(database, 'conversations')[0]['is_pull_request'] == 1
-    assert rows(database, 'tasks')[0]['closed_at'] is None
+@pytest.mark.parametrize('state, merged', [('closed', False), ('closed', True), ('open', False)])
+def test_pr_origin_without_owned_pr_closes(pr_task, database, run_cycle, state, merged):
+    closed_at = (datetime.fromisoformat(pr_task['created_at']) + timedelta(seconds=1)).isoformat()
+    data = issue(state=state, closed_at=closed_at if state == 'closed' else None,
+                 pull_request={'merged_at': closed_at if merged else None},
+                 user={'login': 'Bob'}, body='Mudança de outra pessoa.')
+    _, calls = run_cycle([data], comments=[comment(id=457, body='Ajuste no mesmo ciclo.')], now=cycle_at(pr_task))
+    saved, = rows(database, 'tasks')
+    expected = (cycle_at(pr_task).isoformat(), 'issue_closed') if state == 'closed' else (None, None)
+    assert (saved['closed_at'], saved['closed_reason']) == expected
+    assert [call.url.path for call in calls] == [
+        '/repos/owner/project/issues', '/repos/owner/project/issues/comments', '/repos/owner/project/pulls/comments']
+    run_cycle(comments=[comment(id=458, body='Ajuste no ciclo seguinte.')],
+              now=cycle_at(pr_task) + timedelta(minutes=1))
+    followups = [event for event in rows(database, 'triggers') if event['external_id'] in (457, 458)]
+    assert len(followups) == 2
+    assert [(event['decision'], event['reason']) for event in followups] == [
+        ('ignored', 'closed') if state == 'closed' else ('candidate', None)] * 2
+
+
+@pytest.mark.parametrize('seconds', [-1, 0])
+def test_pr_origin_closure_must_be_after_creation(pr_task, database, run_cycle, seconds):
+    closed_at = datetime.fromisoformat(pr_task['created_at']) + timedelta(seconds=seconds)
+    run_cycle([issue(state='closed', closed_at=closed_at.isoformat(), pull_request={})], now=cycle_at(pr_task))
+    saved, = rows(database, 'tasks')
+    assert saved['closed_at'] is None and saved['closed_reason'] is None
 
 
 def test_same_calls_without_tasks_and_with_two_tasks(config, database, run_cycle):
@@ -174,7 +206,7 @@ def test_issue_closed_memory_once_with_reason(task, router_config, database, run
         context, = contexts
         assert context['closed_reason'] == 'issue_closed'
         assert context['task_id'] == task['id']
-    assert 'issue_closed significa que a issue foi fechada sem pull request.' in router_agent.MEMORY_SYSTEM_PROMPT
+    assert 'issue_closed significa que a issue ou o PR de origem fechou, e a tarefa não possui PR próprio.' in router_agent.MEMORY_SYSTEM_PROMPT
     assert 'Uma tarefa fechada sem merge não prova que o pedido foi recusado.' in router_agent.MEMORY_SYSTEM_PROMPT
     print(f'policy={policy}: chamadas de memória={len(contexts)} em três ciclos')
 

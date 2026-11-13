@@ -1075,20 +1075,21 @@ A chave do comentário usa o turno, sem depender do texto do resumo ou do commit
 
 ## Encerramento sem PR
 
-Se a tarefa estiver aberta, sem `pr_number`, e sua conversa de origem for uma issue, `ingest` considera o fechamento dessa issue.
-Se a issue vier com `state = closed`, seu `closed_at` deve ser posterior ao `created_at` da tarefa.
+Se a tarefa estiver aberta e sem `pr_number`, `ingest` considera o fechamento da conversa de origem, seja uma issue ou um PR.
+Se a conversa vier com `state = closed`, seu `closed_at` deve ser posterior ao `created_at` da tarefa.
+Isso inclui PRs de origem fechados por merge.
 Nesse caso, o núcleo grava `closed_reason = issue_closed` e `closed_at` com o início do ciclo, na mesma transação do cursor.
 A condição de data impede encerrar uma tarefa por um fechamento anterior à sua criação durante a sobreposição de 60 segundos.
 O estado vem da lista de issues já consultada com `state=all`; não há chamadas adicionais ao GitHub.
-Estado inválido impede a gravação do ciclo. Se a issue estiver fechada, uma data de fechamento inválida também impede a gravação.
+Estado inválido impede a gravação do ciclo. Se a conversa estiver fechada, uma data de fechamento inválida também impede a gravação.
 O fechamento não cria Trigger nem altera a identidade dos eventos. `tasks` mostra o motivo no formato existente.
 
-Uma tarefa com PR continua encerrando somente pelo PR. Uma issue aberta ou reaberta não encerra nem reabre tarefas.
+Uma tarefa com PR próprio continua encerrando somente por esse PR. Uma conversa aberta ou reaberta não encerra nem reabre tarefas.
 Após o encerramento, eventos novos recebem `ignored/closed`; não há tells, entregas, sincronização, resumos nem novos avisos do vigia.
 As ocorrências abertas do vigia fecham na avaliação existente. Com `policy = "router"`, a tarefa passa pela extração de memória.
-O núcleo não fecha a issue, não para a thread do worker e não cancela efeitos já enviados.
+O núcleo não fecha a conversa de origem, não para a thread do worker e não cancela efeitos já enviados.
 A reconciliação de efeitos `inflight` e `uncertain` permanece igual. Não há comando local de encerramento nem encerramento por tempo.
-Uma issue fechada antes desta versão não encerra a tarefa retroativamente; o núcleo depende das issues recebidas pelo cursor existente.
+O núcleo depende das conversas recebidas na lista de issues pelo cursor existente; não busca fechamentos históricos fora desse cursor.
 Uma tarefa encerrada não reabre.
 
 ## Acompanhamento do PR
