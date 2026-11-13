@@ -1036,11 +1036,11 @@ O efeito de comentário guarda somente `request_effect_id`, apontando para o spa
 Sem um marcador correspondente em turnos posteriores, o contexto fica vazio; o núcleo não substitui o pedido pelo evento de origem.
 Comentários antigos, preparados sem esse campo, também usam contexto vazio; o núcleo não adivinha o pedido daquele turno.
 O contexto serializa tipo, autor, título e corpo em ordem, com limite total de 8000 caracteres e corte marcado.
-O núcleo também informa `delivery.new_delivery`, decidido pelo efeito preparado, e `delivery.pr_number`, lido da tarefa quando disponível.
-O prompt declara os eventos e a resposta do worker como dados externos. O fato da entrega vem do núcleo.
+O contexto do resumo contém somente a resposta final do worker e o pedido daquele turno, sem o fato `delivery`.
+O prompt declara os eventos e a resposta do worker como dados externos.
 O router resume somente ações, conclusões e motivos relatados pelo worker, no idioma do pedido daquele turno.
 Ele não avalia o cumprimento do pedido original nem afirma ou nega push, pull request ou publicação, pois o núcleo publica depois do turno.
-Ele também não repete links ou commits que já constam no comentário.
+Ele não informa se o turno gerou entrega nem cita o número do PR. Também não repete links ou commits que já constam no comentário.
 O esquema não impõe tamanho máximo ao texto livre. Após validar, o núcleo limita o resumo a 2000 caracteres.
 Os cortes incluem o marcador `[texto cortado pelo limite do router]` dentro dos limites.
 O valor de `ANTHROPIC_API_KEY`, se aparecer nesses textos, é removido antes da gravação ou do uso pelo modelo.

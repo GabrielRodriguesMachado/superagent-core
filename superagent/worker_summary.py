@@ -36,7 +36,7 @@ def daily_calls(db, repository, day):
 
 
 def route_summaries(db, config, result, calls, summarize, clock):
-    pending = db.execute("""SELECT worker_summaries.*, tasks.pr_number, effects.payload FROM worker_summaries
+    pending = db.execute("""SELECT worker_summaries.*, effects.payload FROM worker_summaries
                             JOIN tasks ON tasks.id = worker_summaries.task_id JOIN conversations ON tasks.conversation_url = url
                             JOIN effects ON effects.id = effect_id
                             WHERE worker_summaries.state != 'done' AND tasks.closed_at IS NULL AND lower(repository) = ?
@@ -78,7 +78,6 @@ def route_summaries(db, config, result, calls, summarize, clock):
                     response = agent_result(summarize(config.router.model, {
                         'worker_final_response': item['final_text'],
                         'conversation_request': bounded_text(json.dumps(events, ensure_ascii=False), CONVERSATION_TEXT_LIMIT),
-                        'delivery': {'new_delivery': 'commit' in payload, 'pr_number': item['pr_number']},
                     }))
                     input_tokens, output_tokens = response.input_tokens, response.output_tokens
                     value = response.value
