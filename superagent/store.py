@@ -488,6 +488,16 @@ COMMIT;
 """
 
 
+MIGRATION_V20 = """
+BEGIN IMMEDIATE;
+DROP INDEX one_open_watchdog_reason;
+CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
+    WHERE closed_at IS NULL AND reason != 'uncertain_effect';
+PRAGMA user_version = 20;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -566,7 +576,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 18
         if version == 18:
             db.executescript(MIGRATION_V19)
-        elif version != 19:
+            version = 19
+        if version == 19:
+            db.executescript(MIGRATION_V20)
+        elif version != 20:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

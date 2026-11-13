@@ -575,6 +575,8 @@ A revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interacti
 A migração de versão 17 para 18 reconstrói `triggers` para aceitar `unowned_pr`, preservando registros, ordem e vínculos.
 A migração de versão 18 para 19 reconstrói `watchdog_occurrences` para aceitar `pending_plan` e `stale_pr`.
 Ela preserva registros, identificadores, recibos vinculados e o índice de uma ocorrência aberta por tarefa e motivo.
+A migração de versão 19 para 20 altera somente esse índice para permitir várias ocorrências abertas de `uncertain_effect` por tarefa.
+Os registros e vínculos permanecem intactos. Os demais motivos continuam limitados a uma ocorrência aberta por tarefa.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -849,14 +851,16 @@ O núcleo mantém os três avisos de bloqueio, separadamente por tarefa:
 
 Para esses três motivos, o prazo começa na primeira observação pelo núcleo, em UTC, e persiste entre execuções.
 Quando o motivo dura `stale_minutes` ou mais, o núcleo reserva um único efeito `comment` por ocorrência.
-Dois motivos simultâneos geram dois avisos. Vários comandos ou efeitos incertos pertencem ao mesmo motivo na tarefa.
-O aviso inclui os comandos pendentes ou os identificadores dos efeitos incertos conhecidos na preparação.
-Se essa lista mudar enquanto o motivo permanecer aberto, o núcleo não publica outro aviso.
+Dois motivos simultâneos geram avisos separados. Vários comandos pendentes compartilham uma ocorrência; mudanças nessa lista não geram outro aviso enquanto ela permanecer aberta.
+Efeitos incertos novos, observados juntos, compartilham uma ocorrência e seu prazo.
+Efeitos observados depois recebem outra ocorrência, sem herdar o prazo nem depender da resolução dos efeitos anteriores.
+Cada aviso cita os efeitos do grupo ainda incertos na preparação e seus comandos `retry`.
+Um efeito já avisado não recebe outro aviso enquanto continuar incerto.
 
 Quando uma consulta confirma que o motivo desapareceu, a ocorrência fecha.
 Uma falha de consulta não confirma o desaparecimento e mantém a ocorrência anterior.
 Se o motivo voltar após o encerramento, uma ocorrência nova começa com outro prazo, inclusive quando a anterior já gerou aviso.
-Para efeitos incertos, o motivo desaparece quando nenhum efeito comum permanece em `uncertain`.
+Para efeitos incertos, cada ocorrência fecha quando nenhum efeito do seu grupo permanece em `uncertain`.
 O encerramento da tarefa impede novas ocorrências e avisos, inclusive avisos pendentes; o próximo despacho fecha as ocorrências abertas.
 
 O vigia também acompanha dois motivos de espera por uma pessoa:
