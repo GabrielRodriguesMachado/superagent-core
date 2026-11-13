@@ -105,9 +105,15 @@ def test_warning_checks_worktree_and_delivery_base(config, database, run_cycle, 
     assert sync(database)['revisions_created'] == 1
     dispatch(config, database)
     body = fake_github.posts('/issues/7/comments')[0]['body']['body']
-    assert (WARNING in body) == warn
-    if warn:
-        assert body.index(WARNING) < body.index('A execução aguarda aprovação.')
+    effect, = effects(database, 'comment')
+    warning = WARNING + '\n' if warn else ''
+    assert body == (
+        f'Plano — revisão 1\n\nPlano final\n\n{warning}'
+        'A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. '
+        'Depois disso, o Superagent envia a aprovação ao worker. '
+        'Qualquer outro comentário é tratado como pedido de revisão do plano.\n\n'
+        f'<!-- superagent-effect: {effect["id"]} -->'
+    )
     terminal = fake_bb.calls(['terminal', 'run'])
     assert terminal[-1]['args'][8:] == ['git', 'rev-list', '--count', 'origin/HEAD..HEAD']
     for _ in range(2):
@@ -407,6 +413,8 @@ def test_authorization_line_only_in_plan_requests(config, database, run_cycle, f
     for command in ('spawn', 'tell'):
         sent, = fake_bb.calls(['thread', command])
         assert (AUTHORIZATION in sent['stdin']) == (approval == 'before_code')
+        assert ('Não descreva no plano como a aprovação acontece. '
+                'O Superagent inclui essa orientação no comentário publicado.' in sent['stdin']) == (approval == 'before_code')
         assert ('--plan' in sent['args']) == (approval == 'before_code')
 
 

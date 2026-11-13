@@ -60,7 +60,10 @@ def test_new_plan_comment_once(worker, database, config, fake_bb, fake_github):
         assert len(comments) == revision
         effect = effects(database, 'comment')[-1]
         assert comments[-1]['body']['body'] == (
-            f'Plano — revisão {revision}\n\nPlano {revision}\n\nA execução aguarda aprovação. Um autor permitido pode aprovar com /aprovar.\n\n'
+            f'Plano — revisão {revision}\n\nPlano {revision}\n\n'
+            'A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. '
+            'Depois disso, o Superagent envia a aprovação ao worker. '
+            'Qualquer outro comentário é tratado como pedido de revisão do plano.\n\n'
             f'<!-- superagent-effect: {effect["id"]} -->')
         assert comments[-1]['states'][effect['id']] == 'inflight'
         assert effect['state'] == 'accepted'
