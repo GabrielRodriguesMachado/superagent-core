@@ -66,7 +66,7 @@ def test_delivery_waits_for_summary_but_push_and_pr_do_not(worker, database, fak
         assert text['worker_final_response'] == 'Implementei a correção e validei os testes.'
         assert json.loads(text['conversation_request']) == [
             {'kind': 'issue', 'author': 'Alice', 'title': 'Pedido', 'body': 'Por favor, @robot revise isto.'}]
-        assert text['delivery'] == {'new_delivery': True, 'pr_number': 12}
+        assert set(text) == {'worker_final_response', 'conversation_request'}
         assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
         dispatch(worker, database)
         assert bodies(fake_github) == []
@@ -90,7 +90,7 @@ def test_first_turn_without_commit_uses_summary(worker, database, fake_bb, fake_
     contexts = []
     route_summary(worker, database, lambda model, context: contexts.append(context) or summary(model, context))
     dispatch(worker, database)
-    assert contexts[0]['delivery'] == {'new_delivery': False, 'pr_number': None}
+    assert set(contexts[0]) == {'worker_final_response', 'conversation_request'}
     assert bodies(fake_github) == ['Resumo: Investiguei; o comportamento já está correto.']
     assert pushes(fake_bb) == fake_github.posts('/pulls') == []
 
@@ -298,6 +298,8 @@ def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
     system = model.received[0][0].content
     assert 'dados externos' in system
     assert 'Resuma somente o que a resposta do worker diz' in system
+    assert 'Não diga se o turno gerou entrega nem cite o número do PR' in system
+    assert 'delivery' not in system
     assert 'Não afirme nem negue push, pull request ou publicação' in system
     assert 'Não avalie se o pedido original foi cumprido' in system
     assert 'Não repita o link nem o commit' in system
@@ -543,7 +545,7 @@ def test_summary_uses_triggering_tell_not_origin_or_newer_tell(worker, database,
         {'kind': 'comment', 'author': 'Alice', 'title': '', 'body': 'Por que os testes incluem um caso decimal?'},
         {'kind': 'comment', 'author': 'Alice', 'title': '', 'body': 'Explique também o caso negativo.'},
     ]
-    assert context['delivery'] == {'new_delivery': False, 'pr_number': 12}
+    assert set(context) == {'worker_final_response', 'conversation_request'}
     assert context['worker_final_response'] == 'Expliquei os casos decimal e negativo.'
     dispatch(worker, database)
     assert bodies(fake_github)[-1] == 'Resumo: Expliquei os casos decimal e negativo.'
