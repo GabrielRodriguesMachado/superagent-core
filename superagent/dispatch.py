@@ -330,9 +330,6 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                         WHERE id = ? AND state = 'pending'
                         AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = effects.task_id AND closed_at IS NULL)
                     """, (datetime.now(UTC).isoformat(), effect["id"])).rowcount
-                    if claimed and effect["kind"] == "spawn":
-                        db.execute("UPDATE effects SET payload = ? WHERE id = ?",
-                                   (json.dumps({"base_branch": base_branch}), effect["id"]))
                 if not claimed:
                     continue
                 if effect["kind"] in publication.KINDS:

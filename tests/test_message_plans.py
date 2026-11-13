@@ -97,13 +97,10 @@ def test_message_capture_requires_plan_turn(worker, database, fake_bb, condition
 
 
 @pytest.mark.parametrize('dirty,count,warn', [('', 0, False), (' M app.py', 0, True), ('', 1, True)])
-def test_warning_checks_worktree_and_spawn_base(config, database, run_cycle, fake_bb, fake_github, dirty, count, warn):
-    fake_github.default_branch = 'develop'
+def test_warning_checks_worktree_and_delivery_base(config, database, run_cycle, fake_bb, fake_github, dirty, count, warn):
     run_cycle([issue()])
     dispatch(config, database)
-    spawn, = fake_bb.calls(['thread', 'spawn'])
-    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == 'origin/develop'
-    fake_bb.configure(dirty=dirty, commit_count=count, expected_base='origin/develop')
+    fake_bb.configure(dirty=dirty, commit_count=count)
     finish(fake_bb)
     assert sync(database)['revisions_created'] == 1
     dispatch(config, database)
@@ -112,7 +109,7 @@ def test_warning_checks_worktree_and_spawn_base(config, database, run_cycle, fak
     if warn:
         assert body.index(WARNING) < body.index('A execução aguarda aprovação.')
     terminal = fake_bb.calls(['terminal', 'run'])
-    assert terminal[-1]['args'][8:] == ['git', 'rev-list', '--count', 'origin/develop..HEAD']
+    assert terminal[-1]['args'][8:] == ['git', 'rev-list', '--count', 'origin/HEAD..HEAD']
     for _ in range(2):
         sync(database)
     assert fake_bb.calls(['terminal', 'run']) == terminal
@@ -440,11 +437,10 @@ def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, h
     assert {table: rows(path, table) for table in tables} == before
     if not has_plan:
         fake_bb.configure(threads=[{'id': 'thread'}])
-        finish(fake_bb, thread='thread')
+        assert rows(path, 'effects')[0]['payload'] is None
+        seq = finish(fake_bb, thread='thread', request_effect='spawn')
         result = sync(path)
-        assert result['revisions_created'] == 0
-        assert result['tasks_failed'] == [{
-            'task_id': 'task', 'thread_id': 'thread',
-            'error': 'Base remota do spawn não registrada; não é possível conferir alterações anteriores à aprovação.',
-        }]
-        assert rows(path, 'plan_revisions') == []
+        assert result['revisions_created'] == 1
+        assert result['tasks_failed'] == []
+        plan, = rows(path, 'plan_revisions')
+        assert (plan['turn_seq'], plan['plan'], plan['approval_state']) == (seq, 'Plano final', None)

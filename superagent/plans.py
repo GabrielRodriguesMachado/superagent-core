@@ -89,7 +89,7 @@ def capture_message_plans(db, task):
     if latest is not None and latest["interaction_id"] is not None:
         return 0
     after = db.execute("SELECT MAX(turn_seq) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
-    spawn = db.execute("SELECT id, payload FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()
+    spawn = db.execute("SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()
     created = 0
     while True:
         turn_seq, final, request_effect_id = bb.next_completed_turn(
@@ -105,11 +105,8 @@ def capture_message_plans(db, task):
         if not requested_plan or not final:
             continue
         env = bb.thread_environment(task["thread_id"], require_idle=False)
-        if spawn["payload"] is None:
-            raise bb.BBError("Base remota do spawn não registrada; não é possível conferir alterações anteriores à aprovação.")
-        base = json.loads(spawn["payload"])["base_branch"]
         dirty = bb.terminal(env["id"], ["git", "status", "--porcelain"])
-        count = bb.terminal(env["id"], ["git", "rev-list", "--count", f"{base}..HEAD"])
+        count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
         if not count.isdecimal():
             raise bb.BBError("Quantidade de commits retornada pelo BB inválida.")
         with db:

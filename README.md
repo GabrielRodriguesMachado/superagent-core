@@ -613,9 +613,6 @@ Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
 O núcleo grava `inflight` antes de chamar `bb thread spawn`; nenhuma chamada ao BB mantém uma transação de escrita aberta.
 O spawn usa worktree, o `permission_mode` configurado para a máquina gravada no efeito e o prompt pela entrada padrão.
 O spawn informa `--base-branch origin/<branch padrão>`, com a branch padrão consultada no GitHub.
-O efeito de spawn persiste essa referência antes do envio para conferir alterações anteriores à aprovação.
-Spawns anteriores à versão 17 não registravam essa referência. Sem ela, a captura por mensagem relata falha e não grava revisão.
-O núcleo não infere outra base; revisões por interação continuam seguindo o caminho existente.
 Para os spawns, o núcleo consulta essa branch no máximo uma vez por ciclo, somente quando houver spawn para enviar.
 Se essa consulta falhar, os spawns permanecem `pending`, com o erro gravado. Os demais efeitos mantêm a política existente.
 Em limite da API, o núcleo respeita `next_poll_at`, sem nova consulta antes do prazo.
@@ -722,7 +719,8 @@ Cada turno gera no máximo uma revisão, mesmo após reiniciar o processo.
 Um evento novo na issue gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
 Somente a revisão mais recente pode receber aprovação.
 
-Antes de gravar cada revisão por mensagem, o núcleo verifica alterações sem commit e commits fora da referência remota usada no spawn.
+Antes de gravar cada revisão por mensagem, o núcleo verifica alterações sem commit e conta commits com `origin/HEAD..HEAD`, como na avaliação de entrega.
+Essa conferência também funciona para tarefas anteriores à versão 17; ela não exige dados adicionais no efeito de spawn.
 Se encontrar alguma alteração, inclui esta linha antes da orientação sobre `/aprovar`:
 
 > Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.
