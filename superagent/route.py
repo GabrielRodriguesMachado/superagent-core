@@ -67,7 +67,10 @@ def conversation_context(db, conversation_url, config):
         SELECT requester AS allowed_requester, created_at, event_ids FROM router_requeues
         WHERE conversation_url = ? ORDER BY rowid DESC LIMIT 1
     """, (conversation_url,)).fetchone()
-    if requeue_request is not None:
+    if requeue_request is not None and not any(
+        datetime.fromisoformat(decision["created_at"]) > datetime.fromisoformat(requeue_request["created_at"])
+        for decision in decisions
+    ):
         context["requeue"] = dict(requeue_request) | {"event_ids": json.loads(requeue_request["event_ids"])}
     return context
 

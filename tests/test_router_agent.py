@@ -113,10 +113,11 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
 @pytest.mark.parametrize('request_count', [0, 1, 2])
 def test_requeue_context_reaches_model_only_for_requested_conversation(pending, router_config, run_cycle, monkeypatch, request_count):
     run_cycle([other_issue()], selected_config=router_config)
-    route(router_config, pending, decide=lambda *_: decision('ignore'))
+    route(router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE - timedelta(seconds=1))
     requeue(router_config, pending, 8, 'alice', clock=lambda: CYCLE)
     for index in range(request_count):
-        route(router_config, pending, decide=lambda *_: decision('ignore'))
+        route(router_config, pending, decide=lambda *_: decision('ignore'),
+              clock=lambda: CYCLE + timedelta(minutes=index) - timedelta(seconds=1))
         requeue(router_config, pending, 7, 'ALIce' if index == 0 else 'alice',
                 clock=lambda: CYCLE + timedelta(minutes=index))
     context = context_from(pending, router_config)

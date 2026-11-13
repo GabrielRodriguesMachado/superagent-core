@@ -105,7 +105,8 @@ def test_invalid_notice_rate_limit_and_model_budget(pending, router_config, fake
 @pytest.mark.parametrize('previous_action', ['invalid', 'ignore'])
 def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending, router_config, run_cycle, fake_bb, previous_action):
     run_cycle(comments=[comment(body='Mais detalhes.')], selected_config=router_config)
-    route(router_config, pending, decide=lambda *_: None if previous_action == 'invalid' else decision('ignore'))
+    route(router_config, pending, decide=lambda *_: None if previous_action == 'invalid' else decision('ignore'),
+          clock=lambda: CYCLE - timedelta(seconds=1))
     previous, = rows(pending, 'router_decisions')
     original_events = rows(pending, 'triggers')
     event_ids = [event['identity'] for event in original_events]
@@ -136,6 +137,29 @@ def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending,
     task, = rows(pending, 'tasks')
     assert task['trigger_id'] == event_ids[-1]
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+
+
+def test_requeue_context_is_absent_after_response_and_new_event(pending, router_config, run_cycle):
+    route(router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE)
+    requested_at = CYCLE + timedelta(seconds=1)
+    requeue(router_config, pending, 7, 'alice', clock=lambda: requested_at)
+    audit = rows(pending, 'router_requeues')
+    contexts = []
+    def decide(_, context):
+        contexts.append(context)
+        return decision('ignore')
+    route(router_config, pending, decide=decide, clock=lambda: requested_at + timedelta(seconds=1))
+    later = CYCLE + timedelta(days=2)
+    run_cycle(comments=[comment(body='Novo pedido.', created_at=later.isoformat(), updated_at=later.isoformat())],
+              selected_config=router_config, now=later)
+    route(router_config, pending, decide=decide, clock=lambda: later)
+    assert len(contexts) == 2
+    assert contexts[0]['requeue']['created_at'] == requested_at.isoformat()
+    new_event, = [event for event in rows(pending, 'triggers') if event['kind'] == 'comment']
+    assert contexts[1]['pending_event_ids'] == [new_event['identity']]
+    assert len(contexts[1]['decisions']) == 2
+    assert 'requeue' not in contexts[1]
+    assert rows(pending, 'router_requeues') == audit
 
 
 @pytest.mark.parametrize('case,error', [
