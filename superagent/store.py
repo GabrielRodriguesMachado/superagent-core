@@ -498,6 +498,22 @@ COMMIT;
 """
 
 
+MIGRATION_V21 = """
+BEGIN IMMEDIATE;
+CREATE TABLE router_failures (
+    id TEXT PRIMARY KEY,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    error TEXT NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER
+);
+PRAGMA user_version = 21;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -579,7 +595,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 19
         if version == 19:
             db.executescript(MIGRATION_V20)
-        elif version != 20:
+            version = 20
+        if version == 20:
+            db.executescript(MIGRATION_V21)
+        elif version != 21:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:

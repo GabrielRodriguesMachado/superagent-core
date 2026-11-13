@@ -46,18 +46,23 @@ def usage(config, database):
         db.row_factory = sqlite3.Row
         records = [dict(row) for row in db.execute('''
             WITH calls AS (
-                SELECT created_at AS time, 'triage' AS kind, input_tokens, output_tokens, repository
+                SELECT created_at AS time, 'triage' AS kind, input_tokens, output_tokens, repository,
+                       error IS NOT NULL AS failed
                 FROM router_decisions JOIN conversations ON conversation_url = url
                 UNION ALL
-                SELECT attempted_at, 'summary', input_tokens, output_tokens, repository
+                SELECT created_at, 'triage', input_tokens, output_tokens, repository, 1
+                FROM router_failures JOIN conversations ON conversation_url = url
+                UNION ALL
+                SELECT attempted_at, 'summary', input_tokens, output_tokens, repository, error IS NOT NULL
                 FROM worker_summaries JOIN tasks ON tasks.id = worker_summaries.task_id
                 JOIN conversations ON conversation_url = url WHERE attempted_at IS NOT NULL
                 UNION ALL
-                SELECT attempted_at, 'memory', input_tokens, output_tokens, repository
+                SELECT attempted_at, 'memory', input_tokens, output_tokens, repository, error IS NOT NULL
                 FROM memory_calls JOIN tasks ON tasks.id = memory_calls.task_id
                 JOIN conversations ON conversation_url = url
             )
             SELECT date(time) AS day, kind, COUNT(*) AS calls,
+                   SUM(failed) AS failed_calls,
                    SUM(input_tokens IS NULL OR output_tokens IS NULL) AS calls_without_usage,
                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
                    COALESCE(SUM(output_tokens), 0) AS output_tokens
@@ -67,7 +72,7 @@ def usage(config, database):
         db.close()
     records.append({'day': None, 'kind': 'total', **{
         key: sum(row[key] for row in records)
-        for key in ('calls', 'calls_without_usage', 'input_tokens', 'output_tokens')
+        for key in ('calls', 'failed_calls', 'calls_without_usage', 'input_tokens', 'output_tokens')
     }})
     for row in records:
         row['estimated_cost_usd'] = (row['input_tokens'] * config.router.input_price_per_mtok

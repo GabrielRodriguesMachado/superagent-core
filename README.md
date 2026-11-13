@@ -344,17 +344,23 @@ O worker não recebe os objetos nem o conteúdo recuperado pela triagem. Resumo 
 
 ## Uso de tokens e custo estimado
 
-Cada chamada registra `input_tokens` e `output_tokens`: triagem em `router_decisions`, resumo em `worker_summaries` e memória em `memory_calls`.
+Cada chamada registra `input_tokens` e `output_tokens`: decisões de triagem em `router_decisions`, falhas de execução em `router_failures`.
+Resumos usam `worker_summaries`; memória usa `memory_calls`.
 Os campos somam o `usage_metadata` válido das mensagens do modelo naquela chamada, inclusive quando há chamadas de ferramentas.
 Mensagens sem uso ou com metadados malformados não entram na soma.
 Se nenhuma mensagem informar uso válido, os dois campos ficam nulos. O núcleo não estima tokens ausentes.
 Um uso informado como zero permanece zero.
 Tokens de raciocínio fazem parte de `output_tokens`; não há campo separado nem soma adicional.
 Se o agente terminar e a validação rejeitar a saída, o registro mantém os tokens junto com o erro.
-Se o SDK lançar uma exceção sem devolver o resultado, o uso fica nulo nos registros existentes.
-Falhas de execução da triagem continuam sem linha em `router_decisions` e fora do limite diário.
-Os tokens dessas falhas não entram em `usage`; o comando também não conta essas chamadas.
-Linhas anteriores à migração também ficam com uso nulo.
+Se a triagem falhar, `router_failures` registra conversa, modelo, momento UTC e o mesmo erro sanitizado apresentado pelo ciclo.
+O erro contém somente o tipo da exceção, sem sua mensagem, credenciais ou corpo da requisição.
+Os callbacks do SDK preservam tokens válidos recebidos antes da exceção, inclusive de respostas parciais quando disponíveis.
+Se o SDK não informar tokens, os campos ficam nulos. O núcleo não reconstrói uso a partir do texto do erro.
+Cada tentativa por conversa conta como uma chamada, mesmo quando agrupa vários eventos ou solicita o modelo várias vezes.
+Essas falhas entram em `usage`, mas continuam sem decisão e fora do limite diário.
+Os eventos permanecem em `router_pending`, e o próximo ciclo tenta novamente. O limite por ciclo continua incluindo essas tentativas.
+A migração não recupera falhas de execução anteriores, pois elas não foram persistidas.
+A migração de versão 15 para 16 deixou tokens nulos nas linhas antigas.
 O valor em dólar não é gravado no banco. Os limites diários e por ciclo continuam contando chamadas.
 
 As funções `decide`, `summarize` e `remember` retornam `AgentResult`, com o valor anterior e os dois campos de tokens.
@@ -368,12 +374,15 @@ O resultado do passo `route` não inclui tokens.
 O comando abre o banco em modo somente leitura, sem executar migrações, e retorna uma lista JSON.
 Ele considera somente o repositório da configuração, sem diferenciar maiúsculas.
 Cada registro agrupa um dia UTC (`day`) e um tipo (`kind`): `triage`, `summary` ou `memory`.
-Os campos são `calls`, `calls_without_usage`, `input_tokens`, `output_tokens` e `estimated_cost_usd`.
+Os campos são `calls`, `failed_calls`, `calls_without_usage`, `input_tokens`, `output_tokens` e `estimated_cost_usd`.
+`failed_calls` conta falhas de execução da triagem, decisões inválidas e chamadas de resumo ou memória com erro registrado.
+Falhas de publicação não contam como falhas do modelo.
+Por exemplo, duas triagens bem-sucedidas e uma falha no mesmo dia produzem `calls: 3` e `failed_calls: 1`.
 O último registro tem `day: null` e `kind: "total"`. Um banco vazio retorna somente esse total, com valores zero.
 Os totais somam somente tokens conhecidos; `calls_without_usage` informa quantas chamadas ficaram sem uso registrado.
 Resumos preparados sem tentativa de chamada não entram na consulta.
 Com outra política, o comando retorna código 1 e `usage exige a política router.`, antes de acessar o banco.
-Se o banco ainda estiver na versão 15, execute um ciclo normal para migrá-lo antes da consulta.
+Se o banco estiver em uma versão anterior à 21, execute um ciclo normal para migrá-lo antes da consulta.
 
 O custo estimado usa `(input_tokens × input_price_per_mtok + output_tokens × output_price_per_mtok) / 1.000.000`.
 A estimativa usa os preços da configuração atual, inclusive para chamadas antigas.
@@ -535,7 +544,7 @@ A migração explícita de versão 12 para 13 acrescenta as três tabelas de mem
 
 ## Persistência e falhas
 
-SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_decision_events`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`, `repository_notes`, `note_deletions` e `router_requeues`.
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`, `router_decisions`, `router_failures`, `router_decision_events`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`, `repository_notes`, `note_deletions` e `router_requeues`.
 A migração explícita de versão 1 para 2 preserva os Triggers existentes e acrescenta somente tarefas e efeitos.
 A migração explícita de versão 2 para 3 preserva tarefas, efeitos e recibos existentes.
 Ela acrescenta revisões com aprovação, comando pendente e dados da solicitação de nova tentativa.
@@ -579,6 +588,7 @@ A migração de versão 18 para 19 reconstrói `watchdog_occurrences` para aceit
 Ela preserva registros, identificadores, recibos vinculados e o índice de uma ocorrência aberta por tarefa e motivo.
 A migração de versão 19 para 20 altera somente esse índice para permitir várias ocorrências abertas de `uncertain_effect` por tarefa.
 Os registros e vínculos permanecem intactos. Os demais motivos continuam limitados a uma ocorrência aberta por tarefa.
+A migração de versão 20 para 21 acrescenta somente `router_failures`, preservando tabelas, registros e vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.

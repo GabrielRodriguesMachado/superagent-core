@@ -218,7 +218,7 @@ def test_v9_preserves_populated_v8_database(tmp_path):
     for plan in before['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 20
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 21
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

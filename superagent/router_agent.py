@@ -6,6 +6,8 @@ from deepagents import (FilesystemMiddleware, GeneralPurposeSubagentProfile, Har
 from deepagents.backends import StateBackend
 from langchain.chat_models import init_chat_model
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputError, ToolStrategy
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import message_chunk_to_message
 
 from .recall import EVENT_TEXT_LIMIT, limited
 from .route import InvalidRouterOutput
@@ -95,14 +97,36 @@ def create_router(model_name, context, *, model=None):
     )
 
 
+class RouterUsage(BaseCallbackHandler):
+    def __init__(self):
+        self.input_tokens = self.output_tokens = None
+
+    def on_llm_end(self, response, **kwargs):
+        usage = model_usage(message_chunk_to_message(generation.message)
+                            for batch in response.generations for generation in batch)
+        if usage['input_tokens'] is not None:
+            self.input_tokens = (self.input_tokens or 0) + usage['input_tokens']
+            self.output_tokens = (self.output_tokens or 0) + usage['output_tokens']
+
+    def on_llm_error(self, error, **kwargs):
+        if kwargs.get('response') is not None:
+            self.on_llm_end(kwargs['response'])
+
+
 def decide(model_name, context):
     agent = create_router(model_name, context)
+    failed_usage = RouterUsage()
     try:
         result = agent.invoke({"messages": [{"role": "user", "content": json.dumps({
             "conversation": context["conversation"], "pending_event_ids": context["pending_event_ids"],
-        }, ensure_ascii=False)}]}, config={"recursion_limit": RECURSION_LIMIT})
+        }, ensure_ascii=False)}]}, config={"recursion_limit": RECURSION_LIMIT, "callbacks": [failed_usage]})
     except StructuredOutputError as error:
         raise InvalidRouterOutput(f"Saída estruturada recusada pelo SDK: {str(error)[:300]}") from None
+    except Exception as error:
+        if failed_usage.input_tokens is not None:
+            error.input_tokens = failed_usage.input_tokens
+            error.output_tokens = failed_usage.output_tokens
+        raise
     usage = model_usage(result.get("messages", []))
     if result.get("structured_response") is None:
         raise InvalidRouterOutput("Agente terminou sem resposta estruturada.", **usage)

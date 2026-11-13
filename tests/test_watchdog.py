@@ -350,12 +350,13 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
                       VALUES (?, 'pending_command', ?, '{"command": "ls"}')""", (worker['id'], at().isoformat()))
         db.execute('DROP INDEX one_open_watchdog_reason')
         db.execute('CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason) WHERE closed_at IS NULL')
+        db.execute("DROP TABLE router_failures")
         db.execute('PRAGMA user_version = 19')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 20
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 21
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == records
@@ -549,13 +550,14 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
             db.execute(f'DROP TABLE {table}')
         db.execute('DROP TABLE watchdog_occurrences')
         restore_v16_plans(db)
+        db.execute("DROP TABLE router_failures")
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 20
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 21
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():
