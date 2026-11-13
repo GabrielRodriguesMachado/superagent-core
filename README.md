@@ -573,6 +573,8 @@ A migração explícita de versão 16 para 17 reconstrói `plan_revisions`, pres
 A revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interaction_id` nulo.
 `approval_effect_id` vincula a revisão ao efeito `tell` de aprovação. As duas colunas novas começam nulas nas revisões existentes.
 A migração de versão 17 para 18 reconstrói `triggers` para aceitar `unowned_pr`, preservando registros, ordem e vínculos.
+A migração de versão 18 para 19 reconstrói `watchdog_occurrences` para aceitar `pending_plan` e `stale_pr`.
+Ela preserva registros, identificadores, recibos vinculados e o índice de uma ocorrência aberta por tarefa e motivo.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -834,16 +836,18 @@ A tabela `[watchdog]` é obrigatória, sem valor padrão:
 ```toml
 [watchdog]
 stale_minutes = 30
+# Opcional; sem esta chave, o lembrete de PR fica desligado.
+# pr_stale_minutes = 1440
 ```
 
 `stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.
-O núcleo acompanha três motivos, separadamente por tarefa:
+O núcleo mantém os três avisos de bloqueio, separadamente por tarefa:
 
 - `thread_error`: a thread do worker está em `error`.
 - `pending_command`: existe pedido de aprovação de comando pendente na thread.
 - `uncertain_effect`: existe efeito da tarefa em `uncertain`, exceto efeitos de aviso do próprio vigia.
 
-O prazo começa na primeira observação do motivo pelo núcleo, em UTC, e persiste entre execuções.
+Para esses três motivos, o prazo começa na primeira observação pelo núcleo, em UTC, e persiste entre execuções.
 Quando o motivo dura `stale_minutes` ou mais, o núcleo reserva um único efeito `comment` por ocorrência.
 Dois motivos simultâneos geram dois avisos. Vários comandos ou efeitos incertos pertencem ao mesmo motivo na tarefa.
 O aviso inclui os comandos pendentes ou os identificadores dos efeitos incertos conhecidos na preparação.
@@ -854,6 +858,28 @@ Uma falha de consulta não confirma o desaparecimento e mantém a ocorrência an
 Se o motivo voltar após o encerramento, uma ocorrência nova começa com outro prazo, inclusive quando a anterior já gerou aviso.
 Para efeitos incertos, o motivo desaparece quando nenhum efeito comum permanece em `uncertain`.
 O encerramento da tarefa impede novas ocorrências e avisos, inclusive avisos pendentes; o próximo despacho fecha as ocorrências abertas.
+
+O vigia também acompanha dois motivos de espera por uma pessoa:
+
+- `pending_plan`: a revisão mais recente de uma tarefa `before_code` tem comentário publicado, sem aprovação pedida.
+  O prazo de `stale_minutes` começa quando o efeito desse comentário recebe confirmação de publicação.
+  O lembrete sai uma vez por revisão e cita seu número.
+  Ele orienta aprovar com um comentário contendo somente `/aprovar`, ou comentar para pedir revisão.
+  Uma revisão nova encerra a ocorrência anterior e reinicia o prazo quando seu comentário é publicado.
+  Uma aprovação pedida encerra a ocorrência, mesmo enquanto sua entrega ao worker estiver pendente ou incerta.
+  A regra vale para planos por interação e por mensagem.
+- `stale_pr`: a tarefa tem PR aberto e não registra atividade por `pr_stale_minutes`.
+  A chave opcional aceita somente inteiro maior que zero. Sem ela, o lembrete de PR fica desligado.
+  O prazo considera os eventos da issue e do PR, além da criação ou atualização dos efeitos da tarefa.
+  Avisos do vigia e sua reingestão como comentários do agente não contam como atividade.
+  Eventos editados com data antiga reiniciam o prazo na observação quando essa data não avança o início da ocorrência.
+  O lembrete cita o número do PR e orienta revisar, comentar nele ou fazer o merge.
+  Cada período de inatividade gera um lembrete. Atividade nova encerra a ocorrência e inicia outro prazo.
+  O estado do PR usa o encerramento registrado pela ingestão, sem consulta adicional do vigia ao GitHub.
+
+Os dois lembretes usam ocorrências persistidas e efeitos `comment` com recibo, como os três avisos existentes.
+Um lembrete já enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar; tarefas encerradas continuam sem envio.
+Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
 O `sync` aproveita o estado, o log de erro e os comandos que já consulta no BB.
 Somente para threads em erro, ele acrescenta uma consulta de interações para detectar comandos pendentes simultâneos.

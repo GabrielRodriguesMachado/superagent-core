@@ -281,7 +281,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         created = create_tasks(db, config.bb.machine, config.approval)
         reconcile(db, config.bb.project, api)
-        watchdog.evaluate(db, config.stale_minutes, clock())
+        watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
         create_tells(db, config.ci_fix_attempts)
         failures = publication.create_deliveries(db, api)
         pending = db.execute("""
@@ -358,7 +358,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 else:
                     accept(db, effect, thread_id)
         # O envio pode ter acabado de tornar um efeito incerto.
-        watchdog.evaluate(db, config.stale_minutes, clock())
+        watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
         counts = dict(db.execute("SELECT state, COUNT(*) FROM effects GROUP BY state"))
         by_kind = {}
         for kind in ("spawn", "tell", *publication.KINDS):
