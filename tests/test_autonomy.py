@@ -42,6 +42,13 @@ def test_invalid_autonomy_config(config_file, old, new):
         Config.load(config_file)
 
 
+@pytest.mark.parametrize("network", ['"true"', "1", "[]"])
+def test_network_requires_boolean(config_file, network):
+    config_file.write_text(config_file.read_text() + f"network = {network}\n")
+    with pytest.raises(SuperagentError, match="machines"):
+        Config.load(config_file)
+
+
 def test_legacy_config_rejected(config_file):
     config_file.write_text(config_file.read_text().replace('approval = "before_code"\n', '').split('[machines.')[0])
     with pytest.raises(SuperagentError, match='approval.*machines'):

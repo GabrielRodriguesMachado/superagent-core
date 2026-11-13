@@ -22,6 +22,7 @@ permission_mode = "full"
 
 [machines.dev-mac]
 permission_mode = "accept-edits"
+# network = true
 
 # Ative somente com github.policy = "router".
 # [router]
