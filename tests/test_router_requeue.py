@@ -102,10 +102,12 @@ def test_invalid_notice_rate_limit_and_model_budget(pending, router_config, fake
     assert len(fake_github.comments) == 1
 
 
-def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending, router_config, run_cycle, fake_bb):
+@pytest.mark.parametrize('previous_action', ['invalid', 'ignore'])
+def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending, router_config, run_cycle, fake_bb, previous_action):
     run_cycle(comments=[comment(body='Mais detalhes.')], selected_config=router_config)
-    route(router_config, pending, decide=lambda *_: None)
-    invalid, = rows(pending, 'router_decisions')
+    route(router_config, pending, decide=lambda *_: None if previous_action == 'invalid' else decision('ignore'),
+          clock=lambda: CYCLE - timedelta(seconds=1))
+    previous, = rows(pending, 'router_decisions')
     original_events = rows(pending, 'triggers')
     event_ids = [event['identity'] for event in original_events]
     route(router_config, pending, decide=lambda *_: pytest.fail('Sem requeue não há triagem'))
@@ -122,11 +124,12 @@ def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending,
         return decision()
     route(router_config, pending, decide=decide)
     assert len(contexts) == 1
-    assert contexts[0]['decisions'] == [{key: value for key, value in invalid.items()
+    assert contexts[0]['decisions'] == [{key: value for key, value in previous.items()
                                           if key not in ('input_tokens', 'output_tokens')}]
     assert contexts[0]['pending_event_ids'] == event_ids
+    assert contexts[0]['requeue'] == {'allowed_requester': 'ALIce', 'created_at': CYCLE.isoformat(), 'event_ids': event_ids}
     decisions = rows(pending, 'router_decisions')
-    assert [record['action'] for record in decisions] == ['invalid', 'start_task']
+    assert [record['action'] for record in decisions] == [previous_action, 'start_task']
     assert {(link['trigger_id'], link['decision_id']) for link in rows(pending, 'router_decision_events')} == {
         (event_id, record['id']) for event_id in event_ids for record in decisions}
     assert rows(pending, 'tasks') == rows(pending, 'effects') == []
@@ -136,14 +139,37 @@ def test_requeue_start_task_audit_history_and_no_requeue_counterexample(pending,
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
 
 
+def test_requeue_context_is_absent_after_response_and_new_event(pending, router_config, run_cycle):
+    route(router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE)
+    requested_at = CYCLE + timedelta(seconds=1)
+    requeue(router_config, pending, 7, 'alice', clock=lambda: requested_at)
+    audit = rows(pending, 'router_requeues')
+    contexts = []
+    def decide(_, context):
+        contexts.append(context)
+        return decision('ignore')
+    route(router_config, pending, decide=decide, clock=lambda: requested_at + timedelta(seconds=1))
+    later = CYCLE + timedelta(days=2)
+    run_cycle(comments=[comment(body='Novo pedido.', created_at=later.isoformat(), updated_at=later.isoformat())],
+              selected_config=router_config, now=later)
+    route(router_config, pending, decide=decide, clock=lambda: later)
+    assert len(contexts) == 2
+    assert contexts[0]['requeue']['created_at'] == requested_at.isoformat()
+    new_event, = [event for event in rows(pending, 'triggers') if event['kind'] == 'comment']
+    assert contexts[1]['pending_event_ids'] == [new_event['identity']]
+    assert len(contexts[1]['decisions']) == 2
+    assert 'requeue' not in contexts[1]
+    assert rows(pending, 'router_requeues') == audit
+
+
 @pytest.mark.parametrize('case,error', [
     ('author', 'allowed_authors'), ('missing', 'inexistente'), ('repository', 'inexistente'),
-    ('ignore', 'sem evento'), ('ask', 'sem evento'), ('pending', 'sem evento'),
+    ('ask', 'sem evento em ignored/router_invalid ou ignored/router_ignore'), ('pending', 'sem evento'),
     ('open_task', 'já tem tarefa'), ('closed_task', 'já tem tarefa'),
 ])
 def test_requeue_refusals_preserve_database(pending, router_config, run_cycle, case, error):
     if case != 'pending':
-        decide = ask if case == 'ask' else (lambda *_: decision('ignore')) if case == 'ignore' else (lambda *_: None)
+        decide = ask if case == 'ask' else (lambda *_: None)
         route(router_config, pending, decide=decide)
     if case in ('open_task', 'closed_task'):
         run_cycle(comments=[comment(body='@robot inicie.')], selected_config=router_config)
@@ -174,15 +200,28 @@ def test_requeue_invalid_again_and_second_requeue(pending, router_config, fake_g
     assert snapshot(pending) == before
 
 
-def test_requeue_only_invalid_events_of_selected_conversation(pending, router_config, run_cycle):
+def test_requeue_only_eligible_events_of_selected_conversation(pending, router_config, run_cycle):
     run_cycle([other_issue()], selected_config=router_config)
     route(router_config, pending, decide=lambda *_: None)
     run_cycle(comments=[comment(body='Ruído.')], selected_config=router_config)
     route(router_config, pending, decide=lambda *_: decision('ignore'))
+    run_cycle(comments=[comment(id=457, body='Pedido ambíguo.')], selected_config=router_config)
+    route(router_config, pending, decide=ask)
+    run_cycle(comments=[comment(id=458, body='Corrija.'), comment(id=459, body='Mais detalhes.')], selected_config=router_config)
+    route(router_config, pending, decide=lambda *_: decision())
     before = rows(pending, 'triggers')
+    assert [(event['decision'], event['reason']) for event in before] == [
+        ('ignored', 'router_invalid'), ('ignored', 'router_invalid'), ('ignored', 'router_ignore'),
+        ('ignored', 'router_ask'), ('ignored', 'router_grouped'), ('candidate', None),
+    ]
     result = requeue(router_config, pending, 7, 'alice')
-    assert result['event_ids'] == [before[0]['identity']]
-    assert rows(pending, 'triggers') == [dict(before[0], decision='router_pending', reason=None), *before[1:]]
+    assert result['event_ids'] == [before[0]['identity'], before[2]['identity']]
+    assert rows(pending, 'triggers') == [
+        dict(before[0], decision='router_pending', reason=None), before[1],
+        dict(before[2], decision='router_pending', reason=None), *before[3:],
+    ]
+    audit, = rows(pending, 'router_requeues')
+    assert json.loads(audit['event_ids']) == result['event_ids']
 
 
 @pytest.mark.parametrize('policy', ['router', 'explicit', 'candidate', 'ignore'])

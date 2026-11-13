@@ -26,6 +26,7 @@ Na dúvida sobre a intenção, use ask para perguntar. Ignore ruído e conversa 
 Se uma única mensagem lista vários pontos e só alguns parecem pedidos de trabalho, use ask para confirmar quais devem virar trabalho.
 Use start_task para um pedido claro de trabalho. Para reconhecer pedidos repetidos, compare o pedido novo com o campo request de cada tarefa aberta, e não só com o título.
 Considere decisões anteriores para não repetir a mesma pergunta.
+Um pedido de nova triagem indica possível erro anterior; reavalie o pedido sem repetir a decisão anterior por inércia.
 Você não escolhe máquina ou aprovação, não dispensa plano e não executa trabalho.
 Devolva action e reason. Inclua question somente em ask.
 """
@@ -67,8 +68,11 @@ def create_router(model_name, context, *, model=None):
             body = limited(event["body"], EVENT_TEXT_LIMIT - len(title))
             events.append({key: event[key] for key in ("identity", "kind", "author", "decision", "reason")}
                           | {"title": title, "body": body})
-        return {"id": f"conversation:{context['conversation']['number']}",
-                "events": events, "decisions": context["decisions"]}
+        result = {"id": f"conversation:{context['conversation']['number']}",
+                  "events": events, "decisions": context["decisions"]}
+        if "requeue" in context:
+            result["requeue"] = context["requeue"]
+        return result
 
     def open_tasks() -> list[dict]:
         """Lê id (task:ID), number da conversa, title, request de origem e pr_number (ou nulo) das tarefas abertas.

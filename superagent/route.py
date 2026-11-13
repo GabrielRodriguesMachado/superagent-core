@@ -60,9 +60,19 @@ def conversation_context(db, conversation_url, config):
         JOIN triggers AS origin ON origin.identity = tasks.trigger_id
         WHERE tasks.closed_at IS NULL AND lower(conversations.repository) = ? ORDER BY tasks.rowid
     """, (repository,))]
-    return {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks,
-            "notes": repository_notes(db, repository),
-            "objects": RepositoryObjects(db.execute("PRAGMA database_list").fetchone()[2], config)}
+    context = {"conversation": conversation, "events": events, "decisions": decisions, "open_tasks": tasks,
+               "notes": repository_notes(db, repository),
+               "objects": RepositoryObjects(db.execute("PRAGMA database_list").fetchone()[2], config)}
+    requeue_request = db.execute("""
+        SELECT requester AS allowed_requester, created_at, event_ids FROM router_requeues
+        WHERE conversation_url = ? ORDER BY rowid DESC LIMIT 1
+    """, (conversation_url,)).fetchone()
+    if requeue_request is not None and not any(
+        datetime.fromisoformat(decision["created_at"]) > datetime.fromisoformat(requeue_request["created_at"])
+        for decision in decisions
+    ):
+        context["requeue"] = dict(requeue_request) | {"event_ids": json.loads(requeue_request["event_ids"])}
+    return context
 
 
 def requeue(config: Config, database: Path, number: int, requester: str, *, clock=lambda: datetime.now(UTC)):
@@ -85,12 +95,13 @@ def requeue(config: Config, database: Path, number: int, requester: str, *, cloc
                     raise SuperagentError("Conversa já tem tarefa, aberta ou encerrada.")
                 event_ids = [row[0] for row in db.execute("""
                     SELECT identity FROM triggers WHERE conversation_url = ?
-                    AND decision = 'ignored' AND reason = 'router_invalid' ORDER BY created_at, rowid
+                    AND decision = 'ignored' AND reason IN ('router_invalid', 'router_ignore') ORDER BY created_at, rowid
                 """, (url,))]
                 if not event_ids:
-                    raise SuperagentError("Conversa sem evento em ignored/router_invalid.")
+                    raise SuperagentError("Conversa sem evento em ignored/router_invalid ou ignored/router_ignore.")
                 db.execute("""UPDATE triggers SET decision = 'router_pending', reason = NULL
-                              WHERE conversation_url = ? AND decision = 'ignored' AND reason = 'router_invalid'""", (url,))
+                              WHERE conversation_url = ? AND decision = 'ignored'
+                              AND reason IN ('router_invalid', 'router_ignore')""", (url,))
                 db.execute("INSERT INTO router_requeues VALUES (?, ?, ?, ?, ?)",
                            (str(uuid4()), url, json.dumps(event_ids), requester, clock().astimezone(UTC).isoformat()))
         return {"ok": True, "conversation_url": url, "event_ids": event_ids}
