@@ -466,7 +466,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
@@ -794,7 +794,7 @@ def test_migration_25_preserves_rows_and_initializes_marks(tmp_path):
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     for _ in range(2):
         with store.connect(path) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
