@@ -260,6 +260,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 18')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
@@ -269,7 +270,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0) if table == 'tasks' else row for row in records]
+                (*row, 0, None) if table == 'tasks' else row for row in records]
         for reason in ('pending_plan', 'stale_pr'):
             db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
                        (worker['id'], reason, at(30).isoformat(), '{}'))

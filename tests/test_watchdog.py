@@ -211,7 +211,11 @@ def test_closed_task_never_warns(worker, config, database, fake_bb, fake_github,
     assert not warnings(database) and not fake_github.comments
     assert len(rows(database, 'watchdog_occurrences')) == int(observed)
     assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
-    assert fake_bb.calls() == before
+    assert [call['args'] for call in fake_bb.calls()[len(before):]] == [
+        ['thread', 'show', worker['thread_id'], '--json'],
+        ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
+        ['thread', 'archive', worker['thread_id'], '--json'],
+    ]
 
 
 def uncertain_tell(config, database, run_cycle, fake_bb):
@@ -354,6 +358,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 19')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
@@ -363,7 +368,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0) if table == 'tasks' else row for row in records]
+                (*row, 0, None) if table == 'tasks' else row for row in records]
         db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
                       VALUES (?, 'uncertain_effect', ?, '[]')""", (worker['id'], at(31).isoformat()))
         for reason in ('thread_error', 'pending_plan', 'stale_pr'):
@@ -557,6 +562,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute("DROP TABLE router_failures")
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}

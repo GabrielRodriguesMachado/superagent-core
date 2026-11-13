@@ -122,7 +122,7 @@ def test_migration_v5_preserves_existing_data(tmp_path):
         plan.update(turn_seq=None, approval_effect_id=None)
     before['tasks'][0]['approval'] = 'before_code'
     before['tasks'][0]['last_evaluated_turn_seq'] = None
-    before['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0)
+    before['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None)
     before['triggers'][0].update(task_id=None, path=None, line=None)
     db = connect(path)
     assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION

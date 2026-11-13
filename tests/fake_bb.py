@@ -16,6 +16,7 @@ if database := os.environ.get("FAKE_BB_DATABASE"):
         db.execute("BEGIN IMMEDIATE")
         record["effects"] = dict(db.execute("SELECT id, state FROM effects"))
         record["commits"] = dict(db.execute("SELECT id, last_delivered_commit FROM tasks"))
+        record["archives"] = dict(db.execute("SELECT id, thread_archived_at FROM tasks"))
         record["approvals"] = [dict(zip(("task_id", "revision", "state", "approver", "requested_at"), row))
                                for row in db.execute("SELECT task_id, revision, approval_state, approver, approval_requested_at FROM plan_revisions")]
         db.rollback()
@@ -61,7 +62,7 @@ elif args[:2] == ["thread", "interactions"]:
     else:
         print(json.dumps(behavior.get("response", response)))
     raise SystemExit(behavior.get("exit", 0))
-elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], ["thread", "log"]):
+elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "archive"], ["thread", "queue"], ["thread", "log"]):
     action = args[1]
     behavior = state.get(action, {})
     thread_id = args[3] if action == "queue" else args[2]
@@ -83,9 +84,17 @@ elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "queue"], [
     elif action == "stop":
         response = {"ok": True, "threadId": thread_id}
         if behavior.get("stop", True):
+            for thread in state["threads"]:
+                if thread["id"] == thread_id and thread.get("status", state.get("thread_status")) != "error":
+                    thread["status"] = "idle"
             for item in state.get("interactions", []):
                 if item["threadId"] == thread_id and item["status"] == "pending":
                     item["status"] = "interrupted"
+    elif action == "archive":
+        response = {"ok": True, "threadId": thread_id, "archivedThreadIds": [thread_id]}
+        if behavior.get("archive", True):
+            thread = next(thread for thread in state["threads"] if thread["id"] == thread_id)
+            thread["archivedAt"] = 1794528000000
     elif action == "queue":
         response = queue
     else:
@@ -106,7 +115,7 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         thread = next((thread for thread in state["threads"] if thread["id"] == args[2]), None)
         if thread is not None:
             status = thread.get("status", state.get("thread_status", "idle"))
-            response = {"thread": {"status": status},
+            response = {"thread": {"status": status, "archivedAt": thread.get("archivedAt")},
                         "environment": None if status == "error" else {
                             "id": "env_test", "branchName": state.get("branches", {}).get(args[2], "bb/worker"), "path": "/work/worker"}}
         else:

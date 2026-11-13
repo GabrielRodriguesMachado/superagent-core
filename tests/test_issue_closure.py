@@ -176,12 +176,19 @@ def test_closed_task_suppresses_work_and_closes_watchdog(router_config, database
     dispatch(config, database, clock=lambda: cycle_at(task))
     # O segundo despacho avalia a entrega depois de aceitar o tell no primeiro.
     dispatch(config, database, clock=lambda: cycle_at(task))
+    if state == 'closed':
+        assert fake_bb.calls() == bb_before
     sync(database, clock=lambda: cycle_at(task))
     summaries = []
     route(config, database, summarize=lambda _, context: summaries.append(context) or {'summary': 'Resumo'},
           remember=lambda *_: [], clock=lambda: cycle_at(task))
     if state == 'closed':
-        assert fake_bb.calls() == bb_before and fake_github.calls == github_before
+        assert [call['args'] for call in fake_bb.calls()[len(bb_before):]] == [
+            ['thread', 'show', task['thread_id'], '--json'],
+            ['thread', 'interactions', 'list', task['thread_id'], '--json'],
+            ['thread', 'archive', task['thread_id'], '--json'],
+        ]
+        assert fake_github.calls == github_before
         assert [effect['kind'] for effect in rows(database, 'effects')] == ['spawn']
         assert rows(database, 'worker_summaries') == summaries == []
     else:

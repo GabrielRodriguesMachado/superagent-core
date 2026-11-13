@@ -600,8 +600,14 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
         (900, 'closed'), (901, 'closed'), (902, 'closed')}
     assert feed.paths()[before_api:] == ['/issues', '/issues/comments', '/pulls/comments']
     assert dispatch(delivered, database)['tasks_failed'] == []
-    assert sync(database)['tasks_failed'] == []
     assert fake_bb.calls() == before_bb
+    assert sync(database)['tasks_failed'] == []
+    assert [call['args'] for call in fake_bb.calls()[len(before_bb):]] == [
+        ['thread', 'show', task['thread_id'], '--json'],
+        ['thread', 'interactions', 'list', task['thread_id'], '--json'],
+        ['thread', 'stop', task['thread_id'], '--json'],
+    ]
+    assert sync(database)['threads_archived'] == 1
     assert effects(database, 'tell')[0]['state'] == 'pending'
     assert rows(database, 'tasks')[0]['closed_at'] == task['closed_at']
     assert cli.main(['tasks', '--database', str(database)]) == 0
@@ -723,7 +729,7 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     expected = {table: rows(path, table) for table in tables}
     for plan in expected['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
-    expected['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0)
+    expected['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None)
     for trigger in expected['triggers']:
         trigger.update(task_id=None, path=None, line=None)
     for effect in expected['effects']:
@@ -1348,7 +1354,7 @@ def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
             assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0) if table == 'tasks' else row for row in before[table]]
+                    (*row, 0, None) if table == 'tasks' else row for row in before[table]]
     with store.connect(path) as db:
         db.execute("INSERT INTO triggers VALUES ('conflict', 'pr_conflict', 12, 'url', '', '', '{}', 'later', 'candidate', NULL, 'task', NULL, NULL)")
         with pytest.raises(sqlite3.IntegrityError):
