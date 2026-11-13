@@ -125,7 +125,7 @@ def test_migration_v5_preserves_existing_data(tmp_path):
     before['tasks'][0].update(closed_at=None, closed_reason=None)
     before['triggers'][0].update(task_id=None, path=None, line=None)
     db = connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 22
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 23
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

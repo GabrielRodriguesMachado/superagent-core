@@ -235,6 +235,14 @@ def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
         if pr["state"] == "closed":
             return "merged" if pr["merged"] else "closed", []
         events = []
+        if pr.get("mergeable") is False:
+            commits = {"head_sha": pr["head"]["sha"], "base_sha": pr["base"]["sha"]}
+            if not all(isinstance(sha, str) and sha for sha in commits.values()):
+                raise ValueError("Commits do PR inválidos")
+            event_id = identity("pr_conflict", {"id": number,
+                                "body": [task["id"], commits["head_sha"], commits["base_sha"]]})
+            events.append(Event(event_id, "pr_conflict", number, repository, number, conversation,
+                                True, "", "", json.dumps(commits), clock().isoformat()))
         for review in fetch_list(client, f"{endpoint}/pulls/{number}/reviews", {"per_page": 100}, clock):
             if review["state"] != "PENDING" and review.get("body"):
                 events.append(normalize("review", {
