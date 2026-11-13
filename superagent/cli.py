@@ -73,7 +73,7 @@ def main(argv=None) -> int:
     usage_parser = commands.add_parser("usage", help="Lista tokens e custo estimado em JSON, só leitura")
     usage_parser.add_argument("--config", required=True, type=Path)
     usage_parser.add_argument("--database", required=True, type=Path)
-    requeue_parser = commands.add_parser("requeue", help="Devolve à triagem eventos com decisão inválida do router")
+    requeue_parser = commands.add_parser("requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router")
     requeue_parser.add_argument("number", type=int)
     requeue_parser.add_argument("--requester", required=True)
     requeue_parser.add_argument("--config", required=True, type=Path)

@@ -240,22 +240,24 @@ O resultado contém `conversations_decided` por ação, `conversations_failed` c
 `invalid_notices_published` conta os recibos de avisos de decisão inválida, também incluindo comentários adotados.
 Falhas retornam código 1 após processar as demais conversas. O laço `run` continua com os próximos passos e ciclos.
 
-Para devolver à triagem os eventos de uma conversa com decisão inválida:
+Para devolver à triagem os eventos de uma conversa ignorada pelo router ou com decisão inválida:
 
 ```sh
 .venv/bin/python -m superagent.cli requeue 7 --requester alice --config config.toml --database superagent.sqlite3
 ```
 
 `requeue` exige a política `router` e solicitante em `allowed_authors`, sem diferenciar maiúsculas.
-O comando recusa conversa inexistente no repositório configurado, conversa com tarefa aberta ou encerrada, ou ausência de eventos `ignored/router_invalid`.
+O comando recusa conversa inexistente no repositório configurado, conversa com tarefa aberta ou encerrada, ou ausência de eventos `ignored/router_invalid` e `ignored/router_ignore`.
 Cada recusa informa a causa e mantém os dados. Outras políticas são recusadas antes de abrir o banco.
-Todos os eventos `ignored/router_invalid` da conversa voltam para `router_pending`, com motivo nulo.
-Eventos `ignore` e `ask` permanecem como estavam. Outras conversas não mudam.
+Todos os eventos `ignored/router_invalid` e `ignored/router_ignore` da conversa voltam para `router_pending`, com motivo nulo.
+Eventos `router_ask` e `router_grouped` permanecem como estavam. Outras conversas não mudam.
 O resultado é JSON com `ok`, `conversation_url` e `event_ids`. Recusas retornam `ok: false`, `error` e código 1.
 `router_requeues` audita cada devolução: conversa, lista JSON dos eventos, solicitante e momento UTC.
 O comando usa a mesma trava de `route`; a atualização dos eventos e a auditoria usam uma única transação.
 Ele não importa o SDK nem chama modelo, BB ou GitHub. O próximo `route` processa os eventos dentro dos limites normais.
 A triagem recebe as decisões anteriores e grava outra decisão, preservando todos os vínculos dos mesmos eventos.
+Quando existe uma devolução, `conversation_events` inclui `requeue` com o último solicitante permitido (`allowed_requester`), momento UTC (`created_at`) e eventos devolvidos (`event_ids`).
+Sem devolução, o contexto não muda. O prompt orienta o router a reavaliar o pedido sem repetir a decisão anterior por inércia.
 Se a decisão for inválida novamente, haverá outro aviso e será possível executar `requeue` outra vez.
 Sem triagem entre dois comandos, o segundo `requeue` é recusado. Não há nova tentativa automática de decisão inválida.
 
