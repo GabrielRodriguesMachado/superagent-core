@@ -16,7 +16,7 @@ from .route import requeue, require_router_dependencies, route
 from .memory import forget, list_notes
 from .usage import usage
 from .webhook import WebhookServer
-from .store import list_effects, list_plans, list_tasks, list_triggers
+from .store import list_deliveries, list_effects, list_plans, list_tasks, list_triggers
 
 
 def positive_interval(value):
@@ -119,6 +119,9 @@ def main(argv=None) -> int:
     triggers_parser = commands.add_parser("triggers", help="Lista Triggers em JSON")
     triggers_parser.add_argument("--database", required=True, type=Path)
     triggers_parser.add_argument("--decision", choices=("candidate", "ignored", "router_pending"))
+    deliveries_parser = commands.add_parser("deliveries", help="Lista entregas de webhook em JSON, só leitura")
+    deliveries_parser.add_argument("--database", required=True, type=Path)
+    deliveries_parser.add_argument("--state", choices=("pending", "processed", "failed"))
     dispatch_parser = commands.add_parser("dispatch", help="Executa um ciclo de despacho ao BB")
     dispatch_parser.add_argument("--config", required=True, type=Path)
     dispatch_parser.add_argument("--database", required=True, type=Path)
@@ -194,6 +197,8 @@ def main(argv=None) -> int:
             result = forget(Config.load(args.config), args.database, args.note, args.requester)
         elif args.command == "tasks":
             result = list_tasks(args.database)
+        elif args.command == "deliveries":
+            result = list_deliveries(args.database, args.state)
         else:
             result = list_triggers(args.database, args.decision)
         print(json.dumps(result, ensure_ascii=False))

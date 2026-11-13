@@ -152,10 +152,26 @@ Um identificador já gravado recebe 202 sem nova linha, inclusive após o proces
 O mesmo objeto recebido por webhook e pela API mantém uma única identidade de Trigger.
 Cada entrega confirma seus eventos, fechamentos, marcas e estado final na mesma transação.
 Formato inesperado gera estado `failed`, sem nova tentativa, e não bloqueia as entregas seguintes.
-Entregas concluídas recebem `processed`. Em ambos os estados finais, o conteúdo é apagado; identificador, tipo, recebimento e estado permanecem.
+O campo `error` da entrega guarda somente a etapa e a classe do erro, como `normalize_delivery: ValueError`.
+O motivo nunca inclui a mensagem da exceção, trechos do conteúdo, credenciais ou segredos.
+Entregas concluídas recebem `processed`. Em ambos os estados finais, o conteúdo é apagado; identificador, tipo, recebimento, estado e motivo permanecem.
 Falhas de banco continuam interrompendo a ingestão; a entrega não confirmada permanece pendente.
 O comando avulso `ingest` também consome entregas pendentes, mantendo sua consulta normal das listas.
 A política `ignore` continua sem processar eventos ou consultar a API.
+
+O comando `deliveries` lista as entregas em JSON, na sequência de recebimento, sem exigir configuração ou credenciais:
+
+```sh
+.venv/bin/python -m superagent.cli deliveries --database superagent.sqlite3
+.venv/bin/python -m superagent.cli deliveries --database superagent.sqlite3 --state failed
+```
+
+Cada item contém `delivery_id`, `event_type`, `received_at`, `state` e `error`, sem o conteúdo da entrega.
+O filtro opcional `--state` aceita `pending`, `processed` ou `failed`; outros valores retornam erro de uso, com código 2.
+Sem filtro, o comando lista todos os estados. Sem entregas correspondentes, retorna `[]`.
+O comando abre o banco somente para leitura: não cria arquivos, não migra o esquema e não altera registros.
+O banco deve ter sido atualizado pelo fluxo normal de inicialização do núcleo antes da consulta.
+Entregas pendentes, processadas ou existentes antes da migração têm motivo nulo.
 
 No modo webhook, a conferência das listas `issues`, `issues/comments` e `pulls/comments` ocorre no primeiro ciclo do processo.
 Depois, ocorre quando o relógio de parede indicar o intervalo desde o início da última conferência.
@@ -176,7 +192,8 @@ Limite de taxa não apaga marcas nem impede processar entregas; mantém o tratam
 Sem as opções de webhook, a leitura por tarefa continua em todo ciclo.
 
 No modo webhook, o resultado de `ingest` inclui `deliveries_processed`, `deliveries_failed`, `reconciled` e `tasks_read`.
-O primeiro campo conta entregas concluídas sem falha, inclusive descartes. O segundo lista identificadores com falha definitiva e erro genérico.
+O primeiro campo conta entregas concluídas sem falha, inclusive descartes.
+O segundo lista identificadores com falha definitiva; `deliveries_failed[].error` contém o mesmo motivo gravado na entrega.
 `reconciled` indica se a consulta das listas começou naquele ciclo, mesmo quando terminou com erro ou limite de taxa.
 `inserted` conta Triggers novos das duas fontes. Erros da API preservam o relatório das entregas na saída do passo.
 `tasks_read` conta leituras por tarefa concluídas no ciclo, inclusive com merge desconhecido ou PR encerrado.
@@ -701,6 +718,7 @@ A migração de versão 23 para 24 acrescenta `publication_required`, `receipt` 
 Os registros e vínculos existentes permanecem. Os campos novos começam com zero, nulo e nulo, respectivamente.
 A migração de versão 24 para 25 acrescenta `webhook_deliveries`, preservando as tabelas, os registros e os vínculos existentes.
 A migração de versão 25 para 26 acrescenta `tasks.pr_read_pending`, inicialmente zero, preservando registros, ordem e vínculos existentes.
+A migração de versão 26 para 27 acrescenta `webhook_deliveries.error`, inicialmente nulo, preservando registros, ordem e vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.

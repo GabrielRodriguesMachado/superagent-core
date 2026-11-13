@@ -61,13 +61,76 @@ def test_cli_api_errors_do_not_disclose_token(config_file, database, monkeypatch
     assert f"HTTP {status}" in captured.err
 
 
-@pytest.mark.parametrize("command", ["triggers", "tasks"])
+@pytest.mark.parametrize("command", ["triggers", "tasks", "deliveries"])
 def test_cli_database_errors_do_not_disclose_token_or_create_file(tmp_path, capsys, command):
     path = tmp_path / TOKEN
     assert cli.main([command, "--database", str(path)]) == 1
     output = capsys.readouterr()
     assert TOKEN not in output.out + output.err
     assert not path.exists()
+
+
+def test_cli_deliveries_lists_and_filters_read_only(database, capsys, monkeypatch):
+    expected = [
+        {'delivery_id': 'z-pending', 'event_type': 'issues', 'received_at': '2026-01-02T00:00:00+00:00',
+         'state': 'pending', 'error': None},
+        {'delivery_id': 'a-processed', 'event_type': 'push', 'received_at': '2026-01-01T00:00:00+00:00',
+         'state': 'processed', 'error': None},
+        {'delivery_id': 'b-failed', 'event_type': 'issues', 'received_at': '2026-01-03T00:00:00+00:00',
+         'state': 'failed', 'error': 'normalize_delivery: ValueError'},
+    ]
+    with sqlite3.connect(database) as db:
+        for item in expected:
+            db.execute('''INSERT INTO webhook_deliveries
+                          (delivery_id, event_type, received_at, state, error, repository, payload)
+                          VALUES (:delivery_id, :event_type, :received_at, :state, :error, :repository, :payload)''',
+                       {**item, 'repository': 'owner/project',
+                        'payload': json.dumps({'secret': TOKEN}) if item['state'] == 'pending' else None})
+    before = database.read_bytes(), database.stat().st_mtime_ns
+    original_connect = sqlite3.connect
+    def connect(path, **kwargs):
+        assert path.endswith('?mode=ro') and kwargs == {'uri': True}
+        db = original_connect(path, **kwargs)
+        db.set_authorizer(lambda action, *args: sqlite3.SQLITE_OK if action in (
+            sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ) else sqlite3.SQLITE_DENY)
+        return db
+    monkeypatch.setattr(sqlite3, 'connect', connect)
+    monkeypatch.delenv('SUPERAGENT_GITHUB_TOKEN')
+    for state in (None, 'pending', 'processed', 'failed'):
+        args = ['deliveries', '--database', str(database)]
+        if state is not None:
+            args += ['--state', state]
+        assert cli.main(args) == 0
+        output = capsys.readouterr()
+        assert not output.err and TOKEN not in output.out
+        assert json.loads(output.out) == [item for item in expected if state is None or item['state'] == state]
+        assert (database.read_bytes(), database.stat().st_mtime_ns) == before
+
+
+def test_cli_deliveries_empty(database, capsys):
+    assert cli.main(['deliveries', '--database', str(database)]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_cli_deliveries_invalid_state_is_usage_error(tmp_path, capsys):
+    database = tmp_path / 'not-created.sqlite3'
+    with pytest.raises(SystemExit) as failure:
+        cli.main(['deliveries', '--database', str(database), '--state', 'unknown'])
+    assert failure.value.code == 2
+    output = capsys.readouterr()
+    assert not output.out and '--state' in output.err
+    assert not database.exists()
+
+
+def test_cli_deliveries_does_not_migrate_legacy_database(tmp_path, capsys):
+    from superagent import store
+    database = tmp_path / 'legacy.sqlite3'
+    with sqlite3.connect(database) as db:
+        db.executescript(store.MIGRATION_V25)
+    before = database.read_bytes(), database.stat().st_mtime_ns
+    assert cli.main(['deliveries', '--database', str(database)]) == 1
+    assert capsys.readouterr().err
+    assert (database.read_bytes(), database.stat().st_mtime_ns) == before
 
 
 def test_cli_ignore_without_token_or_database(config_file, tmp_path, monkeypatch, capsys):
