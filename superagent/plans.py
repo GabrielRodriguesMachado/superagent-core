@@ -84,9 +84,9 @@ def approve_file_changes(db, task, failures):
 
 
 def capture_message_plans(db, task):
-    latest = db.execute("SELECT * FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
+    latest = db.execute("SELECT interaction_id FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
                         (task["id"],)).fetchone()
-    if latest is not None and latest["approval_state"] is not None:
+    if latest is not None and latest["interaction_id"] is not None:
         return 0
     after = db.execute("SELECT MAX(turn_seq) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
     spawn = db.execute("SELECT id, payload FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()
@@ -115,10 +115,6 @@ def capture_message_plans(db, task):
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT closed_at FROM tasks WHERE id = ?", (task["id"],)).fetchone()[0] is not None:
-                return created
-            latest = db.execute("SELECT approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
-                                (task["id"],)).fetchone()
-            if latest is not None and latest["approval_state"] is not None:
                 return created
             inserted = db.execute("""
                 INSERT INTO plan_revisions (task_id, revision, turn_seq, plan)

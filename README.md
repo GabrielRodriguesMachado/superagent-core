@@ -713,11 +713,13 @@ Em `before_code`, grava cada novo plano por id de interação.
 Se houver uma interação de plano pendente, esse caminho tem prioridade. Captura, aprovação e reconciliação do Claude Code permanecem iguais.
 Sem interação de plano pendente, o núcleo procura turnos de plano concluídos ainda sem revisão.
 São turnos pedidos pelo núcleo: o primeiro turno do spawn `before_code` ou um turno identificado pelo marcador de um `tell_plan`.
-A captura exige que a revisão mais recente esteja ausente ou tenha `approval_state` nulo.
-Depois da solicitação de aprovação, respostas posteriores não viram revisões por mensagem.
+Se a revisão mais recente veio de interação, o núcleo não captura revisões por mensagem, mesmo depois da aprovação.
+Nos demais casos, a captura continua depois do último `turn_seq` registrado, qualquer que seja o estado da aprovação.
+Um novo turno de `tell_plan` cria uma revisão sem aprovação, inclusive após uma entrega ou enquanto uma aprovação anterior está em curso.
+Os turnos do tell de aprovação e dos tells diretos não viram revisões. A entrega exige que a revisão mais recente esteja `accepted`.
 O plano é o último `agentMessage` antes do `turn/completed` com status `completed`. Sem resposta final, o núcleo não cria revisão.
 Cada turno gera no máximo uma revisão, mesmo após reiniciar o processo.
-Um evento novo antes da aprovação gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
+Um evento novo na issue gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
 Somente a revisão mais recente pode receber aprovação.
 
 Antes de gravar cada revisão por mensagem, o núcleo verifica alterações sem commit e commits fora da referência remota usada no spawn.
