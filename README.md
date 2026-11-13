@@ -94,14 +94,77 @@ Após cada passo, stdout recebe uma linha JSON com `time` em ISO 8601 UTC, `step
 {"time":"2026-01-02T00:00:00+00:00","step":"ingest","result":{"status":"ignored","message":"Fonte GitHub ignorada pela política."}}
 ```
 
-Se o passo lançar `SuperagentError`, a linha contém `error` no lugar de `result`.
+Se o passo lançar `SuperagentError`, a linha contém `error`.
+No modo webhook, `result` também aparece quando há relatório de processamento das entregas.
 Os passos seguintes e os próximos ciclos continuam. Resultados com `tasks_failed` também mantêm o laço ativo.
 O limite de taxa mantém o resultado normal e o prazo persistido em `next_poll_at`.
 Uma exceção inesperada encerra o processo com código de erro e traceback; o ambiente deve reiniciá-lo.
 
 `SIGTERM` e `SIGINT` deixam o passo atual terminar e impedem o início de outro passo.
 Durante a espera entre ciclos, os sinais encerram o comando imediatamente. A parada solicitada retorna código 0.
-A credencial continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
+A credencial da API continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
+
+### Recebimento por webhook
+
+Para usar entregas do GitHub como fonte principal, defina `SUPERAGENT_WEBHOOK_SECRET` no ambiente e execute:
+
+```sh
+.venv/bin/python -m superagent.cli run --config config.toml --database superagent.sqlite3 \
+  --interval 60 --webhook-port 8080 --reconcile-interval 600
+```
+
+`--webhook-port` e `--reconcile-interval` exigem uso conjunto e valores inteiros positivos.
+A porta deve estar entre 1 e 65535. O intervalo de conferência é medido em segundos.
+Sem essas opções, o laço mantém o comportamento anterior, sem receptor e sem exigir o segredo.
+Com as opções, segredo ausente ou vazio impede a partida.
+
+O receptor usa HTTP da biblioteca padrão, escuta na porta configurada e roda em uma thread do mesmo processo.
+Ele aceita `POST /github`. Outro caminho recebe 404; outro método nesse caminho recebe 405.
+O corpo tem limite de 5 MB (5.000.000 bytes); acima disso, recebe 413.
+O receptor exige `Content-Length`; tamanho inválido, cabeçalhos de identificação ausentes ou transferência chunked recebem 400.
+Antes de interpretar o conteúdo, confere `X-Hub-Signature-256` por HMAC SHA-256 e comparação em tempo constante.
+Assinatura ausente ou inválida recebe 401. JSON inválido ou `repository.full_name` diferente do repositório configurado recebe 422.
+Essas rejeições não gravam entregas. O segredo não entra no banco, nos logs nem nas mensagens de erro.
+
+Uma entrega válida grava `X-GitHub-Delivery`, `X-GitHub-Event`, conteúdo e instante de recebimento em `webhook_deliveries`.
+O receptor responde 202 somente depois do commit e sinaliza o laço para antecipar o próximo ciclo.
+Se a entrega chegar durante um ciclo, o próximo começa sem esperar `--interval`.
+Um identificador já gravado recebe 202 sem nova linha, inclusive após o processamento. Falha de gravação recebe 500.
+
+`ingest` processa entregas pendentes na sequência de recebimento, usando a normalização, identidade e decisão do Fast Path existentes:
+
+- `issues`, qualquer ação: o objeto `issue` gera evento `issue` e aplica a regra existente de encerramento sem PR próprio.
+- `issue_comment`, `created` ou `edited`: o objeto `comment` gera evento `comment`; `issue.pull_request` determina o tipo da conversa.
+  A associação existente transforma o evento em `pr_comment` quando existe tarefa dona do PR.
+- `pull_request_review`, `submitted` ou `edited`: o objeto `review` gera evento `review`, com estado convertido para maiúsculas antes da identidade.
+  Revisões sem corpo ou em `PENDING` não geram evento.
+- `pull_request_review_comment`, `created` ou `edited`: o objeto `comment` gera evento `review_comment`, sujeito às regras existentes.
+- `pull_request`, `closed`: encerra a tarefa dona com `merged` ou `closed`.
+  Encerra também a tarefa sem PR próprio originada naquela conversa, se o fechamento for posterior à criação da tarefa.
+  Essa segunda tarefa mantém o motivo `issue_closed`. O fechamento não gera Trigger pelo webhook.
+- Outros tipos e ações: concluem a entrega sem evento. A abertura de PR continua vindo da conferência pela lista de issues.
+
+O mesmo objeto recebido por webhook e pela API mantém uma única identidade de Trigger.
+Cada entrega confirma seus eventos, fechamentos e estado final na mesma transação.
+Formato inesperado gera estado `failed`, sem nova tentativa, e não bloqueia as entregas seguintes.
+Entregas concluídas recebem `processed`. Em ambos os estados finais, o conteúdo é apagado; identificador, tipo, recebimento e estado permanecem.
+Falhas de banco continuam interrompendo a ingestão; a entrega não confirmada permanece pendente.
+O comando avulso `ingest` também consome entregas pendentes, mantendo sua consulta normal das listas.
+A política `ignore` continua sem processar eventos ou consultar a API.
+
+No modo webhook, a conferência das listas `issues`, `issues/comments` e `pulls/comments` ocorre no primeiro ciclo do processo.
+Depois, ocorre quando o relógio de parede indicar o intervalo desde o início da última conferência.
+O instante fica em memória; reiniciar o processo exige nova conferência.
+O bloqueio por `next_poll_at` continua impedindo consultas à API, mas não impede processar entregas.
+Cursor, sobreposição de 60 segundos, paginação e política de falhas da API permanecem.
+Ciclos sem conferência não avançam o cursor das listas. Uma falha da API não desfaz entregas já confirmadas.
+Estado do PR, revisões, checks e conflito continuam sendo consultados por tarefa em cada ciclo, sujeitos ao bloqueio da API.
+
+No modo webhook, o resultado de `ingest` inclui `deliveries_processed`, `deliveries_failed` e `reconciled`.
+O primeiro campo conta entregas concluídas sem falha, inclusive descartes. O segundo lista identificadores com falha definitiva e erro genérico.
+`reconciled` indica se a consulta das listas começou naquele ciclo, mesmo quando terminou com erro ou limite de taxa.
+`inserted` conta Triggers novos das duas fontes. Erros da API preservam o relatório das entregas na saída do passo.
+No comando avulso, falhas definitivas retornam código 1 após processar as demais entregas.
 
 ## Políticas e identidade
 
@@ -612,17 +675,20 @@ A migração de versão 20 para 21 acrescenta somente `router_failures`, preserv
 A migração de versão 21 para 22 acrescenta `memory_calls.evicted`, inicialmente `[]`, preservando os registros e vínculos existentes.
 A migração de versão 23 para 24 acrescenta `publication_required`, `receipt` e `publication_error` a `router_failures`, sem criar tabela.
 Os registros e vínculos existentes permanecem. Os campos novos começam com zero, nulo e nulo, respectivamente.
+A migração de versão 24 para 25 acrescenta `webhook_deliveries`, preservando as tabelas, os registros e os vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
 A paginação segue `Link` somente dentro do endpoint consultado, para impedir envio da credencial a outro destino.
 O ciclo coleta todas as páginas antes de gravar eventos, sem manter transação de escrita durante a rede.
 Triggers, conversas e cursor são gravados na mesma transação.
-Se uma página das listas do repositório ou uma gravação falhar, o ciclo não persiste eventos e mantém o cursor.
+Se uma página das listas ou sua gravação falhar, o lote da API não persiste eventos e mantém o cursor.
+No modo webhook, entregas já confirmadas permanecem gravadas.
 Se uma leitura específica de tarefa falhar, `ingest` registra tarefa e erro em `tasks_failed` e processa as demais.
 Nesse caso, grava o ciclo, imprime o resumo e termina com código 1.
 
-Em limite da API, somente `next_poll_at` muda; Triggers, conversas e cursor permanecem iguais.
+Em limite da API, seu lote altera somente `next_poll_at`; seus Triggers, conversas e cursor permanecem iguais.
+No modo webhook, o processamento independente das entregas pode gravar Triggers e conversas durante esse bloqueio.
 O prazo usa `retry-after` ou `x-ratelimit-reset`; se ambos existirem, prevalece o maior.
 Sem prazo nos cabeçalhos, o bloqueio dura 60 segundos, conforme a orientação do GitHub para limites secundários.
 Uma execução antes desse prazo não consulta a API.

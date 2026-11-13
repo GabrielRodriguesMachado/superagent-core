@@ -258,12 +258,13 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
                    (worker['id'], at(30).isoformat()))
         db.execute("DROP TABLE router_failures")
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
+        db.execute('DROP TABLE webhook_deliveries')
         db.execute('PRAGMA user_version = 18')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 24
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 25
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == records

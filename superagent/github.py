@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
@@ -76,6 +76,40 @@ def normalize(kind: str, item: dict) -> Event:
         if kind == "review_comment" else None,
         closed_at,
     )
+
+
+def normalize_review(review, conversation):
+    state = review["state"].upper()
+    if state == "PENDING" or not review.get("body"):
+        return None
+    return normalize("review", {
+        **{key: review[key] for key in ("id", "user", "body")},
+        "state": state, "issue_url": conversation, "created_at": review["submitted_at"],
+    })
+
+
+def normalize_delivery(event_type, payload):
+    action = payload["action"] if event_type in (
+        "issue_comment", "pull_request_review", "pull_request_review_comment", "pull_request") else None
+    if event_type == "issues":
+        return normalize("issue", payload["issue"]), None
+    if event_type == "issue_comment" and action in ("created", "edited"):
+        if not isinstance(payload["issue"], dict):
+            raise ValueError("Conversa da entrega inválida")
+        event = normalize("comment", payload["comment"])
+        return replace(event, is_pull_request="pull_request" in payload["issue"]), None
+    if event_type == "pull_request_review" and action in ("submitted", "edited"):
+        return normalize_review(payload["review"], payload["pull_request"]["issue_url"]), None
+    if event_type == "pull_request_review_comment" and action in ("created", "edited"):
+        return normalize("review_comment", payload["comment"]), None
+    if event_type == "pull_request" and action == "closed":
+        pr = payload["pull_request"]
+        if pr["state"] != "closed" or not isinstance(pr["merged"], bool):
+            raise ValueError("Fechamento de PR inválido")
+        # O ID do PR só valida o objeto; este fechamento não cria Trigger.
+        event = normalize("issue", {**pr, "url": pr["issue_url"], "pull_request": {}})
+        return event, "merged" if pr["merged"] else "closed"
+    return None, None
 
 
 class RateLimited(SuperagentError):
@@ -246,11 +280,8 @@ def fetch_task_events(client, repository, task, clock, *, include_ci_logs):
             events.append(Event(event_id, "pr_conflict", number, repository, number, conversation,
                                 True, "", "", json.dumps(commits), clock().isoformat()))
         for review in fetch_list(client, f"{endpoint}/pulls/{number}/reviews", {"per_page": 100}, clock):
-            if review["state"] != "PENDING" and review.get("body"):
-                events.append(normalize("review", {
-                    **{key: review[key] for key in ("id", "user", "body", "state")},
-                    "issue_url": conversation, "created_at": review["submitted_at"],
-                }))
+            if event := normalize_review(review, conversation):
+                events.append(event)
         commit = task["last_delivered_commit"]
         if commit:
             checks = fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100},

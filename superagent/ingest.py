@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
-from dataclasses import replace
+from dataclasses import dataclass, replace
+import json
 import os
 from pathlib import Path
 
@@ -7,16 +8,120 @@ import httpx
 
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
-from .github import RateLimited, fetch_events, fetch_is_pull_request, fetch_task_events, identity
+from .github import RateLimited, fetch_events, fetch_is_pull_request, fetch_task_events, identity, normalize_delivery
 from .store import connect, save_event
 
 
-def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), transport=None) -> dict:
+@dataclass
+class Reconciliation:
+    interval: int
+    last_started: datetime | None = None
+
+
+def close_conversation(db, event, started_at):
+    task = db.execute("""SELECT id, created_at FROM tasks WHERE conversation_url = ?
+                         AND closed_at IS NULL AND pr_number IS NULL""",
+                      (event.conversation_url,)).fetchone()
+    if task is not None and event.closed_at > datetime.fromisoformat(task["created_at"]):
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'issue_closed' WHERE id = ?",
+                   (started_at.isoformat(), task["id"]))
+
+
+def apply_events(db, config, events, baseline, started_at):
+    repository = config.repository.casefold()
+    count = 0
+    for event in events:
+        if (event.kind == "issue" and event.closed_at is not None
+                and event.repository.casefold() == repository):
+            close_conversation(db, event, started_at)
+    for event in events:
+        owner = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
+                              WHERE lower(repository) = ? AND pr_number = ?""",
+                           (event.repository.casefold(), event.number)).fetchone()
+        if (event.kind == "review_comment" and owner is None
+                and (config.policy not in ("explicit", "router") or has_mention(event.body, config.agent_login))):
+            continue
+        if owner is not None and event.kind == "comment":
+            event = replace(event, kind="pr_comment", is_pull_request=True,
+                            identity=identity("pr_comment", {"id": event.external_id, "body": event.body}))
+        if db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone():
+            continue
+        task = owner if owner is not None else db.execute("SELECT * FROM tasks WHERE conversation_url = ?",
+                                                          (event.conversation_url,)).fetchone()
+        if task is not None and task["closed_at"]:
+            decision, reason = "ignored", "closed"
+        elif event.kind in ("ci_failure", "pr_conflict"):
+            decision, reason = "candidate", None
+        else:
+            decision, reason = decide(event, config, baseline,
+                                      has_task=task is not None)
+        if (decision == "candidate" and event.kind == "comment" and task is not None
+                and task["approval"] == "before_code"
+                and visible_text(event.body).strip().casefold() == "/aprovar"):
+            decision, reason = "ignored", "plan_approval"
+        count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
+    return count
+
+
+def process_deliveries(db, config, baseline, started_at):
+    result = {"deliveries_processed": 0, "deliveries_failed": [], "inserted": 0}
+    # Um snapshot limita o ciclo; entregas posteriores acordam o próximo ciclo.
+    pending = db.execute("""SELECT sequence FROM webhook_deliveries
+                            WHERE repository = ? AND state = 'pending' ORDER BY sequence""",
+                         (config.repository.casefold(),)).fetchall()
+    for row in pending:
+        db.execute("BEGIN IMMEDIATE")
+        delivery = db.execute("SELECT * FROM webhook_deliveries WHERE sequence = ? AND state = 'pending'",
+                              (row["sequence"],)).fetchone()
+        if delivery is None:
+            db.rollback()
+            continue
+        db.execute("SAVEPOINT delivery")
+        count = 0
+        try:
+            event, closure = normalize_delivery(delivery["event_type"], json.loads(delivery["payload"]))
+            if event is not None:
+                if (not all(isinstance(value, str) for value in (event.author, event.title, event.body))
+                        or (event.path is not None and not isinstance(event.path, str))
+                        or (event.line is not None and type(event.line) is not int)):
+                    raise ValueError("Campos do evento inválidos")
+                if event.repository.casefold() != config.repository.casefold():
+                    raise ValueError("Repositório do objeto inválido")
+                if closure:
+                    db.execute("""UPDATE tasks SET closed_at = ?, closed_reason = ?
+                                  WHERE closed_at IS NULL AND pr_number = ? AND conversation_url IN
+                                  (SELECT url FROM conversations WHERE lower(repository) = ?)""",
+                               (started_at.isoformat(), closure, event.number, config.repository.casefold()))
+                    close_conversation(db, event, started_at)
+                else:
+                    count = apply_events(db, config, [event], baseline, started_at)
+            state = "processed"
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            db.execute("ROLLBACK TO delivery")
+            state = "failed"
+        db.execute("RELEASE delivery")
+        db.execute("UPDATE webhook_deliveries SET state = ?, payload = NULL WHERE sequence = ?",
+                   (state, delivery["sequence"]))
+        db.commit()
+        if state == "failed":
+            result["deliveries_failed"].append({"delivery_id": delivery["delivery_id"],
+                                                "error": "Formato da entrega inválido."})
+        else:
+            result["deliveries_processed"] += 1
+            result["inserted"] += count
+    return result
+
+
+def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), transport=None,
+           reconciliation: Reconciliation | None = None) -> dict:
     if config.policy == "ignore":
-        return {"status": "ignored", "message": "Fonte GitHub ignorada pela política."}
+        return {"status": "ignored", "message": "Fonte GitHub ignorada pela política.",
+                **({"deliveries_processed": 0, "deliveries_failed": [], "reconciled": False}
+                   if reconciliation is not None else {})}
 
     repository = config.repository.casefold()
     db = connect(database)
+    delivery_result = None
     try:
         db.execute("BEGIN IMMEDIATE")
         started_at = clock()
@@ -25,11 +130,16 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
             db.execute("INSERT INTO source_state VALUES (?, ?, ?, NULL)",
                        (repository, started_at.isoformat(), started_at.isoformat()))
             db.commit()
-            return {"status": "initialized", "baseline": started_at.isoformat(), "inserted": 0}
-        if state["next_poll_at"] and started_at < datetime.fromisoformat(state["next_poll_at"]):
-            db.rollback()
-            return {"status": "rate_limited", "next_poll_at": state["next_poll_at"]}
+            if reconciliation is None:
+                return {"status": "initialized", "baseline": started_at.isoformat(), "inserted": 0}
+            state = db.execute("SELECT * FROM source_state WHERE repository = ?", (repository,)).fetchone()
         db.commit()
+        if reconciliation is not None or db.execute(
+                "SELECT 1 FROM webhook_deliveries WHERE repository = ? AND state = 'pending'", (repository,)).fetchone():
+            delivery_result = process_deliveries(db, config, datetime.fromisoformat(state["baseline"]), started_at)
+            delivery_result["reconciled"] = False
+        if state["next_poll_at"] and started_at < datetime.fromisoformat(state["next_poll_at"]):
+            return {"status": "rate_limited", "next_poll_at": state["next_poll_at"], **(delivery_result or {})}
         token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
         if not token:
             raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN no ambiente para consultar o GitHub.")
@@ -38,8 +148,17 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
         try:
             with httpx.Client(headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
                               transport=transport) as client:
-                events = fetch_events(client, config.repository,
-                                      datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60), clock)
+                reconcile_at = clock()
+                reconcile = (reconciliation is None or reconciliation.last_started is None
+                             or (reconcile_at - reconciliation.last_started).total_seconds() >= reconciliation.interval)
+                events = []
+                if reconcile:
+                    if reconciliation is not None:
+                        reconciliation.last_started = reconcile_at
+                    if delivery_result is not None:
+                        delivery_result["reconciled"] = True
+                    events = fetch_events(client, config.repository,
+                                          datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60), clock)
                 tasks = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
                                       WHERE closed_at IS NULL AND pr_number IS NOT NULL
                                       AND lower(repository) = ? ORDER BY tasks.rowid""", (repository,)).fetchall()
@@ -85,53 +204,25 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                        (until.isoformat(), repository))
             db.commit()
             return {"status": "rate_limited", "next_poll_at": until.isoformat(),
-                    **({"tasks_failed": failures} if failures else {})}
+                    **({"tasks_failed": failures} if failures else {}), **(delivery_result or {})}
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT cursor, next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()
-        cursor = max(started_at, datetime.fromisoformat(current["cursor"])).isoformat()
+        cursor = max(started_at, datetime.fromisoformat(current["cursor"])).isoformat() if reconcile else current["cursor"]
         next_poll_at = current["next_poll_at"]
         if next_poll_at and datetime.fromisoformat(next_poll_at) <= started_at:
             next_poll_at = None
-        count = 0
         db.executemany("UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = ? AND closed_at IS NULL", closures)
-        for event in events:
-            if (event.kind == "issue" and event.closed_at is not None
-                    and event.repository.casefold() == repository):
-                task = db.execute("""SELECT id, created_at FROM tasks WHERE conversation_url = ?
-                                     AND closed_at IS NULL AND pr_number IS NULL""",
-                                  (event.conversation_url,)).fetchone()
-                if task is not None and event.closed_at > datetime.fromisoformat(task["created_at"]):
-                    db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'issue_closed' WHERE id = ?",
-                               (started_at.isoformat(), task["id"]))
-        for event in events:
-            owner = db.execute("""SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
-                                  WHERE lower(repository) = ? AND pr_number = ?""",
-                               (event.repository.casefold(), event.number)).fetchone()
-            if (event.kind == "review_comment" and owner is None
-                    and (config.policy not in ("explicit", "router") or has_mention(event.body, config.agent_login))):
-                continue
-            if owner is not None and event.kind == "comment":
-                event = replace(event, kind="pr_comment", is_pull_request=True,
-                                identity=identity("pr_comment", {"id": event.external_id, "body": event.body}))
-            if db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone():
-                continue
-            task = owner if owner is not None else db.execute("SELECT * FROM tasks WHERE conversation_url = ?",
-                                                              (event.conversation_url,)).fetchone()
-            if task is not None and task["closed_at"]:
-                decision, reason = "ignored", "closed"
-            elif event.kind in ("ci_failure", "pr_conflict"):
-                decision, reason = "candidate", None
-            else:
-                decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]),
-                                          has_task=task is not None)
-            if (decision == "candidate" and event.kind == "comment" and task is not None
-                    and task["approval"] == "before_code"
-                    and visible_text(event.body).strip().casefold() == "/aprovar"):
-                decision, reason = "ignored", "plan_approval"
-            count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
+        count = apply_events(db, config, events, datetime.fromisoformat(state["baseline"]), started_at)
         db.execute("UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",
                    (cursor, next_poll_at, repository))
         db.commit()
-        return {"status": "ingested", "inserted": count, "cursor": cursor, "tasks_failed": failures}
+        if delivery_result is not None:
+            delivery_result["inserted"] += count
+        return {"status": "ingested", "inserted": count, "cursor": cursor, "tasks_failed": failures,
+                **(delivery_result or {})}
+    except SuperagentError as error:
+        if delivery_result is not None:
+            error.ingest_result = delivery_result
+        raise
     finally:
         db.close()
