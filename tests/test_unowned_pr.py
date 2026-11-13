@@ -113,13 +113,41 @@ def test_owned_events_still_reach_worker(delivered, policy_config, database, fee
     assert '/issues/12' not in feed.paths()
 
 
-def test_task_in_pr_conversation_is_not_pr_owner(policy_config, database, run_cycle):
-    run_cycle([issue(pull_request={})])
+@pytest.mark.parametrize('kind', ['comment', 'review'])
+@pytest.mark.parametrize('closed', [False, True])
+def test_task_in_pr_conversation_keeps_followups(policy_config, database, run_cycle, fake_bb, monkeypatch, kind, closed):
+    origin = issue(pull_request={})
+    run_cycle([origin], selected_config=policy_config)
     dispatch(policy_config, database)
     task, = rows(database, 'tasks')
     assert task['pr_number'] is None
-    run_cycle(comments=[comment(body='corrija')], selected_config=policy_config)
-    assert rows(database, 'triggers')[-1]['reason'] == 'unowned_pr'
+    assert task['conversation_url'] == origin['url']
+    assert task['thread_id'] is not None
+    if closed:
+        with store.connect(database) as db:
+            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?",
+                       (CYCLE.isoformat(), task['id']))
+    if kind == 'review':
+        event = normalize('review', {**review(body='corrija'), 'issue_url': origin['url'],
+                                     'created_at': '2026-01-01T14:00:00Z'})
+        monkeypatch.setattr(importlib.import_module('superagent.ingest'), 'fetch_events', lambda *_: [event])
+        run_cycle(selected_config=policy_config)
+    else:
+        run_cycle(comments=[comment(body='corrija')], selected_config=policy_config)
+    trigger, = [event for event in rows(database, 'triggers') if event['kind'] == kind]
+    assert (trigger['decision'], trigger['reason']) == (('ignored', 'closed') if closed else ('candidate', None))
+    result = dispatch(policy_config, database)
+    assert result['tasks_created'] == 0
+    assert result['tasks_failed'] == []
+    assert len(rows(database, 'tasks')) == len(fake_bb.calls(['thread', 'spawn'])) == 1
+    if closed:
+        assert fake_bb.calls(['thread', 'tell']) == []
+        assert not any(effect['kind'] == 'tell' for effect in rows(database, 'effects'))
+    else:
+        tell, = fake_bb.calls(['thread', 'tell'])
+        assert tell['args'][2] == task['thread_id']
+        payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+        assert [(event['kind'], event['body']) for event in payload] == [(kind, 'corrija')]
 
 
 @pytest.mark.parametrize('response', [

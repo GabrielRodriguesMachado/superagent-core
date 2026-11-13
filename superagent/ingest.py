@@ -118,7 +118,7 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                 decision, reason = "candidate", None
             else:
                 decision, reason = decide(event, config, datetime.fromisoformat(state["baseline"]),
-                                          has_task=task is not None, has_pr_owner=owner is not None)
+                                          has_task=task is not None)
             if (decision == "candidate" and event.kind == "comment" and task is not None
                     and task["approval"] == "before_code"
                     and visible_text(event.body).strip().casefold() == "/aprovar"):

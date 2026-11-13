@@ -1043,9 +1043,10 @@ Também lê `pulls/comments` com paginação, cursor e sobreposição de 60 segu
 
 Comentários na conversa do PR, comentários em linha e revisões pertencem à tarefa dona do PR.
 Eles dispensam menção, mantêm os filtros `self`, `author` e `baseline`, e geram `tell` para o mesmo worker.
-Nas políticas `explicit` e `router`, eventos de PR sem tarefa dona e sem menção explícita recebem `ignored/unowned_pr`.
+Nas políticas `explicit` e `router`, eventos de PR sem tarefa do Superagent e sem menção explícita recebem `ignored/unowned_pr`.
 A regra cobre abertura, comentários, revisões recebidas e comentários de revisão, antes de encaminhar eventos ao router ou criar tarefas.
-A tarefa dona é identificada por repositório e `tasks.pr_number`; uma tarefa originada na conversa não substitui esse vínculo.
+A ingestão considera a tarefa dona pelo repositório e `tasks.pr_number`, ou a tarefa originada na conversa do PR.
+Se a tarefa estiver aberta, comentários e revisões sem menção continuam chegando ao worker; se estiver encerrada, recebem `ignored/closed`.
 Menções explícitas preservam o comportamento anterior, inclusive o descarte de comentários de revisão em linha sem tarefa dona.
 A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
