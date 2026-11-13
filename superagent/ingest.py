@@ -6,9 +6,10 @@ from pathlib import Path
 
 import httpx
 
+from . import bb
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
-from .github import RateLimited, fetch_events, fetch_is_pull_request, fetch_task_events, identity, normalize_delivery
+from .github import RateLimited, fetch_events, fetch_is_pull_request, fetch_task_events, fetch_task_pr, identity, normalize_delivery
 from .store import connect, save_event
 
 
@@ -150,6 +151,19 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
     return result
 
 
+def advance_worktree(task, head):
+    env = bb.thread_environment(task["thread_id"])
+    if env is None:
+        return False
+    if bb.terminal(env["id"], ["git", "status", "--porcelain", "--untracked-files=no"]):
+        return False
+    if bb.head_commit(env["id"]) != task["last_delivered_commit"]:
+        return False
+    bb.terminal(env["id"], ["git", "fetch", "origin"])
+    bb.terminal(env["id"], ["git", "merge", "--ff-only", head])
+    return True
+
+
 def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), transport=None,
            reconciliation: Reconciliation | None = None) -> dict:
     if config.policy == "ignore":
@@ -207,12 +221,25 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                                       ORDER BY tasks.rowid""", (repository, reconcile)).fetchall()
                 for task in tasks:
                     try:
+                        pr, updated_head = fetch_task_pr(client, config.repository, task, clock)
+                        adoption_pending = False
+                        if updated_head:
+                            adoption_pending = not advance_worktree(task, updated_head)
+                            # Uma adoção concluída não pode ser desfeita por falha posterior da API.
+                            with db:
+                                if reconciliation is not None:
+                                    db.execute("UPDATE tasks SET pr_read_pending = 1 WHERE id = ?", (task["id"],))
+                                if not adoption_pending:
+                                    db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = ?",
+                                               (updated_head, task["id"]))
+                            if not adoption_pending:
+                                task = dict(task, last_delivered_commit=updated_head)
                         ci_id = identity("ci_failure", {"id": task["pr_number"],
                             "body": [task["id"], task["last_delivered_commit"]]})
                         include_ci_logs = db.execute("SELECT 1 FROM triggers WHERE identity = ?",
                                                      (ci_id,)).fetchone() is None
                         reason, task_events, merge_known = fetch_task_events(
-                            client, config.repository, task, clock, include_ci_logs=include_ci_logs)
+                            client, config.repository, task, pr, clock, include_ci_logs=include_ci_logs)
                     except RateLimited:
                         raise
                     except SuperagentError as error:
@@ -220,7 +247,7 @@ def ingest(config: Config, database: Path, *, clock=lambda: datetime.now(UTC), t
                         continue
                     if reconciliation is not None:
                         delivery_result["tasks_read"] += 1
-                        read_marks.append((int(not merge_known), task["id"]))
+                        read_marks.append((int(adoption_pending or not merge_known), task["id"]))
                     if reason:
                         closures.append((started_at.isoformat(), reason, task["id"]))
                     events.extend(task_events)

@@ -15,6 +15,7 @@ if database := os.environ.get("FAKE_BB_DATABASE"):
     with sqlite3.connect(database, timeout=1) as db:
         db.execute("BEGIN IMMEDIATE")
         record["effects"] = dict(db.execute("SELECT id, state FROM effects"))
+        record["commits"] = dict(db.execute("SELECT id, last_delivered_commit FROM tasks"))
         record["approvals"] = [dict(zip(("task_id", "revision", "state", "approver", "requested_at"), row))
                                for row in db.execute("SELECT task_id, revision, approval_state, approver, approval_requested_at FROM plan_revisions")]
         db.rollback()
@@ -119,12 +120,19 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
             behavior = state.get("count", {})
             output = str(state.get("commit_count", 1))
-        elif command == ["git", "status", "--porcelain"]:
+        elif command in (["git", "status", "--porcelain"],
+                         ["git", "status", "--porcelain", "--untracked-files=no"]):
             behavior = state.get("git_status", {})
             output = state.get("dirty", "")
         elif command == ["git", "fetch", "origin"]:
             behavior = state.get("fetch", {})
             output = ""
+        elif command[:3] == ["git", "merge", "--ff-only"]:
+            behavior = state.get("fast_forward", {})
+            output = ""
+            if not behavior:
+                state["commit"] = command[3]
+                state_path.write_text(json.dumps(state))
         elif command == ["git", "push", "-u", "origin", "HEAD"]:
             behavior = state.get("push", {})
             output = "branch 'bb/worker' set up to track 'origin/bb/worker'."
