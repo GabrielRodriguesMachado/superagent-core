@@ -1070,7 +1070,17 @@ Sem check runs, com algum em andamento ou sem falha, o núcleo não cria Trigger
 O Trigger de CI é único por tarefa e commit, mesmo se a lista de falhas mudar.
 Ele não tem autor humano nem exige menção.
 Seu corpo lista `name`, `conclusion`, `html_url` e, quando for texto, `output.title` de cada check run com falha.
-O núcleo aceita `output.title: null`; não consulta anotações nem logs do job.
+O núcleo aceita `output.title: null`; não consulta anotações.
+Para checks do GitHub Actions, consulta o log do job indicado em `details_url` e inclui seu trecho final em `log_tail`.
+Cada trecho tem até 3000 caracteres, incluindo o marcador `[início do log cortado]` quando houver corte.
+O evento completo serializado ao worker tem até 10000 caracteres, incluindo metadados e escapes do JSON.
+Se necessário, o núcleo reduz os trechos. Se os metadados sozinhos excederem o limite, remove títulos opcionais e checks finais.
+Nesse último caso, a lista termina com `{"omitted_checks": N}`, indicando quantos checks ficaram fora do aviso.
+Checks de outros provedores e logs indisponíveis, expirados ou inválidos continuam no aviso sem `log_tail`.
+Falhas de leitura não impedem o aviso; limites de taxa preservam o adiamento compartilhado e interrompem o ciclo como antes.
+O download do endereço indicado pelo redirecionamento não recebe o cabeçalho de autorização do GitHub.
+Tokens granulares precisam de `Actions: read` para consultar logs privados; sem acesso, o aviso segue sem o trecho.
+Os logs continuam dentro dos dados externos da mensagem, sem alterar a identidade por tarefa e commit.
 A mensagem pede reprodução local com os testes do projeto, correção e commit.
 
 `[github].ci_fix_attempts` é obrigatório, inteiro maior que zero, sem valor padrão. O exemplo usa `ci_fix_attempts = 3`.
