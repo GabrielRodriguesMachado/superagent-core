@@ -142,10 +142,15 @@ Um identificador já gravado recebe 202 sem nova linha, inclusive após o proces
 - `pull_request`, `closed`: encerra a tarefa dona com `merged` ou `closed`.
   Encerra também a tarefa sem PR próprio originada naquela conversa, se o fechamento for posterior à criação da tarefa.
   Essa segunda tarefa mantém o motivo `issue_closed`. O fechamento não gera Trigger pelo webhook.
+- No modo webhook, `check_run` e `check_suite`, com ação `completed`, marcam tarefas abertas com PR pelo `head_sha` igual a `last_delivered_commit`.
+  A associação não depende de `pull_requests`, que pode estar vazio. Sem tarefa correspondente, a entrega termina sem efeito.
+- No modo webhook, `push` para `refs/heads/<repository.default_branch>` marca todas as tarefas abertas com PR daquele repositório.
+  Push para outra branch ou tag não marca tarefas.
+- No modo webhook, `pull_request`, com ação `synchronize` ou `reopened`, marca somente a tarefa aberta dona desse PR.
 - Outros tipos e ações: concluem a entrega sem evento. A abertura de PR continua vindo da conferência pela lista de issues.
 
 O mesmo objeto recebido por webhook e pela API mantém uma única identidade de Trigger.
-Cada entrega confirma seus eventos, fechamentos e estado final na mesma transação.
+Cada entrega confirma seus eventos, fechamentos, marcas e estado final na mesma transação.
 Formato inesperado gera estado `failed`, sem nova tentativa, e não bloqueia as entregas seguintes.
 Entregas concluídas recebem `processed`. Em ambos os estados finais, o conteúdo é apagado; identificador, tipo, recebimento e estado permanecem.
 Falhas de banco continuam interrompendo a ingestão; a entrega não confirmada permanece pendente.
@@ -158,12 +163,25 @@ O instante fica em memória; reiniciar o processo exige nova conferência.
 O bloqueio por `next_poll_at` continua impedindo consultas à API, mas não impede processar entregas.
 Cursor, sobreposição de 60 segundos, paginação e política de falhas da API permanecem.
 Ciclos sem conferência não avançam o cursor das listas. Uma falha da API não desfaz entregas já confirmadas.
-Estado do PR, revisões, checks e conflito continuam sendo consultados por tarefa em cada ciclo, sujeitos ao bloqueio da API.
+Na conferência, o núcleo também consulta todas as tarefas abertas com PR, marcadas ou não.
+Nos outros ciclos, consulta somente as tarefas com `pr_read_pending` gravado no banco.
+Sem tarefa marcada e sem conferência, não faz leituras por tarefa no GitHub.
+Cada leitura reutiliza estado do PR, revisões, checks, trecho do log e detecção de conflito existentes.
+A identidade do aviso de CI continua por tarefa e commit. Um aviso já persistido impede nova leitura do log.
+O GitHub não envia evento quando surge conflito; as marcações por push e PR e a conferência permitem detectá-lo.
+Se a leitura concluir com `mergeable` booleano, a marca sai junto da gravação dos resultados.
+Se o estado de merge continuar desconhecido, a tarefa fica marcada para o próximo ciclo, inclusive após uma conferência.
+O encerramento da tarefa também retira a marca. Falha de leitura mantém a marca e entra em `tasks_failed`, sem bloquear outras tarefas.
+Limite de taxa não apaga marcas nem impede processar entregas; mantém o tratamento e a atomicidade atuais da API.
+Sem as opções de webhook, a leitura por tarefa continua em todo ciclo.
 
-No modo webhook, o resultado de `ingest` inclui `deliveries_processed`, `deliveries_failed` e `reconciled`.
+No modo webhook, o resultado de `ingest` inclui `deliveries_processed`, `deliveries_failed`, `reconciled` e `tasks_read`.
 O primeiro campo conta entregas concluídas sem falha, inclusive descartes. O segundo lista identificadores com falha definitiva e erro genérico.
 `reconciled` indica se a consulta das listas começou naquele ciclo, mesmo quando terminou com erro ou limite de taxa.
 `inserted` conta Triggers novos das duas fontes. Erros da API preservam o relatório das entregas na saída do passo.
+`tasks_read` conta leituras por tarefa concluídas no ciclo, inclusive com merge desconhecido ou PR encerrado.
+Leituras interrompidas por falha ou limite de taxa não entram nessa contagem. Sem leitura concluída, o valor é zero.
+A contagem informa trabalho de leitura, mesmo quando um limite posterior impede persistir o lote da API.
 No comando avulso, falhas definitivas retornam código 1 após processar as demais entregas.
 
 ## Políticas e identidade
@@ -676,6 +694,7 @@ A migração de versão 21 para 22 acrescenta `memory_calls.evicted`, inicialmen
 A migração de versão 23 para 24 acrescenta `publication_required`, `receipt` e `publication_error` a `router_failures`, sem criar tabela.
 Os registros e vínculos existentes permanecem. Os campos novos começam com zero, nulo e nulo, respectivamente.
 A migração de versão 24 para 25 acrescenta `webhook_deliveries`, preservando as tabelas, os registros e os vínculos existentes.
+A migração de versão 25 para 26 acrescenta `tasks.pr_read_pending`, inicialmente zero, preservando registros, ordem e vínculos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.

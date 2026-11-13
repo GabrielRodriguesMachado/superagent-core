@@ -15,7 +15,7 @@ from conftest import BASELINE, CYCLE, comment, issue, rows
 from superagent import cli, webhook
 from superagent.config import SuperagentError
 from superagent.ingest import Reconciliation, ingest
-from test_pr_followup import PRFeed, inline, review
+from test_pr_followup import PRFeed, actions_check, inline, review
 
 
 SECRET = 'webhook-secret-private'
@@ -233,7 +233,7 @@ def test_comment_uses_delivery_conversation_type(config, database, is_pr, policy
 
 
 @pytest.mark.parametrize('kind,action,payload', [
-    ('ping', None, {}), ('check_run', 'completed', {}), ('pull_request', 'opened', {}),
+    ('ping', None, {}), ('check_run', 'created', {}), ('pull_request', 'opened', {}),
     ('issue_comment', 'deleted', {}), ('pull_request_review', 'dismissed', {}),
     ('pull_request_review_comment', 'deleted', {}),
     ('pull_request_review', 'submitted', {'review': review(body=''), 'pull_request': {'issue_url': 'unused'}}),
@@ -290,20 +290,36 @@ def test_issue_closure_keeps_date_rule(config, database, seconds):
     assert rows(database, 'tasks')[0]['closed_reason'] == ('issue_closed' if seconds > 0 else None)
 
 
-def test_reconcile_schedule_keeps_task_reads_and_cursor(config, database):
+def test_reconcile_schedule_controls_task_reads_and_cursor(config, database):
     task(database)
     feed = PRFeed()
+    feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
     schedule = Reconciliation(600)
     for seconds, expected in [(0, True), (1, False), (599, False), (600, True), (601, False)]:
         feed.calls.clear()
         result = poll(config, database, feed, schedule, CYCLE + timedelta(seconds=seconds))
         assert result['reconciled'] is expected
         assert ('/issues' in feed.paths()) is expected
-        assert '/pulls/12' in feed.paths() and '/pulls/12/reviews' in feed.paths()
-        assert '/commits/' + 'a' * 40 + '/check-runs' in feed.paths()
+        assert ('/pulls/12' in feed.paths()) is expected
+        assert ('/pulls/12/reviews' in feed.paths()) is expected
+        assert ('/commits/' + 'a' * 40 + '/check-runs' in feed.paths()) is expected
+        assert result['tasks_read'] == int(expected)
         cursor = CYCLE + timedelta(seconds=600 if seconds >= 600 else 0)
         assert rows(database, 'source_state')[0]['cursor'] == cursor.isoformat()
     assert poll(config, database, feed, Reconciliation(600), CYCLE + timedelta(seconds=602))['reconciled']
+
+
+def test_intermediate_cycle_without_marks_makes_no_task_requests(config, database):
+    task(database)
+    feed = PRFeed()
+    feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
+    schedule = Reconciliation(600)
+    poll(config, database, feed, schedule)
+    assert '/pulls/12' in feed.paths()
+    feed.calls.clear()
+    result = poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))
+    assert result['reconciled'] is False
+    assert feed.calls == []
 
 
 def test_new_database_reconciles_first_cycle_only_in_webhook_mode(config, tmp_path):
@@ -450,10 +466,11 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 25
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 26
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
-            assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == before[table]
+            assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
+                (*row, 0) if table == 'tasks' else row for row in before[table]]
         assert db.execute('SELECT * FROM webhook_deliveries').fetchall() == []
     finally:
         db.close()
@@ -546,3 +563,241 @@ def test_reconcile_interval_uses_start_not_completion(config, database):
     now[0] = CYCLE + timedelta(seconds=600)
     second = ingest(config, database, clock=lambda: now[0], transport=transport, reconciliation=schedule)
     assert second['reconciled'] is True and len(calls) == 6
+
+
+@pytest.mark.parametrize('kind', ['check_run', 'check_suite'])
+def test_completed_ci_marks_delivered_commit_and_reads_log(config, database, kind):
+    task(database)
+    task(database, number=8, pr_number=13)
+    task(database, number=9, pr_number=None)
+    task(database, number=10, pr_number=15)
+    task(database, number=11, pr_number=16)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = 'task-8'", ('b' * 40,))
+        db.execute("UPDATE tasks SET closed_at = 'closed' WHERE id = 'task-10'")
+        db.execute("UPDATE conversations SET repository = 'other/project' WHERE number = 11")
+        db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + timedelta(seconds=1)).isoformat(),))
+    enqueue(database, kind, action='completed', **{kind: {'head_sha': 'a' * 40, 'pull_requests': []}})
+    feed = PRFeed()
+    schedule = Reconciliation(600, CYCLE)
+    result = poll(config, database, feed, schedule)
+    assert result['deliveries_processed'] == 1 and result['tasks_read'] == 0
+    assert feed.calls == []
+    assert {t['id'] for t in rows(database, 'tasks') if t['pr_read_pending']} == {'task-7'}
+    feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
+    feed.checks['a' * 40] = [actions_check(feed, text='AssertionError: CI falhou\n')]
+    feed.reviews[12] = [review()]
+    result = poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))
+    assert result['tasks_read'] == 1 and result['tasks_failed'] == []
+    assert '/pulls/13' not in feed.paths() and '/issues' not in feed.paths()
+    notices = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    assert len(notices) == 1 and notices[0]['task_id'] == 'task-7'
+    assert json.loads(notices[0]['body'])[0]['log_tail'] == 'AssertionError: CI falhou\n'
+    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'review']) == 1
+    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+    enqueue(database, kind, delivery='again', action='completed', **{kind: {'head_sha': 'a' * 40}})
+    assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=2))['tasks_read'] == 1
+    assert [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure'] == notices
+    assert feed.paths().count('/actions/jobs/9001/logs') == 1
+
+
+@pytest.mark.parametrize('kind', ['check_run', 'check_suite'])
+@pytest.mark.parametrize('action,commit,has_task', [
+    ('completed', 'b' * 40, True), ('requested', 'a' * 40, True), ('completed', 'a' * 40, False),
+])
+def test_ci_without_matching_task_is_processed_without_reads(config, database, kind, action, commit, has_task):
+    if has_task:
+        task(database)
+    enqueue(database, kind, action=action, **{kind: {'head_sha': commit}})
+    feed = PRFeed()
+    result = poll(config, database, feed, Reconciliation(600, CYCLE))
+    assert result['deliveries_processed'] == 1 and result['tasks_read'] == 0
+    assert feed.calls == []
+    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+
+
+@pytest.mark.parametrize('kind,payload,marked', [
+    ('push', {'ref': 'refs/heads/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, {'task-7', 'task-8'}),
+    ('push', {'ref': 'refs/heads/feature', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
+    ('push', {'ref': 'refs/tags/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
+    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 12}}, {'task-7'}),
+    ('pull_request', {'action': 'reopened', 'pull_request': {'number': 13}}, {'task-8'}),
+    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 99}}, set()),
+])
+def test_conflict_deliveries_mark_only_open_repository_prs(config, database, kind, payload, marked):
+    task(database)
+    task(database, number=8, pr_number=13)
+    task(database, number=9, pr_number=None)
+    task(database, number=10, pr_number=15)
+    task(database, number=11, pr_number=16)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET closed_at = 'closed' WHERE id = 'task-10'")
+        db.execute("UPDATE conversations SET repository = 'other/project' WHERE number = 11")
+        db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + timedelta(seconds=1)).isoformat(),))
+    enqueue(database, kind, **payload)
+    schedule = Reconciliation(600, CYCLE)
+    assert poll(config, database, schedule=schedule)['deliveries_processed'] == 1
+    assert {t['id'] for t in rows(database, 'tasks') if t['pr_read_pending']} == marked
+    feed = PRFeed()
+    for number in (12, 13):
+        feed.states[number] = {'state': 'open', 'merged': False, 'mergeable': True}
+    result = poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))
+    assert result['tasks_read'] == len(marked)
+    assert ('/pulls/12' in feed.paths()) == ('task-7' in marked)
+    assert ('/pulls/13' in feed.paths()) == ('task-8' in marked)
+    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+
+
+@pytest.mark.parametrize('mergeable', [True, False])
+@pytest.mark.parametrize('initially_marked', [True, False])
+def test_unknown_merge_is_read_again_until_known(config, database, mergeable, initially_marked):
+    task(database)
+    if initially_marked:
+        enqueue(database, 'pull_request', action='synchronize', pull_request={'number': 12})
+    feed = PRFeed()
+    feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': None}
+    schedule = Reconciliation(600, CYCLE if initially_marked else None)
+    for seconds in (0, 1):
+        assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=seconds))['tasks_read'] == 1
+        assert rows(database, 'tasks')[0]['pr_read_pending'] == 1
+    feed.states[12].update(mergeable=mergeable, head={'sha': 'a' * 40}, base={'sha': 'b' * 40})
+    assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=2))['tasks_read'] == 1
+    assert rows(database, 'tasks')[0]['pr_read_pending'] == 0
+    conflicts = [t for t in rows(database, 'triggers') if t['kind'] == 'pr_conflict']
+    assert len(conflicts) == (0 if mergeable else 1)
+    feed.calls.clear()
+    assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=3))['tasks_read'] == 0
+    assert feed.calls == []
+
+
+@pytest.mark.parametrize('source', ['api', 'delivery'])
+@pytest.mark.parametrize('merged', [True, False])
+def test_closure_clears_pending_read(config, database, source, merged):
+    task(database)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE tasks SET pr_read_pending = 1')
+    feed = PRFeed()
+    feed.states[12] = {'state': 'closed', 'merged': merged, 'mergeable': None}
+    if source == 'delivery':
+        enqueue(database, 'pull_request', action='closed', pull_request={
+            **issue(state='closed', closed_at=CYCLE.isoformat()), 'merged': merged,
+            'issue_url': 'https://api.github.com/repos/owner/project/issues/12'})
+    result = poll(config, database, feed, Reconciliation(600, CYCLE))
+    saved, = rows(database, 'tasks')
+    assert saved['closed_reason'] == ('merged' if merged else 'closed')
+    assert saved['pr_read_pending'] == 0
+    assert result['tasks_read'] == (1 if source == 'api' else 0)
+    assert feed.paths() == (['/pulls/12'] if source == 'api' else [])
+
+
+def test_directed_failure_keeps_mark_and_reads_other_task(config, database):
+    import httpx
+    task(database)
+    task(database, number=8, pr_number=13)
+    enqueue(database, 'push', ref='refs/heads/main', repository={**REPOSITORY, 'default_branch': 'main'})
+    feed = PRFeed()
+    feed.failures['/pulls/12/reviews'] = httpx.Response(500)
+    feed.states[12] = feed.states[13] = {'state': 'open', 'merged': False, 'mergeable': True}
+    schedule = Reconciliation(600, CYCLE)
+    result = poll(config, database, feed, schedule)
+    assert result['tasks_read'] == 1
+    assert [failure['task_id'] for failure in result['tasks_failed']] == ['task-7']
+    assert [t['pr_read_pending'] for t in rows(database, 'tasks')] == [1, 0]
+    assert '/pulls/13/reviews' in feed.paths()
+    feed.failures.clear()
+    feed.calls.clear()
+    assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))['tasks_read'] == 1
+    assert '/pulls/12' in feed.paths() and '/pulls/13' not in feed.paths()
+    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+
+
+def test_directed_rate_limit_keeps_all_marks_and_api_atomicity(config, database):
+    import httpx
+    task(database)
+    task(database, number=8, pr_number=13)
+    enqueue(database, 'push', ref='refs/heads/main', repository={**REPOSITORY, 'default_branch': 'main'})
+    feed = PRFeed()
+    feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
+    feed.reviews[12] = [review()]
+    feed.failures['/pulls/13'] = httpx.Response(429, headers={'retry-after': '60'})
+    before = rows(database, 'triggers')
+    result = poll(config, database, feed, Reconciliation(600, CYCLE))
+    assert result['status'] == 'rate_limited' and result['tasks_read'] == 1
+    assert result['deliveries_processed'] == 1
+    assert [t['pr_read_pending'] for t in rows(database, 'tasks')] == [1, 1]
+    assert rows(database, 'triggers') == before
+    assert rows(database, 'source_state')[0]['cursor'] == BASELINE.isoformat()
+
+
+def test_reconciliation_reads_marked_and_unmarked_tasks(config, database):
+    task(database)
+    task(database, number=8, pr_number=13)
+    enqueue(database, 'pull_request', action='synchronize', pull_request={'number': 12})
+    feed = PRFeed()
+    feed.states[12] = feed.states[13] = {'state': 'open', 'merged': False, 'mergeable': True}
+    result = poll(config, database, feed)
+    assert result['reconciled'] is True and result['tasks_read'] == 2
+    assert '/pulls/12/reviews' in feed.paths() and '/pulls/13/reviews' in feed.paths()
+    assert '/issues' in feed.paths()
+    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+
+
+def test_without_webhook_reads_every_cycle_without_marking(config, database):
+    task(database)
+    feed = PRFeed()
+    schedule = Reconciliation(600, CYCLE)
+    enqueue(database, 'check_run', action='completed', check_run={'head_sha': 'a' * 40})
+    for seconds in (0, 1):
+        feed.calls.clear()
+        result = ingest(config, database, transport=feed.transport, clock=lambda: CYCLE + timedelta(seconds=seconds))
+        assert 'tasks_read' not in result
+        assert '/pulls/12' in feed.paths() and '/pulls/12/reviews' in feed.paths()
+        assert '/commits/' + 'a' * 40 + '/check-runs' in feed.paths()
+        assert rows(database, 'tasks')[0]['pr_read_pending'] == 0
+    feed.calls.clear()
+    assert poll(config, database, feed, schedule)['tasks_read'] == 0
+    assert feed.calls == []
+
+
+@pytest.mark.parametrize('kind,payload', [
+    ('check_run', {'action': 'completed', 'check_run': {'head_sha': None}}),
+    ('check_suite', {'action': 'completed'}),
+    ('push', {'ref': 'refs/heads/main'}),
+    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': True}}),
+])
+def test_malformed_marking_delivery_does_not_block_next(config, database, kind, payload):
+    task(database)
+    enqueue(database, kind, delivery='broken', **payload)
+    enqueue(database, 'check_run', delivery='valid', action='completed', check_run={'head_sha': 'a' * 40})
+    result = poll(config, database, schedule=Reconciliation(600, CYCLE))
+    assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': 'Formato da entrega inválido.'}]
+    assert result['deliveries_processed'] == result['tasks_read'] == 1
+    assert rows(database, 'tasks')[0]['pr_read_pending'] == 1
+
+
+def test_migration_25_preserves_rows_and_initializes_marks(tmp_path):
+    from superagent import store
+    path = tmp_path / 'migration-25.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 26):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
+        db.execute("""INSERT INTO triggers VALUES ('trigger', 'issue', 1, 'url', 'alice', 'title', 'body',
+                      'created', 'candidate', NULL, NULL, NULL, NULL)""")
+        db.execute("""INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, last_delivered_commit)
+                      VALUES ('task', 'url', 'trigger', 'now', 12, 'commit')""")
+        db.execute("UPDATE triggers SET task_id = 'task'")
+        db.execute("""INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at)
+                      VALUES ('delivery', 'push', 'owner/project', '{}', 'now')""")
+        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+    for _ in range(2):
+        with store.connect(path) as db:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 26
+            assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+            for table in tables:
+                assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
+                    (*row, 0) if table == 'tasks' else row for row in before[table]]
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute('UPDATE tasks SET pr_read_pending = 2')

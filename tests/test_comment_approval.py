@@ -215,10 +215,12 @@ def test_v9_preserves_populated_v8_database(tmp_path):
     tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers',
               'plan_revisions', 'file_change_approvals')
     before = {table: rows(path, table) for table in tables}
+    for task in before['tasks']:
+        task['pr_read_pending'] = 0
     for plan in before['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == 25
+    assert db.execute('PRAGMA user_version').fetchone()[0] == 26
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

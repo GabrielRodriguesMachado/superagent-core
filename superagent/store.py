@@ -576,6 +576,15 @@ COMMIT;
 """
 
 
+MIGRATION_V26 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN pr_read_pending INTEGER NOT NULL DEFAULT 0
+    CHECK (pr_read_pending IN (0, 1));
+PRAGMA user_version = 26;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -674,7 +683,10 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 24
         if version == 24:
             db.executescript(MIGRATION_V25)
-        elif version != 25:
+            version = 25
+        if version == 25:
+            db.executescript(MIGRATION_V26)
+        elif version != 26:
             raise SuperagentError("Versão do banco não suportada.")
         return db
     except Exception:
