@@ -28,7 +28,10 @@ def plan_comment(db, plan, *, changed_before_approval=False):
                if changed_before_approval else "")
     enqueue(db, plan["task_id"], "comment", f"plan:{plan['revision']}", {
         "number": number,
-        "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}A execução aguarda aprovação. Um autor permitido pode aprovar com /aprovar.",
+        "body": (f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}"
+                 "A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. "
+                 "Depois disso, o Superagent envia a aprovação ao worker. "
+                 "Qualquer outro comentário é tratado como pedido de revisão do plano."),
     })
 
 

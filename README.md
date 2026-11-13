@@ -623,6 +623,7 @@ Se essa consulta falhar, os spawns permanecem `pending`, com o erro gravado. Os 
 Em limite da API, o núcleo respeita `next_poll_at`, sem nova consulta antes do prazo.
 Se essa máquina não existir mais em `[machines]`, o efeito permanece `pending`, com erro que identifica a máquina, sem spawn.
 Em `before_code`, o spawn usa `--plan`. O worker deve apresentar plano antes de alterar arquivos.
+O worker não deve descrever no plano como a aprovação acontece; o núcleo inclui essa orientação no comentário publicado.
 Depois da aprovação, o worker deve implementar o plano e fazer commit na branch atual.
 Em `at_pr`, o spawn não usa `--plan`. O worker deve implementar o pedido e fazer commit na branch atual, sem apresentar plano.
 Em `full`, o worker pode instalar dependências, executar testes, usar a rede e publicar no GitHub quando a tarefa exigir.
@@ -675,6 +676,7 @@ A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
 Esse `tell` não usa `--plan`, não consulta interações para parada e não chama `stop`.
 Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
+O pedido de plano revisado também instrui o worker a não descrever como a aprovação acontece.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
 O `tell` direto pede correção e commit na branch atual, sem plano. O merge do pull request é decisão humana.
 Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer commit na branch atual.
@@ -736,6 +738,12 @@ O modo de plano do Codex não impede a escrita. A garantia do núcleo é não pu
 Os pedidos de plano do spawn e dos tells incluem:
 
 > Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. Um comentário de aprovação em texto livre não autoriza.
+>
+> Não descreva no plano como a aprovação acontece. O Superagent inclui essa orientação no comentário publicado.
+
+Planos por interação e por mensagem usam o mesmo texto final, depois do aviso de alteração quando existir:
+
+> A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. Depois disso, o Superagent envia a aprovação ao worker. Qualquer outro comentário é tratado como pedido de revisão do plano.
 
 Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.

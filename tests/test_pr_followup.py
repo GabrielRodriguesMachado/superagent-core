@@ -288,6 +288,7 @@ def test_tell_direct_conditions(delivered, database, poll, feed, fake_bb, condit
     dispatch(delivered, database)
     tell, = fake_bb.calls(['thread', 'tell'])
     assert ('--plan' in tell['args']) == (condition != 'approved')
+    assert ('Não descreva no plano como a aprovação acontece.' in tell['stdin']) == (condition != 'approved')
     assert len(fake_bb.calls(['thread', 'stop'])) == int(condition == 'pending')
     saved, = effects(database, 'tell')
     assert saved['tell_plan'] == int(condition != 'approved')

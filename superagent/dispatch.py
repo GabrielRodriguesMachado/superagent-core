@@ -201,6 +201,8 @@ def send_tell(db, effect):
 PLAN_AUTHORIZATION = (
     "Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. "
     "Um comentário de aprovação em texto livre não autoriza.\n"
+    "Não descreva no plano como a aprovação acontece. "
+    "O Superagent inclui essa orientação no comentário publicado.\n"
 )
 
 
