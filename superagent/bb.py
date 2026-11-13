@@ -128,6 +128,12 @@ def stop(thread_id: str):
         raise BBError("Recibo da parada inválido.")
 
 
+def archive(thread_id: str):
+    result = call(["thread", "archive", thread_id])
+    if not isinstance(result, dict) or result.get("ok") is not True or result.get("threadId") != thread_id:
+        raise BBError("Recibo do arquivamento inválido.")
+
+
 def tell(thread_id: str, message: str, *, plan: bool) -> dict:
     result = call(["thread", "tell", thread_id, "--mode", "queue", *(["--plan"] if plan else []), "--message-file", "-"], prompt=message)
     if (not isinstance(result, dict) or result.get("ok") is not True

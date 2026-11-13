@@ -184,10 +184,14 @@ def test_sync_idle_thread_reads_log_for_message_plan(worker, database, fake_bb):
     assert len(fake_bb.calls(['thread', 'show'])) == 1
 
 
-def test_sync_closed_task_does_not_read_thread(worker, database, fake_bb):
+def test_sync_closed_task_archives_without_reading_error_log(worker, database, fake_bb):
     fake_bb.configure(thread_status='error', logs={worker['thread_id']: [PROVISIONING_ERROR]})
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (CYCLE.isoformat(),))
     before = fake_bb.calls()
     assert sync(database)['tasks_failed'] == []
-    assert fake_bb.calls() == before
+    assert [call['args'] for call in fake_bb.calls()[len(before):]] == [
+        ['thread', 'show', worker['thread_id'], '--json'],
+        ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
+        ['thread', 'archive', worker['thread_id'], '--json'],
+    ]

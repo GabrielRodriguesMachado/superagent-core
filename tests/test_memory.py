@@ -206,6 +206,7 @@ def test_v22_migration_preserves_existing_rows(worker, database):
             db.execute(f'ALTER TABLE router_failures DROP COLUMN {column}')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 21')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
@@ -468,6 +469,7 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
         db.execute("DROP TABLE router_failures")
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 12')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}

@@ -127,12 +127,39 @@ def capture_message_plans(db, task):
                 created += inserted
 
 
+def archive_closed_threads(db, failures, clock):
+    archived = attempts = 0
+    tasks = db.execute("""SELECT id, thread_id FROM tasks
+                          WHERE closed_at IS NOT NULL AND thread_id IS NOT NULL AND thread_archived_at IS NULL
+                          ORDER BY closed_at, rowid""").fetchall()
+    for task in tasks:
+        if attempts == 5:
+            break
+        try:
+            thread = bb.show_thread(task["thread_id"])["thread"]
+            if thread.get("archivedAt") is None:
+                if thread["status"] not in ("idle", "error") or bb.pending_interactions(task["thread_id"]):
+                    bb.stop(task["thread_id"])
+                    continue
+                # Uma chamada sem recibo também pode ter arquivado a thread no BB.
+                attempts += 1
+                bb.archive(task["thread_id"])
+                archived += 1
+            with db:
+                db.execute("UPDATE tasks SET thread_archived_at = ? WHERE id = ?",
+                           (clock().isoformat(), task["id"]))
+        except bb.BBError as failure:
+            failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+    return archived
+
+
 def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
     db = connect(database)
     try:
         created = 0
         file_changes_approved = 0
         failures = []
+        threads_archived = archive_closed_threads(db, failures, clock)
         tasks = db.execute("SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL AND closed_at IS NULL ORDER BY rowid").fetchall()
         for task in tasks:
             try:
@@ -210,7 +237,7 @@ def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
         counts = dict(db.execute("SELECT approval_state, COUNT(*) FROM plan_revisions GROUP BY approval_state"))
         return {"revisions_created": created, "approvals_accepted": counts.get("accepted", 0),
                 "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
-                "file_changes_approved": file_changes_approved, "tasks_failed": failures}
+                "file_changes_approved": file_changes_approved, "threads_archived": threads_archived, "tasks_failed": failures}
     finally:
         db.close()
 

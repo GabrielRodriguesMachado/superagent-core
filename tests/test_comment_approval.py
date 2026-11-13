@@ -217,6 +217,7 @@ def test_v9_preserves_populated_v8_database(tmp_path):
     before = {table: rows(path, table) for table in tables}
     for task in before['tasks']:
         task['pr_read_pending'] = 0
+        task['thread_archived_at'] = None
     for plan in before['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)

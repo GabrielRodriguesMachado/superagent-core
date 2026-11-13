@@ -719,6 +719,8 @@ Os registros e vínculos existentes permanecem. Os campos novos começam com zer
 A migração de versão 24 para 25 acrescenta `webhook_deliveries`, preservando as tabelas, os registros e os vínculos existentes.
 A migração de versão 25 para 26 acrescenta `tasks.pr_read_pending`, inicialmente zero, preservando registros, ordem e vínculos existentes.
 A migração de versão 26 para 27 acrescenta `webhook_deliveries.error`, inicialmente nulo, preservando registros, ordem e vínculos existentes.
+A migração de versão 27 para 28 acrescenta `tasks.thread_archived_at`, inicialmente nulo, preservando registros, ordem e vínculos existentes.
+Tarefas já encerradas ficam elegíveis ao arquivamento da thread pelo próximo `sync`.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -811,7 +813,7 @@ O total incerto também inclui efeitos `inflight` ainda sem recibo.
 Se a preparação de uma entrega falhar, o despacho registra tarefa, thread e motivo em `tasks_failed` e continua nas demais tarefas.
 Os efeitos pendentes continuam sendo enviados. Após imprimir o resumo, o comando termina com código 1 se houver falhas de preparação.
 O limite da API mantém o prazo compartilhado e interrompe a preparação das entregas naquele ciclo.
-`tasks` lista as tarefas, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number`, `last_delivered_commit`, `closed_at` e `closed_reason`.
+`tasks` lista as tarefas, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number`, `last_delivered_commit`, `closed_at`, `closed_reason` e `thread_archived_at`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
@@ -858,7 +860,7 @@ O erro usa os campos textuais `code` e `detail` do último evento `system/error`
 Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou sem esse evento, informa somente que a thread está em erro.
 O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
 Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
-O `sync` lê o log para diagnosticar threads em `error` e capturar planos por mensagem; tarefas encerradas continuam fora do ciclo.
+O `sync` lê o log para diagnosticar threads em `error` e capturar planos por mensagem; tarefas encerradas passam somente pelo arquivamento descrito abaixo.
 O `sync` consulta `interactions list` em todos os estados.
 Em `error`, usa a lista somente para registrar comandos pendentes.
 Em `before_code`, grava cada novo plano por id de interação.
@@ -1218,9 +1220,11 @@ Estado inválido impede a gravação do ciclo. Se a conversa estiver fechada, um
 O fechamento não cria Trigger nem altera a identidade dos eventos. `tasks` mostra o motivo no formato existente.
 
 Uma tarefa com PR próprio continua encerrando somente por esse PR. Uma conversa aberta ou reaberta não encerra nem reabre tarefas.
-Após o encerramento, eventos novos recebem `ignored/closed`; não há tells, entregas, sincronização, resumos nem novos avisos do vigia.
+Após o encerramento, eventos novos recebem `ignored/closed`; não há tells, entregas, sincronização de planos, resumos nem novos avisos do vigia.
+O `sync` passa a processar somente o arquivamento da thread dessa tarefa.
 As ocorrências abertas do vigia fecham na avaliação existente. Com `policy = "router"`, a tarefa passa pela extração de memória.
-O núcleo não fecha a conversa de origem, não para a thread do worker e não cancela efeitos já enviados.
+O núcleo não fecha a conversa de origem nem cancela efeitos já enviados.
+Se necessário, o `sync` solicita a parada da thread antes de arquivá-la em outro ciclo.
 A reconciliação de efeitos `inflight` e `uncertain` permanece igual. Não há comando local de encerramento nem encerramento por tempo.
 O núcleo depende das conversas recebidas na lista de issues pelo cursor existente; não busca fechamentos históricos fora desse cursor.
 Uma tarefa encerrada não reabre.
@@ -1321,9 +1325,32 @@ Se o PR estiver fechado, o núcleo grava `closed_at` e `closed_reason`: `merged`
 O encerramento é definitivo nesta fatia, mesmo se o GitHub reabrir o PR.
 Depois disso, `ingest` não consulta estado, revisões ou CI dessa tarefa.
 Eventos novos da origem ou do PR encontrados nas listas do repositório ficam `ignored/closed`.
-`dispatch` não envia efeitos `pending` nem avalia novas entregas; `sync` não consulta o BB para a tarefa.
+`dispatch` não envia efeitos `pending` nem avalia novas entregas; `sync` consulta o BB somente até registrar o arquivamento da thread.
 Efeitos `inflight` e `uncertain` continuam na reconciliação existente.
-O núcleo não arquiva a thread, não comenta o encerramento e não faz merge.
+O núcleo arquiva a thread pelo `sync`, sem comentar o encerramento nem fazer merge. A limpeza posterior da worktree pertence ao BB.
+
+## Arquivamento da thread após o encerramento
+
+No `sync`, tarefas encerradas como `merged`, `closed` ou `issue_closed`, com thread e sem `thread_archived_at`, ficam elegíveis ao arquivamento.
+A regra inclui tarefas encerradas antes da migração. A ordem usa `closed_at` e, em empate, a ordem de criação no banco.
+Esse caminho não altera tarefas abertas nem tarefas sem thread. Tarefas abertas mantêm a sincronização existente.
+
+O núcleo consulta `thread show`. Se `archivedAt` já estiver preenchido, apenas registra `thread_archived_at`, sem solicitar novo arquivamento.
+Os estados `idle` e `error` representam threads sem turno em execução no BB.
+Se a thread estiver em outro estado ou houver interação pendente, solicita `thread stop` e não arquiva nesse ciclo.
+Em um ciclo seguinte, quando estiver sem turno em execução e sem interação pendente, solicita `thread archive`.
+Somente após confirmação do BB, grava `thread_archived_at` com o momento UTC do registro.
+Depois desse registro, ciclos seguintes não consultam a thread encerrada.
+
+Cada ciclo faz no máximo cinco chamadas de arquivamento; as demais ficam para ciclos seguintes.
+Uma chamada que falha também consome esse limite, pois o BB pode ter arquivado a thread sem devolver o recibo.
+Falhas do BB entram em `tasks_failed`, não gravam o arquivamento e não impedem o processamento das outras tarefas.
+O próximo ciclo consulta novamente o BB antes de tentar arquivar.
+O resultado `threads_archived` conta arquivamentos confirmados neste ciclo; registros de threads previamente arquivadas não aumentam esse contador.
+
+O núcleo apenas arquiva a thread. Ele não remove worktree, branch nem ambiente.
+Após arquivar a última thread do ambiente, o BB espera cinco minutos, executa `.bb-env-teardown.sh`, encerra os processos da worktree e a remove.
+A branch e o histórico da conversa permanecem. Se uma thread for desarquivada durante esse prazo, o BB cancela a limpeza.
 
 ## Limpeza de imagens Docker
 
