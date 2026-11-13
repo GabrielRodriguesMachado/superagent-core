@@ -185,6 +185,8 @@ def fetch_job_log_tail(client, repository, check, clock):
         text = response.content.decode("utf-8")
         if "\x00" in text:
             return None
+        if error := re.search(r"##\[error\][^\n]*\n?", text):
+            text = text[:error.end()]
         if len(text) > CI_LOG_LIMIT:
             text = CI_LOG_CUT + text[-(CI_LOG_LIMIT - len(CI_LOG_CUT)):]
         return text or None

@@ -1129,7 +1129,9 @@ O Trigger de CI é único por tarefa e commit, mesmo se a lista de falhas mudar.
 Ele não tem autor humano nem exige menção.
 Seu corpo lista `name`, `conclusion`, `html_url` e, quando for texto, `output.title` de cada check run com falha.
 O núcleo aceita `output.title: null`; não consulta anotações.
-Para checks do GitHub Actions, consulta o log do job indicado em `details_url` e inclui seu trecho final em `log_tail`.
+Para checks do GitHub Actions, consulta o log do job indicado em `details_url` e inclui um trecho em `log_tail`.
+Se houver `##[error]`, o trecho termina no fim da primeira linha com esse marcador e inclui o texto imediatamente anterior, respeitando o limite.
+Sem esse marcador, inclui o trecho final do log.
 Cada trecho tem até 3000 caracteres, incluindo o marcador `[início do log cortado]` quando houver corte.
 O evento completo serializado ao worker tem até 10000 caracteres, incluindo metadados e escapes do JSON.
 Se necessário, o núcleo reduz os trechos. Se os metadados sozinhos excederem o limite, remove títulos opcionais e checks finais.
