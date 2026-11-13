@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import fcntl
 import json
 import sqlite3
@@ -117,6 +117,7 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
         decide = decide_with_model
     result = {"conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
               "conversations_failed": [], "limit_reached": None, "questions_published": 0, "invalid_notices_published": 0,
+              "failure_notices_published": 0,
               "summaries_written": 0, "summaries_failed": [], "notes_written": 0, "notes_evicted": 0, "memory_failed": []}
     db = connect(database)
     try:
@@ -133,11 +134,19 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                 groups.setdefault(event["conversation_url"], []).append(event["identity"])
             calls = 0
             for url, event_ids in groups.items():
-                day = clock().astimezone(UTC).date().isoformat()
+                now = clock().astimezone(UTC)
+                day = now.date().isoformat()
                 daily = daily_calls(db, repository, day)
                 if daily >= config.router.daily_event_limit:
                     result["limit_reached"] = "daily"
                     break
+                failures, last_failure = db.execute("""
+                    SELECT COUNT(*), MAX(created_at) FROM router_failures
+                    WHERE conversation_url = ? AND created_at > COALESCE(
+                        (SELECT created_at FROM router_decisions WHERE conversation_url = ? ORDER BY rowid DESC LIMIT 1), '')
+                """, (url, url)).fetchone()
+                if failures and now < datetime.fromisoformat(last_failure) + timedelta(minutes=min(2 ** min(failures - 1, 6), 60)):
+                    continue
                 if calls >= config.router.cycle_event_limit:
                     result["limit_reached"] = "cycle"
                     break
@@ -163,10 +172,10 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                     try:
                         with db:
                             db.execute("""INSERT INTO router_failures
-                                          (id, conversation_url, model, created_at, error, input_tokens, output_tokens)
-                                          VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                          (id, conversation_url, model, created_at, error, input_tokens, output_tokens, publication_required)
+                                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                                        (str(uuid4()), url, config.router.model,
-                                        clock().astimezone(UTC).isoformat(), error, *tokens))
+                                        clock().astimezone(UTC).isoformat(), error, *tokens, failures == 2))
                     except sqlite3.Error:
                         result["conversations_failed"].append({"conversation_url": url, "error": "Falha ao gravar falha do router."})
                     continue
@@ -198,26 +207,38 @@ def route(config: Config, database: Path, *, decide=None, summarize=None, rememb
                                       JOIN conversations ON conversation_url = url
                                       WHERE publication_required = 1 AND receipt IS NULL AND lower(repository) = ?
                                       ORDER BY router_decisions.rowid""", (repository,)).fetchall()
+            publications += db.execute("""SELECT router_failures.*, conversations.number, 'failure' AS action
+                                          FROM router_failures JOIN conversations ON conversation_url = url
+                                          WHERE publication_required = 1 AND receipt IS NULL AND lower(repository) = ?
+                                          ORDER BY router_failures.rowid""", (repository,)).fetchall()
             for decision in publications:
-                marker = f"<!-- superagent-router: {decision['id']} -->"
+                table = "router_failures" if decision["action"] == "failure" else "router_decisions"
+                marker_kind = "superagent-router-failure" if decision["action"] == "failure" else "superagent-router"
+                marker = f"<!-- {marker_kind}: {decision['id']} -->"
                 try:
                     receipt = api.comment_receipt({"number": decision["number"]}, marker)
                     if receipt is None:
-                        text = (f"Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @{config.agent_login}."
-                                if decision["action"] == "invalid" else decision["question"])
+                        if decision["action"] == "failure":
+                            text = ("A triagem deste pedido falhou 3 vezes seguidas. "
+                                    "O Superagent continua tentando com intervalo crescente de até 60 minutos. "
+                                    "Nenhuma ação é necessária.")
+                        else:
+                            text = (f"Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @{config.agent_login}."
+                                    if decision["action"] == "invalid" else decision["question"])
                         item, _ = api.request("POST", f"/issues/{decision['number']}/comments",
                                               body={"body": text + "\n\n" + marker})
                         receipt = api.receipt(item, "id")
                     with db:
-                        db.execute("UPDATE router_decisions SET receipt = ?, publication_error = NULL WHERE id = ?",
+                        db.execute(f"UPDATE {table} SET receipt = ?, publication_error = NULL WHERE id = ?",
                                    (json.dumps(receipt), decision["id"]))
-                    result["invalid_notices_published" if decision["action"] == "invalid" else "questions_published"] += 1
+                    counter = {"invalid": "invalid_notices_published", "failure": "failure_notices_published", "ask": "questions_published"}
+                    result[counter[decision["action"]]] += 1
                 except RateLimited as limited:
                     result.update(status="rate_limited", next_poll_at=limited.until.isoformat())
                     break
                 except SuperagentError as failure:
                     with db:
-                        db.execute("UPDATE router_decisions SET publication_error = ? WHERE id = ?",
+                        db.execute(f"UPDATE {table} SET publication_error = ? WHERE id = ?",
                                    (str(failure), decision["id"]))
                     result["conversations_failed"].append({"conversation_url": decision["conversation_url"], "error": str(failure)})
             return result

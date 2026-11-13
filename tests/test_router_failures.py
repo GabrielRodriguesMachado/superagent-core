@@ -42,6 +42,7 @@ def test_failure_persisted_once_per_conversation_and_attempt(
             'id': saved['id'], 'conversation_url': URL, 'model': MODEL, 'created_at': now.isoformat(),
             'error': 'Falha na execução do router: TimeoutError.',
             'input_tokens': expected[0], 'output_tokens': expected[1],
+            'publication_required': 0, 'receipt': None, 'publication_error': None,
         }
         assert saved['id'] and len({row['id'] for row in failures}) == attempt + 1
         assert result['conversations_failed'] == [{'conversation_url': URL, 'error': saved['error']}]
@@ -58,7 +59,7 @@ def test_failure_persisted_once_per_conversation_and_attempt(
         observed = '\n'.join(db.iterdump()) + json.dumps(result) + captured.out + captured.err
     for text in (TOKEN, secret, 'request-body-private'):
         assert text not in observed
-    route(router_config, pending, decide=lambda *_: AgentResult(decision('ignore'), 10, 2), clock=lambda: CYCLE)
+    route(router_config, pending, decide=lambda *_: AgentResult(decision('ignore'), 10, 2), clock=lambda: CYCLE + timedelta(minutes=3))
     assert all(event['decision'] == 'ignored' for event in rows(pending, 'triggers'))
     assert len(rows(pending, 'router_decisions')) == 1
     assert len(rows(pending, 'router_failures')) == 2
@@ -77,10 +78,10 @@ def test_sdk_failure_preserves_usage_from_completed_model_call(pending, router_c
             if not self.responses:
                 raise TimeoutError('private-body')
             return super()._generate(messages, stop, run_manager, **kwargs)
-    for _ in range(2):
+    for attempt in range(2):
         model = TimeoutAfterTools(responses=[read_tools().model_copy(update={'usage_metadata': metadata})])
         monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
-        result = route(router_config, pending)
+        result = route(router_config, pending, clock=lambda: CYCLE + timedelta(minutes=attempt))
         saved = rows(pending, 'router_failures')[-1]
         assert (saved['input_tokens'], saved['output_tokens']) == expected
         assert saved['error'] == 'Falha na execução do router: TimeoutError.'
@@ -110,16 +111,16 @@ def test_sdk_error_callback_preserves_partial_response_usage(pending, router_con
 
 def test_usage_mixed_failures_days_and_repositories(usage_data, database, run_cycle):
     run_cycle([other_issue(13)], selected_config=usage_data)
-    for counts in ((70, 9), (None, None)):
+    for attempt, counts in enumerate(((70, 9), (None, None))):
         def fail(*_):
             error = TimeoutError()
             error.input_tokens, error.output_tokens = counts
             raise error
-        route(usage_data, database, decide=fail, clock=lambda: CYCLE)
+        route(usage_data, database, decide=fail, clock=lambda: CYCLE + timedelta(minutes=attempt))
     route(usage_data, database, decide=lambda *_: AgentResult(decision('invalid'), 30, 4),
           clock=lambda: CYCLE + timedelta(days=1))
     with sqlite3.connect(database) as db:
-        db.execute("INSERT INTO router_failures VALUES ('other', 'other', 'model', ?, 'failed', 90000, 80000)",
+        db.execute("INSERT INTO router_failures (id, conversation_url, model, created_at, error, input_tokens, output_tokens) VALUES ('other', 'other', 'model', ?, 'failed', 90000, 80000)",
                    (CYCLE.isoformat(),))
     before = database.read_bytes(), database.stat().st_mtime_ns
     report = usage(replace(usage_data, repository='OWNER/PROJECT'), database)
@@ -135,7 +136,7 @@ def test_usage_mixed_failures_days_and_repositories(usage_data, database, run_cy
     assert (database.read_bytes(), database.stat().st_mtime_ns) == before
 
 
-def test_failure_does_not_consume_daily_limit(pending, router_config, run_cycle):
+def test_failure_consumes_daily_limit(pending, router_config, run_cycle):
     run_cycle([other_issue(8), other_issue(9)], selected_config=router_config)
     config = replace(router_config, router=replace(router_config.router, daily_event_limit=1))
     called = []
@@ -146,9 +147,10 @@ def test_failure_does_not_consume_daily_limit(pending, router_config, run_cycle)
             raise TimeoutError()
         return decision('ignore')
     result = route(config, pending, decide=respond, clock=lambda: CYCLE)
-    assert called == [7, 8] and result['limit_reached'] == 'daily'
-    assert len(rows(pending, 'router_failures')) == len(rows(pending, 'router_decisions')) == 1
-    assert [row['decision'] for row in rows(pending, 'triggers')] == ['router_pending', 'ignored', 'router_pending']
+    assert called == [7] and result['limit_reached'] == 'daily'
+    assert len(rows(pending, 'router_failures')) == 1
+    assert rows(pending, 'router_decisions') == []
+    assert all(row['decision'] == 'router_pending' for row in rows(pending, 'triggers'))
     route(config, pending, decide=lambda *_: pytest.fail('Limite diário já consumido'), clock=lambda: CYCLE)
 
 
