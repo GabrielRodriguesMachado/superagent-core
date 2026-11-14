@@ -46,7 +46,16 @@ def observe(db, task_id, reason, details, now):
 def observe_pr_head(db, task, pr, updated_head, now):
     head = (pr.get("head") or {}).get("sha")
     delivered = task["last_delivered_commit"]
-    if pr["state"] == "closed" or head and head == delivered:
+    if head and (
+        head == delivered
+        or any(
+            json.loads(effect["payload"])["commit"] == head
+            for effect in db.execute(
+                "SELECT payload FROM effects WHERE task_id = ? AND kind = 'push' AND state = 'accepted'",
+                (task["id"],),
+            )
+        )
+    ):
         observe(db, task["id"], "pr_head_diverged", None, now)
         return
     if not head or not delivered:
