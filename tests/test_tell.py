@@ -34,19 +34,26 @@ def tells(database):
 
 
 def test_existing_task_admits_comment_without_mention(worker, run_cycle, database):
-    run_cycle(comments=[comment(body="Evento seguinte"), comment(id=457, body="Outra conversa",
-                       issue_url="https://api.github.com/repos/owner/project/issues/8")])
+    run_cycle(
+        comments=[
+            comment(body="Evento seguinte"),
+            comment(id=457, body="Outra conversa", issue_url="https://api.github.com/repos/owner/project/issues/8"),
+        ]
+    )
     _, admitted, ignored = rows(database, "triggers")
     assert (admitted["decision"], admitted["reason"]) == ("candidate", None)
     assert (ignored["decision"], ignored["reason"]) == ("ignored", "mention")
 
 
-@pytest.mark.parametrize("changes,reason", [
-    ({"user": {"login": "RoBoT"}}, "self"),
-    ({"user": {"login": "mallory"}}, "author"),
-    ({"created_at": "2026-01-01T00:00:00Z"}, "baseline"),
-    ({"issue_url": "https://api.github.com/repos/other/project/issues/7"}, "repository"),
-])
+@pytest.mark.parametrize(
+    "changes,reason",
+    [
+        ({"user": {"login": "RoBoT"}}, "self"),
+        ({"user": {"login": "mallory"}}, "author"),
+        ({"created_at": "2026-01-01T00:00:00Z"}, "baseline"),
+        ({"issue_url": "https://api.github.com/repos/other/project/issues/7"}, "repository"),
+    ],
+)
 def test_following_event_keeps_common_filters(worker, run_cycle, database, changes, reason):
     run_cycle(comments=[comment(body="Sem menção", **changes)])
     trigger = rows(database, "triggers")[-1]
@@ -67,15 +74,17 @@ def test_saved_trigger_is_not_reconsidered(database, run_cycle, config):
 def test_two_following_events_share_one_effect_and_are_consumed_once(following, database, config, run_cycle, fake_bb):
     run_cycle(comments=[comment(id=457, body="Evento anterior", created_at="2026-01-01T12:30:00Z")])
     result = dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     triggers = rows(database, "triggers")
     links = rows(database, "effect_triggers")
     assert {(link["trigger_id"], link["effect_id"]) for link in links if link["effect_id"] == effect["id"]} == {
-        (trigger["identity"], effect["id"]) for trigger in triggers[1:]}
+        (trigger["identity"], effect["id"]) for trigger in triggers[1:]
+    }
     assert result["effects_by_kind"] == {
         "spawn": {"accepted": 1, "pending": 0, "uncertain": 0},
         "tell": {"accepted": 1, "pending": 0, "uncertain": 0},
-        **{kind: {"accepted": 0, "pending": 0, "uncertain": 0} for kind in ("comment", "push", "pr")}}
+        **{kind: {"accepted": 0, "pending": 0, "uncertain": 0} for kind in ("comment", "push", "pr")},
+    }
     assert dispatch(config, database)["effects_accepted"] == 2
     assert rows(database, "effect_triggers") == links
     assert tells(database) == [effect]
@@ -84,17 +93,20 @@ def test_two_following_events_share_one_effect_and_are_consumed_once(following, 
     assert [item["body"] for item in data] == ["Evento anterior", "Inclua o caso novo."]
     with sqlite3.connect(database) as db:
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
-            db.execute("INSERT INTO effect_triggers VALUES (?, ?)", (triggers[1]["identity"], rows(database, "effects")[0]["id"]))
+            db.execute(
+                "INSERT INTO effect_triggers VALUES (?, ?)",
+                (triggers[1]["identity"], rows(database, "effects")[0]["id"]),
+            )
 
 
 def test_no_thread_leaves_following_triggers_unconsumed(database, config, run_cycle, fake_bb):
     run_cycle([issue()], [comment()])
     fake_bb.configure(machines=[])
     dispatch(config, database)
-    task, = rows(database, "tasks")
+    (task,) = rows(database, "tasks")
     assert task["thread_id"] is None
     assert tells(database) == []
-    link, = rows(database, "effect_triggers")
+    (link,) = rows(database, "effect_triggers")
     assert link["trigger_id"] == task["trigger_id"]
     fake_bb.configure(machines=[{"name": "dev-mac", "status": "connected"}])
     dispatch(config, database)
@@ -120,9 +132,19 @@ def test_tell_and_consumption_roll_back_together(following, database, config):
 def test_idle_worker_receives_plan_message_via_stdin(following, database, config, fake_bb):
     machine_calls = fake_bb.calls(["machine", "list"])
     dispatch(config, database)
-    effect, = tells(database)
-    call, = fake_bb.calls(["thread", "tell"])
-    assert call["args"] == ["thread", "tell", following["thread_id"], "--mode", "queue", "--plan", "--message-file", "-", "--json"]
+    (effect,) = tells(database)
+    (call,) = fake_bb.calls(["thread", "tell"])
+    assert call["args"] == [
+        "thread",
+        "tell",
+        following["thread_id"],
+        "--mode",
+        "queue",
+        "--plan",
+        "--message-file",
+        "-",
+        "--json",
+    ]
     assert call["stdin"] == (
         f"superagent-effect: {effect['id']}\n"
         "Há eventos novos na conversa. Apresente um plano revisado antes de alterar qualquer arquivo.\n"
@@ -147,7 +169,7 @@ def test_idle_worker_receives_plan_message_via_stdin(following, database, config
 def test_pending_plan_stops_before_tell(following, database, config, fake_bb):
     fake_bb.configure(interactions=[interaction()])
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     relevant = [call for call in fake_bb.calls() if call["args"][:2] in (["thread", "stop"], ["thread", "tell"])]
     assert [call["args"][:2] for call in relevant] == [["thread", "stop"], ["thread", "tell"]]
     assert relevant[0]["args"] == ["thread", "stop", following["thread_id"], "--json"]
@@ -167,7 +189,7 @@ def test_offline_queue_receipt_is_accepted_without_machine_query(following, data
     machine_calls = fake_bb.calls(["machine", "list"])
     fake_bb.configure(machines=[], tell={"delivery": "queued"})
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "accepted"
     assert json.loads(effect["receipt"]) == {"delivery": "queued", "queue_id": "queue-1"}
     assert fake_bb.state()["queues"][following["thread_id"]][0]["waitingOn"] == {"kind": "host-offline"}
@@ -176,10 +198,18 @@ def test_offline_queue_receipt_is_accepted_without_machine_query(following, data
 
 @pytest.mark.parametrize("stage", ["stop", "list"])
 def test_failure_before_tell_returns_pending(following, database, config, fake_bb, stage):
-    fake_bb.configure(interactions=[interaction()], **{stage: {"stop": False, "exit": 1,
-                      "response": {"ok": False, "error": {"code": "failed", "message": "Falha"}}}})
+    fake_bb.configure(
+        interactions=[interaction()],
+        **{
+            stage: {
+                "stop": False,
+                "exit": 1,
+                "response": {"ok": False, "error": {"code": "failed", "message": "Falha"}},
+            }
+        },
+    )
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "pending"
     assert effect["error"] == "BB failed: Falha"
     assert fake_bb.calls(["thread", "tell"]) == []
@@ -189,19 +219,28 @@ def test_failure_before_tell_returns_pending(following, database, config, fake_b
     assert len(fake_bb.calls(["thread", "tell"])) == 1
 
 
-@pytest.mark.parametrize("behavior,reason", [
-    ({"deliver": False, "exit": 1, "response": {"ok": False, "error": {"code": "failed", "message": "Falha"}}}, "BB failed"),
-    ({"delay": 1}, "Prazo"),
-    ({"raw": "not json"}, "JSON"),
-    ({"response": {}}, "inválido"),
-    ({"response": {"ok": True, "delivery": "queued"}}, "id da fila"),
-    ({"response": {"ok": False, "error": {"code": "offline", "message": "Host is not connected"}}}, "Host is not connected"),
-])
+@pytest.mark.parametrize(
+    "behavior,reason",
+    [
+        (
+            {"deliver": False, "exit": 1, "response": {"ok": False, "error": {"code": "failed", "message": "Falha"}}},
+            "BB failed",
+        ),
+        ({"delay": 1}, "Prazo"),
+        ({"raw": "not json"}, "JSON"),
+        ({"response": {}}, "inválido"),
+        ({"response": {"ok": True, "delivery": "queued"}}, "id da fila"),
+        (
+            {"response": {"ok": False, "error": {"code": "offline", "message": "Host is not connected"}}},
+            "Host is not connected",
+        ),
+    ],
+)
 def test_tell_failure_is_uncertain(following, database, config, fake_bb, monkeypatch, behavior, reason):
     monkeypatch.setattr(bb, "CALL_TIMEOUT", 0.3)
     fake_bb.configure(tell=behavior)
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "uncertain"
     assert reason in effect["error"]
     assert effect["receipt"] is None
@@ -211,24 +250,38 @@ def test_tell_failure_is_uncertain(following, database, config, fake_bb, monkeyp
 @pytest.mark.parametrize("delivery", ["sent", "queued"])
 def test_crash_after_tell_reconciles_once(following, database, config_file, config, fake_bb, delivery):
     fake_bb.configure(tell={"kill_parent": True, "delivery": delivery})
-    result = subprocess.run([sys.executable, "-m", "superagent.cli", "dispatch", "--config", str(config_file),
-                             "--database", str(database)], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        [sys.executable, "-m", "superagent.cli", "dispatch", "--config", str(config_file), "--database", str(database)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert result.returncode == -signal.SIGKILL
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "inflight"
     assert effect["receipt"] is None
     state = fake_bb.state()
-    blocks = (state["queues"][following["thread_id"]][0]["content"] if delivery == "queued"
-              else state["logs"][following["thread_id"]][0]["data"]["input"])
+    blocks = (
+        state["queues"][following["thread_id"]][0]["content"]
+        if delivery == "queued"
+        else state["logs"][following["thread_id"]][0]["data"]["input"]
+    )
     assert blocks[0]["text"].splitlines()[0] == f"/plan superagent-effect: {effect['id']}"
     fake_bb.configure(tell={})
     dispatch(config, database)
-    saved, = tells(database)
+    (saved,) = tells(database)
     assert saved["state"] == "accepted"
-    assert json.loads(saved["receipt"]) == ({"delivery": "queued", "queue_id": "queue-1"} if delivery == "queued"
-                                           else {"delivery": "sent", "seq": 1})
+    assert json.loads(saved["receipt"]) == (
+        {"delivery": "queued", "queue_id": "queue-1"} if delivery == "queued" else {"delivery": "sent", "seq": 1}
+    )
     assert len(fake_bb.calls(["thread", "tell"])) == 1
-    assert fake_bb.calls(["thread", "queue"])[0]["args"] == ["thread", "queue", "list", following["thread_id"], "--json"]
+    assert fake_bb.calls(["thread", "queue"])[0]["args"] == [
+        "thread",
+        "queue",
+        "list",
+        following["thread_id"],
+        "--json",
+    ]
     assert len(fake_bb.calls(["thread", "log"])) == (1 if delivery == "sent" else 0)
 
 
@@ -238,12 +291,13 @@ def test_receipt_log_paginates_past_100_events(following, database, config, fake
     dispatch(config, database)
     assert tells(database)[0]["state"] == "uncertain"
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "accepted"
     assert json.loads(effect["receipt"]) == {"delivery": "sent", "seq": 101}
     assert [call["args"] for call in fake_bb.calls(["thread", "log"])] == [
         ["thread", "log", following["thread_id"], "--after-seq", "0", "--json"],
-        ["thread", "log", following["thread_id"], "--after-seq", "100", "--json"]]
+        ["thread", "log", following["thread_id"], "--after-seq", "100", "--json"],
+    ]
     assert len(fake_bb.calls(["thread", "tell"])) == 1
 
 
@@ -251,7 +305,7 @@ def test_receipt_log_paginates_past_100_events(following, database, config, fake
 def test_uncertain_tell_retry_checks_receipt_first(following, database, config, fake_bb, delivered):
     fake_bb.configure(tell={"deliver": delivered, "raw": "lost reply"})
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "uncertain"
     if not delivered:
         dispatch(config, database)
@@ -273,7 +327,7 @@ def test_receipt_query_failure_keeps_uncertain_and_refuses_retry(following, data
     dispatch(config, database)
     fake_bb.configure(**{stage: {"response": {"ok": False, "error": {"code": "unavailable", "message": "Falha"}}}})
     dispatch(config, database)
-    effect, = tells(database)
+    (effect,) = tells(database)
     assert effect["state"] == "uncertain"
     assert effect["error"] == "BB unavailable: Falha"
     with pytest.raises(bb.BBError, match="unavailable"):
@@ -306,7 +360,7 @@ def test_effects_cli_is_read_only_and_tasks_still_show_spawn(following, database
     effects = json.loads(capsys.readouterr().out)
     assert [effect["kind"] for effect in effects] == ["spawn", "tell"]
     assert effects == list_effects(database, following["id"])
-    task, = list_tasks(database)
+    (task,) = list_tasks(database)
     assert task["effect_id"] == effects[0]["id"]
     assert task["receipt"] == following["thread_id"]
     assert database.read_bytes() == before
@@ -333,15 +387,19 @@ def test_migration_v3_preserves_approved_plan_and_spawn(tmp_path):
     try:
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert {table: [{key: row[key] for key in before[table][0]} for row in rows(path, table)]
-                for table in tables} == before
+        assert {
+            table: [{key: row[key] for key in before[table][0]} for row in rows(path, table)] for table in tables
+        } == before
         assert rows(path, "effect_triggers") == [{"trigger_id": "trigger", "effect_id": "spawn"}]
         with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
             db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
                           VALUES ('duplicate', 'task', 'spawn', 'pending', 'dev-mac', 'now', 'now')""")
         for effect_id in ("tell-1", "tell-2"):
-            db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
-                          VALUES (?, 'task', 'tell', 'pending', 'dev-mac', 'now', 'now')""", (effect_id,))
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+                          VALUES (?, 'task', 'tell', 'pending', 'dev-mac', 'now', 'now')""",
+                (effect_id,),
+            )
     finally:
         db.close()
 
@@ -354,15 +412,18 @@ def test_tell_runs_before_machine_lookup_for_other_task(following, database, con
     assert tells(database)[0]["state"] == "accepted"
     assert len(fake_bb.calls(["thread", "tell"])) == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
-    pending_spawn, = [effect for effect in rows(database, "effects")
-                      if effect["kind"] == "spawn" and effect["task_id"] != following["id"]]
+    (pending_spawn,) = [
+        effect
+        for effect in rows(database, "effects")
+        if effect["kind"] == "spawn" and effect["task_id"] != following["id"]
+    ]
     assert pending_spawn["state"] == "pending"
 
 
 def test_pending_tells_keep_creation_order_and_original_batches(following, database, config, run_cycle, fake_bb):
     fake_bb.configure(list={"raw": "unavailable"})
     dispatch(config, database)
-    first, = tells(database)
+    (first,) = tells(database)
     assert first["state"] == "pending"
     run_cycle(comments=[comment(id=457, body="Terceiro evento")])
     fake_bb.configure(list={})
@@ -370,7 +431,9 @@ def test_pending_tells_keep_creation_order_and_original_batches(following, datab
     effects = tells(database)
     assert len(effects) == 2
     calls = fake_bb.calls(["thread", "tell"])
-    assert [call["stdin"].splitlines()[0] for call in calls] == [f"superagent-effect: {effect['id']}" for effect in effects]
+    assert [call["stdin"].splitlines()[0] for call in calls] == [
+        f"superagent-effect: {effect['id']}" for effect in effects
+    ]
     bodies = [json.loads(call["stdin"].split("Dados dos eventos (JSON):\n")[1])[0]["body"] for call in calls]
     assert bodies == ["Inclua o caso novo.", "Terceiro evento"]
     assert all(effect["state"] == "accepted" for effect in effects)

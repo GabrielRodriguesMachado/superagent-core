@@ -22,8 +22,11 @@ REPOSITORY = {'full_name': 'owner/project'}
 
 
 def signed_headers(body, delivery='delivery-1', kind='issues'):
-    return {'X-Hub-Signature-256': 'sha256=' + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest(),
-            'X-GitHub-Delivery': delivery, 'X-GitHub-Event': kind}
+    return {
+        'X-Hub-Signature-256': 'sha256=' + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest(),
+        'X-GitHub-Delivery': delivery,
+        'X-GitHub-Event': kind,
+    }
 
 
 def request(port, body, headers=None, method='POST', path='/github'):
@@ -58,7 +61,7 @@ def test_valid_delivery_persisted_duplicate_and_secret(receiver, database, capsy
     port, wake = receiver
     assert request(port, body()) == 202
     assert wake.is_set()
-    saved, = rows(database, 'webhook_deliveries')
+    (saved,) = rows(database, 'webhook_deliveries')
     assert saved['delivery_id'] == 'delivery-1' and saved['event_type'] == 'issues'
     assert json.loads(saved['payload']) == json.loads(body())
     assert saved['state'] == 'pending'
@@ -84,10 +87,17 @@ def test_authentication_precedes_json(receiver, database, signature, monkeypatch
     assert not receiver[1].is_set()
 
 
-@pytest.mark.parametrize('method,path,status', [
-    ('POST', '/other', 404), ('GET', '/other', 404), ('GET', '/github', 405),
-    ('PUT', '/github', 405), ('PATCH', '/github', 405), ('CUSTOM', '/github', 405),
-])
+@pytest.mark.parametrize(
+    'method,path,status',
+    [
+        ('POST', '/other', 404),
+        ('GET', '/other', 404),
+        ('GET', '/github', 405),
+        ('PUT', '/github', 405),
+        ('PATCH', '/github', 405),
+        ('CUSTOM', '/github', 405),
+    ],
+)
 def test_path_and_method(receiver, database, method, path, status):
     assert request(receiver[0], body(), method=method, path=path) == status
     assert rows(database, 'webhook_deliveries') == []
@@ -109,6 +119,7 @@ def test_invalid_repository_or_json(receiver, database, payload):
 def test_database_failure_returns_500(receiver, database, monkeypatch, capsys):
     def fail(*_):
         raise sqlite3.OperationalError(SECRET)
+
     monkeypatch.setattr(webhook, 'connect', fail)
     assert request(receiver[0], body()) == 500
     assert not receiver[1].is_set()
@@ -120,10 +131,12 @@ def test_database_failure_returns_500(receiver, database, monkeypatch, capsys):
 def test_response_and_wake_wait_for_commit(receiver, database, monkeypatch):
     entered = Event()
     connect = webhook.connect
+
     def observed(path):
         db = connect(path)
         entered.set()
         return db
+
     monkeypatch.setattr(webhook, 'connect', observed)
     connection = HTTPConnection('127.0.0.1', receiver[0], timeout=3)
     lock = sqlite3.connect(database)
@@ -145,39 +158,58 @@ def test_response_and_wake_wait_for_commit(receiver, database, monkeypatch):
 
 def enqueue(database, kind='issues', delivery='delivery-1', **payload):
     with sqlite3.connect(database) as db:
-        db.execute('''INSERT INTO webhook_deliveries
+        db.execute(
+            '''INSERT INTO webhook_deliveries
                       (delivery_id, event_type, repository, payload, received_at) VALUES (?, ?, ?, ?, ?)''',
-                   (delivery, kind, 'owner/project', json.dumps({'repository': REPOSITORY, **payload}), CYCLE.isoformat()))
+            (delivery, kind, 'owner/project', json.dumps({'repository': REPOSITORY, **payload}), CYCLE.isoformat()),
+        )
 
 
 def task(database, number=7, pr_number=12):
     from superagent.github import normalize
     from superagent.store import connect, save_event
-    event = normalize('issue', issue(id=number, number=number,
-                                     url=f'https://api.github.com/repos/owner/project/issues/{number}'))
+
+    event = normalize(
+        'issue', issue(id=number, number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')
+    )
     db = connect(database)
     try:
         with db:
             save_event(db, event, 'candidate', None)
-            db.execute('''INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, last_delivered_commit)
+            db.execute(
+                '''INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, last_delivered_commit)
                           VALUES (?, ?, ?, ?, ?, ?)''',
-                       (f'task-{number}', event.conversation_url, event.identity, CYCLE.isoformat(), pr_number, 'a' * 40))
+                (f'task-{number}', event.conversation_url, event.identity, CYCLE.isoformat(), pr_number, 'a' * 40),
+            )
     finally:
         db.close()
 
 
 def poll(config, database, feed=None, schedule=None, now=CYCLE):
-    return ingest(config, database, transport=(feed or PRFeed()).transport, clock=lambda: now,
-                  reconciliation=schedule or Reconciliation(600))
+    return ingest(
+        config,
+        database,
+        transport=(feed or PRFeed()).transport,
+        clock=lambda: now,
+        reconciliation=schedule or Reconciliation(600),
+    )
 
 
 @pytest.mark.parametrize('api_first', [False, True])
-@pytest.mark.parametrize('kind,action', [
-    ('issues', 'opened'), ('issues', 'edited'), ('issues', 'labeled'),
-    ('issue_comment', 'created'), ('issue_comment', 'edited'),
-    ('pull_request_review', 'submitted'), ('pull_request_review', 'edited'),
-    ('pull_request_review_comment', 'created'), ('pull_request_review_comment', 'edited'),
-])
+@pytest.mark.parametrize(
+    'kind,action',
+    [
+        ('issues', 'opened'),
+        ('issues', 'edited'),
+        ('issues', 'labeled'),
+        ('issue_comment', 'created'),
+        ('issue_comment', 'edited'),
+        ('pull_request_review', 'submitted'),
+        ('pull_request_review', 'edited'),
+        ('pull_request_review_comment', 'created'),
+        ('pull_request_review_comment', 'edited'),
+    ],
+)
 def test_mapping_identity_with_api(config, database, kind, action, api_first):
     feed = PRFeed()
     task(database)
@@ -214,36 +246,52 @@ def test_mapping_identity_with_api(config, database, kind, action, api_first):
     assert poll(config, database, feed)['inserted'] == 0
 
 
-@pytest.mark.parametrize('is_pr,policy,expected', [
-    (False, 'explicit', ('ignored', 'mention')), (True, 'explicit', ('ignored', 'unowned_pr')),
-    (False, 'router', ('router_pending', None)), (True, 'router', ('ignored', 'unowned_pr')),
-])
+@pytest.mark.parametrize(
+    'is_pr,policy,expected',
+    [
+        (False, 'explicit', ('ignored', 'mention')),
+        (True, 'explicit', ('ignored', 'unowned_pr')),
+        (False, 'router', ('router_pending', None)),
+        (True, 'router', ('ignored', 'unowned_pr')),
+    ],
+)
 def test_comment_uses_delivery_conversation_type(config, database, is_pr, policy, expected):
     from dataclasses import replace
+
     parent = issue(**({'pull_request': {}} if is_pr else {}))
     enqueue(database, 'issue_comment', action='created', issue=parent, comment=comment(body='Sem menção.'))
     feed = PRFeed()
     result = poll(replace(config, policy=policy), database, feed)
-    trigger, = rows(database, 'triggers')
+    (trigger,) = rows(database, 'triggers')
     assert (trigger['decision'], trigger['reason']) == expected
     assert rows(database, 'conversations')[0]['is_pull_request'] == is_pr
     assert feed.paths() == ['/issues', '/issues/comments', '/pulls/comments']
     assert result['deliveries_failed'] == []
 
 
-@pytest.mark.parametrize('kind,action,payload', [
-    ('ping', None, {}), ('check_run', 'created', {}), ('pull_request', 'opened', {'pull_request': {'number': 12}}),
-    ('issue_comment', 'deleted', {}), ('pull_request_review', 'dismissed', {}),
-    ('pull_request_review_comment', 'deleted', {}),
-    ('pull_request_review', 'submitted', {'review': review(body=''), 'pull_request': {'issue_url': 'unused'}}),
-    ('pull_request_review', 'submitted', {'review': review(state='pending'), 'pull_request': {'issue_url': 'unused'}}),
-])
+@pytest.mark.parametrize(
+    'kind,action,payload',
+    [
+        ('ping', None, {}),
+        ('check_run', 'created', {}),
+        ('pull_request', 'opened', {'pull_request': {'number': 12}}),
+        ('issue_comment', 'deleted', {}),
+        ('pull_request_review', 'dismissed', {}),
+        ('pull_request_review_comment', 'deleted', {}),
+        ('pull_request_review', 'submitted', {'review': review(body=''), 'pull_request': {'issue_url': 'unused'}}),
+        (
+            'pull_request_review',
+            'submitted',
+            {'review': review(state='pending'), 'pull_request': {'issue_url': 'unused'}},
+        ),
+    ],
+)
 def test_unmapped_and_empty_reviews_processed(config, database, kind, action, payload):
     enqueue(database, kind, action=action, **payload)
     result = poll(config, database)
     assert result['deliveries_processed'] == 1 and result['deliveries_failed'] == []
     assert rows(database, 'triggers') == []
-    saved, = rows(database, 'webhook_deliveries')
+    (saved,) = rows(database, 'webhook_deliveries')
     assert saved['state'] == 'processed' and saved['payload'] is None and saved['error'] is None
 
 
@@ -263,19 +311,22 @@ def test_malformed_delivery_isolated_and_never_reprocessed(config, database):
     assert result['deliveries_processed'] == 0 and result['deliveries_failed'] == []
 
 
-@pytest.mark.parametrize('payload,expected', [
-    (TOKEN, 'json.loads: JSONDecodeError'),
-    ('null', 'normalize_delivery: TypeError'),
-    (json.dumps({'secret': TOKEN}), 'normalize_delivery: KeyError'),
-    (json.dumps({'issue': issue(user=TOKEN)}), 'normalize_delivery: AttributeError'),
-    (json.dumps({'issue': issue(title=[TOKEN])}), 'validate_event: ValueError'),
-])
+@pytest.mark.parametrize(
+    'payload,expected',
+    [
+        (TOKEN, 'json.loads: JSONDecodeError'),
+        ('null', 'normalize_delivery: TypeError'),
+        (json.dumps({'secret': TOKEN}), 'normalize_delivery: KeyError'),
+        (json.dumps({'issue': issue(user=TOKEN)}), 'normalize_delivery: AttributeError'),
+        (json.dumps({'issue': issue(title=[TOKEN])}), 'validate_event: ValueError'),
+    ],
+)
 def test_delivery_error_records_stage_and_class_without_payload(config, database, payload, expected):
     enqueue(database)
     with sqlite3.connect(database) as db:
         db.execute('UPDATE webhook_deliveries SET payload = ?', (payload,))
     result = poll(config, database)
-    saved, = rows(database, 'webhook_deliveries')
+    (saved,) = rows(database, 'webhook_deliveries')
     assert saved['state'] == 'failed' and saved['payload'] is None
     assert saved['error'] == expected
     assert result['deliveries_failed'] == [{'delivery_id': 'delivery-1', 'error': saved['error']}]
@@ -287,10 +338,16 @@ def test_delivery_error_records_stage_and_class_without_payload(config, database
 def test_pr_closure_owner_and_origin(config, database, merged, seconds):
     task(database)
     task(database, number=12, pr_number=None)
-    enqueue(database, 'pull_request', action='closed', pull_request={
-        **issue(id=999, state='closed', closed_at=(CYCLE + timedelta(seconds=seconds)).isoformat()),
-        'issue_url': 'https://api.github.com/repos/owner/project/issues/12', 'merged': merged,
-    })
+    enqueue(
+        database,
+        'pull_request',
+        action='closed',
+        pull_request={
+            **issue(id=999, state='closed', closed_at=(CYCLE + timedelta(seconds=seconds)).isoformat()),
+            'issue_url': 'https://api.github.com/repos/owner/project/issues/12',
+            'merged': merged,
+        },
+    )
     before = rows(database, 'triggers')
     result = poll(config, database)
     owner, origin = rows(database, 'tasks')
@@ -304,8 +361,11 @@ def test_pr_closure_owner_and_origin(config, database, merged, seconds):
 @pytest.mark.parametrize('seconds', [-1, 0, 1])
 def test_issue_closure_keeps_date_rule(config, database, seconds):
     task(database, pr_number=None)
-    enqueue(database, action='closed', issue=issue(id=7, state='closed',
-            closed_at=(CYCLE + timedelta(seconds=seconds)).isoformat()))
+    enqueue(
+        database,
+        action='closed',
+        issue=issue(id=7, state='closed', closed_at=(CYCLE + timedelta(seconds=seconds)).isoformat()),
+    )
     poll(config, database)
     assert rows(database, 'tasks')[0]['closed_reason'] == ('issue_closed' if seconds > 0 else None)
 
@@ -356,6 +416,7 @@ def test_new_database_reconciles_first_cycle_only_in_webhook_mode(config, tmp_pa
 @pytest.mark.parametrize('blocked', [False, True])
 def test_rate_limit_does_not_block_deliveries(config, database, blocked):
     import httpx
+
     deadline = (CYCLE + timedelta(seconds=60)).isoformat()
     feed = PRFeed()
     feed.failures['/issues'] = httpx.Response(429, headers={'retry-after': '60'})
@@ -375,6 +436,7 @@ def test_rate_limit_does_not_block_deliveries(config, database, blocked):
 
 def test_api_failure_preserves_delivery_report_and_api_atomicity(config, database):
     import httpx
+
     feed = PRFeed()
     feed.issues = [issue(id=888)]
     feed.failures['/issues/comments'] = httpx.Response(500)
@@ -393,22 +455,27 @@ def test_delivery_database_failure_is_not_marked_malformed(config, database):
         db.execute("CREATE TRIGGER fail BEFORE INSERT ON triggers BEGIN SELECT RAISE(ABORT, 'failure'); END")
     with pytest.raises(sqlite3.IntegrityError):
         poll(config, database)
-    saved, = rows(database, 'webhook_deliveries')
+    (saved,) = rows(database, 'webhook_deliveries')
     assert saved['state'] == 'pending' and saved['payload'] is not None
     assert saved['error'] is None
     assert rows(database, 'triggers') == rows(database, 'conversations') == []
 
 
-@pytest.mark.parametrize('options', [
-    ['--webhook-port', '8000'], ['--reconcile-interval', '600'],
-    ['--webhook-port', '0', '--reconcile-interval', '600'],
-    ['--webhook-port', '65536', '--reconcile-interval', '600'],
-    ['--webhook-port', '8000', '--reconcile-interval', '0'],
-    ['--webhook-port', '8000', '--reconcile-interval', '-1'],
-    ['--webhook-port', '8000', '--reconcile-interval', '1.5'],
-])
+@pytest.mark.parametrize(
+    'options',
+    [
+        ['--webhook-port', '8000'],
+        ['--reconcile-interval', '600'],
+        ['--webhook-port', '0', '--reconcile-interval', '600'],
+        ['--webhook-port', '65536', '--reconcile-interval', '600'],
+        ['--webhook-port', '8000', '--reconcile-interval', '0'],
+        ['--webhook-port', '8000', '--reconcile-interval', '-1'],
+        ['--webhook-port', '8000', '--reconcile-interval', '1.5'],
+    ],
+)
 def test_cli_options_are_paired_and_positive(config_file, database, options):
     from test_run import arguments
+
     with pytest.raises(SystemExit) as failure:
         cli.main(arguments(config_file, database) + options)
     assert failure.value.code == 2
@@ -417,6 +484,7 @@ def test_cli_options_are_paired_and_positive(config_file, database, options):
 @pytest.mark.parametrize('secret', [None, ''])
 def test_missing_secret_fails_before_start(config_file, database, monkeypatch, capsys, secret):
     from test_run import arguments
+
     if secret is None:
         monkeypatch.delenv('SUPERAGENT_WEBHOOK_SECRET', raising=False)
     else:
@@ -432,37 +500,47 @@ def test_delivery_wakes_run_without_lost_signal(config, database, monkeypatch, d
     ready = Event()
     server_holder = []
     original_server = cli.WebhookServer
+
     def server(*args):
         result = original_server(*args)
         server_holder.append(result)
         return result
+
     monkeypatch.setattr(cli, 'WebhookServer', server)
+
     class ObservedEvent(Event):
         def wait(self, timeout=None):
             ready.set()
             assert super().wait(2), 'Laço não acordou pela entrega'
             return True
+
     monkeypatch.setattr(cli, 'Event', ObservedEvent)
     results = []
     feed = PRFeed()
+
     def execute(config, database, **kwargs):
         result = ingest(config, database, transport=feed.transport, clock=lambda: CYCLE, **kwargs)
         results.append(result)
         if len(results) == 2:
             signal.raise_signal(signal.SIGTERM)
         return result
+
     monkeypatch.setattr(cli, 'ingest', execute)
     monkeypatch.setattr(cli, 'sync', lambda *_: {})
     with ThreadPoolExecutor(max_workers=1) as executor:
+
         def send():
             assert ready.wait(3)
             return request(server_holder[0].server_port, body())
+
         response = executor.submit(send)
+
         def dispatch(*_):
             if during_cycle:
                 ready.set()
                 assert response.result(timeout=3) == 202
             return {}
+
         monkeypatch.setattr(cli, 'dispatch', dispatch)
         assert cli.run(config, database, 3600, webhook_port=0, reconcile_interval=600) == 0
         assert response.result(timeout=3) == 202
@@ -473,6 +551,7 @@ def test_delivery_wakes_run_without_lost_signal(config, database, monkeypatch, d
 
 def test_migration_24_preserves_existing_rows(tmp_path):
     from superagent import store
+
     path = tmp_path / 'migration.sqlite3'
     with sqlite3.connect(path) as db:
         db.executescript(store.SCHEMA_V1)
@@ -482,7 +561,9 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute("""INSERT INTO triggers VALUES ('trigger', 'issue', 1, 'url', 'alice', 'title', 'body',
                       'created', 'candidate', NULL, NULL, NULL, NULL)""")
-        db.execute("INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('task', 'url', 'trigger', 'now')")
+        db.execute(
+            "INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('task', 'url', 'trigger', 'now')"
+        )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
     db = store.connect(path)
@@ -491,7 +572,8 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
-                (*row, 0, None) if table == 'tasks' else row for row in before[table]]
+                (*row, 0, None) if table == 'tasks' else row for row in before[table]
+            ]
         assert db.execute('SELECT * FROM webhook_deliveries').fetchall() == []
     finally:
         db.close()
@@ -499,15 +581,18 @@ def test_migration_24_preserves_existing_rows(tmp_path):
 
 def test_legacy_run_keeps_polling_without_receiver(config_file, database, monkeypatch):
     from test_run import Cycles, arguments
+
     monkeypatch.delenv('SUPERAGENT_WEBHOOK_SECRET', raising=False)
     monkeypatch.setattr(cli, 'WebhookServer', lambda *_: pytest.fail('Iniciou receptor sem opções'))
     monkeypatch.setattr(cli, 'Event', lambda: Cycles(2))
     feed = PRFeed()
     results = []
+
     def execute(config, database):
         result = ingest(config, database, transport=feed.transport, clock=lambda: CYCLE)
         results.append(result)
         return result
+
     monkeypatch.setattr(cli, 'ingest', execute)
     monkeypatch.setattr(cli, 'sync', lambda *_: {})
     monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
@@ -518,16 +603,34 @@ def test_legacy_run_keeps_polling_without_receiver(config_file, database, monkey
 
 def test_delivery_order_controls_closure_and_comments(config, database):
     task(database, pr_number=None)
-    enqueue(database, 'issue_comment', delivery='before', action='created', issue=issue(),
-            comment=comment(body='Antes do fechamento'))
-    enqueue(database, delivery='close', action='closed', issue=issue(id=7, state='closed',
-            closed_at=(CYCLE + timedelta(seconds=1)).isoformat()))
-    enqueue(database, 'issue_comment', delivery='after', action='created', issue=issue(),
-            comment=comment(body='Depois do fechamento'))
+    enqueue(
+        database,
+        'issue_comment',
+        delivery='before',
+        action='created',
+        issue=issue(),
+        comment=comment(body='Antes do fechamento'),
+    )
+    enqueue(
+        database,
+        delivery='close',
+        action='closed',
+        issue=issue(id=7, state='closed', closed_at=(CYCLE + timedelta(seconds=1)).isoformat()),
+    )
+    enqueue(
+        database,
+        'issue_comment',
+        delivery='after',
+        action='created',
+        issue=issue(),
+        comment=comment(body='Depois do fechamento'),
+    )
     result = poll(config, database)
     comments = [t for t in rows(database, 'triggers') if t['kind'] == 'comment']
     assert [(t['body'], t['decision'], t['reason']) for t in comments] == [
-        ('Antes do fechamento', 'candidate', None), ('Depois do fechamento', 'ignored', 'closed')]
+        ('Antes do fechamento', 'candidate', None),
+        ('Depois do fechamento', 'ignored', 'closed'),
+    ]
     assert result['deliveries_processed'] == 3
 
 
@@ -556,7 +659,9 @@ def test_cli_reports_definitive_delivery_failure(config_file, config, database, 
     assert result['deliveries_failed'][0]['delivery_id'] == 'delivery-1'
 
 
-@pytest.mark.parametrize('changes', [{'path': {}}, {'line': None, 'original_line': []}, {'body': ['invalid']}, {'user': {'login': 1}}])
+@pytest.mark.parametrize(
+    'changes', [{'path': {}}, {'line': None, 'original_line': []}, {'body': ['invalid']}, {'user': {'login': 1}}]
+)
 def test_invalid_inline_fields_are_definitive_and_isolated(config, database, changes):
     task(database)
     enqueue(database, 'pull_request_review_comment', delivery='bad', action='created', comment=inline(**changes))
@@ -570,13 +675,16 @@ def test_invalid_inline_fields_are_definitive_and_isolated(config, database, cha
 
 def test_reconcile_interval_uses_start_not_completion(config, database):
     import httpx
+
     now = [CYCLE]
     calls = []
+
     def respond(request):
         calls.append(request)
         if len(calls) == 1:
             now[0] += timedelta(seconds=500)
         return httpx.Response(200, json=[])
+
     schedule = Reconciliation(600)
     transport = httpx.MockTransport(respond)
     first = ingest(config, database, clock=lambda: now[0], transport=transport, reconciliation=schedule)
@@ -623,9 +731,14 @@ def test_completed_ci_marks_delivered_commit_and_reads_log(config, database, kin
 
 
 @pytest.mark.parametrize('kind', ['check_run', 'check_suite'])
-@pytest.mark.parametrize('action,commit,has_task', [
-    ('completed', 'b' * 40, True), ('requested', 'a' * 40, True), ('completed', 'a' * 40, False),
-])
+@pytest.mark.parametrize(
+    'action,commit,has_task',
+    [
+        ('completed', 'b' * 40, True),
+        ('requested', 'a' * 40, True),
+        ('completed', 'a' * 40, False),
+    ],
+)
 def test_ci_without_matching_task_is_processed_without_reads(config, database, kind, action, commit, has_task):
     if has_task:
         task(database)
@@ -637,19 +750,26 @@ def test_ci_without_matching_task_is_processed_without_reads(config, database, k
     assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
 
 
-@pytest.mark.parametrize('kind,payload,marked', [
-    ('push', {'ref': 'refs/heads/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, {'task-7', 'task-8'}),
-    ('push', {'ref': 'refs/heads/feature', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
-    ('push', {'ref': 'refs/tags/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
-    ('pull_request', {'action': 'opened', 'pull_request': {'number': 12}}, {'task-7'}),
-    ('pull_request', {'action': 'opened', 'pull_request': {'number': 99}}, set()),
-    ('pull_request', {'action': 'opened', 'pull_request': {'number': 15}}, set()),
-    ('pull_request', {'action': 'opened', 'pull_request': {'number': 16}}, set()),
-    ('pull_request', {'action': 'edited', 'pull_request': {'number': 12}}, set()),
-    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 12}}, {'task-7'}),
-    ('pull_request', {'action': 'reopened', 'pull_request': {'number': 13}}, {'task-8'}),
-    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 99}}, set()),
-])
+@pytest.mark.parametrize(
+    'kind,payload,marked',
+    [
+        (
+            'push',
+            {'ref': 'refs/heads/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}},
+            {'task-7', 'task-8'},
+        ),
+        ('push', {'ref': 'refs/heads/feature', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
+        ('push', {'ref': 'refs/tags/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
+        ('pull_request', {'action': 'opened', 'pull_request': {'number': 12}}, {'task-7'}),
+        ('pull_request', {'action': 'opened', 'pull_request': {'number': 99}}, set()),
+        ('pull_request', {'action': 'opened', 'pull_request': {'number': 15}}, set()),
+        ('pull_request', {'action': 'opened', 'pull_request': {'number': 16}}, set()),
+        ('pull_request', {'action': 'edited', 'pull_request': {'number': 12}}, set()),
+        ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 12}}, {'task-7'}),
+        ('pull_request', {'action': 'reopened', 'pull_request': {'number': 13}}, {'task-8'}),
+        ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 99}}, set()),
+    ],
+)
 def test_conflict_deliveries_mark_only_open_repository_prs(config, database, kind, payload, marked):
     task(database)
     task(database, number=8, pr_number=13)
@@ -724,11 +844,18 @@ def test_closure_clears_pending_read(config, database, source, merged):
     feed = PRFeed()
     feed.states[12] = {'state': 'closed', 'merged': merged, 'mergeable': None}
     if source == 'delivery':
-        enqueue(database, 'pull_request', action='closed', pull_request={
-            **issue(state='closed', closed_at=CYCLE.isoformat()), 'merged': merged,
-            'issue_url': 'https://api.github.com/repos/owner/project/issues/12'})
+        enqueue(
+            database,
+            'pull_request',
+            action='closed',
+            pull_request={
+                **issue(state='closed', closed_at=CYCLE.isoformat()),
+                'merged': merged,
+                'issue_url': 'https://api.github.com/repos/owner/project/issues/12',
+            },
+        )
     result = poll(config, database, feed, Reconciliation(600, CYCLE))
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     assert saved['closed_reason'] == ('merged' if merged else 'closed')
     assert saved['pr_read_pending'] == 0
     assert result['tasks_read'] == (1 if source == 'api' else 0)
@@ -737,6 +864,7 @@ def test_closure_clears_pending_read(config, database, source, merged):
 
 def test_directed_failure_keeps_mark_and_reads_other_task(config, database):
     import httpx
+
     task(database)
     task(database, number=8, pr_number=13)
     enqueue(database, 'push', ref='refs/heads/main', repository={**REPOSITORY, 'default_branch': 'main'})
@@ -758,6 +886,7 @@ def test_directed_failure_keeps_mark_and_reads_other_task(config, database):
 
 def test_directed_rate_limit_keeps_all_marks_and_api_atomicity(config, database):
     import httpx
+
     task(database)
     task(database, number=8, pr_number=13)
     enqueue(database, 'push', ref='refs/heads/main', repository={**REPOSITORY, 'default_branch': 'main'})
@@ -804,12 +933,15 @@ def test_without_webhook_reads_every_cycle_without_marking(config, database):
     assert feed.calls == []
 
 
-@pytest.mark.parametrize('kind,payload,error_class', [
-    ('check_run', {'action': 'completed', 'check_run': {'head_sha': None}}, 'ValueError'),
-    ('check_suite', {'action': 'completed'}, 'KeyError'),
-    ('push', {'ref': 'refs/heads/main'}, 'KeyError'),
-    ('pull_request', {'action': 'synchronize', 'pull_request': {'number': True}}, 'ValueError'),
-])
+@pytest.mark.parametrize(
+    'kind,payload,error_class',
+    [
+        ('check_run', {'action': 'completed', 'check_run': {'head_sha': None}}, 'ValueError'),
+        ('check_suite', {'action': 'completed'}, 'KeyError'),
+        ('push', {'ref': 'refs/heads/main'}, 'KeyError'),
+        ('pull_request', {'action': 'synchronize', 'pull_request': {'number': True}}, 'ValueError'),
+    ],
+)
 def test_malformed_marking_delivery_does_not_block_next(config, database, kind, payload, error_class):
     task(database)
     enqueue(database, kind, delivery='broken', **payload)
@@ -824,6 +956,7 @@ def test_malformed_marking_delivery_does_not_block_next(config, database, kind, 
 @pytest.mark.parametrize('version', [25, 26])
 def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_path, version):
     from superagent import store
+
     path = tmp_path / f'migration-{version}.sqlite3'
     with sqlite3.connect(path) as db:
         db.executescript(store.SCHEMA_V1)
@@ -835,10 +968,15 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
         db.execute("""INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, last_delivered_commit)
                       VALUES ('task', 'url', 'trigger', 'now', 12, 'commit')""")
         db.execute("UPDATE triggers SET task_id = 'task'")
-        db.executemany("""INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at, state)
+        db.executemany(
+            """INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at, state)
                           VALUES (?, 'push', 'owner/project', ?, 'now', ?)""",
-                       [('pending', '{"ref":"sensitive"}', 'pending'),
-                        ('processed', None, 'processed'), ('failed', None, 'failed')])
+            [
+                ('pending', '{"ref":"sensitive"}', 'pending'),
+                ('processed', None, 'processed'),
+                ('failed', None, 'failed'),
+            ],
+        )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     for _ in range(2):
@@ -847,7 +985,12 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0, None) if table == 'tasks' and version == 25 else
-                    (*row, None) if table in ('tasks', 'webhook_deliveries') else row for row in before[table]]
+                    (*row, 0, None)
+                    if table == 'tasks' and version == 25
+                    else (*row, None)
+                    if table in ('tasks', 'webhook_deliveries')
+                    else row
+                    for row in before[table]
+                ]
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute('UPDATE tasks SET pr_read_pending = 2')

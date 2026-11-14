@@ -44,7 +44,10 @@ def usage(config, database):
     db = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)
     try:
         db.row_factory = sqlite3.Row
-        records = [dict(row) for row in db.execute('''
+        records = [
+            dict(row)
+            for row in db.execute(
+                '''
             WITH calls AS (
                 SELECT created_at AS time, 'triage' AS kind, input_tokens, output_tokens, repository,
                        error IS NOT NULL AS failed
@@ -67,14 +70,29 @@ def usage(config, database):
                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
                    COALESCE(SUM(output_tokens), 0) AS output_tokens
             FROM calls WHERE lower(repository) = ? GROUP BY day, kind ORDER BY day, kind
-        ''', (config.repository.casefold(),))]
+        ''',
+                (config.repository.casefold(),),
+            )
+        ]
     finally:
         db.close()
-    records.append({'day': None, 'kind': 'total', **{
-        key: sum(row[key] for row in records)
-        for key in ('calls', 'failed_calls', 'calls_without_usage', 'input_tokens', 'output_tokens')
-    }})
+    records.append(
+        {
+            'day': None,
+            'kind': 'total',
+            **{
+                key: sum(row[key] for row in records)
+                for key in ('calls', 'failed_calls', 'calls_without_usage', 'input_tokens', 'output_tokens')
+            },
+        }
+    )
     for row in records:
-        row['estimated_cost_usd'] = round((row['input_tokens'] * config.router.input_price_per_mtok
-                                          + row['output_tokens'] * config.router.output_price_per_mtok) / 1_000_000, 6)
+        row['estimated_cost_usd'] = round(
+            (
+                row['input_tokens'] * config.router.input_price_per_mtok
+                + row['output_tokens'] * config.router.output_price_per_mtok
+            )
+            / 1_000_000,
+            6,
+        )
     return records

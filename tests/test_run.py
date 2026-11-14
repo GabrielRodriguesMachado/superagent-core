@@ -37,23 +37,29 @@ def arguments(config_file, database):
 def test_two_cycles(config_file, database, monkeypatch, capsys):
     cycles = Cycles(2, lambda: config_file.write_text('configuração alterada durante execução'))
     monkeypatch.setattr(cli, 'Event', lambda: cycles)
+
     class Clock:
         @staticmethod
         def now(zone):
             assert zone == UTC
             return CYCLE
+
     monkeypatch.setattr(cli, 'datetime', Clock)
     calls = []
     for step in ('ingest', 'sync', 'dispatch'):
+
         def execute(*args, step=step):
             calls.append((step, args))
             return {'step_result': step}
+
         monkeypatch.setattr(cli, step, execute)
     assert cli.main(arguments(config_file, database)) == 0
     output = capsys.readouterr().out
     lines = [json.loads(line) for line in output.splitlines()]
-    assert lines == [{'time': CYCLE.isoformat(), 'step': step, 'result': {'step_result': step}}
-                     for step in ('ingest', 'sync', 'dispatch') * 2]
+    assert lines == [
+        {'time': CYCLE.isoformat(), 'step': step, 'result': {'step_result': step}}
+        for step in ('ingest', 'sync', 'dispatch') * 2
+    ]
     assert [call[0] for call in calls] == ['ingest', 'sync', 'dispatch'] * 2
     assert calls[0][1][0] is calls[2][1][0] is calls[3][1][0] is calls[5][1][0]
     assert cycles.intervals == [60, 60]
@@ -63,11 +69,16 @@ def test_two_cycles(config_file, database, monkeypatch, capsys):
 def test_http_failure_continues_same_and_next_cycle(config_file, database, monkeypatch, capsys):
     monkeypatch.setattr(cli, 'Event', lambda: Cycles(2))
     requests = []
+
     def respond(request):
         requests.append(request)
         return httpx.Response(500, text=TOKEN) if len(requests) == 1 else httpx.Response(200, json=[])
-    monkeypatch.setattr(cli, 'ingest', lambda config, path: ingest(
-        config, path, clock=lambda: CYCLE, transport=httpx.MockTransport(respond)))
+
+    monkeypatch.setattr(
+        cli,
+        'ingest',
+        lambda config, path: ingest(config, path, clock=lambda: CYCLE, transport=httpx.MockTransport(respond)),
+    )
     assert cli.main(arguments(config_file, database)) == 0
     output = capsys.readouterr().out
     lines = [json.loads(line) for line in output.splitlines()]
@@ -90,8 +101,9 @@ def fail(*args):
 cli.ingest = fail
 raise SystemExit(cli.main())
 '''
-    result = subprocess.run([sys.executable, '-c', script, *arguments(config_file, database)],
-                            capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        [sys.executable, '-c', script, *arguments(config_file, database)], capture_output=True, text=True, timeout=10
+    )
     assert result.returncode != 0
     assert 'Traceback' in result.stderr and 'defeito simulado' in result.stderr
     assert result.stdout == ''
@@ -144,8 +156,12 @@ cli.sync = lambda *args: {{"ok": True}}
 cli.dispatch = lambda *args: {{"ok": True}}
 raise SystemExit(cli.main())
 '''
-    process = subprocess.Popen([sys.executable, '-u', '-c', script, *arguments(config_file, database)],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    process = subprocess.Popen(
+        [sys.executable, '-u', '-c', script, *arguments(config_file, database)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    )
     try:
         prefix = []
         while True:
@@ -186,7 +202,7 @@ def test_loop_ingests_spawns_and_delivers(config_file, database, run_cycle, fake
     assert lines[5]['result']['effects_by_kind']['pr']['accepted'] == 1
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['pr_number'] == 12 and task['last_delivered_commit'] == 'a' * 40
     assert TOKEN not in json.dumps(lines) + json.dumps(fake_bb.calls())
     assert TOKEN.encode() not in database.read_bytes()

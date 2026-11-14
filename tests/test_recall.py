@@ -23,10 +23,12 @@ def add_conversation(db, number, kind=0, repository='owner/project'):
 
 def add_event(db, url, external_id, *, body='Pedido', title='', kind='comment', author='Alice', created_at=DATE):
     identity = f'{url}:{kind}:{external_id}:{db.total_changes}'
-    db.execute('''INSERT INTO triggers
+    db.execute(
+        '''INSERT INTO triggers
         (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ignored', 'mention')''',
-        (identity, kind, external_id, url, author, title, body, created_at))
+        (identity, kind, external_id, url, author, title, body, created_at),
+    )
     return identity
 
 
@@ -36,14 +38,19 @@ def objects(database, router_config):
     with db:
         origin = add_conversation(db, 47)
         event = add_event(db, origin, 470, kind='issue', title='Percentil', body='Faça percentil. <!-- oculto -->')
-        db.execute('''INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, closed_at, closed_reason)
-            VALUES ('percentil', ?, ?, ?, 49, ?, 'closed')''', (origin, event, DATE, DATE))
+        db.execute(
+            '''INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number, closed_at, closed_reason)
+            VALUES ('percentil', ?, ?, ?, 49, ?, 'closed')''',
+            (origin, event, DATE, DATE),
+        )
         pr = add_conversation(db, 49, 1)
         add_event(db, pr, 490, kind='issue', title='Implementa percentil')
         other = add_conversation(db, 50)
         event = add_event(db, other, 500, kind='issue', body='Outro pedido')
-        db.execute('INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
-                   ('sem-pr', other, event, DATE))
+        db.execute(
+            'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
+            ('sem-pr', other, event, DATE),
+        )
         add_conversation(db, 51, None)
     db.close()
     return RepositoryObjects(database, router_config)
@@ -52,21 +59,47 @@ def objects(database, router_config):
 def test_conversation_task_owner_and_resolvable_neighbors(objects):
     conversation = objects.get('conversation:47')
     assert conversation == {
-        'id': 'conversation:47', 'type': 'conversation', 'number': 47, 'kind': 'issue', 'title': 'Percentil',
-        'task': 'task:percentil', 'events': [{'id': 'event:issue:470', 'kind': 'issue', 'author': 'Alice',
-                                           'created_at': DATE, 'text': 'Faça percentil.'}],
-        'omitted_events': 0, 'decisions': []}
+        'id': 'conversation:47',
+        'type': 'conversation',
+        'number': 47,
+        'kind': 'issue',
+        'title': 'Percentil',
+        'task': 'task:percentil',
+        'events': [
+            {'id': 'event:issue:470', 'kind': 'issue', 'author': 'Alice', 'created_at': DATE, 'text': 'Faça percentil.'}
+        ],
+        'omitted_events': 0,
+        'decisions': [],
+    }
     task = objects.get(conversation['task'])
-    assert task == {'id': 'task:percentil', 'type': 'task', 'state': 'closed', 'closed_reason': 'closed',
-                    'created_at': DATE, 'closed_at': DATE, 'origin_conversation': 'conversation:47',
-                    'origin_event': 'event:issue:470', 'request': 'Faça percentil.', 'pr_number': 49,
-                    'pr_conversation': 'conversation:49', 'last_summary': None}
+    assert task == {
+        'id': 'task:percentil',
+        'type': 'task',
+        'state': 'closed',
+        'closed_reason': 'closed',
+        'created_at': DATE,
+        'closed_at': DATE,
+        'origin_conversation': 'conversation:47',
+        'origin_event': 'event:issue:470',
+        'request': 'Faça percentil.',
+        'pr_number': 49,
+        'pr_conversation': 'conversation:49',
+        'last_summary': None,
+    }
     pr = objects.get(task['pr_conversation'])
     assert pr['kind'] == 'pull_request' and pr['task'] == task['id']
     assert pr['title'] == 'Implementa percentil'
     origin = objects.get(task['origin_event'])
-    assert origin == {'id': 'event:issue:470', 'type': 'event', 'kind': 'issue', 'author': 'Alice',
-                      'created_at': DATE, 'conversation': 'conversation:47', 'title': 'Percentil', 'text': 'Faça percentil.'}
+    assert origin == {
+        'id': 'event:issue:470',
+        'type': 'event',
+        'kind': 'issue',
+        'author': 'Alice',
+        'created_at': DATE,
+        'conversation': 'conversation:47',
+        'title': 'Percentil',
+        'text': 'Faça percentil.',
+    }
     assert objects.get(origin['conversation']) == conversation
     other = objects.get('conversation:50')
     assert other['task'] == 'task:sem-pr' and other['task'] != conversation['task']
@@ -98,19 +131,36 @@ def test_visible_text_limits_and_full_event(objects, database, length):
 
 def test_published_summary_and_decision_limits(objects, database):
     with sqlite3.connect(database) as db:
-        for seq, state, text in ((1, 'accepted', 'antigo'), (2, 'accepted', 's' * 501), (3, 'pending', 'não publicado')):
-            db.execute('''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
-                VALUES (?, 'percentil', 'comment', ?, 'dev-mac', ?, ?)''', (str(seq), state, DATE, DATE))
-            db.execute('''INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary)
-                VALUES ('percentil', ?, ?, 'done', ?)''', (seq, str(seq), text))
+        for seq, state, text in (
+            (1, 'accepted', 'antigo'),
+            (2, 'accepted', 's' * 501),
+            (3, 'pending', 'não publicado'),
+        ):
+            db.execute(
+                '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+                VALUES (?, 'percentil', 'comment', ?, 'dev-mac', ?, ?)''',
+                (str(seq), state, DATE, DATE),
+            )
+            db.execute(
+                '''INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary)
+                VALUES ('percentil', ?, ?, 'done', ?)''',
+                (seq, str(seq), text),
+            )
         url = db.execute('SELECT url FROM conversations WHERE number = 47').fetchone()[0]
-        for key, action, reason, question in [('ask', 'ask', 'r' * 301, 'q' * 300), ('ignore', 'ignore', 'curto', None)]:
-            db.execute('''INSERT INTO router_decisions (id, conversation_url, action, reason, question, model, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)''', (key, url, action, reason, question, MODEL, DATE))
+        for key, action, reason, question in [
+            ('ask', 'ask', 'r' * 301, 'q' * 300),
+            ('ignore', 'ignore', 'curto', None),
+        ]:
+            db.execute(
+                '''INSERT INTO router_decisions (id, conversation_url, action, reason, question, model, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                (key, url, action, reason, question, MODEL, DATE),
+            )
     assert objects.get('task:percentil')['last_summary'] == 's' * (500 - len(MARKER)) + MARKER
     assert objects.get('conversation:47')['decisions'] == [
         {'action': 'ask', 'reason': 'r' * (300 - len(MARKER)) + MARKER, 'question': 'q' * 300, 'created_at': DATE},
-        {'action': 'ignore', 'reason': 'curto', 'question': None, 'created_at': DATE}]
+        {'action': 'ignore', 'reason': 'curto', 'question': None, 'created_at': DATE},
+    ]
     with sqlite3.connect(database) as db:
         db.execute("UPDATE effects SET state = 'accepted' WHERE id = '3'")
         db.execute("UPDATE router_decisions SET question = ? WHERE id = 'ask'", ('q' * 301,))
@@ -145,8 +195,10 @@ def test_repository_scope_has_positive_control(objects, database, router_config)
     with sqlite3.connect(database) as db:
         url = add_conversation(db, 90, repository='owner/other')
         event = add_event(db, url, 900, kind='issue')
-        db.execute('INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
-                   ('foreign', url, event, DATE))
+        db.execute(
+            'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
+            ('foreign', url, event, DATE),
+        )
         # Números e IDs de eventos também podem coincidir em repositórios distintos no banco.
         url = add_conversation(db, 47, repository='owner/other')
         add_event(db, url, 470, kind='issue', title='Outro repositório')
@@ -154,14 +206,34 @@ def test_repository_scope_has_positive_control(objects, database, router_config)
     assert objects.get('conversation:47')['title'] == 'Percentil'
     assert objects.get('event:issue:470')['title'] == 'Percentil'
     from dataclasses import replace
+
     foreign = RepositoryObjects(database, replace(router_config, repository='OWNER/OTHER'))
     assert [foreign.get(id)['id'] for id in ('conversation:90', 'task:foreign', 'event:issue:900')] == [
-        'conversation:90', 'task:foreign', 'event:issue:900']
+        'conversation:90',
+        'task:foreign',
+        'event:issue:900',
+    ]
 
 
-@pytest.mark.parametrize('id', ['', '47', 'conversation:', 'conversation:-1', 'conversation:1:2',
-                                 'conversation:99999999999999999999999999', 'task:', 'task:a:b', 'task:missing',
-                                 'event:comment:', 'event:comment:no', 'event:comment:99999', 'note:1', 'conversation:99'])
+@pytest.mark.parametrize(
+    'id',
+    [
+        '',
+        '47',
+        'conversation:',
+        'conversation:-1',
+        'conversation:1:2',
+        'conversation:99999999999999999999999999',
+        'task:',
+        'task:a:b',
+        'task:missing',
+        'event:comment:',
+        'event:comment:no',
+        'event:comment:99999',
+        'note:1',
+        'conversation:99',
+    ],
+)
 def test_missing_or_malformed_is_data(objects, id):
     assert objects.get(id) is None
     assert objects.get('conversation:47')['id'] == 'conversation:47'
@@ -177,11 +249,14 @@ def test_latest_version_and_latest_issue_title(objects, database):
 
 
 def recall_calls(*ids):
-    return AIMessage(content='', tool_calls=[{'name': 'recall', 'args': {'id': id}, 'id': f'read-{i}'}
-                                           for i, id in enumerate(ids)])
+    return AIMessage(
+        content='', tool_calls=[{'name': 'recall', 'args': {'id': id}, 'id': f'read-{i}'} for i, id in enumerate(ids)]
+    )
 
 
-def test_real_agent_reads_live_database_without_writes(objects, database, router_config, monkeypatch, fake_bb, fake_github):
+def test_real_agent_reads_live_database_without_writes(
+    objects, database, router_config, monkeypatch, fake_bb, fake_github
+):
     db = connect(database)
     url = db.execute('SELECT url FROM conversations WHERE number = 47').fetchone()[0]
     context = conversation_context(db, url, router_config)
@@ -192,7 +267,12 @@ def test_real_agent_reads_live_database_without_writes(objects, database, router
     with sqlite3.connect(database) as db:
         before = list(db.iterdump())
     before_bb, before_github = fake_bb.calls(), list(fake_github.calls)
-    model = ScriptedModel(responses=[recall_calls('event:comment:471', 'conversation:47', 'task:percentil', 'conversation:99', 'bad:id'), output()])
+    model = ScriptedModel(
+        responses=[
+            recall_calls('event:comment:471', 'conversation:47', 'task:percentil', 'conversation:99', 'bad:id'),
+            output(),
+        ]
+    )
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     assert router_agent.decide(MODEL, context).value == decision()
     replies = [json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)]
@@ -218,8 +298,14 @@ def test_recall_sixth_reads_seventh_and_later_do_not_and_new_decision_resets(mon
     context = {'conversation': {'number': 47}, 'pending_event_ids': [], 'objects': query}
     for _ in range(2):
         query.calls.clear()
-        model = ScriptedModel(responses=[recall_calls(*['conversation:47'] * 5), recall_calls('conversation:6'),
-                                         recall_calls('conversation:7', 'conversation:8'), output()])
+        model = ScriptedModel(
+            responses=[
+                recall_calls(*['conversation:47'] * 5),
+                recall_calls('conversation:6'),
+                recall_calls('conversation:7', 'conversation:8'),
+                output(),
+            ]
+        )
         monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
         assert router_agent.decide(MODEL, context).value == decision()
         replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
@@ -231,6 +317,7 @@ def test_recall_sixth_reads_seventh_and_later_do_not_and_new_decision_resets(mon
 
 def test_recall_limit_counts_parallel_missing_objects(monkeypatch):
     from unittest.mock import Mock
+
     query = Mock()
     query.get.return_value = None
     context = {'conversation': {'number': 47}, 'pending_event_ids': [], 'objects': query}
@@ -248,8 +335,11 @@ def test_comment_origin_and_unpublished_summary(objects, database):
         url = db.execute('SELECT url FROM conversations WHERE number = 50').fetchone()[0]
         event = add_event(db, url, 501, body='Pedido no comentário. <!-- oculto -->')
         db.execute("UPDATE tasks SET trigger_id = ? WHERE id = 'sem-pr'", (event,))
-        db.execute('''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
-            VALUES ('pending-summary', 'sem-pr', 'comment', 'pending', 'dev-mac', ?, ?)''', (DATE, DATE))
+        db.execute(
+            '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+            VALUES ('pending-summary', 'sem-pr', 'comment', 'pending', 'dev-mac', ?, ?)''',
+            (DATE, DATE),
+        )
         db.execute('''INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary)
             VALUES ('sem-pr', 1, 'pending-summary', 'done', 'Resumo ainda não publicado')''')
     task = objects.get('task:sem-pr')

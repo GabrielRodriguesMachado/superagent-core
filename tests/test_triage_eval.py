@@ -17,12 +17,20 @@ MODEL = 'anthropic:example-model'
 
 def case(identity='one', acceptable=None, tags=None):
     value = json.loads(EXAMPLES.read_text().splitlines()[0])
-    return value | {'id': identity, 'acceptable': ['ask'] if acceptable is None else acceptable,
-                    'tags': ['all'] if tags is None else tags}
+    return value | {
+        'id': identity,
+        'acceptable': ['ask'] if acceptable is None else acceptable,
+        'tags': ['all'] if tags is None else tags,
+    }
 
 
 def decision(action, **changes):
-    return {'action': action, 'reason': 'Motivo.', 'question': 'Qual resultado?' if action == 'ask' else None, **changes}
+    return {
+        'action': action,
+        'reason': 'Motivo.',
+        'question': 'Qual resultado?' if action == 'ask' else None,
+        **changes,
+    }
 
 
 def save_cases(tmp_path, cases):
@@ -44,8 +52,13 @@ def execute(tmp_path, cases, responses, repetitions=3):
 
     source = save_cases(tmp_path, cases)
     output = tmp_path / 'output'
-    assert evaluation.main(['--cases', str(source), '--model', MODEL, '--repetitions', str(repetitions),
-                            '--output', str(output)], decide=decide) == 0
+    assert (
+        evaluation.main(
+            ['--cases', str(source), '--model', MODEL, '--repetitions', str(repetitions), '--output', str(output)],
+            decide=decide,
+        )
+        == 0
+    )
     rows = [json.loads(line) for line in (output / 'results.jsonl').read_text().splitlines()]
     summary = json.loads((output / 'summary.json').read_text())
     assert len(calls) == len(cases) * repetitions
@@ -64,12 +77,16 @@ def test_scoring_accepts_either_action_but_rejects_other(tmp_path):
 
 
 def test_risk_denominators_exclude_acceptable_actions_and_tags_do_not_duplicate(tmp_path):
-    cases = [case('request', ['start_task'], ['all', 'request']),
-             case('noise', ['ignore'], ['all', 'noise', 'noise']),
-             case('unclear', ['ask', 'ignore'], ['all', 'noise'])]
-    rows, summary, _ = execute(tmp_path, cases, ['start_task', 'ignore', 'ask',
-                                               'start_task', 'ignore', 'ignore',
-                                               'start_task', 'ask', 'ignore'])
+    cases = [
+        case('request', ['start_task'], ['all', 'request']),
+        case('noise', ['ignore'], ['all', 'noise', 'noise']),
+        case('unclear', ['ask', 'ignore'], ['all', 'noise']),
+    ]
+    rows, summary, _ = execute(
+        tmp_path,
+        cases,
+        ['start_task', 'ignore', 'ask', 'start_task', 'ignore', 'ignore', 'start_task', 'ask', 'ignore'],
+    )
     assert summary['metrics'] == {
         'correct': {'count': 5, 'total': 9, 'proportion': 5 / 9},
         'undue_start': {'count': 2, 'total': 6, 'proportion': 1 / 3},
@@ -92,27 +109,43 @@ def test_risk_denominators_exclude_acceptable_actions_and_tags_do_not_duplicate(
 
 
 def test_invalid_and_failed_are_incorrect_and_round_continues(tmp_path):
-    rows, summary, _ = execute(tmp_path, [case('bad'), case('good')], [
-        decision('ask', question=None), InvalidRouterOutput('Saída estruturada recusada.'), TimeoutError('interno'),
-        'ask', 'ask', 'ask'])
+    rows, summary, _ = execute(
+        tmp_path,
+        [case('bad'), case('good')],
+        [
+            decision('ask', question=None),
+            InvalidRouterOutput('Saída estruturada recusada.'),
+            TimeoutError('interno'),
+            'ask',
+            'ask',
+            'ask',
+        ],
+    )
     assert [row['result'] for row in rows] == ['invalid', 'invalid', 'failed', 'ask', 'ask', 'ask']
     assert [row['correct'] for row in rows] == [False, False, False, True, True, True]
     assert [row['error'] for row in rows[:3]] == [
-        'Pergunta do router vazia ou acima de 2000 caracteres.', 'Saída estruturada recusada.', 'TimeoutError']
+        'Pergunta do router vazia ou acima de 2000 caracteres.',
+        'Saída estruturada recusada.',
+        'TimeoutError',
+    ]
     assert rows[-1]['error'] is None and rows[-1]['reason'] == 'Motivo.'
     assert summary['metrics']['invalid'] == {'count': 2, 'total': 6, 'proportion': 1 / 3}
     assert summary['metrics']['failed'] == {'count': 1, 'total': 6, 'proportion': 1 / 6}
-    assert summary['metrics']['correct'] == {'count': 3, 'total': 6, 'proportion': .5}
+    assert summary['metrics']['correct'] == {'count': 3, 'total': 6, 'proportion': 0.5}
     assert summary['by_tag']['all'] == summary['metrics']
     assert summary['problem_cases'] == ['bad']
 
 
 def test_stability_compares_results_even_when_text_differs(tmp_path):
-    rows, summary, _ = execute(tmp_path, [case('stable'), case('unstable', ['ask', 'ignore']),
-                                         case('failure'), case('invalid')], [
-        decision('ask', reason=f'Motivo {i}.') for i in range(3)] +
-        ['ask', 'ask', 'ignore'] + [TimeoutError(), RuntimeError(), TimeoutError()] + [None, {}, []])
-    assert summary['metrics']['stable_cases'] == {'count': 3, 'total': 4, 'proportion': .75}
+    rows, summary, _ = execute(
+        tmp_path,
+        [case('stable'), case('unstable', ['ask', 'ignore']), case('failure'), case('invalid')],
+        [decision('ask', reason=f'Motivo {i}.') for i in range(3)]
+        + ['ask', 'ask', 'ignore']
+        + [TimeoutError(), RuntimeError(), TimeoutError()]
+        + [None, {}, []],
+    )
+    assert summary['metrics']['stable_cases'] == {'count': 3, 'total': 4, 'proportion': 0.75}
     assert summary['problem_cases'] == ['unstable', 'failure', 'invalid']
     assert all(row['correct'] for row in rows[:6])
     assert summary['by_tag']['all']['stable_cases'] == summary['metrics']['stable_cases']
@@ -123,9 +156,15 @@ def test_exact_context_model_and_real_validator(tmp_path):
     item['context']['decisions'] = [{'action': 'ignore', 'reason': 'Histórico.'}]
     item['context']['notes'] = [{'text': 'Convenção.'}]
     item['context']['open_tasks'] = [{'id': 'task:abc', 'number': 9, 'title': None, 'request': '', 'pr_number': None}]
-    rows, _, calls = execute(tmp_path, [item], [decision('ask', question='  Detalhe?  ', reason='  Motivo.  '),
-                                              decision('ask', extra='descartado'),
-                                              decision('ignore', reason='r' * 600, question='descartada')])
+    rows, _, calls = execute(
+        tmp_path,
+        [item],
+        [
+            decision('ask', question='  Detalhe?  ', reason='  Motivo.  '),
+            decision('ask', extra='descartado'),
+            decision('ignore', reason='r' * 600, question='descartada'),
+        ],
+    )
     assert calls == [(MODEL, item['context'])] * 3
     assert rows[0]['question'] == 'Detalhe?' and rows[0]['reason'] == 'Motivo.'
     assert rows[1]['result'] == 'ask' and rows[1]['error'] is None
@@ -136,17 +175,29 @@ def test_exact_context_model_and_real_validator(tmp_path):
 @pytest.mark.parametrize('action', ['start_task', 'ask', 'ignore'])
 def test_extra_field_keeps_action_but_does_not_accept_unknown_action(tmp_path, action):
     value = decision(action, action_check='descartado')
-    rows, summary, _ = execute(tmp_path, [case(acceptable=[action])],
-                               [value, value | {'action': 'execute'}], repetitions=2)
+    rows, summary, _ = execute(
+        tmp_path, [case(acceptable=[action])], [value, value | {'action': 'execute'}], repetitions=2
+    )
     assert [row['result'] for row in rows] == [action, 'invalid']
     assert [row['correct'] for row in rows] == [True, False]
     assert [row['error'] for row in rows] == [None, 'Ação do router inválida.']
-    assert summary['metrics']['invalid'] == {'count': 1, 'total': 2, 'proportion': .5}
+    assert summary['metrics']['invalid'] == {'count': 1, 'total': 2, 'proportion': 0.5}
 
 
-@pytest.mark.parametrize('path', [('id',), ('tags',), ('context',), ('acceptable',), ('note',),
-                                  *[('context', field) for field in ('conversation', 'events', 'decisions',
-                                                                    'open_tasks', 'notes', 'pending_event_ids', 'objects')]])
+@pytest.mark.parametrize(
+    'path',
+    [
+        ('id',),
+        ('tags',),
+        ('context',),
+        ('acceptable',),
+        ('note',),
+        *[
+            ('context', field)
+            for field in ('conversation', 'events', 'decisions', 'open_tasks', 'notes', 'pending_event_ids', 'objects')
+        ],
+    ],
+)
 def test_required_fields_rejected_before_any_call(tmp_path, capsys, path):
     invalid = case('two')
     parent = invalid if len(path) == 1 else invalid[path[0]]
@@ -158,63 +209,92 @@ def assert_invalid(tmp_path, capsys, cases, cause):
     source = save_cases(tmp_path, cases)
     output = tmp_path / 'output'
     calls = []
-    assert evaluation.main(['--cases', str(source), '--model', MODEL, '--output', str(output)],
-                           decide=lambda *args: calls.append(args)) == 1
+    assert (
+        evaluation.main(
+            ['--cases', str(source), '--model', MODEL, '--output', str(output)], decide=lambda *args: calls.append(args)
+        )
+        == 1
+    )
     assert calls == [] and not output.exists()
     assert f'Linha 2: {cause}' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize('field,value,cause', [
-    ('id', '', 'id deve ser texto'), ('id', 7, 'id deve ser texto'),
-    ('tags', 'tag', 'tags deve ser uma lista'), ('tags', [1], 'tags deve ser uma lista'),
-    ('note', None, 'note deve ser texto'),
-    ('acceptable', [], 'acceptable deve ser uma lista não vazia'),
-    ('acceptable', 'ask', 'acceptable deve ser uma lista não vazia'),
-    ('acceptable', ['execute'], 'acceptable deve ser uma lista não vazia'),
-    ('context', [], 'context deve ser um objeto'),
-])
+@pytest.mark.parametrize(
+    'field,value,cause',
+    [
+        ('id', '', 'id deve ser texto'),
+        ('id', 7, 'id deve ser texto'),
+        ('tags', 'tag', 'tags deve ser uma lista'),
+        ('tags', [1], 'tags deve ser uma lista'),
+        ('note', None, 'note deve ser texto'),
+        ('acceptable', [], 'acceptable deve ser uma lista não vazia'),
+        ('acceptable', 'ask', 'acceptable deve ser uma lista não vazia'),
+        ('acceptable', ['execute'], 'acceptable deve ser uma lista não vazia'),
+        ('context', [], 'context deve ser um objeto'),
+    ],
+)
 def test_invalid_case_fields(tmp_path, capsys, field, value, cause):
     assert_invalid(tmp_path, capsys, [case(), case('two') | {field: value}], cause)
 
 
-@pytest.mark.parametrize('field,value,cause', [
-    ('conversation', [], 'tipo inválido: context.conversation'),
-    ('objects', [], 'tipo inválido: context.objects'),
-    *[(field, {}, f'tipo inválido: context.{field}') for field in
-      ('events', 'decisions', 'open_tasks', 'notes', 'pending_event_ids')],
-    ('events', [None], 'context.events deve conter objetos'),
-    *[('events', [{key: value for key, value in case()['context']['events'][0].items() if key != field}],
-       f'context.events exige texto em {field}') for field in ('identity', 'kind', 'author', 'decision', 'title', 'body')],
-    ('events', [case()['context']['events'][0] | {'reason': []}], 'context.events exige reason'),
-    ('decisions', ['ask'], 'context.decisions deve conter objetos'),
-    ('open_tasks', [None], 'context.open_tasks exige objetos'),
-    ('notes', ['nota'], 'context.notes exige'),
-    ('pending_event_ids', [None], 'context.pending_event_ids deve conter textos'),
-    ('pending_event_ids', ['unknown'], 'pending_event_ids contém identidade ausente'),
-])
+@pytest.mark.parametrize(
+    'field,value,cause',
+    [
+        ('conversation', [], 'tipo inválido: context.conversation'),
+        ('objects', [], 'tipo inválido: context.objects'),
+        *[
+            (field, {}, f'tipo inválido: context.{field}')
+            for field in ('events', 'decisions', 'open_tasks', 'notes', 'pending_event_ids')
+        ],
+        ('events', [None], 'context.events deve conter objetos'),
+        *[
+            (
+                'events',
+                [{key: value for key, value in case()['context']['events'][0].items() if key != field}],
+                f'context.events exige texto em {field}',
+            )
+            for field in ('identity', 'kind', 'author', 'decision', 'title', 'body')
+        ],
+        ('events', [case()['context']['events'][0] | {'reason': []}], 'context.events exige reason'),
+        ('decisions', ['ask'], 'context.decisions deve conter objetos'),
+        ('open_tasks', [None], 'context.open_tasks exige objetos'),
+        ('notes', ['nota'], 'context.notes exige'),
+        ('pending_event_ids', [None], 'context.pending_event_ids deve conter textos'),
+        ('pending_event_ids', ['unknown'], 'pending_event_ids contém identidade ausente'),
+    ],
+)
 def test_invalid_context_fields(tmp_path, capsys, field, value, cause):
     invalid = case('two')
     invalid['context'][field] = value
     assert_invalid(tmp_path, capsys, [case(), invalid], cause)
 
 
-@pytest.mark.parametrize('field,cause', [
-    ('id', 'id textual não vazio'), ('number', 'number inteiro'), ('title', 'title textual ou nulo'),
-    ('request', 'request textual'), ('pr_number', 'pr_number inteiro ou nulo'),
-])
+@pytest.mark.parametrize(
+    'field,cause',
+    [
+        ('id', 'id textual não vazio'),
+        ('number', 'number inteiro'),
+        ('title', 'title textual ou nulo'),
+        ('request', 'request textual'),
+        ('pr_number', 'pr_number inteiro ou nulo'),
+    ],
+)
 def test_missing_open_task_fields(tmp_path, capsys, field, cause):
     invalid = case('two')
     del invalid['context']['open_tasks'][0][field]
     assert_invalid(tmp_path, capsys, [case(), invalid], 'context.open_tasks exige ' + cause)
 
 
-@pytest.mark.parametrize('field,value,cause', [
-    *[('id', value, 'id textual não vazio') for value in ('', '  ', None, 7)],
-    *[('number', value, 'number inteiro') for value in (True, None, '9', 9.5)],
-    ('title', 7, 'title textual ou nulo'),
-    *[('request', value, 'request textual') for value in (None, 7)],
-    *[('pr_number', value, 'pr_number inteiro ou nulo') for value in (True, '10', 10.5)],
-])
+@pytest.mark.parametrize(
+    'field,value,cause',
+    [
+        *[('id', value, 'id textual não vazio') for value in ('', '  ', None, 7)],
+        *[('number', value, 'number inteiro') for value in (True, None, '9', 9.5)],
+        ('title', 7, 'title textual ou nulo'),
+        *[('request', value, 'request textual') for value in (None, 7)],
+        *[('pr_number', value, 'pr_number inteiro ou nulo') for value in (True, '10', 10.5)],
+    ],
+)
 def test_invalid_open_task_fields(tmp_path, capsys, field, value, cause):
     invalid = case('two')
     invalid['context']['open_tasks'][0][field] = value
@@ -230,23 +310,40 @@ def test_nonobject_and_duplicate(tmp_path, capsys, invalid, cause):
 def test_bad_json_reports_line_without_calls(tmp_path, capsys, line):
     source = tmp_path / 'bad.jsonl'
     source.write_bytes(json.dumps(case()).encode() + b'\n' + line)
-    assert evaluation.main(['--cases', str(source), '--model', MODEL, '--output', str(tmp_path / 'out')],
-                           decide=lambda *_: pytest.fail('Arquivo inválido chamou triagem')) == 1
+    assert (
+        evaluation.main(
+            ['--cases', str(source), '--model', MODEL, '--output', str(tmp_path / 'out')],
+            decide=lambda *_: pytest.fail('Arquivo inválido chamou triagem'),
+        )
+        == 1
+    )
     assert 'Linha 2: JSON inválido' in capsys.readouterr().err
 
 
 def test_empty_file(tmp_path, capsys):
     source = save_cases(tmp_path, [])
-    assert evaluation.main(['--cases', str(source), '--model', MODEL, '--output', str(tmp_path / 'out')],
-                           decide=lambda *_: pytest.fail('Arquivo vazio chamou triagem')) == 1
+    assert (
+        evaluation.main(
+            ['--cases', str(source), '--model', MODEL, '--output', str(tmp_path / 'out')],
+            decide=lambda *_: pytest.fail('Arquivo vazio chamou triagem'),
+        )
+        == 1
+    )
     assert 'Linha 1: arquivo sem casos' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize('option,value', [('--repetitions', '0'), ('--repetitions', '-1'),
-                                         ('--model', 'model'), ('--model', 'a:b c'), ('--model', 'a:b:c')])
+@pytest.mark.parametrize(
+    'option,value',
+    [('--repetitions', '0'), ('--repetitions', '-1'), ('--model', 'model'), ('--model', 'a:b c'), ('--model', 'a:b:c')],
+)
 def test_invalid_options_do_not_call_model(tmp_path, option, value):
-    assert evaluation.main(['--cases', str(EXAMPLES), '--model', MODEL, '--output', str(tmp_path / 'out'), option, value],
-                           decide=lambda *_: pytest.fail('Argumento inválido chamou triagem')) == 1
+    assert (
+        evaluation.main(
+            ['--cases', str(EXAMPLES), '--model', MODEL, '--output', str(tmp_path / 'out'), option, value],
+            decide=lambda *_: pytest.fail('Argumento inválido chamou triagem'),
+        )
+        == 1
+    )
 
 
 def test_default_repetitions_and_existing_output_is_not_overwritten(tmp_path):
@@ -262,8 +359,13 @@ def test_default_repetitions_and_existing_output_is_not_overwritten(tmp_path):
 @pytest.mark.parametrize('filename', ['results.jsonl', 'summary.json'])
 def test_unwritable_output_prevents_calls(tmp_path, capsys, filename):
     (tmp_path / filename).mkdir()
-    assert evaluation.main(['--cases', str(EXAMPLES), '--model', MODEL, '--output', str(tmp_path)],
-                           decide=lambda *_: pytest.fail('Saída indisponível chamou triagem')) == 1
+    assert (
+        evaluation.main(
+            ['--cases', str(EXAMPLES), '--model', MODEL, '--output', str(tmp_path)],
+            decide=lambda *_: pytest.fail('Saída indisponível chamou triagem'),
+        )
+        == 1
+    )
     assert 'Falha ao ler casos ou gravar saída:' in capsys.readouterr().err
 
 
@@ -285,8 +387,13 @@ def test_write_failure_is_command_error_not_model_failure(tmp_path, monkeypatch,
         return FullDisk() if path.name == 'results.jsonl' else original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, 'open', open_file)
-    assert evaluation.main(['--cases', str(EXAMPLES), '--model', MODEL, '--output', str(tmp_path / 'out')],
-                           decide=lambda *args: calls.append(args) or decision('ask')) == 1
+    assert (
+        evaluation.main(
+            ['--cases', str(EXAMPLES), '--model', MODEL, '--output', str(tmp_path / 'out')],
+            decide=lambda *args: calls.append(args) or decision('ask'),
+        )
+        == 1
+    )
     assert len(calls) == 1
     assert 'Falha ao ler casos ou gravar saída: OSError.' in capsys.readouterr().err
 
@@ -341,8 +448,9 @@ calls.clear()
 assert main(['--cases', sys.argv[1], '--model', 'provider:model', '--output', sys.argv[2] + '/real-entrypoint']) == 0
 assert len(calls) == 9 and all(model == 'provider:model' for model, _ in calls)
 '''
-    completed = subprocess.run([sys.executable, '-c', script, str(EXAMPLES), str(tmp_path / 'out')],
-                               cwd=ROOT, capture_output=True, text=True)
+    completed = subprocess.run(
+        [sys.executable, '-c', script, str(EXAMPLES), str(tmp_path / 'out')], cwd=ROOT, capture_output=True, text=True
+    )
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
@@ -356,15 +464,20 @@ def test_examples_validate():
     assert {action for item in cases for action in item['acceptable']} == {'start_task', 'ask', 'ignore'}
 
 
-@pytest.mark.parametrize('value,cause', [
-    (None, 'context.objects exige valores objetos'),
-    ([], 'context.objects exige valores objetos'),
-    ({}, 'context.objects exige id igual à chave'),
-    ({'id': 'conversation:2', 'type': 'conversation'}, 'context.objects exige id igual à chave'),
-    ({'id': 'conversation:1'}, 'context.objects exige type conversation, task ou event'),
-    *[({'id': 'conversation:1', 'type': kind}, 'context.objects exige type conversation, task ou event')
-      for kind in ('note', None, [])],
-])
+@pytest.mark.parametrize(
+    'value,cause',
+    [
+        (None, 'context.objects exige valores objetos'),
+        ([], 'context.objects exige valores objetos'),
+        ({}, 'context.objects exige id igual à chave'),
+        ({'id': 'conversation:2', 'type': 'conversation'}, 'context.objects exige id igual à chave'),
+        ({'id': 'conversation:1'}, 'context.objects exige type conversation, task ou event'),
+        *[
+            ({'id': 'conversation:1', 'type': kind}, 'context.objects exige type conversation, task ou event')
+            for kind in ('note', None, [])
+        ],
+    ],
+)
 def test_invalid_objects_before_any_call(tmp_path, capsys, value, cause):
     invalid = case('two')
     invalid['context']['objects'] = {'conversation:1': value}

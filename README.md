@@ -1374,6 +1374,7 @@ O workflow `.github/workflows/ci.yml` roda em cada pull request e push para `mai
 ```sh
 uv run --frozen --all-groups python -m pytest -q
 uv run --frozen --all-groups ruff check .
+uv run --frozen --all-groups ruff format .
 docker build --target tests -t superagent-core-tests .
 docker run --rm --network none superagent-core-tests
 docker build --target app -t superagent-core-app .

@@ -87,11 +87,12 @@ class WebhookHandler(BaseHTTPRequestHandler):
             db = connect(self.server.database)
             try:
                 with db:
-                    db.execute("""INSERT INTO webhook_deliveries
+                    db.execute(
+                        """INSERT INTO webhook_deliveries
                                   (delivery_id, event_type, repository, payload, received_at)
                                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(delivery_id) DO NOTHING""",
-                               (delivery_id, event_type, self.server.repository,
-                                content, datetime.now(UTC).isoformat()))
+                        (delivery_id, event_type, self.server.repository, content, datetime.now(UTC).isoformat()),
+                    )
             finally:
                 db.close()
         except sqlite3.Error:

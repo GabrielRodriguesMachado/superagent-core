@@ -23,9 +23,11 @@ def observe(db, task_id, reason, details, now):
     # O chamador deve manter uma transação de escrita durante a observação.
     if db.execute("SELECT closed_at FROM tasks WHERE id = ?", (task_id,)).fetchone()[0] is not None:
         return
-    current = db.execute("""SELECT id FROM watchdog_occurrences
+    current = db.execute(
+        """SELECT id FROM watchdog_occurrences
                             WHERE task_id = ? AND reason = ? AND closed_at IS NULL""",
-                         (task_id, reason)).fetchone()
+        (task_id, reason),
+    ).fetchone()
     if details is None:
         if current:
             db.execute("UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), current["id"]))
@@ -34,40 +36,58 @@ def observe(db, task_id, reason, details, now):
         if current:
             db.execute("UPDATE watchdog_occurrences SET details = ? WHERE id = ?", (encoded, current["id"]))
         else:
-            db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
-                          VALUES (?, ?, ?, ?)""", (task_id, reason, now.isoformat(), encoded))
+            db.execute(
+                """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+                          VALUES (?, ?, ?, ?)""",
+                (task_id, reason, now.isoformat(), encoded),
+            )
 
 
 def warning(occurrence, thread_id):
     details = json.loads(occurrence["details"])
     since = datetime.fromisoformat(occurrence["first_seen_at"]).astimezone(UTC).strftime("%d/%m/%Y às %H:%M UTC")
     if occurrence["reason"] == "pending_plan":
-        return (f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n"
-                "Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão.")
+        return (
+            f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n"
+            "Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão."
+        )
     if occurrence["reason"] == "stale_pr":
-        return (f"A tarefa do PR #{details['pr_number']} está sem atividade desde {since}.\n\n"
-                f"Revise o PR #{details['pr_number']}, comente nele ou faça o merge.")
+        return (
+            f"A tarefa do PR #{details['pr_number']} está sem atividade desde {since}.\n\n"
+            f"Revise o PR #{details['pr_number']}, comente nele ou faça o merge."
+        )
     if occurrence["reason"] == "thread_error":
-        action = (f"Corrija a causa e execute recover {occurrence['task_id']} --requester LOGIN --config CONFIG --database BANCO."
-                  if details["started"] is False else f"Envie uma mensagem à thread {thread_id} no BB para continuar.")
+        action = (
+            f"Corrija a causa e execute recover {occurrence['task_id']} --requester LOGIN --config CONFIG --database BANCO."
+            if details["started"] is False
+            else f"Envie uma mensagem à thread {thread_id} no BB para continuar."
+        )
         return f"A thread está em erro desde {since}.\n\nCausa registrada:\n{code_block(details['error'])}\n\n{action}"
     if occurrence["reason"] == "pending_command":
         command = details["command"]
         if len(command) > 2000:
             command = command[:2000] + "\n[comando cortado pelo limite do vigia]"
-        return (f"A tarefa aguarda aprovação de comando desde {since}.\n\n"
-                f"Comando pedido (dado externo):\n{code_block(command)}\n\n"
-                f"Aprove ou negue o comando no BB, na thread {thread_id}.")
-    effects = "\n".join(f"Efeito {effect['kind']}: retry {effect['id']} --requester LOGIN --config CONFIG --database BANCO."
-                        for effect in details)
-    return (f"A tarefa tem efeito incerto desde {since}.\n\n{effects}\n\n"
-            "Confira o resultado e solicite a nova tentativa. O núcleo confere o recibo antes de liberar o envio.")
+        return (
+            f"A tarefa aguarda aprovação de comando desde {since}.\n\n"
+            f"Comando pedido (dado externo):\n{code_block(command)}\n\n"
+            f"Aprove ou negue o comando no BB, na thread {thread_id}."
+        )
+    effects = "\n".join(
+        f"Efeito {effect['kind']}: retry {effect['id']} --requester LOGIN --config CONFIG --database BANCO."
+        for effect in details
+    )
+    return (
+        f"A tarefa tem efeito incerto desde {since}.\n\n{effects}\n\n"
+        "Confira o resultado e solicite a nova tentativa. O núcleo confere o recibo antes de liberar o envio."
+    )
 
 
 def observe_reminder(db, task_id, reason, details, since, now):
-    current = db.execute("""SELECT * FROM watchdog_occurrences
+    current = db.execute(
+        """SELECT * FROM watchdog_occurrences
                             WHERE task_id = ? AND reason = ? AND closed_at IS NULL""",
-                         (task_id, reason)).fetchone()
+        (task_id, reason),
+    ).fetchone()
     if current:
         if json.loads(current["details"]) == details:
             return
@@ -81,17 +101,31 @@ def observe_reminder(db, task_id, reason, details, since, now):
 
 def observe_reminders(db, task_id, now, pr_stale_minutes):
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    plan = db.execute("""
+    plan = (
+        db.execute(
+            """
         SELECT plan.revision, effect.updated_at FROM plan_revisions AS plan
         JOIN effects AS effect ON effect.task_id = plan.task_id AND effect.dedupe_key = 'plan:' || plan.revision
         WHERE plan.task_id = ? AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?)
         AND plan.approval_requested_at IS NULL AND plan.approval_state IS NULL AND effect.state = 'accepted'
-    """, (task_id, task_id)).fetchone() if task["approval"] == "before_code" and task["closed_at"] is None else None
-    observe_reminder(db, task_id, "pending_plan", {"revision": plan["revision"]} if plan else None,
-                     datetime.fromisoformat(plan["updated_at"]) if plan else now, now)
+    """,
+            (task_id, task_id),
+        ).fetchone()
+        if task["approval"] == "before_code" and task["closed_at"] is None
+        else None
+    )
+    observe_reminder(
+        db,
+        task_id,
+        "pending_plan",
+        {"revision": plan["revision"]} if plan else None,
+        datetime.fromisoformat(plan["updated_at"]) if plan else now,
+        now,
+    )
     details, since = None, now
     if pr_stale_minutes is not None and task["pr_number"] is not None and task["closed_at"] is None:
-        events = db.execute("""
+        events = db.execute(
+            """
             SELECT rowid AS position, created_at AS at FROM triggers
             WHERE (conversation_url = ? OR task_id = ?) AND NOT EXISTS (
                 SELECT 1 FROM watchdog_occurrences JOIN effects ON effects.id = watchdog_occurrences.effect_id
@@ -99,61 +133,100 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
                 AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
                     = '<!-- superagent-effect: ' || effects.id || ' -->'
             )
-        """, (task["conversation_url"], task_id)).fetchall()
-        effects = db.execute("""
+        """,
+            (task["conversation_url"], task_id),
+        ).fetchall()
+        effects = db.execute(
+            """
             SELECT rowid AS position, updated_at AS at FROM effects WHERE task_id = ?
             AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
-        """, (task_id,)).fetchall()
-        since = max(datetime.fromisoformat(row["at"]) for row in [
-            {"at": task["created_at"]}, *events, *effects,
-        ])
-        details = {"pr_number": task["pr_number"], "last_activity_at": since.isoformat(),
-                   "event": max((row["position"] for row in events), default=0),
-                   "effect": max((row["position"] for row in effects), default=0)}
+        """,
+            (task_id,),
+        ).fetchall()
+        since = max(
+            datetime.fromisoformat(row["at"])
+            for row in [
+                {"at": task["created_at"]},
+                *events,
+                *effects,
+            ]
+        )
+        details = {
+            "pr_number": task["pr_number"],
+            "last_activity_at": since.isoformat(),
+            "event": max((row["position"] for row in events), default=0),
+            "effect": max((row["position"] for row in effects), default=0),
+        }
     observe_reminder(db, task_id, "stale_pr", details, since, now)
 
 
 def observe_uncertain(db, task_id, now):
-    uncertain = {row['id']: dict(row) for row in db.execute("""
+    uncertain = {
+        row['id']: dict(row)
+        for row in db.execute(
+            """
         SELECT id, kind FROM effects WHERE task_id = ? AND state = 'uncertain'
         AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
         ORDER BY rowid
-    """, (task_id,))}
+    """,
+            (task_id,),
+        )
+    }
     tracked = set()
-    for occurrence in db.execute("""SELECT * FROM watchdog_occurrences
+    for occurrence in db.execute(
+        """SELECT * FROM watchdog_occurrences
                                     WHERE task_id = ? AND reason = 'uncertain_effect' AND closed_at IS NULL""",
-                                 (task_id,)).fetchall():
+        (task_id,),
+    ).fetchall():
         remaining = [effect for effect in json.loads(occurrence['details']) if effect['id'] in uncertain]
         tracked.update(effect['id'] for effect in remaining)
         if not remaining:
-            db.execute("UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), occurrence['id']))
+            db.execute(
+                "UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), occurrence['id'])
+            )
         elif occurrence['effect_id'] is None:
-            db.execute("UPDATE watchdog_occurrences SET details = ? WHERE id = ?",
-                       (json.dumps(remaining, ensure_ascii=False), occurrence['id']))
+            db.execute(
+                "UPDATE watchdog_occurrences SET details = ? WHERE id = ?",
+                (json.dumps(remaining, ensure_ascii=False), occurrence['id']),
+            )
     new = [effect for effect_id, effect in uncertain.items() if effect_id not in tracked]
     if new:
-        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+        db.execute(
+            """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
                       VALUES (?, 'uncertain_effect', ?, ?)""",
-                   (task_id, now.isoformat(), json.dumps(new, ensure_ascii=False)))
+            (task_id, now.isoformat(), json.dumps(new, ensure_ascii=False)),
+        )
 
 
 def evaluate(db, stale_minutes, now, pr_stale_minutes=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""UPDATE watchdog_occurrences SET closed_at = ? WHERE closed_at IS NULL
-                      AND task_id IN (SELECT id FROM tasks WHERE closed_at IS NOT NULL)""", (now.isoformat(),))
+        db.execute(
+            """UPDATE watchdog_occurrences SET closed_at = ? WHERE closed_at IS NULL
+                      AND task_id IN (SELECT id FROM tasks WHERE closed_at IS NOT NULL)""",
+            (now.isoformat(),),
+        )
         tasks = db.execute("""SELECT tasks.id, tasks.thread_id, conversations.number FROM tasks
                               JOIN conversations ON conversation_url = url WHERE closed_at IS NULL""").fetchall()
         for task in tasks:
             observe_uncertain(db, task["id"], now)
             observe_reminders(db, task["id"], now, pr_stale_minutes)
-            for occurrence in db.execute("""SELECT * FROM watchdog_occurrences
+            for occurrence in db.execute(
+                """SELECT * FROM watchdog_occurrences
                                             WHERE task_id = ? AND closed_at IS NULL AND effect_id IS NULL""",
-                                         (task["id"],)).fetchall():
+                (task["id"],),
+            ).fetchall():
                 minutes = pr_stale_minutes if occurrence["reason"] == "stale_pr" else stale_minutes
                 if now - datetime.fromisoformat(occurrence["first_seen_at"]) < timedelta(minutes=minutes):
                     continue
-                effect_id = enqueue(db, task["id"], "comment", f"watchdog:{occurrence['id']}", {
-                    "number": task["number"], "body": warning(occurrence, task["thread_id"]),
-                })
+                effect_id = enqueue(
+                    db,
+                    task["id"],
+                    "comment",
+                    f"watchdog:{occurrence['id']}",
+                    {
+                        "number": task["number"],
+                        "body": warning(occurrence, task["thread_id"]),
+                    },
+                )
                 db.execute("UPDATE watchdog_occurrences SET effect_id = ? WHERE id = ?", (effect_id, occurrence["id"]))

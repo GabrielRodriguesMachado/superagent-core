@@ -22,6 +22,8 @@ jobs:
         run: uv sync --frozen --all-groups
       - name: Run Ruff
         run: uv run --frozen --all-groups ruff check .
+      - name: Check formatting
+        run: uv run --frozen --all-groups ruff format --check .
   pytest:
     runs-on: ubuntu-latest
     steps:

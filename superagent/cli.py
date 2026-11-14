@@ -72,14 +72,18 @@ def run(config: Config, database: Path, interval: int, *, webhook_port=None, rec
                 if stopped.is_set():
                     break
                 try:
-                    kwargs = {"reconciliation": reconciliation} if step == "ingest" and reconciliation is not None else {}
+                    kwargs = (
+                        {"reconciliation": reconciliation} if step == "ingest" and reconciliation is not None else {}
+                    )
                     outcome = {"result": function(*args, **kwargs)}
                 except SuperagentError as error:
                     outcome = {"error": str(error)}
                     if hasattr(error, "ingest_result"):
                         outcome["result"] = error.ingest_result
-                print(json.dumps({"time": datetime.now(UTC).isoformat(), "step": step, **outcome},
-                                 ensure_ascii=False), flush=True)
+                print(
+                    json.dumps({"time": datetime.now(UTC).isoformat(), "step": step, **outcome}, ensure_ascii=False),
+                    flush=True,
+                )
             if not stopped.is_set():
                 wake.wait(interval)
     finally:
@@ -111,7 +115,9 @@ def main(argv=None) -> int:
     usage_parser = commands.add_parser("usage", help="Lista tokens e custo estimado em JSON, só leitura")
     usage_parser.add_argument("--config", required=True, type=Path)
     usage_parser.add_argument("--database", required=True, type=Path)
-    requeue_parser = commands.add_parser("requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router")
+    requeue_parser = commands.add_parser(
+        "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
+    )
     requeue_parser.add_argument("number", type=int)
     requeue_parser.add_argument("--requester", required=True)
     requeue_parser.add_argument("--config", required=True, type=Path)
@@ -163,8 +169,13 @@ def main(argv=None) -> int:
             parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
         try:
             config = Config.load(args.config)
-            return run(config, args.database, args.interval,
-                       webhook_port=args.webhook_port, reconcile_interval=args.reconcile_interval)
+            return run(
+                config,
+                args.database,
+                args.interval,
+                webhook_port=args.webhook_port,
+                reconcile_interval=args.reconcile_interval,
+            )
         except SuperagentError as error:
             print(str(error), file=sys.stderr)
             return 1
@@ -202,9 +213,13 @@ def main(argv=None) -> int:
         else:
             result = list_triggers(args.database, args.decision)
         print(json.dumps(result, ensure_ascii=False))
-        if args.command in ("ingest", "sync", "dispatch") and (result.get("tasks_failed") or result.get("deliveries_failed")):
+        if args.command in ("ingest", "sync", "dispatch") and (
+            result.get("tasks_failed") or result.get("deliveries_failed")
+        ):
             return 1
-        if args.command == "route" and (result.get("conversations_failed") or result.get("summaries_failed") or result.get("memory_failed")):
+        if args.command == "route" and (
+            result.get("conversations_failed") or result.get("summaries_failed") or result.get("memory_failed")
+        ):
             return 1
         return 0
     except SuperagentError as error:

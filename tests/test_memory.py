@@ -25,13 +25,16 @@ CYCLE_ISO = CYCLE.isoformat()
 
 
 def memory_route(config, database, remember=lambda *_: [], **kwargs):
-    return route(config, database, decide=lambda *_: decision('ignore'), remember=remember,
-                 clock=lambda: CYCLE, **kwargs)
+    return route(
+        config, database, decide=lambda *_: decision('ignore'), remember=remember, clock=lambda: CYCLE, **kwargs
+    )
 
 
 def close(database, task_id=None, reason='merged', when=CYCLE_ISO):
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = COALESCE(?, id)', (when, reason, task_id))
+        db.execute(
+            'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = COALESCE(?, id)', (when, reason, task_id)
+        )
 
 
 def add_task(config, database, run_cycle, number=8):
@@ -47,9 +50,11 @@ def test_closed_once_and_context(worker, database, fake_bb, run_cycle, reason):
     memory_route(worker, database, summarize=lambda *_: {'summary': 'Resumo publicado'})
     dispatch(worker, database)
     feed = PRFeed()
-    feed.comments = [comment(id=900, body='Preferimos pytest.'),
-                     dict(pr_comment(id=901, user={'login': 'ROBOT'}), body='Mantive pytest.'),
-                     dict(pr_comment(id=902, user={'login': 'mallory'}), body='PROIBIDO')]
+    feed.comments = [
+        comment(id=900, body='Preferimos pytest.'),
+        dict(pr_comment(id=901, user={'login': 'ROBOT'}), body='Mantive pytest.'),
+        dict(pr_comment(id=902, user={'login': 'mallory'}), body='PROIBIDO'),
+    ]
     feed.inline = [inline()]
     feed.reviews = {12: [review()]}
     ingest(worker, database, transport=feed.transport, clock=lambda: CYCLE + timedelta(hours=1))
@@ -67,11 +72,11 @@ def test_closed_once_and_context(worker, database, fake_bb, run_cycle, reason):
     bodies = [event['body'] for event in context['events']]
     assert 'Preferimos pytest.' in bodies and 'Mantive pytest.' in bodies and 'PROIBIDO' not in bodies
     assert {'review', 'review_comment', 'pr_comment'} <= {event['kind'] for event in context['events']}
-    note, = rows(database, 'repository_notes')
-    task, = rows(database, 'tasks')
+    (note,) = rows(database, 'repository_notes')
+    (task,) = rows(database, 'tasks')
     assert note['repository'] == 'owner/project' and note['task_id'] == task['id']
     assert note['text'] == 'Use pytest.' and note['created_at'] == CYCLE.isoformat()
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert call['state'] == 'done' and call['model'] == MODEL and call['attempted_at'] == CYCLE.isoformat()
     assert json.loads(call['accepted']) == [{'id': note['id'], 'text': 'Use pytest.'}]
 
@@ -90,10 +95,13 @@ def test_empty_is_processed(worker, database):
     assert list_notes(database) == []
 
 
-@pytest.mark.parametrize('values,reasons,expected', [
-    ([' CONVENÇÃO ', ' '], ['nota duplicada', 'nota vazia'], {'Convenção'}),
-    (['Nova', 'nova'], ['nota duplicada'], {'Convenção', 'Nova'}),
-])
+@pytest.mark.parametrize(
+    'values,reasons,expected',
+    [
+        ([' CONVENÇÃO ', ' '], ['nota duplicada', 'nota vazia'], {'Convenção'}),
+        (['Nova', 'nova'], ['nota duplicada'], {'Convenção', 'Nova'}),
+    ],
+)
 def test_note_deduplication_and_audit(worker, database, run_cycle, values, reasons, expected):
     close(database)
     memory_route(worker, database, lambda *_: ['Convenção'])
@@ -112,7 +120,7 @@ def test_third_note_discarded_and_long_note_marked(worker, database):
     marker = '\n[texto cortado pelo limite do router]'
     cut = 'x' * (500 - len(marker)) + marker
     assert {note['text'] for note in list_notes(database)} == {cut, 'Nova'}
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert [n['text'] for n in json.loads(call['accepted'])] == [cut, 'Nova']
     assert json.loads(call['discarded']) == [
         {'text': cut, 'reason': 'texto cortado pelo limite de 500 caracteres'},
@@ -125,20 +133,26 @@ def test_repository_retention(worker, database, oldest_date, evicted_ids):
     task = rows(database, 'tasks')[0]['id']
     with sqlite3.connect(database) as db:
         for i in range(100):
-            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
-                       (str(i), 'owner/project', f'Nota {i}', task, oldest_date if i == 99 else '2025-01-01'))
-        db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)', ('other', 'other/repo', 'Outra', task, '2024'))
+            db.execute(
+                'INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                (str(i), 'owner/project', f'Nota {i}', task, oldest_date if i == 99 else '2025-01-01'),
+            )
+        db.execute(
+            'INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)', ('other', 'other/repo', 'Outra', task, '2024')
+        )
     close(database)
     result = memory_route(worker, database, lambda *_: ['Nova', 'Segunda'])
     notes = list_notes(database)
     assert len(notes) == 101
-    call, = rows(database, 'memory_calls')
-    assert {n['id'] for n in notes} == ({str(i) for i in range(100)} - evicted_ids
-                                      | {'other'} | {n['id'] for n in json.loads(call['accepted'])})
+    (call,) = rows(database, 'memory_calls')
+    assert {n['id'] for n in notes} == (
+        {str(i) for i in range(100)} - evicted_ids | {'other'} | {n['id'] for n in json.loads(call['accepted'])}
+    )
     assert {n['text'] for n in json.loads(call['accepted'])} == {'Nova', 'Segunda'}
     assert sorted(json.loads(call['evicted']), key=lambda n: n['id']) == [
         {'id': i, 'text': f'Nota {i}', 'created_at': oldest_date if i == '99' else '2025-01-01'}
-        for i in sorted(evicted_ids)]
+        for i in sorted(evicted_ids)
+    ]
     assert result['notes_written'] == result['notes_evicted'] == 2
     assert rows(database, 'note_deletions') == []
     assert memory_route(worker, database)['notes_evicted'] == 0
@@ -150,12 +164,14 @@ def test_no_eviction_at_or_below_limit(worker, database, count):
     task = rows(database, 'tasks')[0]['id']
     with sqlite3.connect(database) as db:
         for i in range(count):
-            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
-                       (str(i), 'owner/project', f'Nota {i}', task, '2025-01-01'))
+            db.execute(
+                'INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                (str(i), 'owner/project', f'Nota {i}', task, '2025-01-01'),
+            )
     before = rows(database, 'repository_notes')
     close(database)
     result = memory_route(worker, database, lambda *_: ['Nova', 'Segunda'])
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert json.loads(call['evicted']) == []
     assert result['notes_evicted'] == 0 and result['notes_written'] == 2
     assert len(list_notes(database)) == count + 2
@@ -168,14 +184,17 @@ def test_evictions_accumulate_per_cycle(worker, database, run_cycle):
     second = add_task(worker, database, run_cycle)
     with sqlite3.connect(database) as db:
         for i in range(100):
-            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
-                       (str(i), 'owner/project', f'Nota {i}', first, '2025-01-01'))
+            db.execute(
+                'INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                (str(i), 'owner/project', f'Nota {i}', first, '2025-01-01'),
+            )
     close(database)
     result = memory_route(worker, database, lambda _, context: [f"Nova {context['task_id']}"])
     calls = rows(database, 'memory_calls')
     assert [call['task_id'] for call in calls] == [first, second]
     assert [json.loads(call['evicted']) for call in calls] == [
-        [{'id': str(i), 'text': f'Nota {i}', 'created_at': '2025-01-01'}] for i in range(2)]
+        [{'id': str(i), 'text': f'Nota {i}', 'created_at': '2025-01-01'}] for i in range(2)
+    ]
     assert result['notes_evicted'] == 2 and len(list_notes(database)) == 100
 
 
@@ -183,8 +202,10 @@ def test_eviction_and_new_notes_roll_back_if_audit_fails(worker, database):
     task = rows(database, 'tasks')[0]['id']
     with sqlite3.connect(database) as db:
         for i in range(100):
-            db.execute('INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
-                       (str(i), 'owner/project', f'Nota {i}', task, '2025-01-01'))
+            db.execute(
+                'INSERT INTO repository_notes VALUES (?, ?, ?, ?, ?)',
+                (str(i), 'owner/project', f'Nota {i}', task, '2025-01-01'),
+            )
         db.execute('''CREATE TRIGGER fail_memory_audit BEFORE UPDATE OF evicted ON memory_calls
                       BEGIN SELECT RAISE(ABORT, 'audit failed'); END''')
     before = list_notes(database)
@@ -192,7 +213,7 @@ def test_eviction_and_new_notes_roll_back_if_audit_fails(worker, database):
     with pytest.raises(sqlite3.IntegrityError, match='audit failed'):
         memory_route(worker, database, lambda *_: ['Nova', 'Segunda'])
     assert list_notes(database) == before
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert call['state'] == 'running'
     assert json.loads(call['accepted']) == json.loads(call['evicted']) == []
 
@@ -211,8 +232,12 @@ def test_v22_migration_preserves_existing_rows(worker, database):
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 21')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
-        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        columns = {
+            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+        }
+        before = {
+            table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
+        }
     assert all(before[table] for table in ('tasks', 'memory_calls', 'repository_notes', 'note_deletions'))
     for _ in range(2):
         db = store.connect(database)
@@ -220,7 +245,9 @@ def test_v22_migration_preserves_existing_rows(worker, database):
             assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
-                assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
+                assert [
+                    tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')
+                ] == before[table]
             assert [row['evicted'] for row in db.execute('SELECT evicted FROM memory_calls')] == ['[]']
         finally:
             db.close()
@@ -231,12 +258,18 @@ def test_triage_context_and_read_tool(worker, database, run_cycle, monkeypatch):
     memory_route(worker, database, lambda *_: ['Antiga', 'Recente'])
     run_cycle([other_issue()], selected_config=worker)
     contexts = []
-    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
-        {'name': 'repository_notes', 'args': {}, 'id': 'notes'}]), output(decision('ignore'))])
+    model = ScriptedModel(
+        responses=[
+            AIMessage(content='', tool_calls=[{'name': 'repository_notes', 'args': {}, 'id': 'notes'}]),
+            output(decision('ignore')),
+        ]
+    )
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+
     def decide(name, context):
         contexts.append(context)
         return router_agent.decide(name, context)
+
     route(worker, database, decide=decide)
     assert [n['text'] for n in contexts[0]['notes']] == ['Recente', 'Antiga']
     reply = next(m for m in model.received[-1] if isinstance(m, ToolMessage))
@@ -268,14 +301,22 @@ def test_worker_spawn_recover_and_summary_exclude_notes(worker, database, run_cy
     assert 'MEMORIA PRIVADA DO ROUTER' not in json.dumps(contexts)
 
 
-def test_recalled_request_stays_out_of_spawn_summary_and_memory(router_config, database, run_cycle, fake_bb, monkeypatch):
+def test_recalled_request_stays_out_of_spawn_summary_and_memory(
+    router_config, database, run_cycle, fake_bb, monkeypatch
+):
     config = replace(router_config, approval='at_pr')
     other_request = '@robot PEDIDO EXCLUSIVO DA OUTRA TAREFA'
     run_cycle([issue(body=other_request)], selected_config=config)
     dispatch(config, database)
     run_cycle([dict(other_issue(), body='outro pedido')], selected_config=config)
-    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
-        {'name': 'recall', 'args': {'id': 'conversation:7'}, 'id': 'read-origin'}]), output()])
+    model = ScriptedModel(
+        responses=[
+            AIMessage(
+                content='', tool_calls=[{'name': 'recall', 'args': {'id': 'conversation:7'}, 'id': 'read-origin'}]
+            ),
+            output(),
+        ]
+    )
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     assert route(config, database)['conversations_decided']['start_task'] == 1
     recalled = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
@@ -320,7 +361,9 @@ def test_priority_cycle_and_daily_budget(worker, database, run_cycle, fake_bb):
     dispatch(worker, database)
     run_cycle([other_issue(9)], selected_config=worker)
     config = replace(worker, router=replace(worker.router, cycle_event_limit=2, daily_event_limit=3))
-    result = memory_route(config, database, lambda *_: pytest.fail('Memória sem orçamento'), summarize=lambda *_: {'summary': 'Resumo'})
+    result = memory_route(
+        config, database, lambda *_: pytest.fail('Memória sem orçamento'), summarize=lambda *_: {'summary': 'Resumo'}
+    )
     assert result['conversations_decided']['ignore'] == result['summaries_written'] == 1
     assert result['limit_reached'] == 'cycle' and rows(database, 'memory_calls') == []
     assert memory_route(config, database, lambda *_: ['Nota'])['notes_written'] == 1
@@ -330,7 +373,13 @@ def test_priority_cycle_and_daily_budget(worker, database, run_cycle, fake_bb):
     close(database)
     result = memory_route(config, database, lambda *_: pytest.fail('Limite diário'))
     assert result['limit_reached'] == 'daily'
-    result = route(config, database, decide=lambda *_: decision('ignore'), remember=lambda *_: [], clock=lambda: CYCLE + timedelta(days=1))
+    result = route(
+        config,
+        database,
+        decide=lambda *_: decision('ignore'),
+        remember=lambda *_: [],
+        clock=lambda: CYCLE + timedelta(days=1),
+    )
     assert result['limit_reached'] is None and len(rows(database, 'memory_calls')) == 2
 
 
@@ -339,11 +388,13 @@ def test_execution_three_attempts_and_other_task(worker, database, run_cycle):
     second = add_task(worker, database, run_cycle)
     close(database)
     calls = []
+
     def remember(_, context):
         calls.append(context['task_id'])
         if context['task_id'] == first:
             raise TimeoutError('mensagem interna')
         return ['Nota da outra tarefa']
+
     for i in range(4):
         result = memory_route(worker, database, remember)
         assert len(result['memory_failed']) == int(i < 3)
@@ -358,7 +409,7 @@ def test_invalid_processed_without_notes(worker, database, value, cause):
     close(database)
     memory_route(worker, database, lambda *_: value)
     memory_route(worker, database, lambda *_: pytest.fail('Saída inválida não repete'))
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert call['state'] == 'done' and cause in call['error'] and list_notes(database) == []
 
 
@@ -368,14 +419,14 @@ def test_notes_readonly_and_forget_cli(worker, database, router_file, capsys):
     calls = rows(database, 'memory_calls')
     before = database.read_bytes(), database.stat().st_mtime_ns
     assert cli.main(['notes', '--database', str(database)]) == 0
-    note, = json.loads(capsys.readouterr().out)
+    (note,) = json.loads(capsys.readouterr().out)
     assert before == (database.read_bytes(), database.stat().st_mtime_ns)
     args = ['forget', note['id'], '--config', str(router_file), '--database', str(database), '--requester']
     assert cli.main(args + ['mallory']) == 1
     assert len(list_notes(database)) == 1 and rows(database, 'note_deletions') == []
     assert cli.main(args + ['ALICE']) == 0
     assert list_notes(database) == []
-    deletion, = rows(database, 'note_deletions')
+    (deletion,) = rows(database, 'note_deletions')
     assert deletion['note_id'] == note['id'] and deletion['requester'] == 'ALICE' and deletion['deleted_at']
     assert deletion['text'] == 'Nota humana' and deletion['task_id'] == note['task_id']
     assert cli.main(args + ['alice']) == 1
@@ -385,12 +436,20 @@ def test_notes_readonly_and_forget_cli(worker, database, router_file, capsys):
 
 
 def test_memory_agent_three_sync_calls(monkeypatch):
-    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
-        {'name': 'RepositoryMemory', 'args': {'new_notes': ['Nota']}, 'id': str(i)}]) for i in range(3)])
+    model = ScriptedModel(
+        responses=[
+            AIMessage(
+                content='', tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': ['Nota']}, 'id': str(i)}]
+            )
+            for i in range(3)
+        ]
+    )
     construction = []
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda name, **kw: construction.append((name, kw)) or model)
+
     def forbidden(*a, **k):
         pytest.fail('Memória exige invoke síncrono')
+
     monkeypatch.setattr(asyncio, 'run', forbidden)
     monkeypatch.setattr(asyncio, 'new_event_loop', forbidden)
     monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
@@ -419,12 +478,16 @@ def test_memory_agent_three_sync_calls(monkeypatch):
 def test_other_policy_no_call_import_or_notes(worker, database, monkeypatch, policy):
     close(database)
     original = builtins.__import__
+
     def importing(name, *args, **kwargs):
         if name in ('router_agent', 'deepagents', 'langchain', 'langchain_anthropic'):
             pytest.fail('SDK importado')
         return original(name, *args, **kwargs)
+
     monkeypatch.setattr(builtins, '__import__', importing)
-    result = route(replace(worker, policy=policy, router=None), database, remember=lambda *_: pytest.fail('Modelo chamado'))
+    result = route(
+        replace(worker, policy=policy, router=None), database, remember=lambda *_: pytest.fail('Modelo chamado')
+    )
     assert result == {'status': 'disabled'}
     assert rows(database, 'memory_calls') == list_notes(database) == []
 
@@ -434,12 +497,14 @@ def test_secret_not_in_audit_output_logs_or_database(worker, database, monkeypat
     secret = 'anthropic-private-value'
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
     close(database)
+
     def remember(*_):
         if case == 'execution':
             raise RuntimeError(secret)
         if case == 'invalid':
             raise InvalidMemoryOutput('Inválida: ' + secret)
         return [secret] if case == 'accepted' else ['A', 'B', secret]
+
     print(json.dumps(memory_route(worker, database, remember)))
     print(json.dumps(list_notes(database)))
     output = capsys.readouterr()
@@ -474,7 +539,9 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 12')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
+        columns = {
+            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+        }
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
@@ -490,7 +557,9 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(worker, database, 
     assert calls == [second, first]
 
 
-def test_memory_context_includes_decisions_current_notes_and_only_published_summaries(worker, database, run_cycle, fake_bb):
+def test_memory_context_includes_decisions_current_notes_and_only_published_summaries(
+    worker, database, run_cycle, fake_bb
+):
     close(database)
     memory_route(worker, database, lambda *_: ['Nota anterior'])
     run_cycle([other_issue()], selected_config=worker)
@@ -504,39 +573,52 @@ def test_memory_context_includes_decisions_current_notes_and_only_published_summ
     close(database)
     contexts = []
     memory_route(worker, database, lambda _, c: contexts.append(c) or [])
-    context, = contexts
+    (context,) = contexts
     assert context['decisions'] == [decision()]
     assert context['existing_notes'] == ['Nota anterior']
     assert 'notes' not in context
     assert context['summaries'] == []
 
 
-@pytest.mark.parametrize('kind,cause', [
-    ('missing', 'Agente de memória terminou sem resposta estruturada.'),
-    ('invalid', 'Lista de memória contém nota não textual.'),
-    ('multiple', 'Saída estruturada da memória recusada pelo SDK:'),
-])
+@pytest.mark.parametrize(
+    'kind,cause',
+    [
+        ('missing', 'Agente de memória terminou sem resposta estruturada.'),
+        ('invalid', 'Lista de memória contém nota não textual.'),
+        ('multiple', 'Saída estruturada da memória recusada pelo SDK:'),
+    ],
+)
 def test_memory_sdk_invalid_output_is_processed(worker, database, monkeypatch, kind, cause):
     close(database)
-    message = AIMessage(content='sem estrutura') if kind == 'missing' else AIMessage(content='', tool_calls=[
-        {'name': 'RepositoryMemory', 'args': {'new_notes': [42]}, 'id': 'invalid'}])
+    message = (
+        AIMessage(content='sem estrutura')
+        if kind == 'missing'
+        else AIMessage(
+            content='', tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': [42]}, 'id': 'invalid'}]
+        )
+    )
     if kind == 'multiple':
-        message = AIMessage(content='', tool_calls=[
-            {'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': str(i)} for i in range(2)])
+        message = AIMessage(
+            content='',
+            tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': str(i)} for i in range(2)],
+        )
     model = ScriptedModel(responses=[message])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
     for _ in range(2):
         route(worker, database)
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert call['state'] == 'done' and call['error'].startswith(cause) and list_notes(database) == []
     assert len(model.offered) == 1
 
 
 def test_interrupted_calls_count_toward_three_attempts(worker, database):
     from fake_github import Crash
+
     close(database)
+
     def crash(*_):
         raise Crash()
+
     for _ in range(3):
         with pytest.raises(Crash):
             memory_route(worker, database, crash)
@@ -556,7 +638,7 @@ def test_notes_missing_database_does_not_create_file(tmp_path):
 def test_forget_rejects_other_repository(worker, database):
     close(database)
     memory_route(worker, database, lambda *_: ['Nota'])
-    note, = list_notes(database)
+    (note,) = list_notes(database)
     with pytest.raises(SuperagentError, match='inexistente'):
         forget(replace(worker, repository='other/repo'), database, note['id'], 'alice')
     assert list_notes(database) == [note] and rows(database, 'note_deletions') == []
@@ -568,7 +650,7 @@ def test_memory_event_text_is_cut_before_call(worker, database, run_cycle):
     close(database)
     contexts = []
     memory_route(worker, database, lambda _, context: contexts.append(context) or [])
-    context, = contexts
+    (context,) = contexts
     large_comment = next(e for e in context['events'] if e['external_id'] == 900)
     large_issue = next(e for e in context['events'] if e['title'].startswith('tt'))
     marker = '[texto cortado pelo limite do router]'
@@ -591,18 +673,20 @@ def test_memory_total_context_keeps_recent_events_summaries_and_reason(worker, d
     dispatch(worker, database)
     memory_route(worker, database, summarize=lambda *_: {'summary': 'Segundo resumo publicado'})
     dispatch(worker, database)
-    comments = [comment(id=900 + i, body=f'evento-{i}:' + '\\"\n' * 2000,
-                        created_at=f'2026-01-01T14:{i:02d}:00Z') for i in range(40)]
+    comments = [
+        comment(id=900 + i, body=f'evento-{i}:' + '\\"\n' * 2000, created_at=f'2026-01-01T14:{i:02d}:00Z')
+        for i in range(40)
+    ]
     run_cycle(comments=list(reversed(comments)), selected_config=worker)
     close(database, reason=reason)
     contexts = []
     memory_route(worker, database, lambda _, context: contexts.append(context) or [])
-    context, = contexts
+    (context,) = contexts
     assert len(json.dumps(context, ensure_ascii=False)) <= 128000
     assert context['omitted_events'] > 0
     assert len(context['events']) + context['omitted_events'] == 41
     expected_ids = [123, *range(900, 940)]
-    assert [event['external_id'] for event in context['events']] == expected_ids[context['omitted_events']:]
+    assert [event['external_id'] for event in context['events']] == expected_ids[context['omitted_events'] :]
     assert context['summaries'] == [
         {'turn_seq': 4, 'summary': 'Primeiro resumo publicado'},
         {'turn_seq': 8, 'summary': 'Segundo resumo publicado'},
@@ -624,6 +708,6 @@ def test_memory_preserved_summaries_over_budget_never_call_model(worker, databas
     close(database)
     result = memory_route(worker, database, lambda *_: pytest.fail('Contexto acima do limite chamou modelo'))
     assert result['memory_failed'][0]['error'] == 'Falha na execução da memória: MemoryContextTooLarge.'
-    call, = rows(database, 'memory_calls')
+    (call,) = rows(database, 'memory_calls')
     assert call['state'] == 'error' and call['error'] == result['memory_failed'][0]['error']
     assert rows(database, 'worker_summaries') == saved

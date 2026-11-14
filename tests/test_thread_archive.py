@@ -15,13 +15,18 @@ NOW = datetime(2026, 11, 13, tzinfo=UTC)
 @pytest.fixture
 def closed_tasks(config, database, run_cycle, monkeypatch):
     def create(count=1):
-        run_cycle([issue(id=123 + i, number=7 + i, url=f'https://api.github.com/repos/owner/project/issues/{7 + i}')
-                   for i in range(count)])
+        run_cycle(
+            [
+                issue(id=123 + i, number=7 + i, url=f'https://api.github.com/repos/owner/project/issues/{7 + i}')
+                for i in range(count)
+            ]
+        )
         dispatch(config, database)
         monkeypatch.setenv('FAKE_BB_DATABASE', str(database))
         with sqlite3.connect(database) as db:
             db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (NOW.isoformat(),))
         return rows(database, 'tasks')
+
     return create
 
 
@@ -38,7 +43,8 @@ def test_closed_task_archived_once(closed_task, database, fake_bb, reason, statu
         db.execute('UPDATE tasks SET closed_reason = ?', (reason,))
     result = sync(database, clock=lambda: NOW)
     assert [call['args'] for call in fake_bb.calls(['thread', 'archive'])] == [
-        ['thread', 'archive', closed_task['thread_id'], '--json']]
+        ['thread', 'archive', closed_task['thread_id'], '--json']
+    ]
     assert result['threads_archived'] == 1
     assert result['tasks_failed'] == []
     assert rows(database, 'tasks')[0]['thread_archived_at'] == NOW.isoformat()
@@ -59,7 +65,8 @@ def test_already_archived_only_records(closed_task, database, fake_bb):
     assert result['threads_archived'] == 0 and result['tasks_failed'] == []
     assert rows(database, 'tasks')[0]['thread_archived_at'] == NOW.isoformat()
     assert [call['args'] for call in fake_bb.calls()[before:]] == [
-        ['thread', 'show', closed_task['thread_id'], '--json']]
+        ['thread', 'show', closed_task['thread_id'], '--json']
+    ]
     before = fake_bb.calls()
     sync(database)
     assert fake_bb.calls() == before
@@ -77,7 +84,8 @@ def test_stop_then_archive_in_later_cycle(closed_task, database, fake_bb, state)
     result = sync(database)
     assert result['threads_archived'] == 0 and result['tasks_failed'] == []
     assert [call['args'] for call in fake_bb.calls(['thread', 'stop'])] == [
-        ['thread', 'stop', closed_task['thread_id'], '--json']]
+        ['thread', 'stop', closed_task['thread_id'], '--json']
+    ]
     assert fake_bb.calls(['thread', 'archive']) == []
     assert rows(database, 'tasks')[0]['thread_archived_at'] is None
     assert sync(database)['threads_archived'] == 1
@@ -121,14 +129,18 @@ def test_bb_failure_isolated_and_retried(closed_tasks, database, fake_bb, monkey
         threads[0]['status'] = 'active'
         fake_bb.configure(threads=threads)
     original = getattr(bb, operation)
+
     def fail_first(thread_id):
         if thread_id == first['thread_id']:
             raise bb.BBError('Falha simulada')
         return original(thread_id)
+
     monkeypatch.setattr(bb, operation, fail_first)
     result = sync(database)
     assert result['threads_archived'] == 1
-    assert result['tasks_failed'] == [{'task_id': first['id'], 'thread_id': first['thread_id'], 'error': 'Falha simulada'}]
+    assert result['tasks_failed'] == [
+        {'task_id': first['id'], 'thread_id': first['thread_id'], 'error': 'Falha simulada'}
+    ]
     saved = {task['id']: task for task in rows(database, 'tasks')}
     assert saved[first['id']]['thread_archived_at'] is None
     assert saved[second['id']]['thread_archived_at'] is not None
@@ -155,9 +167,11 @@ def test_invalid_archive_receipt_does_not_record(closed_task, database, fake_bb,
 def test_lost_receipts_respect_limit_and_reconcile(closed_tasks, database, fake_bb, monkeypatch):
     closed_tasks(7)
     original = bb.archive
+
     def lost_receipt(thread_id):
         original(thread_id)
         raise bb.BBError('Recibo perdido')
+
     monkeypatch.setattr(bb, 'archive', lost_receipt)
     result = sync(database)
     assert result['threads_archived'] == 0 and len(result['tasks_failed']) == 5
@@ -194,15 +208,21 @@ def test_v28_migration_preserves_data_and_archives_old_tasks(closed_tasks, datab
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 27')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        columns = {table: ', '.join(['rowid', *(row[1] for row in db.execute(f'PRAGMA table_info({table})'))])
-                   for table in tables}
-        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        columns = {
+            table: ', '.join(['rowid', *(row[1] for row in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
+        }
+        before = {
+            table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
+        }
     db = store.connect(database)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 28
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
-            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
+            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[
+                table
+            ]
         assert all(row[0] is None for row in db.execute('SELECT thread_archived_at FROM tasks'))
     finally:
         db.close()
