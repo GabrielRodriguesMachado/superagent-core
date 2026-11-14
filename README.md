@@ -1368,6 +1368,8 @@ docker image prune --all --force --filter 'label=io.superagent.project=superagen
 
 ## Imagens e testes
 
+A implantação da VPS, com o daemon de máquina do BB e o núcleo no mesmo contêiner, está documentada em [deploy/vps/](deploy/vps/).
+
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
 O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.

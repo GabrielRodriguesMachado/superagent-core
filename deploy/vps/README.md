@@ -1,0 +1,44 @@
+# Implantação na VPS
+
+Esta pasta registra a implantação do daemon de máquina do BB e do núcleo do Superagent no mesmo contêiner.
+
+- `compose.yml` define a construção da imagem `app`, o serviço, os scripts e os volumes.
+- `start.sh` faz o pareamento inicial, inicia o daemon, aguarda sua resposta e inicia o núcleo quando `SUPERAGENT_RUN` habilita a execução.
+- `bb-shim.sh` fornece o atalho `bb` usado pelo núcleo.
+
+## Variáveis de ambiente
+
+O contêiner espera estas variáveis:
+
+- `BB_DATA_DIR`
+- `BB_REMOTE_URL`
+- `BB_BOOTSTRAP_B64`
+- `SUPERAGENT_RUN`
+- `SUPERAGENT_GITHUB_TOKEN`
+- `ANTHROPIC_API_KEY`
+- `SUPERAGENT_WEBHOOK_SECRET`
+
+A construção usa o segredo `GIT_AUTH_TOKEN`, fornecido pela variável `SUPERAGENT_GITHUB_TOKEN`.
+Forneça as credenciais pelo ambiente de implantação; não grave seus valores no repositório.
+
+## Persistência e webhook
+
+- `bb_maquina` monta `/var/lib/superagent/bb` e preserva os dados e a autenticação da máquina do BB.
+- `nucleo_dados` monta `/data` e preserva `config.toml` e `state.sqlite3`, usados pelo núcleo.
+
+O núcleo recebe o webhook por `POST /github`, na porta `38990` do contêiner.
+O Compose não publica essa porta no host; o ambiente de implantação deve fornecer o acesso ao webhook.
+
+## Primeira partida e atalho bb
+
+Se `auth.json` ainda não existir em `BB_DATA_DIR`, o script usa `BB_BOOTSTRAP_B64` para parear a máquina com o BB.
+Sem essa credencial, o contêiner aguarda. O volume preserva o pareamento nas próximas partidas.
+Depois do pareamento, o script remove `BB_BOOTSTRAP_B64` do ambiente e inicia o daemon sem os segredos do núcleo.
+
+O núcleo chama `bb`, mas uma máquina remota precisa do CLI de máquina e da porta local de autenticação do daemon.
+Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda seu número em `/run/bb-proxy-port` e encaminha os argumentos.
+
+## Testes
+
+Os testes ficam em `tests/test_vps_deploy.py` e integram a suíte normal no checkout, no CI e na imagem `tests`.
+Eles verificam a sintaxe dos scripts, as referências do Compose e as declarações de segredo, sem iniciar a implantação.

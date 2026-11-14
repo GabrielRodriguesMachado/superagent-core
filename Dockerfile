@@ -45,6 +45,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --all-groups --no-cache
 COPY superagent ./superagent
 COPY tests ./tests
+COPY deploy ./deploy
 COPY evals ./evals
 COPY config.example.toml ./
 COPY Dockerfile .bb-env-teardown.sh ./
