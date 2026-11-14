@@ -43,9 +43,45 @@ def observe(db, task_id, reason, details, now):
             )
 
 
+def observe_pr_head(db, task, pr, updated_head, now):
+    head = (pr.get("head") or {}).get("sha")
+    delivered = task["last_delivered_commit"]
+    if pr["state"] == "closed" or head and head == delivered:
+        observe(db, task["id"], "pr_head_diverged", None, now)
+        return
+    if not head or not delivered:
+        return
+    current = db.execute(
+        """SELECT details FROM watchdog_occurrences
+           WHERE task_id = ? AND reason = 'pr_head_diverged' AND closed_at IS NULL""",
+        (task["id"],),
+    ).fetchone()
+    if current and json.loads(current["details"])["head"] != head:
+        observe(db, task["id"], "pr_head_diverged", None, now)
+    observe(
+        db,
+        task["id"],
+        "pr_head_diverged",
+        {"head": head, "delivered": delivered, "adoption_pending": updated_head is not None},
+        now,
+    )
+
+
 def warning(occurrence, thread_id):
     details = json.loads(occurrence["details"])
     since = datetime.fromisoformat(occurrence["first_seen_at"]).astimezone(UTC).strftime("%d/%m/%Y às %H:%M UTC")
+    if occurrence["reason"] == "pr_head_diverged":
+        cause = (
+            "Atualização do GitHub à espera de adoção."
+            if details["adoption_pending"]
+            else "Commit de outra origem; o núcleo não o adota nem acompanha seu CI."
+        )
+        return (
+            f"A cabeça do PR diverge do último commit entregue desde {since}.\n\n"
+            f"{cause}\n\nCabeça do PR: `{details['head']}`.\n"
+            f"Último commit entregue: `{details['delivered']}`.\n\n"
+            "Confira a branch do PR e a pasta de trabalho do worker."
+        )
     if occurrence["reason"] == "pending_plan":
         return (
             f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n"
@@ -219,11 +255,23 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None):
                 minutes = pr_stale_minutes if occurrence["reason"] == "stale_pr" else stale_minutes
                 if now - datetime.fromisoformat(occurrence["first_seen_at"]) < timedelta(minutes=minutes):
                     continue
+                key = f"watchdog:{occurrence['id']}"
+                if occurrence["reason"] == "pr_head_diverged":
+                    key = f"watchdog:pr_head_diverged:{json.loads(occurrence['details'])['head']}"
+                    previous = db.execute(
+                        "SELECT id FROM effects WHERE task_id = ? AND dedupe_key = ?", (task["id"], key)
+                    ).fetchone()
+                    if previous:
+                        db.execute(
+                            "UPDATE watchdog_occurrences SET effect_id = ? WHERE id = ?",
+                            (previous["id"], occurrence["id"]),
+                        )
+                        continue
                 effect_id = enqueue(
                     db,
                     task["id"],
                     "comment",
-                    f"watchdog:{occurrence['id']}",
+                    key,
                     {
                         "number": task["number"],
                         "body": warning(occurrence, task["thread_id"]),

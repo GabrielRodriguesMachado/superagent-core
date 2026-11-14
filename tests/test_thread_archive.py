@@ -217,7 +217,7 @@ def test_v28_migration_preserves_data_and_archives_old_tasks(closed_tasks, datab
         }
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 28
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[

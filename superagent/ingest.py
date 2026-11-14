@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bb
+from . import bb, watchdog
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
 from .github import (
@@ -303,6 +303,9 @@ def ingest(
                                     )
                             if not adoption_pending:
                                 task = dict(task, last_delivered_commit=updated_head)
+                        with db:
+                            db.execute("BEGIN IMMEDIATE")
+                            watchdog.observe_pr_head(db, task, pr, updated_head, clock())
                         ci_id = identity(
                             "ci_failure", {"id": task["pr_number"], "body": [task["id"], task["last_delivered_commit"]]}
                         )

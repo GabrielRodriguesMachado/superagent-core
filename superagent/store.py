@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 
 SCHEMA_V1 = """
@@ -603,6 +603,27 @@ COMMIT;
 """
 
 
+MIGRATION_V29 = """
+BEGIN IMMEDIATE;
+CREATE TABLE watchdog_occurrences_v29 (
+    id INTEGER PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    reason TEXT NOT NULL CHECK (reason IN ('thread_error', 'pending_command', 'uncertain_effect', 'pending_plan', 'stale_pr', 'pr_head_diverged')),
+    first_seen_at TEXT NOT NULL,
+    closed_at TEXT,
+    details TEXT NOT NULL,
+    effect_id TEXT REFERENCES effects(id)
+);
+INSERT INTO watchdog_occurrences_v29 SELECT * FROM watchdog_occurrences;
+DROP TABLE watchdog_occurrences;
+ALTER TABLE watchdog_occurrences_v29 RENAME TO watchdog_occurrences;
+CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
+    WHERE closed_at IS NULL AND reason != 'uncertain_effect';
+PRAGMA user_version = 29;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -710,6 +731,9 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 27
         if version == 27:
             db.executescript(MIGRATION_V28)
+            version = 28
+        if version == 28:
+            db.executescript(MIGRATION_V29)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db
