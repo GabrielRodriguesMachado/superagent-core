@@ -82,6 +82,7 @@ def test_adopts_before_recording_and_reports_new_ci(delivered, database, fake_bb
     assert advance['commits'][task['id']] == DELIVERED
     assert terminal_calls[terminal_calls.index(advance) - 1]['args'][8:] == ['git', 'fetch', 'origin']
     assert task['last_delivered_commit'] == fake_bb.state()['commit'] == UPDATED
+    assert rows(database, 'watchdog_occurrences') == []
     (failure,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
     assert json.loads(failure['body'])[0]['log_tail'] == 'AssertionError: esperado 2, recebido 1\n'
     assert f'/commits/{UPDATED}/check-runs' in update_feed.paths()

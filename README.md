@@ -1027,7 +1027,7 @@ O motivo `pr_head_diverged` acompanha a cabeça do PR quando ela difere do últi
 A ingestão reutiliza a leitura e a classificação existentes do PR, sem alterar os critérios de adoção.
 O aviso distingue atualização do GitHub à espera de adoção de commit de outra origem e cita os dois commits.
 O prazo começa na primeira observação persistida daquela cabeça divergente.
-Quando a divergência ultrapassa `stale_minutes`, o vigia reserva um efeito `comment` para a issue de origem pelo fluxo existente.
+Quando a divergência dura `stale_minutes` ou mais, o vigia reserva um efeito `comment` para a issue de origem pelo fluxo existente.
 Cada tarefa recebe no máximo um aviso por commit da cabeça, inclusive após reinícios ou quando um commit já avisado reaparece.
 Se a cabeça mudar, a ocorrência anterior fecha e começa outro prazo.
 Se a cabeça corresponder ao commit entregue, inclusive após adoção, ou a tarefa encerrar, a ocorrência fecha.

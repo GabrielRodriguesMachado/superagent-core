@@ -253,9 +253,7 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None):
                 (task["id"],),
             ).fetchall():
                 minutes = pr_stale_minutes if occurrence["reason"] == "stale_pr" else stale_minutes
-                elapsed = now - datetime.fromisoformat(occurrence["first_seen_at"])
-                threshold = timedelta(minutes=minutes)
-                if elapsed < threshold or occurrence["reason"] == "pr_head_diverged" and elapsed == threshold:
+                if now - datetime.fromisoformat(occurrence["first_seen_at"]) < timedelta(minutes=minutes):
                     continue
                 key = f"watchdog:{occurrence['id']}"
                 if occurrence["reason"] == "pr_head_diverged":

@@ -289,9 +289,6 @@ def ingest(
                 for task in tasks:
                     try:
                         pr, updated_head = fetch_task_pr(client, config.repository, task, clock)
-                        with db:
-                            db.execute("BEGIN IMMEDIATE")
-                            watchdog.observe_pr_head(db, task, pr, updated_head, clock())
                         adoption_pending = False
                         if updated_head:
                             adoption_pending = not advance_worktree(task, updated_head)
@@ -304,9 +301,11 @@ def ingest(
                                         "UPDATE tasks SET last_delivered_commit = ? WHERE id = ?",
                                         (updated_head, task["id"]),
                                     )
-                                    watchdog.observe(db, task["id"], "pr_head_diverged", None, clock())
                             if not adoption_pending:
                                 task = dict(task, last_delivered_commit=updated_head)
+                        with db:
+                            db.execute("BEGIN IMMEDIATE")
+                            watchdog.observe_pr_head(db, task, pr, updated_head, clock())
                         ci_id = identity(
                             "ci_failure", {"id": task["pr_number"], "body": [task["id"], task["last_delivered_commit"]]}
                         )

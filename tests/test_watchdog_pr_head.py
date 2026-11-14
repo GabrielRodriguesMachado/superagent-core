@@ -36,12 +36,12 @@ def test_deadline_cause_and_single_publication(delivered, database, fake_bb, fak
         update_feed.commits[UPDATED] = [DELIVERED]
     before = len(fake_github.posts('/issues/7/comments'))
     assert poll(delivered, database, update_feed, schedule)['tasks_failed'] == []
-    for seconds in (0, 1799, 1800):
+    for seconds in (0, 1799):
         send(delivered, database, seconds)
         assert notices(database) == []
         assert len(fake_github.posts('/issues/7/comments')) == before
-    assert poll(delivered, database, update_feed, schedule, seconds=1801)['tasks_failed'] == []
-    send(delivered, database, 1801)
+    assert poll(delivered, database, update_feed, schedule, seconds=1800)['tasks_failed'] == []
+    send(delivered, database, 1800)
     (notice,) = notices(database)
     assert notice['state'] == 'accepted'
     body = fake_github.comments[-1]['body']
