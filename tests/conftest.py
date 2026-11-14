@@ -2,14 +2,20 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 
-from superagent.config import BBConfig, Config
+from superagent.config import BBConfig, Config, RouterConfig
+from superagent.dispatch import create_tasks, dispatch
 from superagent.ingest import ingest
+from superagent.plans import approve, sync
+from superagent.route import route
+from superagent.store import connect
+from superagent.usage import AgentResult
 
 BASELINE = datetime(2026, 1, 1, tzinfo=UTC)
 CYCLE = datetime(2026, 1, 2, tzinfo=UTC)
@@ -213,3 +219,145 @@ def restore_v16_plans(db):
         DROP TABLE plan_revisions;
         ALTER TABLE plan_revisions_v16 RENAME TO plan_revisions;
     """)
+
+
+@pytest.fixture
+def candidate(database, run_cycle, monkeypatch):
+    run_cycle([issue()])
+    monkeypatch.setenv("FAKE_BB_DATABASE", str(database))
+    return database
+
+
+@pytest.fixture
+def pending_task(candidate, config):
+    db = connect(candidate)
+    try:
+        assert create_tasks(db, config.bb.machine, config.approval) == 1
+    finally:
+        db.close()
+    return candidate
+
+
+@pytest.fixture
+def worker(database, config, run_cycle, monkeypatch):
+    run_cycle([issue()])
+    monkeypatch.setenv("FAKE_BB_DATABASE", str(database))
+    assert dispatch(config, database)["effects_accepted"] == 1
+    return rows(database, "tasks")[0]
+
+
+@pytest.fixture
+def plan(worker, database, fake_bb):
+    from test_plans import interaction
+
+    fake_bb.configure(interactions=[interaction()])
+    assert sync(database)["revisions_created"] == 1
+    return rows(database, "plan_revisions")[0]
+
+
+@pytest.fixture
+def router_config(config):
+    from test_router import MODEL
+
+    return replace(config, policy='router', router=RouterConfig(MODEL, 100, 10, 0.10, 0.50))
+
+
+@pytest.fixture
+def router_file(config_file):
+    config_file.write_text(
+        config_file.read_text().replace('"explicit"', '"router"')
+        + '\n[router]\nmodel = "anthropic:claude-haiku-5-5"\ndaily_event_limit = 100\ncycle_event_limit = 10\ninput_price_per_mtok = 0.10\noutput_price_per_mtok = 0.50\n'
+    )
+    return config_file
+
+
+@pytest.fixture
+def pending(router_config, database, run_cycle):
+    run_cycle([issue(body='Corrija o cálculo.')], selected_config=router_config)
+    return database
+
+
+@pytest.fixture
+def router_worker(router_config, database, run_cycle):
+    config = replace(router_config, approval='at_pr')
+    run_cycle([issue()], selected_config=config)
+    dispatch(config, database)
+    return config
+
+
+@pytest.fixture
+def feed():
+    from test_pr_followup import PRFeed
+
+    return PRFeed()
+
+
+@pytest.fixture
+def delivered(request, config, database, run_cycle, fake_bb, monkeypatch):
+    from test_plans import interaction
+    from test_publication import completed
+
+    config = replace(config, approval=getattr(request, 'param', 'before_code'))
+    run_cycle([issue()])
+    monkeypatch.setenv('FAKE_BB_DATABASE', str(database))
+    dispatch(config, database)
+    (task,) = rows(database, 'tasks')
+    if config.approval == 'before_code':
+        fake_bb.configure(interactions=[interaction()])
+        sync(database)
+        approve(config, database, task['id'], 1, 'alice')
+    completed(fake_bb)
+    assert dispatch(config, database)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['pr_number'] == 12
+    return config
+
+
+@pytest.fixture
+def update_feed():
+    from test_branch_update import UpdateFeed
+
+    return UpdateFeed()
+
+
+@pytest.fixture
+def usage_data(router_worker, database, fake_bb, run_cycle):
+    from test_memory import close
+    from test_router import decision, other_issue
+    from test_worker_summary import turns
+
+    run_cycle([other_issue(8), other_issue(9), other_issue(10)], selected_config=router_worker)
+    responses = iter(
+        [AgentResult(decision('ignore'), 1000, 200), AgentResult(decision('ignore'), 3000, 400), decision('ignore')]
+    )
+    route(router_worker, database, decide=lambda *_: next(responses), clock=lambda: CYCLE)
+    turns(fake_bb, 'Resposta')
+    dispatch(router_worker, database)
+    route(
+        router_worker, database, summarize=lambda *_: AgentResult({'summary': 'Resumo'}, 500, 50), clock=lambda: CYCLE
+    )
+    dispatch(router_worker, database)
+    turns(fake_bb, 'Resposta', 'Resposta pendente')
+    dispatch(router_worker, database)
+    assert rows(database, 'worker_summaries')[-1]['attempted_at'] is None
+    close(database)
+
+    def fail(*_):
+        raise TimeoutError()
+
+    route(router_worker, database, remember=fail, clock=lambda: CYCLE)
+    route(router_worker, database, remember=lambda *_: AgentResult([], 800, 80), clock=lambda: CYCLE)
+    run_cycle([other_issue(11)], selected_config=router_worker)
+    route(
+        router_worker,
+        database,
+        decide=lambda *_: AgentResult(decision('ignore'), 100, 20),
+        clock=lambda: CYCLE + timedelta(days=1),
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("INSERT INTO conversations VALUES ('other', 'other/repository', 1, 0)")
+        db.execute(
+            """INSERT INTO router_decisions (id, conversation_url, action, reason, model, created_at, input_tokens, output_tokens)
+                      VALUES ('other', 'other', 'ignore', 'Ruído', 'model', ?, 90000, 80000)""",
+            (CYCLE.isoformat(),),
+        )
+    return router_worker

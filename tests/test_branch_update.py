@@ -6,7 +6,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import CYCLE, rows
-from test_pr_followup import PRFeed, actions_check, add_second_task, delivered, review
+from test_pr_followup import PRFeed, actions_check, add_second_task, review
 from test_publication import completed
 
 from superagent import bb
@@ -48,11 +48,6 @@ class UpdateFeed(PRFeed):
             return super().respond(request)
         self.calls.append(request)
         return httpx.Response(200, json=data)
-
-
-@pytest.fixture
-def update_feed():
-    return UpdateFeed()
 
 
 def poll(config, database, feed, schedule=None, seconds=0):

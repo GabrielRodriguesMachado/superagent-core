@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from conftest import CYCLE, TOKEN, comment, issue, restore_v16_plans, rows
-from test_plans import interaction, worker
+from test_plans import interaction
 from test_run import Cycles
 
 from superagent import cli, store, watchdog

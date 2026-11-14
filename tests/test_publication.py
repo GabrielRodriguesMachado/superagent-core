@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import CYCLE, TOKEN, comment, rows
 from fake_github import Crash
-from test_plans import interaction, worker
+from test_plans import interaction
 
 from superagent import bb, cli
 from superagent.dispatch import create_tells, dispatch, retry_effect

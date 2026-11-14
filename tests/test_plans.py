@@ -28,21 +28,6 @@ def calls(fake_bb, action):
     return [call for call in fake_bb.calls() if call["args"][:3] == ["thread", "interactions", action]]
 
 
-@pytest.fixture
-def worker(database, config, run_cycle, monkeypatch):
-    run_cycle([issue()])
-    monkeypatch.setenv("FAKE_BB_DATABASE", str(database))
-    assert dispatch(config, database)["effects_accepted"] == 1
-    return rows(database, "tasks")[0]
-
-
-@pytest.fixture
-def plan(worker, database, fake_bb):
-    fake_bb.configure(interactions=[interaction()])
-    assert sync(database)["revisions_created"] == 1
-    return rows(database, "plan_revisions")[0]
-
-
 def test_sync_records_first_revision_once(worker, database, fake_bb):
     fake_bb.configure(interactions=[interaction()])
     assert sync(database) == {

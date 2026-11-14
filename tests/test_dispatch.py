@@ -9,7 +9,7 @@ from conftest import comment, issue, rows
 
 from superagent import bb, cli
 from superagent.config import Config, SuperagentError
-from superagent.dispatch import create_tasks, dispatch, recover, retry_effect
+from superagent.dispatch import dispatch, recover, retry_effect
 from superagent.store import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION, connect, list_triggers
 
 
@@ -25,27 +25,10 @@ def summary_totals(result):
     return result
 
 
-@pytest.fixture
-def candidate(database, run_cycle, monkeypatch):
-    run_cycle([issue()])
-    monkeypatch.setenv("FAKE_BB_DATABASE", str(database))
-    return database
-
-
-@pytest.fixture
-def pending(candidate, config):
-    db = connect(candidate)
-    try:
-        assert create_tasks(db, config.bb.machine, config.approval) == 1
-    finally:
-        db.close()
-    return candidate
-
-
-def test_candidate_creates_task_and_pending_effect(pending):
-    (task,) = rows(pending, "tasks")
-    (effect,) = rows(pending, "effects")
-    (trigger,) = list_triggers(pending)
+def test_candidate_creates_task_and_pending_effect(pending_task):
+    (task,) = rows(pending_task, "tasks")
+    (effect,) = rows(pending_task, "effects")
+    (trigger,) = list_triggers(pending_task)
     assert task["trigger_id"] == trigger["identity"]
     assert task["conversation_url"] == trigger["conversation_url"]
     assert task["thread_id"] is None
@@ -91,7 +74,7 @@ def test_task_and_effect_creation_roll_back_together(candidate, config):
 
 @pytest.mark.parametrize("mode", ["full", "auto", "accept-edits"])
 @pytest.mark.parametrize("network", [None, False, True], ids=["absent", "false", "true"])
-def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending, config_file, fake_bb, mode, network):
+def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending_task, config_file, fake_bb, mode, network):
     content = config_file.read_text().replace('"accept-edits"', f'"{mode}"')
     if network is not None:
         content += f"network = {str(network).lower()}\n"
@@ -99,8 +82,8 @@ def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending, config
     content += f'\n[machines.dev-linux]\npermission_mode = "full"\nnetwork = {str(not network).lower()}\n'
     config_file.write_text(content)
     config = Config.load(config_file)
-    (effect,) = rows(pending, "effects")
-    result = dispatch(config, pending)
+    (effect,) = rows(pending_task, "effects")
+    result = dispatch(config, pending_task)
     assert summary_totals(result) == {
         "tasks_created": 0,
         "effects_accepted": 1,
@@ -157,14 +140,14 @@ def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending, config
         '"body": "Por favor, @robot revise isto."}'
     )
     assert call["stdin"] == expected_prompt
-    (effect,) = rows(pending, "effects")
-    (task,) = rows(pending, "tasks")
+    (effect,) = rows(pending_task, "effects")
+    (task,) = rows(pending_task, "tasks")
     assert (effect["receipt"], effect["state"], task["thread_id"]) == ("thr_test_1", "accepted", "thr_test_1")
     assert effect["error"] is None
     assert [call["args"] for call in fake_bb.calls(["machine", "list"])] == [["machine", "list", "--json"]]
     fake_bb.configure(thread_status="error", logs={"thr_test_1": []})
-    recovery = recover(config, pending, task["id"], "alice")
-    dispatch(config, pending)
+    recovery = recover(config, pending_task, task["id"], "alice")
+    dispatch(config, pending_task)
     (tell,) = fake_bb.calls(["thread", "tell"])
     assert tell["stdin"] == f"superagent-effect: {recovery['id']}\n" + expected_prompt
 
@@ -177,15 +160,15 @@ def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending, config
         [],
     ],
 )
-def test_disconnected_or_missing_machine_stays_pending(pending, config, fake_bb, machines):
+def test_disconnected_or_missing_machine_stays_pending(pending_task, config, fake_bb, machines):
     fake_bb.configure(machines=machines)
-    result = dispatch(config, pending)
+    result = dispatch(config, pending_task)
     assert fake_bb.calls(["thread", "spawn"]) == []
     assert result["effects_pending"] == 1
-    assert rows(pending, "effects")[0]["state"] == "pending"
+    assert rows(pending_task, "effects")[0]["state"] == "pending"
 
 
-def test_disconnect_during_spawn_retries_only_in_next_cycle(pending, config, fake_bb):
+def test_disconnect_during_spawn_retries_only_in_next_cycle(pending_task, config, fake_bb):
     fake_bb.configure(
         spawn={
             "create": False,
@@ -196,12 +179,12 @@ def test_disconnect_during_spawn_retries_only_in_next_cycle(pending, config, fak
             },
         }
     )
-    assert dispatch(config, pending)["effects_pending"] == 1
+    assert dispatch(config, pending_task)["effects_pending"] == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
     assert fake_bb.state()["threads"] == []
-    assert rows(pending, "tasks")[0]["thread_id"] is None
+    assert rows(pending_task, "tasks")[0]["thread_id"] is None
     fake_bb.configure(spawn={})
-    assert dispatch(config, pending)["effects_accepted"] == 1
+    assert dispatch(config, pending_task)["effects_accepted"] == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 2
 
 
@@ -225,7 +208,7 @@ def test_crash_after_spawn_reconciles_receipt_without_second_spawn(candidate, co
 
 
 @pytest.fixture
-def uncertain(pending, config, fake_bb):
+def uncertain(pending_task, config, fake_bb):
     fake_bb.configure(
         spawn={
             "create": False,
@@ -239,12 +222,12 @@ def uncertain(pending, config, fake_bb):
             },
         }
     )
-    assert dispatch(config, pending)["effects_uncertain"] == 1
-    return pending
+    assert dispatch(config, pending_task)["effects_uncertain"] == 1
+    return pending_task
 
 
 @pytest.mark.parametrize("message", ["Provider unavailable", "x" * 300 + "excedente"])
-def test_failure_envelope_preserves_code_and_bounded_message(pending, config, fake_bb, message):
+def test_failure_envelope_preserves_code_and_bounded_message(pending_task, config, fake_bb, message):
     fake_bb.configure(
         spawn={
             "create": False,
@@ -255,8 +238,8 @@ def test_failure_envelope_preserves_code_and_bounded_message(pending, config, fa
             },
         }
     )
-    assert dispatch(config, pending)["effects_uncertain"] == 1
-    (effect,) = rows(pending, "effects")
+    assert dispatch(config, pending_task)["effects_uncertain"] == 1
+    (effect,) = rows(pending_task, "effects")
     assert effect["error"] == f"BB provider_unavailable: {message[:300]}"
 
 
@@ -287,17 +270,17 @@ def test_uncertain_with_duplicate_threads_keeps_error(uncertain, config, fake_bb
         ({"exit": 1, "raw": "Host is not connected"}, "JSON"),
     ],
 )
-def test_spawn_failures_are_uncertain(pending, config, fake_bb, monkeypatch, behavior, error):
+def test_spawn_failures_are_uncertain(pending_task, config, fake_bb, monkeypatch, behavior, error):
     monkeypatch.setattr(bb, "CALL_TIMEOUT", 0.3)
     fake_bb.configure(spawn=behavior)
-    assert dispatch(config, pending)["effects_uncertain"] == 1
-    (effect,) = rows(pending, "effects")
+    assert dispatch(config, pending_task)["effects_uncertain"] == 1
+    (effect,) = rows(pending_task, "effects")
     assert effect["state"] == "uncertain"
     assert error in effect["error"]
     assert effect["receipt"] is None
-    assert rows(pending, "tasks")[0]["thread_id"] is None
-    assert dispatch(config, pending)["effects_accepted"] == 1
-    assert rows(pending, "tasks")[0]["thread_id"] == "thr_test_1"
+    assert rows(pending_task, "tasks")[0]["thread_id"] is None
+    assert dispatch(config, pending_task)["effects_accepted"] == 1
+    assert rows(pending_task, "tasks")[0]["thread_id"] == "thr_test_1"
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
 
 
@@ -313,7 +296,7 @@ def test_two_cycles_do_not_duplicate_spawn(candidate, config, fake_bb):
     assert len(rows(candidate, "tasks")) == len(rows(candidate, "effects")) == 1
 
 
-def test_overlapping_cycles_claim_pending_effect_once(pending, fake_bb, tmp_path, dispatch_command):
+def test_overlapping_cycles_claim_pending_effect_once(pending_task, fake_bb, tmp_path, dispatch_command):
     barrier = tmp_path / "machine-barrier"
     barrier.mkdir()
     fake_bb.configure(machine_barrier=str(barrier))
@@ -332,30 +315,30 @@ def test_overlapping_cycles_claim_pending_effect_once(pending, fake_bb, tmp_path
             process.wait()
     assert len(fake_bb.calls(["machine", "list"])) == 2
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
-    assert rows(pending, "effects")[0]["state"] == "accepted"
-    assert rows(pending, "tasks")[0]["thread_id"] == "thr_test_1"
+    assert rows(pending_task, "effects")[0]["state"] == "accepted"
+    assert rows(pending_task, "tasks")[0]["thread_id"] == "thr_test_1"
 
 
-def test_inflight_is_committed_before_external_call(pending, config, fake_bb):
-    (effect,) = rows(pending, "effects")
-    dispatch(config, pending)
+def test_inflight_is_committed_before_external_call(pending_task, config, fake_bb):
+    (effect,) = rows(pending_task, "effects")
+    dispatch(config, pending_task)
     (call,) = fake_bb.calls(["thread", "spawn"])
     assert call["effects"][effect["id"]] == "inflight"
 
 
-def test_receipt_and_task_update_roll_back_together(pending, config, fake_bb):
-    with sqlite3.connect(pending) as db:
+def test_receipt_and_task_update_roll_back_together(pending_task, config, fake_bb):
+    with sqlite3.connect(pending_task) as db:
         db.execute("""CREATE TRIGGER fail_receipt BEFORE UPDATE OF thread_id ON tasks
                       BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END""")
     with pytest.raises(sqlite3.IntegrityError):
-        dispatch(config, pending)
-    (effect,) = rows(pending, "effects")
+        dispatch(config, pending_task)
+    (effect,) = rows(pending_task, "effects")
     assert effect["state"] == "inflight"
     assert effect["receipt"] is None
-    assert rows(pending, "tasks")[0]["thread_id"] is None
-    with sqlite3.connect(pending) as db:
+    assert rows(pending_task, "tasks")[0]["thread_id"] is None
+    with sqlite3.connect(pending_task) as db:
         db.execute("DROP TRIGGER fail_receipt")
-    assert dispatch(config, pending)["effects_accepted"] == 1
+    assert dispatch(config, pending_task)["effects_accepted"] == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
 
 
@@ -533,22 +516,22 @@ def test_retry_disallowed_requester_refused_without_bb(uncertain, config_file, f
 
 
 @pytest.mark.parametrize("state", ["pending", "inflight", "accepted"])
-def test_retry_refuses_other_states(pending, config, fake_bb, state):
+def test_retry_refuses_other_states(pending_task, config, fake_bb, state):
     if state == "accepted":
-        dispatch(config, pending)
+        dispatch(config, pending_task)
     elif state == "inflight":
-        with sqlite3.connect(pending) as db:
+        with sqlite3.connect(pending_task) as db:
             db.execute("""CREATE TRIGGER fail_receipt BEFORE UPDATE OF thread_id ON tasks
                           BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
         with pytest.raises(sqlite3.IntegrityError):
-            dispatch(config, pending)
-    (effect,) = rows(pending, "effects")
+            dispatch(config, pending_task)
+    (effect,) = rows(pending_task, "effects")
     assert effect["state"] == state
     before = fake_bb.calls()
     with pytest.raises(SuperagentError, match="efeito em uncertain"):
-        retry_effect(config, pending, effect["id"], "alice")
+        retry_effect(config, pending_task, effect["id"], "alice")
     assert fake_bb.calls() == before
-    assert rows(pending, "effects") == [effect]
+    assert rows(pending_task, "effects") == [effect]
 
 
 def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):

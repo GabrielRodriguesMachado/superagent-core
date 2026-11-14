@@ -7,10 +7,10 @@ import pytest
 from conftest import CYCLE, rows
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from test_memory import close
-from test_router import MODEL, decision, other_issue, pending, router_config, router_file
+from test_router import decision, other_issue
 from test_router_agent import ScriptedModel, output, read_tools
 from test_triage_eval import case, execute
-from test_worker_summary import turns, worker
+from test_worker_summary import turns
 
 from superagent import cli, router_agent, store
 from superagent.config import Config, SuperagentError
@@ -91,13 +91,13 @@ def test_only_ai_messages_contribute():
 
 @pytest.mark.parametrize('kind', ['triage', 'summary', 'memory'])
 @pytest.mark.parametrize('outcome', ['valid', 'invalid', 'legacy', 'execution'])
-def test_core_records_usage_and_preserves_errors(worker, database, fake_bb, run_cycle, kind, outcome):
+def test_core_records_usage_and_preserves_errors(router_worker, database, fake_bb, run_cycle, kind, outcome):
     table = {'triage': 'router_decisions', 'summary': 'worker_summaries', 'memory': 'memory_calls'}[kind]
     if kind == 'triage':
-        run_cycle([other_issue()], selected_config=worker)
+        run_cycle([other_issue()], selected_config=router_worker)
     elif kind == 'summary':
         turns(fake_bb, 'Resposta')
-        dispatch(worker, database)
+        dispatch(router_worker, database)
     else:
         close(database)
     calls = []
@@ -117,7 +117,7 @@ def test_core_records_usage_and_preserves_errors(worker, database, fake_bb, run_
         'remember': lambda *_: [],
     }
     functions[{'triage': 'decide', 'summary': 'summarize', 'memory': 'remember'}[kind]] = respond
-    result = route(worker, database, **functions)
+    result = route(router_worker, database, **functions)
     assert len(calls) == 1
     saved = rows(database, table)
     if outcome == 'execution' and kind == 'triage':
@@ -129,7 +129,7 @@ def test_core_records_usage_and_preserves_errors(worker, database, fake_bb, run_
     expected = (None, None) if outcome in ('legacy', 'execution') else (1200, 90)
     assert (saved['input_tokens'], saved['output_tokens']) == expected
     assert bool(saved['error']) == (outcome in ('invalid', 'execution'))
-    report = next(row for row in usage(worker, database) if row['kind'] == kind)
+    report = next(row for row in usage(router_worker, database) if row['kind'] == kind)
     assert report['calls'] == 1
     assert report['failed_calls'] == int(outcome in ('invalid', 'execution'))
     if outcome == 'invalid':
@@ -142,12 +142,12 @@ def test_core_records_usage_and_preserves_errors(worker, database, fake_bb, run_
 
 @pytest.mark.parametrize('kind', ['triage', 'summary', 'memory'])
 @pytest.mark.parametrize('outcome', ['valid', 'missing', 'invalid_object', 'sdk_refusal', 'execution'])
-def test_agent_usage_on_success_and_failure(worker, database, fake_bb, run_cycle, monkeypatch, kind, outcome):
+def test_agent_usage_on_success_and_failure(router_worker, database, fake_bb, run_cycle, monkeypatch, kind, outcome):
     if kind == 'triage':
-        run_cycle([other_issue()], selected_config=worker)
+        run_cycle([other_issue()], selected_config=router_worker)
     elif kind == 'summary':
         turns(fake_bb, 'Resposta')
-        dispatch(worker, database)
+        dispatch(router_worker, database)
     else:
         close(database)
     name, value = {
@@ -172,7 +172,7 @@ def test_agent_usage_on_success_and_failure(worker, database, fake_bb, run_cycle
 
     model = (TimeoutModel if outcome == 'execution' else ScriptedModel)(responses=[tokens(message, 321, 45)])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
-    result = route(worker, database)
+    result = route(router_worker, database)
     table = {'triage': 'router_decisions', 'summary': 'worker_summaries', 'memory': 'memory_calls'}[kind]
     saved = rows(database, table)
     if kind == 'triage' and outcome == 'execution':
@@ -208,44 +208,6 @@ def test_invalid_prices(router_file, key, value):
     router_file.write_text('\n'.join(lines))
     with pytest.raises(SuperagentError, match='input_price_per_mtok e output_price_per_mtok'):
         Config.load(router_file)
-
-
-@pytest.fixture
-def usage_data(worker, database, fake_bb, run_cycle):
-    run_cycle([other_issue(8), other_issue(9), other_issue(10)], selected_config=worker)
-    responses = iter(
-        [AgentResult(decision('ignore'), 1000, 200), AgentResult(decision('ignore'), 3000, 400), decision('ignore')]
-    )
-    route(worker, database, decide=lambda *_: next(responses), clock=lambda: CYCLE)
-    turns(fake_bb, 'Resposta')
-    dispatch(worker, database)
-    route(worker, database, summarize=lambda *_: AgentResult({'summary': 'Resumo'}, 500, 50), clock=lambda: CYCLE)
-    dispatch(worker, database)
-    turns(fake_bb, 'Resposta', 'Resposta pendente')
-    dispatch(worker, database)
-    assert rows(database, 'worker_summaries')[-1]['attempted_at'] is None
-    close(database)
-
-    def fail(*_):
-        raise TimeoutError()
-
-    route(worker, database, remember=fail, clock=lambda: CYCLE)
-    route(worker, database, remember=lambda *_: AgentResult([], 800, 80), clock=lambda: CYCLE)
-    run_cycle([other_issue(11)], selected_config=worker)
-    route(
-        worker,
-        database,
-        decide=lambda *_: AgentResult(decision('ignore'), 100, 20),
-        clock=lambda: CYCLE + timedelta(days=1),
-    )
-    with sqlite3.connect(database) as db:
-        db.execute("INSERT INTO conversations VALUES ('other', 'other/repository', 1, 0)")
-        db.execute(
-            """INSERT INTO router_decisions (id, conversation_url, action, reason, model, created_at, input_tokens, output_tokens)
-                      VALUES ('other', 'other', 'ignore', 'Ruído', 'model', ?, 90000, 80000)""",
-            (CYCLE.isoformat(),),
-        )
-    return worker
 
 
 def test_usage_by_day_type_total_current_price_readonly(usage_data, database, router_file, capsys, monkeypatch):

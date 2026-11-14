@@ -9,9 +9,7 @@ import httpx
 import pytest
 from conftest import CYCLE, TOKEN, comment, rows
 from fake_github import Crash
-from test_router import URL, decision, other_issue, pending, router_config, router_file
-from test_usage import usage_data
-from test_worker_summary import worker
+from test_router import URL, decision, other_issue
 
 from superagent import store
 from superagent.route import route

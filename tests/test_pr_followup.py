@@ -129,33 +129,11 @@ class PRFeed:
 
 
 @pytest.fixture
-def feed():
-    return PRFeed()
-
-
-@pytest.fixture
 def poll(config, database, feed):
     def run(now=CYCLE + timedelta(days=1)):
         return ingest(config, database, transport=feed.transport, clock=lambda: now)
 
     return run
-
-
-@pytest.fixture
-def delivered(request, config, database, run_cycle, fake_bb, monkeypatch):
-    config = replace(config, approval=getattr(request, 'param', 'before_code'))
-    run_cycle([issue()])
-    monkeypatch.setenv('FAKE_BB_DATABASE', str(database))
-    dispatch(config, database)
-    (task,) = rows(database, 'tasks')
-    if config.approval == 'before_code':
-        fake_bb.configure(interactions=[interaction()])
-        sync(database)
-        approve(config, database, task['id'], 1, 'alice')
-    completed(fake_bb)
-    assert dispatch(config, database)['tasks_failed'] == []
-    assert rows(database, 'tasks')[0]['pr_number'] == 12
-    return config
 
 
 def test_membership_without_mention(delivered, database, poll, feed, fake_bb):

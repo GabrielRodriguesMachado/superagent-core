@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
-from test_router import MODEL, decision, router_config
+from test_router import MODEL, decision
 from test_router_agent import ScriptedModel, output
 
 from superagent import router_agent
