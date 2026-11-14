@@ -2,7 +2,8 @@ import json
 from contextlib import closing
 
 import pytest
-from conftest import comment, issue, rows
+from conftest import comment, rows
+from helpers import issue
 
 from superagent.dispatch import dispatch, recover, related_tasks, worker_prompt
 from superagent.store import connect

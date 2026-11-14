@@ -6,7 +6,8 @@ from threading import Event
 
 import httpx
 import pytest
-from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
+from conftest import BASELINE, comment, rows
+from helpers import CYCLE, TOKEN, issue
 
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch

@@ -5,49 +5,13 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, rows
-from test_pr_followup import PRFeed, actions_check, add_second_task, review
-from test_publication import completed
+from conftest import rows
+from helpers import BASE, CYCLE, DELIVERED, UPDATED, completed
+from test_pr_followup import actions_check, add_second_task, review
 
 from superagent import bb
 from superagent.dispatch import dispatch
 from superagent.ingest import Reconciliation, ingest
-
-DELIVERED = 'a' * 40
-UPDATED = 'b' * 40
-BASE = 'c' * 40
-
-
-class UpdateFeed(PRFeed):
-    def __init__(self):
-        super().__init__()
-        self.states[12] = {
-            'state': 'open',
-            'merged': False,
-            'mergeable': True,
-            'head': {'sha': UPDATED},
-            'base': {'ref': 'main', 'sha': BASE},
-        }
-        self.commits = {UPDATED: [DELIVERED, BASE]}
-        self.ancestors = {BASE}
-
-    def respond(self, request):
-        suffix = request.url.path.removeprefix('/repos/owner/project')
-        if suffix in self.failures:
-            return super().respond(request)
-        if not suffix:
-            data = {'default_branch': 'main'}
-        elif suffix.startswith('/commits/') and not suffix.endswith('/check-runs'):
-            commit = suffix.split('/')[-1]
-            data = {'sha': commit, 'parents': [{'sha': parent} for parent in self.commits.get(commit, [])]}
-        elif suffix.startswith('/compare/'):
-            parent, base = suffix.split('/')[-1].split('...')
-            assert base == BASE
-            data = {'merge_base_commit': {'sha': parent if parent in self.ancestors else 'd' * 40}}
-        else:
-            return super().respond(request)
-        self.calls.append(request)
-        return httpx.Response(200, json=data)
 
 
 def poll(config, database, feed, schedule=None, seconds=0):

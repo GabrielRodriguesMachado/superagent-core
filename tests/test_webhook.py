@@ -10,8 +10,9 @@ from http.client import HTTPConnection
 from threading import Event
 
 import pytest
-from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
-from test_pr_followup import PRFeed, actions_check, inline, review
+from conftest import BASELINE, comment, rows
+from helpers import CYCLE, TOKEN, PRFeed, issue
+from test_pr_followup import actions_check, inline, review
 
 from superagent import cli, webhook
 from superagent.config import SuperagentError

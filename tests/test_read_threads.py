@@ -6,8 +6,9 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, TOKEN, comment, issue, rows
+from conftest import comment, rows
 from fake_github import Crash
+from helpers import CYCLE, TOKEN, issue
 
 from superagent import bb, store
 from superagent.config import Config, ReviewConfig, SuperagentError

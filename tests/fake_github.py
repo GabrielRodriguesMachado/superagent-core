@@ -70,7 +70,7 @@ class FakeGitHub:
                 )
                 return httpx.Response(200, json=data, headers=headers)
             elif suffix.startswith('/issues/'):
-                from conftest import issue
+                from helpers import issue
 
                 number = int(suffix.split('/')[2])
                 data = issue(number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')

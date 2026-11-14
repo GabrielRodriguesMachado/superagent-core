@@ -7,9 +7,9 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, TOKEN, comment, rows
+from conftest import comment, rows
 from fake_github import Crash
-from test_plans import interaction
+from helpers import CYCLE, TOKEN, completed, interaction
 
 from superagent import bb, cli
 from superagent.dispatch import create_tells, dispatch, retry_effect
@@ -34,10 +34,6 @@ def pushes(fake_bb):
         for call in fake_bb.calls(['terminal', 'run'])
         if call['args'][8:] == ['git', 'push', '-u', 'origin', 'HEAD']
     ]
-
-
-def completed(fake_bb, status='completed', seq=1):
-    fake_bb.configure(logs={'thr_test_1': [{'seq': seq, 'type': 'turn/completed', 'data': {'status': status}}]})
 
 
 @pytest.fixture
@@ -495,7 +491,8 @@ def test_preparation_rechecks_local_readiness_after_external_reads(
 
 
 def test_comment_origin_waits_for_issue_title(database, config, run_cycle, fake_bb, fake_github):
-    from conftest import BASELINE, issue
+    from conftest import BASELINE
+    from helpers import issue
 
     run_cycle(comments=[comment()])
     dispatch(config, database)
@@ -522,7 +519,7 @@ def test_comment_origin_waits_for_issue_title(database, config, run_cycle, fake_
 def test_delivery_preparation_failure_does_not_block_other_tasks(
     database, config, config_file, run_cycle, fake_bb, fake_github, capsys
 ):
-    from conftest import issue
+    from helpers import issue
 
     from superagent.dispatch import create_tasks
 
@@ -576,7 +573,7 @@ def test_delivery_preparation_failure_does_not_block_other_tasks(
 def test_preparation_rate_limit_keeps_deadline_and_blocks_spawn(
     ready, database, config, run_cycle, fake_bb, fake_github
 ):
-    from conftest import issue
+    from helpers import issue
 
     run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
     fake_github.failures[('GET', '')] = httpx.Response(429, headers={'retry-after': '120'})

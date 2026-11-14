@@ -4,10 +4,10 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, rows
-from test_branch_update import DELIVERED, UPDATED, poll
+from conftest import rows
+from helpers import CYCLE, DELIVERED, UPDATED, completed
+from test_branch_update import poll
 from test_pr_followup import add_second_task
-from test_publication import completed
 
 from superagent import store, watchdog
 from superagent.dispatch import dispatch

@@ -3,8 +3,9 @@ import sqlite3
 from dataclasses import replace
 
 import pytest
-from conftest import comment, issue, rows
-from test_publication import completed, effects
+from conftest import comment, rows
+from helpers import completed, issue
+from test_publication import effects
 
 from superagent import cli
 from superagent.config import SuperagentError
@@ -129,7 +130,7 @@ def test_recovery_queue_and_retry(failed_worker, database, fake_bb):
 
 
 def test_recovered_worker_resumes_delivery(failed_worker, database, fake_bb, fake_github):
-    from test_plans import interaction
+    from helpers import interaction
 
     from superagent.plans import approve
 

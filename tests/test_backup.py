@@ -5,7 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from conftest import CYCLE, issue
+from helpers import CYCLE, issue
 
 from superagent import backup, store
 from superagent.config import SuperagentError

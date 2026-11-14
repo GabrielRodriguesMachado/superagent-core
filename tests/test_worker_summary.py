@@ -6,38 +6,16 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from conftest import CYCLE, comment, issue, restore_v16_plans, rows
+from conftest import comment, restore_v16_plans, rows
 from fake_github import Crash
+from helpers import CYCLE, MODEL, decision, issue, turns
 from langchain_core.messages import AIMessage
 from test_publication import SHA, effects, pushes
-from test_router import MODEL, decision
 from test_router_agent import ScriptedModel
 
 from superagent import cli, router_agent, store
 from superagent.dispatch import dispatch
 from superagent.route import route
-
-
-def turns(fake_bb, *texts):
-    events = []
-    for index, text in enumerate(texts):
-        seq = index * 4
-        events.append({'seq': seq + 1, 'type': 'turn/started', 'data': {}})
-        events.append(
-            {
-                'seq': seq + 2,
-                'type': 'item/completed',
-                'data': {'item': {'type': 'agentMessage', 'text': 'Mensagem intermediária'}},
-            }
-        )
-        if text is not None:
-            events.append(
-                {'seq': seq + 3, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}}
-            )
-        else:
-            events.pop()
-        events.append({'seq': seq + 4, 'type': 'turn/completed', 'data': {'status': 'completed'}})
-    fake_bb.configure(logs={'thr_test_1': events})
 
 
 def route_summary(config, database, summarize, **kwargs):
@@ -505,7 +483,7 @@ def test_sdk_invalid_summary_is_reported_by_route(
 def test_before_code_delivers_new_commits_and_summaries_per_turn(
     router_config, database, run_cycle, fake_bb, fake_github
 ):
-    from test_plans import interaction
+    from helpers import interaction
 
     from superagent.plans import approve, sync
 

@@ -2,8 +2,8 @@ import sqlite3
 from datetime import UTC, datetime
 
 import pytest
-from conftest import issue, rows
-from test_plans import interaction
+from conftest import rows
+from helpers import interaction, issue
 
 from superagent import bb, store
 from superagent.dispatch import dispatch

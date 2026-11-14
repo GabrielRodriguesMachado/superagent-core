@@ -7,9 +7,8 @@ from datetime import datetime
 import httpx
 import pytest
 from conftest import comment, rows
+from helpers import completed, interaction
 from test_message_plans import finish
-from test_plans import interaction
-from test_publication import completed
 from test_watchdog import at, failed, warnings
 
 from superagent import store

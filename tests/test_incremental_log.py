@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import rows
-from test_plans import interaction
+from helpers import interaction
 from test_publication import pushes
 
 from superagent.dispatch import dispatch

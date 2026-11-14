@@ -8,6 +8,20 @@ from pathlib import Path
 
 import httpx
 import pytest
+from helpers import (
+    CYCLE,
+    MODEL,
+    TOKEN,
+    PRFeed,
+    UpdateFeed,
+    close,
+    completed,
+    decision,
+    interaction,
+    issue,
+    other_issue,
+    turns,
+)
 
 from superagent.config import BBConfig, Config, RouterConfig
 from superagent.dispatch import create_tasks, dispatch
@@ -18,24 +32,6 @@ from superagent.store import connect
 from superagent.usage import AgentResult
 
 BASELINE = datetime(2026, 1, 1, tzinfo=UTC)
-CYCLE = datetime(2026, 1, 2, tzinfo=UTC)
-TOKEN = "test-secret-never-disclose"
-
-
-def issue(**changes):
-    return {
-        "id": 123,
-        "number": 7,
-        "url": "https://api.github.com/repos/owner/project/issues/7",
-        "user": {"login": "Alice"},
-        "title": "Pedido",
-        "body": "Por favor, @robot revise isto.",
-        "state": "open",
-        "closed_at": None,
-        "created_at": "2026-01-01T12:00:00Z",
-        "updated_at": "2026-01-01T12:00:00Z",
-        **changes,
-    }
 
 
 def comment(**changes):
@@ -248,8 +244,6 @@ def worker(database, config, run_cycle, monkeypatch):
 
 @pytest.fixture
 def plan(worker, database, fake_bb):
-    from test_plans import interaction
-
     fake_bb.configure(interactions=[interaction()])
     assert sync(database)["revisions_created"] == 1
     return rows(database, "plan_revisions")[0]
@@ -257,8 +251,6 @@ def plan(worker, database, fake_bb):
 
 @pytest.fixture
 def router_config(config):
-    from test_router import MODEL
-
     return replace(config, policy='router', router=RouterConfig(MODEL, 100, 10, 0.10, 0.50))
 
 
@@ -287,16 +279,11 @@ def router_worker(router_config, database, run_cycle):
 
 @pytest.fixture
 def feed():
-    from test_pr_followup import PRFeed
-
     return PRFeed()
 
 
 @pytest.fixture
 def delivered(request, config, database, run_cycle, fake_bb, monkeypatch):
-    from test_plans import interaction
-    from test_publication import completed
-
     config = replace(config, approval=getattr(request, 'param', 'before_code'))
     run_cycle([issue()])
     monkeypatch.setenv('FAKE_BB_DATABASE', str(database))
@@ -314,17 +301,11 @@ def delivered(request, config, database, run_cycle, fake_bb, monkeypatch):
 
 @pytest.fixture
 def update_feed():
-    from test_branch_update import UpdateFeed
-
     return UpdateFeed()
 
 
 @pytest.fixture
 def usage_data(router_worker, database, fake_bb, run_cycle):
-    from test_memory import close
-    from test_router import decision, other_issue
-    from test_worker_summary import turns
-
     run_cycle([other_issue(8), other_issue(9), other_issue(10)], selected_config=router_worker)
     responses = iter(
         [AgentResult(decision('ignore'), 1000, 200), AgentResult(decision('ignore'), 3000, 400), decision('ignore')]

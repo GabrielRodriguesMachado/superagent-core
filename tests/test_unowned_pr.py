@@ -6,8 +6,9 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
-from test_pr_followup import PR_URL, PRFeed, check, inline, review
+from conftest import BASELINE, comment, rows
+from helpers import CYCLE, TOKEN, PRFeed, issue
+from test_pr_followup import PR_URL, check, inline, review
 
 from superagent import store
 from superagent.config import RouterConfig, SuperagentError

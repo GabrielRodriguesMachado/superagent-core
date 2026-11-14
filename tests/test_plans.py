@@ -6,22 +6,13 @@ import sys
 from datetime import datetime
 
 import pytest
-from conftest import issue, rows
+from conftest import rows
+from helpers import interaction, issue
 
 from superagent import bb, cli
 from superagent.dispatch import dispatch
 from superagent.plans import approve, sync
 from superagent.store import MIGRATION_V2, SCHEMA_V1, list_plans
-
-
-def interaction(identifier="plan-1", *, kind="plan", text="Implementar o pedido", **changes):
-    return {
-        "id": identifier,
-        "threadId": "thr_test_1",
-        "status": "pending",
-        "payload": {"kind": "approval", "subject": {"kind": kind, kind: text}},
-        **changes,
-    }
 
 
 def calls(fake_bb, action):

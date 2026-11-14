@@ -1,0 +1,183 @@
+import sqlite3
+from datetime import UTC, datetime
+
+import httpx
+
+CYCLE = datetime(2026, 1, 2, tzinfo=UTC)
+TOKEN = "test-secret-never-disclose"
+MODEL = 'anthropic:claude-haiku-5-5'
+URL = 'https://api.github.com/repos/owner/project/issues/7'
+DELIVERED = 'a' * 40
+UPDATED = 'b' * 40
+BASE = 'c' * 40
+CYCLE_ISO = CYCLE.isoformat()
+
+
+def issue(**changes):
+    return {
+        "id": 123,
+        "number": 7,
+        "url": "https://api.github.com/repos/owner/project/issues/7",
+        "user": {"login": "Alice"},
+        "title": "Pedido",
+        "body": "Por favor, @robot revise isto.",
+        "state": "open",
+        "closed_at": None,
+        "created_at": "2026-01-01T12:00:00Z",
+        "updated_at": "2026-01-01T12:00:00Z",
+        **changes,
+    }
+
+
+def interaction(identifier="plan-1", *, kind="plan", text="Implementar o pedido", **changes):
+    return {
+        "id": identifier,
+        "threadId": "thr_test_1",
+        "status": "pending",
+        "payload": {"kind": "approval", "subject": {"kind": kind, kind: text}},
+        **changes,
+    }
+
+
+def decision(action='start_task', **changes):
+    return {'action': action, 'reason': 'Pedido claro.', 'question': None, **changes}
+
+
+def other_issue(number=8, **changes):
+    return issue(
+        id=number, number=number, url=URL.rsplit('/', 1)[0] + f'/{number}', body='Corrija o cálculo.', **changes
+    )
+
+
+class PRFeed:
+    def __init__(self):
+        self.issues = []
+        self.comments = []
+        self.inline = []
+        self.reviews = {}
+        self.checks = {}
+        self.states = {}
+        self.failures = {}
+        self.downloads = {}
+        self.calls = []
+        self.transport = httpx.MockTransport(self.respond)
+
+    def respond(self, request):
+        self.calls.append(request)
+        assert request.method == 'GET'
+        assert all(value == 30 for value in request.extensions['timeout'].values())
+        if str(request.url) in self.downloads:
+            assert 'authorization' not in request.headers
+            response = self.downloads[str(request.url)]
+            if isinstance(response, Exception):
+                raise response
+            return response
+        assert request.headers['authorization'] == f'Bearer {TOKEN}'
+        suffix = request.url.path.removeprefix('/repos/owner/project')
+        if suffix in self.failures:
+            response = self.failures[suffix]
+            if isinstance(response, Exception):
+                raise response
+            return response
+        if suffix == '/issues':
+            data = self.issues
+        elif suffix == '/issues/comments':
+            data = self.comments
+        elif suffix == '/pulls/comments':
+            data = self.inline
+        elif suffix.startswith('/issues/'):
+            number = int(suffix.split('/')[2])
+            return httpx.Response(
+                200,
+                json=issue(
+                    number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}', pull_request={}
+                ),
+            )
+        elif suffix.startswith('/pulls/'):
+            number = int(suffix.split('/')[2])
+            if suffix.endswith('/reviews'):
+                data = self.reviews.get(number, [])
+            else:
+                return httpx.Response(200, json=self.states.get(number, {'state': 'open', 'merged': False}))
+        elif suffix.startswith('/commits/') and suffix.endswith('/check-runs'):
+            data = self.checks.get(suffix.split('/')[2], [])
+        else:
+            raise AssertionError(str(request.url))
+        page = int(request.url.params.get('page', '1'))
+        headers = (
+            {'Link': f'<{request.url.copy_set_param("page", str(page + 1))}>; rel="next"'}
+            if len(data) > page * 100
+            else {}
+        )
+        result = data[(page - 1) * 100 : page * 100]
+        if suffix.endswith('/check-runs'):
+            result = {'total_count': len(data), 'check_runs': result}
+        return httpx.Response(200, json=result, headers=headers)
+
+    def paths(self):
+        return [request.url.path.removeprefix('/repos/owner/project') for request in self.calls]
+
+
+class UpdateFeed(PRFeed):
+    def __init__(self):
+        super().__init__()
+        self.states[12] = {
+            'state': 'open',
+            'merged': False,
+            'mergeable': True,
+            'head': {'sha': UPDATED},
+            'base': {'ref': 'main', 'sha': BASE},
+        }
+        self.commits = {UPDATED: [DELIVERED, BASE]}
+        self.ancestors = {BASE}
+
+    def respond(self, request):
+        suffix = request.url.path.removeprefix('/repos/owner/project')
+        if suffix in self.failures:
+            return super().respond(request)
+        if not suffix:
+            data = {'default_branch': 'main'}
+        elif suffix.startswith('/commits/') and not suffix.endswith('/check-runs'):
+            commit = suffix.split('/')[-1]
+            data = {'sha': commit, 'parents': [{'sha': parent} for parent in self.commits.get(commit, [])]}
+        elif suffix.startswith('/compare/'):
+            parent, base = suffix.split('/')[-1].split('...')
+            assert base == BASE
+            data = {'merge_base_commit': {'sha': parent if parent in self.ancestors else 'd' * 40}}
+        else:
+            return super().respond(request)
+        self.calls.append(request)
+        return httpx.Response(200, json=data)
+
+
+def completed(fake_bb, status='completed', seq=1):
+    fake_bb.configure(logs={'thr_test_1': [{'seq': seq, 'type': 'turn/completed', 'data': {'status': status}}]})
+
+
+def turns(fake_bb, *texts):
+    events = []
+    for index, text in enumerate(texts):
+        seq = index * 4
+        events.append({'seq': seq + 1, 'type': 'turn/started', 'data': {}})
+        events.append(
+            {
+                'seq': seq + 2,
+                'type': 'item/completed',
+                'data': {'item': {'type': 'agentMessage', 'text': 'Mensagem intermediária'}},
+            }
+        )
+        if text is not None:
+            events.append(
+                {'seq': seq + 3, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}}
+            )
+        else:
+            events.pop()
+        events.append({'seq': seq + 4, 'type': 'turn/completed', 'data': {'status': 'completed'}})
+    fake_bb.configure(logs={'thr_test_1': events})
+
+
+def close(database, task_id=None, reason='merged', when=CYCLE_ISO):
+    with sqlite3.connect(database) as db:
+        db.execute(
+            'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = COALESCE(?, id)', (when, reason, task_id)
+        )

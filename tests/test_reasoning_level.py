@@ -1,5 +1,6 @@
 import pytest
-from conftest import comment, issue
+from conftest import comment
+from helpers import issue
 
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch

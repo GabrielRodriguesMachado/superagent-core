@@ -5,8 +5,9 @@ import sys
 from dataclasses import replace
 
 import pytest
-from conftest import comment, issue, rows
-from test_plans import calls, interaction
+from conftest import comment, rows
+from helpers import interaction, issue
+from test_plans import calls
 from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
 

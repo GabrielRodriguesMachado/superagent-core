@@ -5,8 +5,8 @@ import subprocess
 import sys
 
 import pytest
-from conftest import comment, issue, rows
-from test_plans import interaction
+from conftest import comment, rows
+from helpers import interaction, issue
 
 from superagent import bb, cli
 from superagent.config import SuperagentError

@@ -10,9 +10,10 @@ from threading import Event
 
 import httpx
 import pytest
-from conftest import CYCLE, TOKEN, comment, rows
+from conftest import comment, rows
 from fake_github import Crash
-from test_router import URL, ask, decision, other_issue
+from helpers import CYCLE, TOKEN, URL, decision, other_issue
+from test_router import ask
 
 from superagent import cli, store
 from superagent.config import SuperagentError
