@@ -522,7 +522,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 else:
                     accept(db, effect, thread_id)
         reconcile(db, config.bb.project, api, readings=True)
-        reviews = read_threads.dispatch(db, config, api, clock)
+        reviews = read_threads.dispatch(db, config, api, clock, failures)
         # O envio pode ter acabado de tornar um efeito incerto.
         watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
         counts = dict(db.execute("SELECT state, COUNT(*) FROM effects GROUP BY state"))
