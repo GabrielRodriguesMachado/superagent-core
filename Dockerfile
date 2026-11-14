@@ -36,6 +36,9 @@ COPY --from=app-deps /app/.venv /app/.venv
 
 FROM python:3.12-slim-bookworm AS tests
 LABEL io.superagent.project=superagent-core
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN pip install --no-cache-dir uv==0.12.19
 COPY pyproject.toml uv.lock ./

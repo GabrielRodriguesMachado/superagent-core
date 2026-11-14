@@ -1,0 +1,31 @@
+name: Docker images
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - pyproject.toml
+      - uv.lock
+      - .dockerignore
+      - .github/workflows/docker.yml
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build app-core
+        run: docker build --target app-core -t superagent-core-app-core .
+      - name: Build app
+        run: docker build --target app -t superagent-core-app .
+      - name: Build tests
+        run: docker build --target tests -t superagent-core-tests .
+      - name: Check app-core CLI
+        run: docker run --rm superagent-core-app-core --help
+      - name: Check app CLI
+        run: docker run --rm superagent-core-app --help
+      - name: Run tests
+        run: docker run --rm --network none --tmpfs /tmp:exec superagent-core-tests
