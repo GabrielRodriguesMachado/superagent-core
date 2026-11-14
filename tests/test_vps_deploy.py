@@ -27,3 +27,13 @@ def test_vps_compose_uses_environment_references_for_secrets():
         assert values == [f'${{{name}:-}}'], name
     assert '      secrets: [GIT_AUTH_TOKEN]' in compose.splitlines()
     assert '\nsecrets:\n  GIT_AUTH_TOKEN:\n    environment: SUPERAGENT_GITHUB_TOKEN\n' in compose
+
+
+def test_vps_backups_have_persistent_volume_and_run_option():
+    compose = (DEPLOY / 'compose.yml').read_text()
+    assert '      - nucleo_copias:/backups' in compose.splitlines()
+    assert '  nucleo_copias:' in compose.split('\nvolumes:\n')[1].splitlines()
+    start = (DEPLOY / 'start.sh').read_text().replace('\\\n', '')
+    command = next(line for line in start.splitlines() if line.startswith('exec /app/.venv/bin/python'))
+    assert '-m superagent.cli run ' in command
+    assert '--backup-dir /backups' in command

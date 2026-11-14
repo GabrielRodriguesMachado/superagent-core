@@ -1,0 +1,52 @@
+import re
+import sqlite3
+import tempfile
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .config import SuperagentError
+from .store import SCHEMA_VERSION
+
+BACKUP_NAME = re.compile(r"state-(\d{8}T\d{6}Z)-v\d+\.sqlite3")
+
+
+def backup(database, directory, interval, keep, *, before_migration=False, clock=lambda: datetime.now(UTC)):
+    temporary = None
+    try:
+        if not database.exists():
+            return None
+        now = clock().astimezone(UTC)
+        directory.mkdir(parents=True, exist_ok=True)
+        copies = []
+        for path in directory.iterdir():
+            match = BACKUP_NAME.fullmatch(path.name)
+            if match and path.is_file():
+                try:
+                    created = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+                except ValueError:
+                    continue
+                copies.append((created, path))
+        copies.sort(reverse=True)
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as source:
+            version = source.execute("PRAGMA user_version").fetchone()[0]
+            if not (before_migration and version < SCHEMA_VERSION):
+                if copies and (now - copies[0][0]).total_seconds() < interval:
+                    return None
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=".backup-", suffix=".tmp", delete=False) as file:
+                temporary = Path(file.name)
+            with closing(sqlite3.connect(temporary)) as destination:
+                source.backup(destination)
+                if destination.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise SuperagentError("A cópia não passou no integrity_check.")
+                version = destination.execute("PRAGMA user_version").fetchone()[0]
+            final = directory / f"state-{now:%Y%m%dT%H%M%SZ}-v{version}.sqlite3"
+            temporary.replace(final)
+        copies = [(created, path) for created, path in copies if path != final]
+        copies.append((now, final))
+        for _, path in sorted(copies, reverse=True)[keep:]:
+            path.unlink()
+        return {"file": final.name, "size": final.stat().st_size, "schema_version": version}
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

@@ -1,17 +1,19 @@
 import json
 import selectors
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 from conftest import CYCLE, TOKEN, issue, rows
 from test_publication import completed, pushes
 
-from superagent import cli
+from superagent import backup, cli, store
 from superagent.ingest import ingest
 
 
@@ -206,3 +208,200 @@ def test_loop_ingests_spawns_and_delivers(config_file, database, run_cycle, fake
     assert task['pr_number'] == 12 and task['last_delivered_commit'] == 'a' * 40
     assert TOKEN not in json.dumps(lines) + json.dumps(fake_bb.calls())
     assert TOKEN.encode() not in database.read_bytes()
+
+
+@pytest.mark.parametrize('option', ['--backup-interval', '--backup-keep'])
+@pytest.mark.parametrize('value', ['0', '-1', '1.5', 'texto'])
+def test_backup_options_require_positive_integers(config_file, database, tmp_path, capsys, option, value):
+    with pytest.raises(SystemExit) as error:
+        cli.main(arguments(config_file, database) + ['--backup-dir', str(tmp_path / 'backups'), option, value])
+    assert error.value.code == 2
+    assert option in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('option, value', [('--backup-interval', '86400'), ('--backup-keep', '7')])
+def test_backup_options_require_directory_before_loading_config(tmp_path, capsys, option, value):
+    before = set(tmp_path.iterdir())
+    with pytest.raises(SystemExit) as error:
+        cli.main(arguments(tmp_path / 'missing.toml', tmp_path / 'missing.sqlite3') + [option, value])
+    assert error.value.code == 2
+    assert '--backup-dir' in capsys.readouterr().err
+    assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize(
+    'options, interval, keep', [([], 86400, 7), (['--backup-interval', '60', '--backup-keep', '2'], 60, 2)]
+)
+def test_backup_cli_defaults_and_explicit_values(config_file, database, tmp_path, monkeypatch, options, interval, keep):
+    directory = tmp_path / 'backups'
+    calls = []
+
+    def run(config, path, cycle_interval, **kwargs):
+        calls.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(cli, 'run', run)
+    assert cli.main(arguments(config_file, database) + ['--backup-dir', str(directory), *options]) == 0
+    assert len(calls) == 1
+    assert calls[0]['backup_dir'] == directory
+    assert calls[0]['backup_interval'] == interval
+    assert calls[0]['backup_keep'] == keep
+
+
+def test_run_checks_backup_each_cycle_without_copying_each_cycle(config, database, tmp_path, monkeypatch, capsys):
+    directory = tmp_path / 'backups'
+    now = CYCLE
+
+    def advance():
+        nonlocal now
+        now += timedelta(seconds=30)
+
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(3, advance))
+    observed = []
+
+    def ingest(*args):
+        observed.append(len(list(directory.iterdir())))
+        return {}
+
+    monkeypatch.setattr(cli, 'ingest', ingest)
+    monkeypatch.setattr(cli, 'sync', lambda *_: {})
+    monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
+    assert cli.run(config, database, 30, backup_dir=directory, backup_interval=60, clock=lambda: now) == 0
+    assert observed == [1, 1, 2]
+    logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    copies = [line for line in logs if line['step'] == 'backup']
+    assert len(copies) == 2
+    for line, instant in zip(copies, [CYCLE, CYCLE + timedelta(seconds=60)], strict=True):
+        result = line['result']
+        assert result['file'] == f'state-{instant:%Y%m%dT%H%M%SZ}-v{store.SCHEMA_VERSION}.sqlite3'
+        assert result['size'] == (directory / result['file']).stat().st_size
+        assert result['schema_version'] == store.SCHEMA_VERSION
+
+
+@pytest.mark.parametrize('version', [28, 29])
+@pytest.mark.parametrize('with_webhook', [False, True])
+def test_startup_backup_precedes_migration_even_with_recent_copy(
+    config, tmp_path, monkeypatch, capsys, version, with_webhook
+):
+    database = tmp_path / 'legacy.sqlite3'
+    directory = tmp_path / 'backups'
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript(store.SCHEMA_V1)
+        for number in range(2, version + 1):
+            db.executescript(getattr(store, f'MIGRATION_V{number}'))
+    recent = backup.backup(database, directory, 86400, 7, clock=lambda: CYCLE - timedelta(seconds=1))
+    checked = []
+
+    def open_database(stage):
+        paths = sorted(directory.iterdir())
+        assert len(paths) == (2 if version == 28 else 1)
+        for path in paths:
+            with closing(sqlite3.connect(path)) as db:
+                assert db.execute('PRAGMA user_version').fetchone()[0] == version
+                assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+        with closing(store.connect(database)) as db:
+            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        checked.append(stage)
+        return {}
+
+    class Receiver:
+        def __init__(self, *args):
+            open_database('webhook')
+
+        def start(self):
+            return None
+
+        def server_close(self):
+            pass
+
+    cycles = Cycles(1)
+    cycles.clear = lambda: None
+    monkeypatch.setattr(cli, 'Event', lambda: cycles)
+    monkeypatch.setattr(cli, 'WebhookServer', Receiver)
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', TOKEN)
+    monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: open_database('ingest'))
+    monkeypatch.setattr(cli, 'sync', lambda *_: {})
+    monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
+    assert (
+        cli.run(
+            config,
+            database,
+            60,
+            backup_dir=directory,
+            webhook_port=8000 if with_webhook else None,
+            reconcile_interval=600 if with_webhook else None,
+            clock=lambda: CYCLE,
+        )
+        == 0
+    )
+    assert checked == (['webhook', 'ingest'] if with_webhook else ['ingest'])
+    assert (directory / recent['file']).exists()
+    logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert sum(line['step'] == 'backup' for line in logs) == (1 if version == 28 else 0)
+
+
+@pytest.mark.parametrize('failure', ['permission', 'integrity'])
+def test_backup_failure_logs_cleans_and_retries_without_blocking_steps(
+    config, database, tmp_path, monkeypatch, capsys, failure
+):
+    directory = tmp_path / 'backups'
+    failing = True
+
+    def recover():
+        nonlocal failing
+        failing = False
+
+    original_temporary = backup.tempfile.NamedTemporaryFile
+    original_connect = sqlite3.connect
+
+    def temporary(**kwargs):
+        if failing and failure == 'permission':
+            raise PermissionError('destino sem permissão de escrita')
+        return original_temporary(**kwargs)
+
+    class Connection(sqlite3.Connection):
+        def execute(self, statement, *args):
+            if failing and failure == 'integrity' and statement == 'PRAGMA integrity_check':
+                return super().execute("SELECT 'corrompido'")
+            return super().execute(statement, *args)
+
+    monkeypatch.setattr(backup.tempfile, 'NamedTemporaryFile', temporary)
+    monkeypatch.setattr(
+        backup.sqlite3, 'connect', lambda *args, **kwargs: original_connect(*args, factory=Connection, **kwargs)
+    )
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(2, recover))
+    calls = []
+    for step in ('ingest', 'sync', 'dispatch'):
+
+        def execute(*args, step=step):
+            assert not list(directory.glob('.backup-*'))
+            assert len(list(directory.iterdir())) == (0 if failing else 1)
+            calls.append(step)
+            return {}
+
+        monkeypatch.setattr(cli, step, execute)
+    assert cli.run(config, database, 60, backup_dir=directory, clock=lambda: CYCLE) == 0
+    assert calls == ['ingest', 'sync', 'dispatch'] * 2
+    logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    errors = [line for line in logs if 'error' in line]
+    assert errors and all(line['step'] == 'backup' for line in errors)
+    assert any(line['step'] == 'backup' and 'result' in line for line in logs)
+
+
+@pytest.mark.parametrize('enabled, exists', [(False, True), (True, False)])
+def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
+    config, database, tmp_path, monkeypatch, capsys, enabled, exists
+):
+    if not exists:
+        database.unlink()
+    directory = tmp_path / 'backups'
+    before = set(tmp_path.iterdir())
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    for step in ('ingest', 'sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {})
+    assert cli.run(config, database, 60, backup_dir=directory if enabled else None) == 0
+    assert set(tmp_path.iterdir()) == before
+    assert not directory.exists()
+    logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line['step'] for line in logs] == ['ingest', 'sync', 'dispatch']
+    assert all('error' not in line for line in logs)

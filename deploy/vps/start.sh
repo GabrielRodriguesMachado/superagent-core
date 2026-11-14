@@ -25,4 +25,4 @@ done
 echo "Máquina do BB conectada."
 [ "${SUPERAGENT_RUN:-0}" = 1 ] || exec sleep infinity
 exec /app/.venv/bin/python -m superagent.cli run --config /data/config.toml --database /data/state.sqlite3 \
-  --interval 60 --webhook-port 38990 --reconcile-interval 300
+  --interval 60 --webhook-port 38990 --reconcile-interval 300 --backup-dir /backups
