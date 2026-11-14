@@ -100,6 +100,7 @@ def run(config: Config, database: Path, interval: int, *, webhook_port=None, rec
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("version", help="Mostra o commit em execução em JSON")
     run_parser = commands.add_parser("run", help="Executa ingest, sync e dispatch continuamente")
     run_parser.add_argument("--config", required=True, type=Path)
     run_parser.add_argument("--database", required=True, type=Path)
@@ -164,6 +165,9 @@ def main(argv=None) -> int:
     forget_parser.add_argument("--config", required=True, type=Path)
     forget_parser.add_argument("--database", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.command == "version":
+        print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
+        return 0
     if args.command == "run":
         if (args.webhook_port is None) != (args.reconcile_interval is None):
             parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
