@@ -38,6 +38,39 @@ def positive_port(value):
     return port
 
 
+def format_tasks(tasks, now):
+    labels = {
+        "thread_error": "thread em erro",
+        "pending_command": "comando aguardando aprovação",
+        "uncertain_effect": "efeito incerto",
+        "pending_plan": "plano aguardando aprovação",
+        "pr_head_diverged": "cabeça do PR divergente",
+        "stale_pr": "PR sem atividade",
+    }
+
+    def elapsed(since):
+        minutes = int((now - datetime.fromisoformat(since)).total_seconds() // 60)
+        days, minutes = divmod(minutes, 1440)
+        hours, minutes = divmod(minutes, 60)
+        return " ".join([*([f"{days}d"] if days else []), *([f"{hours}h"] if hours else []), f"{minutes}min"])
+
+    groups = {"Em andamento": [], "Paradas ou aguardando": []}
+    for task in tasks:
+        if task["closed_at"] is not None:
+            continue
+        reasons = task["stalled_reasons"]
+        stopped = any(reason["reason"] != "stale_pr" for reason in reasons)
+        details = [f"{labels[reason['reason']]} há {elapsed(reason['first_seen_at'])}" for reason in reasons]
+        if not stopped:
+            details.insert(0, f"aberta há {elapsed(task['created_at'])}; sem parada registrada")
+        url = task["conversation_url"].replace("https://api.github.com/repos/", "https://github.com/", 1)
+        title = " ".join((task["title"] or "").split()) or "Título não registrado"
+        groups["Paradas ou aguardando" if stopped else "Em andamento"].append(
+            f"#{task['number']} — {title} — {'; '.join(details)}\n  {url}"
+        )
+    return "\n\n".join(f"{heading}\n" + "\n".join(lines or ["Nenhuma tarefa."]) for heading, lines in groups.items())
+
+
 def run(
     config: Config,
     database: Path,
@@ -174,8 +207,9 @@ def main(argv=None) -> int:
     dispatch_parser = commands.add_parser("dispatch", help="Executa um ciclo de despacho ao BB")
     dispatch_parser.add_argument("--config", required=True, type=Path)
     dispatch_parser.add_argument("--database", required=True, type=Path)
-    tasks_parser = commands.add_parser("tasks", help="Lista tarefas em JSON")
+    tasks_parser = commands.add_parser("tasks", help="Lista tarefas em JSON ou texto simples, só leitura")
     tasks_parser.add_argument("--database", required=True, type=Path)
+    tasks_parser.add_argument("--format", choices=("json", "text"), default="json")
     effects_parser = commands.add_parser("effects", help="Lista os efeitos de uma tarefa em JSON")
     effects_parser.add_argument("task")
     effects_parser.add_argument("--database", required=True, type=Path)
@@ -258,7 +292,10 @@ def main(argv=None) -> int:
         elif args.command == "forget":
             result = forget(Config.load(args.config), args.database, args.note, args.requester)
         elif args.command == "tasks":
-            result = list_tasks(args.database)
+            result = list_tasks(args.database, include_issue=args.format == "text")
+            if args.format == "text":
+                print(format_tasks(result, datetime.now(UTC)))
+                return 0
         elif args.command == "deliveries":
             result = list_deliveries(args.database, args.state)
         else:

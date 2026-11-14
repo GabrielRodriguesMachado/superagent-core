@@ -909,6 +909,30 @@ O limite da API mantém o prazo compartilhado e interrompe a preparação das en
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
+### Resumo textual das tarefas
+
+```sh
+uv run python -m superagent.cli tasks --database superagent.sqlite3 --format text
+```
+
+O formato padrão continua sendo JSON; `--format json` também o seleciona explicitamente.
+O formato `text` lista somente tarefas abertas, com número, título e endereço da issue de origem, sem o identificador interno da tarefa.
+Ele usa o título mais recente registrado no banco. Sem título disponível, mostra `Título não registrado`.
+Ele separa as tarefas em dois grupos:
+
+- `Em andamento`: sem parada registrada, com o tempo desde a criação da tarefa.
+- `Paradas ou aguardando`: com ocorrência aberta de erro de thread, comando pendente, efeito incerto, plano pendente ou divergência da cabeça do PR.
+
+Cada motivo mostra o tempo desde sua primeira observação persistida (`first_seen_at`).
+Motivos simultâneos aparecem separadamente; ocorrências resolvidas não aparecem.
+A ocorrência `stale_pr` mostra o tempo sem atividade do PR como informação adicional, sem classificar a tarefa como parada.
+Essa ocorrência pode existir antes do prazo de aviso do vigia.
+As durações usam dias, horas e minutos completos. Um grupo vazio mostra `Nenhuma tarefa.`.
+
+O relatório usa a última observação persistida. `Em andamento` não comprova execução atual no worker.
+O comando não exige configuração ou credenciais, não consulta serviços externos e abre o banco somente para leitura.
+Ele não cria banco, não executa migrações e não altera registros. Falhas de acesso mantêm o código de saída 1.
+
 ### Eventos seguintes
 
 Antes de qualquer chamada externa do envio, o núcleo grava `inflight` e faz commit.
