@@ -1370,13 +1370,17 @@ docker image prune --all --force --filter 'label=io.superagent.project=superagen
 
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
+O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.
+Ele constrói `app-core`, `app` e `tests`, verifica `--help` nas duas imagens de aplicação e executa a suíte completa na imagem `tests`.
+A suíte roda sem rede, com `/tmp` em memória e permissão de execução (`--tmpfs /tmp:exec`).
+O workflow não publica imagens e não integra os checks obrigatórios da `main`, pois não roda em todos os pull requests.
 
 ```sh
 uv run --frozen --all-groups python -m pytest -q
 uv run --frozen --all-groups ruff check .
 uv run --frozen --all-groups ruff format .
 docker build --target tests -t superagent-core-tests .
-docker run --rm --network none superagent-core-tests
+docker run --rm --network none --tmpfs /tmp:exec superagent-core-tests
 docker build --target app -t superagent-core-app .
 docker build --target app-core -t superagent-core-app-core .
 docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
@@ -1414,7 +1418,7 @@ Configure o prazo de parada do ambiente para permitir que o passo em andamento t
 - Não há reabertura de tarefa, commit statuses legados ou webhooks nesta fatia.
 - O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
 - Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
-- A construção das imagens e a integração real com o BB dependem da validação do coordenador.
+- A integração real com o BB depende da validação do coordenador.
 
 Referências: [issues](https://docs.github.com/en/rest/issues/issues#list-repository-issues),
 [comentários](https://docs.github.com/en/rest/issues/comments#list-issue-comments-for-a-repository) e
