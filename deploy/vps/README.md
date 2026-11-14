@@ -25,6 +25,11 @@ Forneça as credenciais pelo ambiente de implantação; não grave seus valores 
 
 - `bb_maquina` monta `/var/lib/superagent/bb` e preserva os dados e a autenticação da máquina do BB.
 - `nucleo_dados` monta `/data` e preserva `config.toml` e `state.sqlite3`, usados pelo núcleo.
+- `nucleo_copias` monta `/backups` e preserva as cópias SQLite produzidas por `run --backup-dir /backups`.
+  O intervalo padrão é 86400 segundos, com retenção das sete cópias mais novas.
+  Antes de uma migração na partida, o núcleo também tenta copiar o banco, mesmo com cópia recente.
+
+Para restaurar, pare o núcleo, copie o arquivo escolhido de `/backups` sobre `/data/state.sqlite3` e inicie o núcleo.
 
 O núcleo recebe o webhook por `POST /github`, na porta `38990` do contêiner.
 O Compose não publica essa porta no host; o ambiente de implantação deve fornecer o acesso ao webhook.
@@ -41,4 +46,5 @@ Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda 
 ## Testes
 
 Os testes ficam em `tests/test_vps_deploy.py` e integram a suíte normal no checkout, no CI e na imagem `tests`.
-Eles verificam a sintaxe dos scripts, as referências do Compose e as declarações de segredo, sem iniciar a implantação.
+Eles verificam a sintaxe dos scripts, as referências do Compose, o volume de cópias, o parâmetro de backup e os segredos.
+Os testes não iniciam a implantação.

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 
+from .backup import backup
 from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
 from .ingest import Reconciliation, ingest
@@ -36,7 +37,18 @@ def positive_port(value):
     return port
 
 
-def run(config: Config, database: Path, interval: int, *, webhook_port=None, reconcile_interval=None) -> int:
+def run(
+    config: Config,
+    database: Path,
+    interval: int,
+    *,
+    webhook_port=None,
+    reconcile_interval=None,
+    backup_dir=None,
+    backup_interval=86400,
+    backup_keep=7,
+    clock=lambda: datetime.now(UTC),
+) -> int:
     if config.policy == "router":
         require_router_dependencies()
     secret = os.environ.get("SUPERAGENT_WEBHOOK_SECRET") if webhook_port is not None else None
@@ -47,13 +59,38 @@ def run(config: Config, database: Path, interval: int, *, webhook_port=None, rec
     reconciliation = Reconciliation(reconcile_interval) if webhook_port is not None else None
     server = None
     thread = None
+    retry_backup = False
 
     def stop(signum, frame):
         stopped.set()
         wake.set()
 
+    def backup_step(*, before_migration=False):
+        nonlocal retry_backup
+        if backup_dir is None:
+            return
+        try:
+            result = backup(
+                database,
+                backup_dir,
+                backup_interval,
+                backup_keep,
+                before_migration=before_migration,
+                force=retry_backup,
+                clock=clock,
+            )
+            retry_backup = False
+            if result is None:
+                return
+            outcome = {"result": result}
+        except (SuperagentError, OSError, sqlite3.Error) as error:
+            retry_backup = True
+            outcome = {"error": str(error)}
+        print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
+
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
+        backup_step(before_migration=True)
         if webhook_port is not None:
             try:
                 server = WebhookServer(webhook_port, database, config.repository, secret, wake)
@@ -61,6 +98,7 @@ def run(config: Config, database: Path, interval: int, *, webhook_port=None, rec
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
         while not stopped.is_set():
+            backup_step()
             if reconciliation is not None:
                 wake.clear()
             for step, function, args in (
@@ -107,6 +145,11 @@ def main(argv=None) -> int:
     run_parser.add_argument("--interval", required=True, type=positive_interval)
     run_parser.add_argument("--webhook-port", type=positive_port)
     run_parser.add_argument("--reconcile-interval", type=positive_interval)
+    run_parser.add_argument("--backup-dir", type=Path)
+    run_parser.add_argument(
+        "--backup-interval", type=positive_interval, help="Intervalo das cópias em segundos (padrão: 86400)"
+    )
+    run_parser.add_argument("--backup-keep", type=positive_interval, help="Número de cópias mantidas (padrão: 7)")
     ingest_parser = commands.add_parser("ingest", help="Executa um ciclo de ingestão")
     ingest_parser.add_argument("--config", required=True, type=Path)
     ingest_parser.add_argument("--database", required=True, type=Path)
@@ -171,6 +214,8 @@ def main(argv=None) -> int:
     if args.command == "run":
         if (args.webhook_port is None) != (args.reconcile_interval is None):
             parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
+        if args.backup_dir is None and (args.backup_interval is not None or args.backup_keep is not None):
+            parser.error("--backup-interval e --backup-keep exigem --backup-dir.")
         try:
             config = Config.load(args.config)
             return run(
@@ -179,6 +224,9 @@ def main(argv=None) -> int:
                 args.interval,
                 webhook_port=args.webhook_port,
                 reconcile_interval=args.reconcile_interval,
+                backup_dir=args.backup_dir,
+                backup_interval=args.backup_interval if args.backup_interval is not None else 86400,
+                backup_keep=args.backup_keep if args.backup_keep is not None else 7,
             )
         except SuperagentError as error:
             print(str(error), file=sys.stderr)

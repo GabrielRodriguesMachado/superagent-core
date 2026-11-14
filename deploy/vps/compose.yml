@@ -23,6 +23,7 @@ services:
     volumes:
       - bb_maquina:/var/lib/superagent/bb
       - nucleo_dados:/data
+      - nucleo_copias:/backups
     restart: unless-stopped
     mem_limit: 2560m
 
@@ -39,3 +40,4 @@ secrets:
 volumes:
   bb_maquina:
   nucleo_dados:
+  nucleo_copias:

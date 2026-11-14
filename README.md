@@ -117,6 +117,40 @@ Uma exceção inesperada encerra o processo com código de erro e traceback; o a
 Durante a espera entre ciclos, os sinais encerram o comando imediatamente. A parada solicitada retorna código 0.
 A credencial da API continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
 
+### Cópias agendadas do banco
+
+Para habilitar cópias locais, informe a pasta de destino ao `run`:
+
+```sh
+.venv/bin/python -m superagent.cli run --config config.toml --database superagent.sqlite3 \
+  --interval 60 --backup-dir backups --backup-interval 86400 --backup-keep 7
+```
+
+`--backup-dir DIR` habilita as cópias e cria a pasta quando necessário.
+`--backup-interval SEGUNDOS` aceita inteiro positivo e tem padrão 86400.
+`--backup-keep N` aceita inteiro positivo e tem padrão 7.
+Sem `--backup-dir`, o comportamento anterior permanece; informar intervalo ou retenção sem essa opção causa erro de argumentos.
+
+O núcleo verifica as cópias na partida e no início de cada volta do laço.
+Ele copia quando não há cópia ou quando a mais nova atinge o intervalo, calculado pelo instante no nome.
+Assim, vários ciclos dentro do intervalo não geram várias cópias.
+Na partida, um banco com versão anterior a `SCHEMA_VERSION` recebe uma cópia mesmo quando há outra recente.
+Essa tentativa ocorre antes de qualquer abertura que possa migrar, inclusive a abertura do receptor de webhook.
+Se o banco ainda não existir, a verificação não cria cópia nem gera erro.
+
+A API de backup do SQLite lê uma conexão somente leitura e grava um temporário na pasta de destino.
+Após `PRAGMA integrity_check` retornar `ok`, o núcleo renomeia o temporário de forma atômica.
+O nome inclui o instante UTC e a versão copiada: `state-20261115T030000Z-v29.sqlite3`.
+Após concluir uma cópia, o núcleo mantém as N mais novas e apaga as anteriores.
+Somente arquivos com esse padrão e instante válido entram na rotação; outros arquivos permanecem intactos.
+
+Uma cópia concluída gera uma linha JSON da etapa `backup`, com `result.file`, `result.size` em bytes e `result.schema_version`.
+Uma falha gera uma linha dessa etapa com `error`, remove o temporário e permite que as outras etapas continuem.
+A volta seguinte tenta novamente. A política de falhas das outras etapas permanece igual.
+Uma falha da cópia anterior à migração também não bloqueia a abertura do banco.
+
+Para restaurar: pare o núcleo, copie o arquivo escolhido sobre o caminho informado em `--database` e inicie o núcleo.
+
 ### Recebimento por webhook
 
 Para usar entregas do GitHub como fonte principal, defina `SUPERAGENT_WEBHOOK_SECRET` no ambiente e execute:
