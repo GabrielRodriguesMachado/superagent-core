@@ -2,15 +2,18 @@ import json
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime
 
 import httpx
 import pytest
-from conftest import BASELINE
+from conftest import BASELINE, rows
 from helpers import CYCLE, TOKEN, issue
 
 from superagent import cli
 from superagent.config import Config, SuperagentError
+from superagent.dispatch import create_tasks
 from superagent.ingest import ingest
+from superagent.store import connect, list_tasks
 
 
 @pytest.mark.parametrize("commit, expected", [("abc123", "abc123"), (None, None), ("", None)])
@@ -108,13 +111,142 @@ def test_cli_api_errors_do_not_disclose_token(config_file, database, monkeypatch
     assert f"HTTP {status}" in captured.err
 
 
-@pytest.mark.parametrize("command", ["triggers", "tasks", "deliveries"])
+@pytest.mark.parametrize("command", ["triggers", "tasks", "tasks --format text", "deliveries"])
 def test_cli_database_errors_do_not_disclose_token_or_create_file(tmp_path, capsys, command):
     path = tmp_path / TOKEN
-    assert cli.main([command, "--database", str(path)]) == 1
+    assert cli.main([*command.split(), "--database", str(path)]) == 1
     output = capsys.readouterr()
     assert TOKEN not in output.out + output.err
     assert not path.exists()
+
+
+def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatch, capsys, fake_bb, fake_github):
+    run_cycle([issue(id=n, number=n, url=f'https://api.github.com/repos/owner/project/issues/{n}') for n in (7, 8, 9)])
+    db = connect(database)
+    try:
+        create_tasks(db, config.bb.machine, config.approval)
+    finally:
+        db.close()
+    active, stopped, closed = rows(database, 'tasks')
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET created_at = '2026-01-01T21:45:00+00:00'")
+        db.execute(
+            "UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?", (CYCLE.isoformat(), closed['id'])
+        )
+        for task, reason, since, resolved in (
+            (active, 'stale_pr', '2026-01-01T23:00:00+00:00', None),
+            (active, 'pending_command', '2026-01-01T20:00:00+00:00', CYCLE.isoformat()),
+            (stopped, 'pending_plan', '2026-01-01T23:15:00+00:00', None),
+            (stopped, 'thread_error', '2026-01-01T21:45:00+00:00', None),
+            (closed, 'thread_error', '2026-01-01T21:45:00+00:00', None),
+        ):
+            db.execute(
+                'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, closed_at, details) VALUES (?, ?, ?, ?, ?)',
+                (task['id'], reason, since, resolved, '{}'),
+            )
+    expected_json = list_tasks(database)
+    before = database.read_bytes(), database.stat().st_mtime_ns
+    bb_calls, gh_calls = fake_bb.calls(), list(fake_github.calls)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return CYCLE
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('tasks tentou carregar configuração ou acessar a rede')
+
+    original_connect = sqlite3.connect
+
+    def read_only(path, **kwargs):
+        assert path.endswith('?mode=ro') and kwargs == {'uri': True}
+        db = original_connect(path, **kwargs)
+        db.set_authorizer(
+            lambda action, *args: (
+                sqlite3.SQLITE_OK if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ) else sqlite3.SQLITE_DENY
+            )
+        )
+        return db
+
+    monkeypatch.setattr(cli, 'datetime', Clock)
+    monkeypatch.setattr(Config, 'load', forbidden)
+    monkeypatch.setattr(httpx.Client, 'send', forbidden)
+    monkeypatch.setattr(sqlite3, 'connect', read_only)
+    monkeypatch.delenv('SUPERAGENT_GITHUB_TOKEN')
+    assert cli.main(['tasks', '--database', str(database), '--format', 'text']) == 0
+    output = capsys.readouterr()
+    assert output.err == ''
+    assert output.out == (
+        'Em andamento\n'
+        f"{active['id']} — aberta há 2h 15min; sem parada registrada; PR sem atividade há 1h 0min\n"
+        '  https://github.com/owner/project/issues/7\n\n'
+        'Paradas ou aguardando\n'
+        f"{stopped['id']} — plano aguardando aprovação há 45min; thread em erro há 2h 15min\n"
+        '  https://github.com/owner/project/issues/8\n'
+    )
+    for options in ([], ['--format', 'json']):
+        assert cli.main(['tasks', '--database', str(database), *options]) == 0
+        assert json.loads(capsys.readouterr().out) == expected_json
+    assert (database.read_bytes(), database.stat().st_mtime_ns) == before
+    assert fake_bb.calls() == bb_calls and fake_github.calls == gh_calls
+
+
+@pytest.mark.parametrize(
+    'reason, label',
+    [
+        ('thread_error', 'thread em erro'),
+        ('pending_command', 'comando aguardando aprovação'),
+        ('uncertain_effect', 'efeito incerto'),
+        ('pending_plan', 'plano aguardando aprovação'),
+        ('pr_head_diverged', 'cabeça do PR divergente'),
+    ],
+)
+def test_tasks_text_stops_for_each_reason(reason, label):
+    task = {
+        'id': 'task-1',
+        'closed_at': None,
+        'created_at': CYCLE.isoformat(),
+        'conversation_url': 'https://api.github.com/repos/owner/project/issues/7',
+        'stalled_reasons': [{'reason': reason, 'first_seen_at': '2026-01-01T23:15:00+00:00'}],
+    }
+    assert cli.format_tasks([task], CYCLE) == (
+        'Em andamento\nNenhuma tarefa.\n\nParadas ou aguardando\n'
+        f'task-1 — {label} há 45min\n  https://github.com/owner/project/issues/7'
+    )
+    task['stalled_reasons'] = []
+    assert cli.format_tasks([task], CYCLE) == (
+        'Em andamento\ntask-1 — aberta há 0min; sem parada registrada\n'
+        '  https://github.com/owner/project/issues/7\n\nParadas ou aguardando\nNenhuma tarefa.'
+    )
+
+
+@pytest.mark.parametrize(
+    'since, elapsed',
+    [
+        ('2026-01-01T23:59:01+00:00', '0min'),
+        ('2026-01-01T23:59:00+00:00', '1min'),
+        ('2026-01-01T23:00:00+00:00', '1h 0min'),
+        ('2026-01-01T00:00:00+00:00', '1d 0min'),
+        ('2025-12-31T21:45:00+00:00', '1d 2h 15min'),
+        ('2025-12-31T18:45:00-03:00', '1d 2h 15min'),
+    ],
+)
+def test_tasks_text_elapsed(since, elapsed):
+    task = {
+        'id': 'task-1',
+        'closed_at': None,
+        'created_at': since,
+        'conversation_url': 'https://github.com/owner/project/issues/7',
+        'stalled_reasons': [],
+    }
+    assert f'task-1 — aberta há {elapsed}; sem parada registrada' in cli.format_tasks([task], CYCLE)
+
+
+def test_cli_tasks_text_empty(database, capsys):
+    assert cli.main(['tasks', '--database', str(database), '--format', 'text']) == 0
+    output = capsys.readouterr()
+    assert output.err == ''
+    assert output.out == 'Em andamento\nNenhuma tarefa.\n\nParadas ou aguardando\nNenhuma tarefa.\n'
 
 
 def test_cli_deliveries_lists_and_filters_read_only(database, capsys, monkeypatch):
