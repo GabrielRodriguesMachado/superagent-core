@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .fast_path import visible_text
+from .task_search import search_tasks, task_documents
 
 EVENT_TEXT_LIMIT = 8000
 
@@ -18,6 +19,12 @@ class RepositoryObjects:
         self.database = Path(database)
         self.repository = config.repository.casefold()
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
+
+    def search_tasks(self, query):
+        with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            documents = task_documents(db, self.repository)
+        return search_tasks(documents, query, 5)
 
     def get(self, id):
         match = re.fullmatch(r'(conversation):([1-9][0-9]*)|(task):([^:\s]+)|(event):([a-z_]+):([0-9]+)', id)

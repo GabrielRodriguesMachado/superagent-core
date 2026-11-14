@@ -7,9 +7,29 @@ from pathlib import Path
 from time import perf_counter
 
 from superagent.route import InvalidRouterOutput, validate_decision
+from superagent.task_search import search_tasks
 from superagent.usage import agent_result
 
 ACTIONS = ('start_task', 'ask', 'ignore')
+
+
+class CaseObjects(dict):
+    def search_tasks(self, query):
+        documents = []
+        for task in self.values():
+            if task['type'] != 'task':
+                continue
+            conversation = self.get(task['origin_conversation'], {})
+            event = self.get(task['origin_event'], {})
+            documents.append(
+                {key: task[key] for key in ('id', 'state', 'closed_reason', 'pr_number', 'request')}
+                | {
+                    'number': int(task['origin_conversation'].split(':')[1]),
+                    'title': conversation.get('title') or event.get('title', ''),
+                    'summary': task['last_summary'],
+                }
+            )
+        return search_tasks(documents, query, 5)
 
 
 def require(condition, cause):
@@ -165,7 +185,8 @@ def run(cases_path, model, repetitions, output_dir, *, decide=None):
                 reason = question = error = None
                 input_tokens = output_tokens = None
                 try:
-                    response = agent_result(decide(model, case['context']))
+                    context = case['context'] | {'objects': CaseObjects(case['context']['objects'])}
+                    response = agent_result(decide(model, context))
                     input_tokens, output_tokens = response.input_tokens, response.output_tokens
                     action, reason, question = validate_decision(response.value)
                 except InvalidRouterOutput as failure:
