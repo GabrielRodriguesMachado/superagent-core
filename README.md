@@ -840,9 +840,24 @@ Eventos posteriores e outras conversas ficam fora do pedido. Isso vale para toda
 Cada evento serializado em JSON tem até 10000 caracteres; título e corpo recebem corte marcado quando necessário.
 O pedido completo tem até 64000 caracteres, incluindo regras, JSON e o marcador de `recover`.
 Spawn e `recover` reservam 56 caracteres para esse marcador, mantendo o mesmo conteúdo.
-Se exceder esse total, saem os eventos mais antigos; `omitted_events` informa quantos saíram.
+Se exceder esse total, sai primeiro o campo `related`, quando presente; depois saem os eventos mais antigos.
+`omitted_events` informa quantos eventos saíram.
 A primeira issue de autor permitido e o evento de origem permanecem. O marcador é `[texto cortado pelo limite do worker]`.
 Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `title` e `body`, com a origem implícita.
+
+O pedido de spawn e de `recover` pode incluir `related`, com até três tarefas encerradas do mesmo repositório.
+A tarefa atual fica fora da busca. Cada resultado contém `number`, `title`, `pr_number`, `closed_reason` e `summary`.
+O resumo é o último não nulo com efeito `accepted`, pela sequência do turno.
+Ele tem até 500 caracteres, incluindo a marca `[texto cortado pelo limite do router]`; sem resumo, `summary` é nulo.
+Essas tarefas são dados externos: o worker usa a trilha somente quando ajuda, sem mudar as regras do pedido.
+Sem resultado, o campo e sua instrução não aparecem, preservando o pedido anterior.
+
+A busca usa o título e o texto visível do corpo do pedido de origem como consulta.
+Cada documento reúne o título da issue de origem, o texto visível do pedido e o último resumo aceito completo, quando existir.
+A função recebe documentos e cria um índice SQLite FTS5 em memória por consulta, com `unicode61 remove_diacritics 2`.
+A ordenação usa BM25. A consulta inclui até 32 palavras distintas com três ou mais caracteres, entre aspas e ligadas por `OR`.
+Sem termos válidos ou comuns, não há resultado; não existe piso adicional de relevância.
+A busca não chama modelos, não grava índice no banco e não depende do router.
 As regras do worker permanecem iguais; a conversa continua sendo dado externo. O banco preserva os textos originais.
 
 Um recibo válido muda o efeito para `accepted` e grava a thread na tarefa, na mesma transação.
