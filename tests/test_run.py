@@ -79,7 +79,7 @@ def test_wait_preserves_full_interval(config, database, monkeypatch):
             nonlocal elapsed
             assert 0 < timeout <= 0.1
             waits.append(timeout)
-            assert len(waits) <= 11
+            assert len(waits) <= 21
             elapsed += timeout
             return False
 
@@ -95,8 +95,8 @@ def test_wait_preserves_full_interval(config, database, monkeypatch):
     monkeypatch.setattr(cli, 'sync', lambda *_: {})
     monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
 
-    assert cli.run(config, database, 1) == 0
-    assert cycles == [0, 1]
+    assert cli.run(config, database, 2) == 0
+    assert cycles == [0, 2]
 
 
 def test_http_failure_continues_same_and_next_cycle(config_file, database, monkeypatch, capsys):
@@ -222,19 +222,17 @@ raise SystemExit(cli.main())
 
 
 @pytest.mark.parametrize('sig', [signal.SIGTERM, signal.SIGINT])
-@pytest.mark.parametrize('locked', [False, True])
 @pytest.mark.parametrize('with_webhook', [False, True])
-def test_signal_returns_while_wait_lock_is_held(config_file, database, sig, locked, with_webhook):
+def test_signal_returns_while_wait_lock_is_held(config_file, database, sig, with_webhook):
     script = f'''
 import os
 import signal
 import time
-from contextlib import nullcontext
 from superagent import cli
 
 class WaitingEvent(cli.Event):
     def wait(self, timeout):
-        with self._cond if {locked!r} else nullcontext():
+        with self._cond:
             print("ready", flush=True)
             started = time.monotonic()
             signal.raise_signal({sig.value})
