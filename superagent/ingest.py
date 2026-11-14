@@ -78,7 +78,7 @@ def mark_task_reads(db, repository, event_type, payload):
         if ref != f"refs/heads/{branch}":
             return
         condition, parameters = "1", ()
-    elif event_type == "pull_request" and payload["action"] in ("synchronize", "reopened"):
+    elif event_type == "pull_request" and payload["action"] in ("opened", "synchronize", "reopened"):
         number = payload["pull_request"]["number"]
         if type(number) is not int or number <= 0:
             raise ValueError("Número do PR inválido")
