@@ -4,10 +4,10 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from conftest import CYCLE, TOKEN, comment, rows
+from conftest import comment, rows
+from helpers import CYCLE, MODEL, TOKEN, URL, decision, other_issue
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-from test_router import MODEL, URL, decision, other_issue
 from test_router_agent import ScriptedModel, read_tools
 from test_usage import tokens
 

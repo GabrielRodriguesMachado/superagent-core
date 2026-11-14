@@ -6,12 +6,11 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from conftest import CYCLE, comment, issue, restore_v16_plans, rows
+from conftest import comment, restore_v16_plans, rows
+from helpers import CYCLE, MODEL, PRFeed, close, decision, issue, other_issue, turns
 from langchain_core.messages import AIMessage, ToolMessage
-from test_pr_followup import PRFeed, inline, pr_comment, review
-from test_router import MODEL, decision, other_issue
+from test_pr_followup import inline, pr_comment, review
 from test_router_agent import ScriptedModel, output
-from test_worker_summary import turns
 
 from superagent import cli, router_agent, store
 from superagent.config import SuperagentError
@@ -21,20 +20,11 @@ from superagent.memory import InvalidMemoryOutput, forget, list_notes
 from superagent.route import conversation_context, route
 from superagent.worker_summary import daily_calls
 
-CYCLE_ISO = CYCLE.isoformat()
-
 
 def memory_route(config, database, remember=lambda *_: [], **kwargs):
     return route(
         config, database, decide=lambda *_: decision('ignore'), remember=remember, clock=lambda: CYCLE, **kwargs
     )
-
-
-def close(database, task_id=None, reason='merged', when=CYCLE_ISO):
-    with sqlite3.connect(database) as db:
-        db.execute(
-            'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = COALESCE(?, id)', (when, reason, task_id)
-        )
 
 
 def add_task(config, database, run_cycle, number=8):

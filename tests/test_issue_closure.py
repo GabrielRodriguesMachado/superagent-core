@@ -5,10 +5,9 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from conftest import comment, issue, rows
-from test_pr_followup import PRFeed
+from conftest import comment, rows
+from helpers import PRFeed, issue, turns
 from test_watchdog import failed
-from test_worker_summary import turns
 
 from superagent import cli, router_agent, store
 from superagent.config import SuperagentError

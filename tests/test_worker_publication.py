@@ -2,9 +2,10 @@ import json
 from dataclasses import replace
 
 import pytest
-from conftest import CYCLE, comment, issue, rows
-from test_pr_followup import PRFeed, inline
-from test_publication import completed, effects
+from conftest import comment, rows
+from helpers import CYCLE, PRFeed, completed, issue
+from test_pr_followup import inline
+from test_publication import effects
 
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest

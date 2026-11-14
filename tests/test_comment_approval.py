@@ -3,10 +3,11 @@ import sqlite3
 from dataclasses import replace
 
 import pytest
-from conftest import CYCLE, comment, issue, rows
-from test_plans import calls, interaction
-from test_pr_followup import PR_URL, PRFeed
-from test_publication import completed, effects
+from conftest import comment, rows
+from helpers import CYCLE, PRFeed, completed, interaction, issue
+from test_plans import calls
+from test_pr_followup import PR_URL
+from test_publication import effects
 
 from superagent import store
 from superagent.dispatch import dispatch

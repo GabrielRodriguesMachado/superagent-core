@@ -2,7 +2,8 @@ import json
 from dataclasses import replace
 
 import pytest
-from conftest import comment, issue, rows
+from conftest import comment, rows
+from helpers import issue
 
 from superagent.config import RouterConfig
 from superagent.dispatch import dispatch, recover

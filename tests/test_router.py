@@ -8,8 +8,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import BASELINE, CYCLE, comment, issue, rows
-from test_pr_followup import PR_URL, PRFeed
+from conftest import BASELINE, comment, rows
+from helpers import CYCLE, MODEL, URL, PRFeed, decision, issue, other_issue
+from test_pr_followup import PR_URL
 from test_run import Cycles
 
 from superagent import cli, store
@@ -17,19 +18,6 @@ from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.route import InvalidRouterOutput, conversation_context, route, validate_decision
-
-MODEL = 'anthropic:claude-haiku-5-5'
-URL = 'https://api.github.com/repos/owner/project/issues/7'
-
-
-def decision(action='start_task', **changes):
-    return {'action': action, 'reason': 'Pedido claro.', 'question': None, **changes}
-
-
-def other_issue(number=8, **changes):
-    return issue(
-        id=number, number=number, url=URL.rsplit('/', 1)[0] + f'/{number}', body='Corrija o cálculo.', **changes
-    )
 
 
 def test_open_tasks_origin_visibility_scope_and_order(router_config, database, run_cycle):

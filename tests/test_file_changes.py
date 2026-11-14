@@ -3,7 +3,8 @@ import sqlite3
 
 import pytest
 from conftest import rows
-from test_plans import calls, interaction
+from helpers import interaction
+from test_plans import calls
 
 from superagent import cli
 from superagent.plans import approve, sync

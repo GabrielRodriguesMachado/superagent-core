@@ -5,10 +5,10 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
+from conftest import BASELINE, comment, rows
+from helpers import CYCLE, TOKEN, completed, interaction, issue
 from test_autonomy import next_completed
-from test_plans import interaction
-from test_publication import completed, effects, pushes
+from test_publication import effects, pushes
 
 from superagent import cli, store
 from superagent.config import Config, SuperagentError
@@ -57,75 +57,6 @@ def check(**changes):
         'output': {'title': None, 'summary': None, 'text': None},
         **changes,
     }
-
-
-class PRFeed:
-    def __init__(self):
-        self.issues = []
-        self.comments = []
-        self.inline = []
-        self.reviews = {}
-        self.checks = {}
-        self.states = {}
-        self.failures = {}
-        self.downloads = {}
-        self.calls = []
-        self.transport = httpx.MockTransport(self.respond)
-
-    def respond(self, request):
-        self.calls.append(request)
-        assert request.method == 'GET'
-        assert all(value == 30 for value in request.extensions['timeout'].values())
-        if str(request.url) in self.downloads:
-            assert 'authorization' not in request.headers
-            response = self.downloads[str(request.url)]
-            if isinstance(response, Exception):
-                raise response
-            return response
-        assert request.headers['authorization'] == f'Bearer {TOKEN}'
-        suffix = request.url.path.removeprefix('/repos/owner/project')
-        if suffix in self.failures:
-            response = self.failures[suffix]
-            if isinstance(response, Exception):
-                raise response
-            return response
-        if suffix == '/issues':
-            data = self.issues
-        elif suffix == '/issues/comments':
-            data = self.comments
-        elif suffix == '/pulls/comments':
-            data = self.inline
-        elif suffix.startswith('/issues/'):
-            number = int(suffix.split('/')[2])
-            return httpx.Response(
-                200,
-                json=issue(
-                    number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}', pull_request={}
-                ),
-            )
-        elif suffix.startswith('/pulls/'):
-            number = int(suffix.split('/')[2])
-            if suffix.endswith('/reviews'):
-                data = self.reviews.get(number, [])
-            else:
-                return httpx.Response(200, json=self.states.get(number, {'state': 'open', 'merged': False}))
-        elif suffix.startswith('/commits/') and suffix.endswith('/check-runs'):
-            data = self.checks.get(suffix.split('/')[2], [])
-        else:
-            raise AssertionError(str(request.url))
-        page = int(request.url.params.get('page', '1'))
-        headers = (
-            {'Link': f'<{request.url.copy_set_param("page", str(page + 1))}>; rel="next"'}
-            if len(data) > page * 100
-            else {}
-        )
-        result = data[(page - 1) * 100 : page * 100]
-        if suffix.endswith('/check-runs'):
-            result = {'total_count': len(data), 'check_runs': result}
-        return httpx.Response(200, json=result, headers=headers)
-
-    def paths(self):
-        return [request.url.path.removeprefix('/repos/owner/project') for request in self.calls]
 
 
 @pytest.fixture

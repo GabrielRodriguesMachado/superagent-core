@@ -5,7 +5,8 @@ import subprocess
 from dataclasses import replace
 
 import pytest
-from conftest import comment, issue, rows
+from conftest import comment, rows
+from helpers import issue
 
 from superagent import bb, cli
 from superagent.config import Config, SuperagentError

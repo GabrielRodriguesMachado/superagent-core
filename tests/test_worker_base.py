@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, comment, issue, rows
-from test_plans import interaction
+from conftest import comment, rows
+from helpers import CYCLE, interaction, issue
 
 from superagent import cli
 from superagent.dispatch import create_tasks, dispatch

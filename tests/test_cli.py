@@ -5,7 +5,8 @@ import sys
 
 import httpx
 import pytest
-from conftest import BASELINE, CYCLE, TOKEN, issue
+from conftest import BASELINE
+from helpers import CYCLE, TOKEN, issue
 
 from superagent import cli
 from superagent.config import Config, SuperagentError

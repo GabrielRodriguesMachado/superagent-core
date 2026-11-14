@@ -5,8 +5,8 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, TOKEN, comment, issue, restore_v16_plans, rows
-from test_plans import interaction
+from conftest import comment, restore_v16_plans, rows
+from helpers import CYCLE, TOKEN, interaction, issue
 from test_run import Cycles
 
 from superagent import cli, store, watchdog
@@ -618,7 +618,8 @@ def test_at_pr_plan_interaction_is_not_a_reason(worker, config, database, fake_b
 
 
 def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb, run_cycle):
-    from test_router import MODEL, ask
+    from helpers import MODEL
+    from test_router import ask
 
     from superagent.config import RouterConfig
     from superagent.plans import approve
@@ -723,7 +724,7 @@ def test_queued_notice_is_not_sent_after_task_closes(worker, config, database, f
 
 
 def test_notice_failure_does_not_block_worker_delivery(worker, config, database, fake_bb, fake_github):
-    from test_publication import completed
+    from helpers import completed
 
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET approval = 'at_pr'")
