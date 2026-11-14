@@ -50,7 +50,7 @@ class FakeGitHub:
             elif suffix.startswith('/pulls/') and suffix.endswith('/reviews'):
                 data = []
             elif suffix.startswith('/pulls/'):
-                data = {'state': 'open', 'merged': False, 'base': {'sha': 'b' * 40}}
+                data = {'state': 'open', 'merged': False, 'base': {'sha': 'b' * 40, 'ref': 'main'}}
             elif suffix.startswith('/commits/') and suffix.endswith('/check-runs'):
                 data = {'total_count': 0, 'check_runs': []}
             elif suffix == '/pulls':

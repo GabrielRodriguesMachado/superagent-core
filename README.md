@@ -1189,17 +1189,21 @@ PRs abertos antes desta versão não recebem revisão. Entregas seguintes não r
 Uma thread de leitura lê e responde; o núcleo nunca publica código a partir dela.
 O tipo implementado é `review`. A gravação e a coleta recebem o tipo como dado.
 A migração explícita para a versão 30 acrescenta `read_threads` e o efeito `read_spawn`, preservando os dados existentes.
-O banco registra tarefa, tipo, commit revisado, commit base, thread, estado e resultado validado ou causa da falha.
+O banco registra tarefa, tipo, commit revisado, referência base, thread, estado e resultado validado ou causa da falha.
+A referência base ocupa a coluna existente `base_sha`, sem mudança de esquema; registros anteriores conservam o SHA.
 
 O disparo usa o projeto e a máquina de `[bb]`, com worktree própria no commit entregue.
 O provedor, o modelo e o esforço vêm de `[review]`. A permissão é sempre `accept-edits`, sem modo de plano.
-As regras do revisor proíbem alterações, commits, publicações e execução de testes; permitem apenas consultas do git.
+As regras do revisor proíbem alterações em arquivos versionados, commits, publicações e execução de testes; permitem apenas consultas do git.
+Se precisar de um arquivo temporário para comparar textos, o revisor deve gravá-lo somente dentro da pasta de trabalho atual.
 O modo `accept-edits` não é uma proteção de filesystem somente para leitura.
 Mesmo que o revisor faça um commit, o núcleo não gera push, PR ou comentário de entrega dessa thread.
 O núcleo nunca aprova suas interações.
 
 O pedido mantém as regras fixas de revisão e acrescenta JSON com a issue, eventos de autores permitidos,
-número do PR e commits base e entregue. Aplica os limites de tamanho do pedido ao worker.
+número do PR, referência base e commit entregue. Aplica os limites de tamanho do pedido ao worker.
+O campo `base` usa `origin/` seguido de `base.ref` da consulta existente ao GitHub, por exemplo, `origin/main`, em vez de `base.sha`.
+O revisor usa essa referência do clone em `git diff BASE...HEAD`, com o commit `head` dos dados.
 O disparo tem registro anterior ao envio, chave de deduplicação e recibo com o identificador da thread.
 Se a resposta se perder, o núcleo procura o identificador do efeito no título, sem disparar outra thread.
 
@@ -1239,7 +1243,8 @@ Essas falhas aparecem em `tasks_failed` no resultado de `dispatch`, com `task_id
 Antes do disparo, `thread_id` é `null`. Uma falha de consulta não incrementa os contadores `reviews_dispatched`,
 `reviews_completed` ou `reviews_failed`.
 Antes do disparo, a revisão permanece pendente. Depois dele, o prazo considera o instante de conclusão do turno,
-mesmo quando uma falha de consulta adia a coleta. Um commit base malformado continua encerrando a revisão com falha.
+mesmo quando uma falha de consulta adia a coleta. Um `base.ref` ausente, vazio ou malformado encerra a revisão com falha.
+O nome aceita somente letras ASCII, dígitos, `.`, `_`, `-` e `/`.
 Um disparo sem recibo continua sujeito à reconciliação e ao prazo; `retry` não recria threads de leitura.
 O comentário mantém a política existente de efeitos incertos e reconciliação.
 
