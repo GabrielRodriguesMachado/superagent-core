@@ -20,7 +20,7 @@ class VisibleText(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag in self.hidden:
-            del self.hidden[len(self.hidden) - 1 - self.hidden[::-1].index(tag):]
+            del self.hidden[len(self.hidden) - 1 - self.hidden[::-1].index(tag) :]
         self.parts.append(" ")
 
     def handle_data(self, data):
@@ -58,7 +58,6 @@ def decide(event, config: Config, baseline: datetime, *, has_task: bool) -> tupl
         return "ignored", "mention"
     if datetime.fromisoformat(event.created_at) <= baseline:
         return "ignored", "baseline"
-    if (config.policy == "router" and not has_task and event.kind in ("issue", "comment")
-            and not mentioned):
+    if config.policy == "router" and not has_task and event.kind in ("issue", "comment") and not mentioned:
         return "router_pending", None
     return "candidate", None

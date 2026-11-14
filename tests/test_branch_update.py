@@ -21,8 +21,13 @@ BASE = 'c' * 40
 class UpdateFeed(PRFeed):
     def __init__(self):
         super().__init__()
-        self.states[12] = {'state': 'open', 'merged': False, 'mergeable': True,
-                           'head': {'sha': UPDATED}, 'base': {'ref': 'main', 'sha': BASE}}
+        self.states[12] = {
+            'state': 'open',
+            'merged': False,
+            'mergeable': True,
+            'head': {'sha': UPDATED},
+            'base': {'ref': 'main', 'sha': BASE},
+        }
         self.commits = {UPDATED: [DELIVERED, BASE]}
         self.ancestors = {BASE}
 
@@ -51,8 +56,13 @@ def update_feed():
 
 
 def poll(config, database, feed, schedule=None, seconds=0):
-    return ingest(config, database, transport=feed.transport, reconciliation=schedule,
-                  clock=lambda: CYCLE + timedelta(days=1, seconds=seconds))
+    return ingest(
+        config,
+        database,
+        transport=feed.transport,
+        reconciliation=schedule,
+        clock=lambda: CYCLE + timedelta(days=1, seconds=seconds),
+    )
 
 
 def commands(fake_bb):
@@ -65,18 +75,18 @@ def test_adopts_before_recording_and_reports_new_ci(delivered, database, fake_bb
     update_feed.checks[UPDATED] = [actions_check(update_feed)]
     result = poll(delivered, database, update_feed, schedule)
     assert result['tasks_failed'] == []
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     terminal_calls = fake_bb.calls(['terminal', 'run'])
     advances = [call for call in terminal_calls if call['args'][8:] == ['git', 'merge', '--ff-only', UPDATED]]
-    advance, = advances
+    (advance,) = advances
     assert advance['commits'][task['id']] == DELIVERED
     assert terminal_calls[terminal_calls.index(advance) - 1]['args'][8:] == ['git', 'fetch', 'origin']
     assert task['last_delivered_commit'] == fake_bb.state()['commit'] == UPDATED
-    failure, = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (failure,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
     assert json.loads(failure['body'])[0]['log_tail'] == 'AssertionError: esperado 2, recebido 1\n'
     assert f'/commits/{UPDATED}/check-runs' in update_feed.paths()
     assert dispatch(delivered, database)['tasks_failed'] == []
-    tell, = fake_bb.calls(['thread', 'tell'])
+    (tell,) = fake_bb.calls(['thread', 'tell'])
     assert 'log_tail' in tell['stdin']
 
 
@@ -93,11 +103,15 @@ def test_chain_limit(delivered, database, fake_bb, update_feed, length, accepted
     assert poll(delivered, database, update_feed)['tasks_failed'] == []
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == (parent if accepted else DELIVERED)
     assert (['git', 'merge', '--ff-only', parent] in commands(fake_bb)) is accepted
-    commit_reads = [path for path in update_feed.paths() if path.startswith('/commits/') and not path.endswith('/check-runs')]
+    commit_reads = [
+        path for path in update_feed.paths() if path.startswith('/commits/') and not path.endswith('/check-runs')
+    ]
     assert len(commit_reads) == min(length, 10)
 
 
-@pytest.mark.parametrize('difference', ['single_parent', 'three_parents', 'disconnected', 'foreign_base', 'other_branch', 'closed'])
+@pytest.mark.parametrize(
+    'difference', ['single_parent', 'three_parents', 'disconnected', 'foreign_base', 'other_branch', 'closed']
+)
 def test_unacceptable_head_preserves_behavior(delivered, database, fake_bb, update_feed, difference):
     if difference == 'single_parent':
         update_feed.commits[UPDATED] = [DELIVERED]
@@ -127,11 +141,13 @@ def test_local_condition_defers_until_next_cycle(delivered, database, fake_bb, u
         schedule.last_started = CYCLE + timedelta(days=1)
         with sqlite3.connect(database) as db:
             db.execute('UPDATE tasks SET pr_read_pending = 1')
-    fake_bb.configure(thread_status='running' if condition == 'running' else 'idle',
-                      dirty=' M worker.txt' if condition == 'dirty' else '',
-                      commit='d' * 40 if condition == 'different_head' else DELIVERED)
+    fake_bb.configure(
+        thread_status='running' if condition == 'running' else 'idle',
+        dirty=' M worker.txt' if condition == 'dirty' else '',
+        commit='d' * 40 if condition == 'different_head' else DELIVERED,
+    )
     assert poll(delivered, database, update_feed, schedule)['tasks_failed'] == []
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['last_delivered_commit'] == DELIVERED
     assert ['git', 'merge', '--ff-only', UPDATED] not in commands(fake_bb)
     assert ['git', 'fetch', 'origin'] not in commands(fake_bb)
@@ -139,7 +155,7 @@ def test_local_condition_defers_until_next_cycle(delivered, database, fake_bb, u
         assert task['pr_read_pending'] == 1
     fake_bb.configure(thread_status='idle', dirty='', commit=DELIVERED)
     assert poll(delivered, database, update_feed, schedule, seconds=1)['tasks_failed'] == []
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['last_delivered_commit'] == fake_bb.state()['commit'] == UPDATED
     assert task['pr_read_pending'] == 0
     assert commands(fake_bb).count(['git', 'merge', '--ff-only', UPDATED]) == 1
@@ -151,8 +167,9 @@ def test_local_condition_defers_until_next_cycle(delivered, database, fake_bb, u
 
 @pytest.mark.parametrize('webhook', [False, True])
 @pytest.mark.parametrize('operation', ['fetch', 'fast_forward'])
-def test_git_failure_does_not_adopt_and_other_tasks_continue(delivered, database, fake_bb, update_feed, run_cycle,
-                                                          webhook, operation):
+def test_git_failure_does_not_adopt_and_other_tasks_continue(
+    delivered, database, fake_bb, update_feed, run_cycle, webhook, operation
+):
     first, second = add_second_task(delivered, database, run_cycle, fake_bb)
     update_feed.reviews[13] = [review()]
     fake_bb.configure(**{operation: {'response': {'exitCode': 1, 'status': 'exited', 'output': 'failed'}}})
@@ -162,7 +179,7 @@ def test_git_failure_does_not_adopt_and_other_tasks_continue(delivered, database
     assert rows(database, 'tasks')[0] == first
     assert fake_bb.state().get('commit', DELIVERED) == DELIVERED
     assert f'/commits/{UPDATED}/check-runs' not in update_feed.paths()
-    event, = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
+    (event,) = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
     assert event['task_id'] == second['id']
 
 
@@ -174,8 +191,10 @@ def test_new_api_reads_preserve_error_policy(delivered, database, fake_bb, updat
     update_feed.ancestors.add('e' * 40)
     update_feed.reviews[13] = [review()]
     update_feed.failures[endpoint] = {
-        'http': httpx.Response(500), 'invalid': httpx.Response(200, json={}),
-        'network': httpx.ConnectError('offline'), 'rate': httpx.Response(429, headers={'retry-after': '120'}),
+        'http': httpx.Response(500),
+        'invalid': httpx.Response(200, json={}),
+        'network': httpx.ConnectError('offline'),
+        'rate': httpx.Response(429, headers={'retry-after': '120'}),
     }[failure]
     with sqlite3.connect(database) as db:
         db.execute('UPDATE tasks SET pr_read_pending = 1')
@@ -195,7 +214,7 @@ def test_new_api_reads_preserve_error_policy(delivered, database, fake_bb, updat
         assert len(update_feed.calls) == count
     else:
         assert [item['task_id'] for item in result['tasks_failed']] == [first['id']]
-        event, = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
+        (event,) = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
         assert event['task_id'] == second['id']
         assert rows(database, 'tasks')[0]['pr_read_pending'] == 1
 
@@ -204,14 +223,15 @@ def test_new_api_reads_preserve_error_policy(delivered, database, fake_bb, updat
 def test_adoption_survives_later_api_failure(delivered, database, fake_bb, update_feed, failure):
     schedule = Reconciliation(600)
     endpoint = f'/commits/{UPDATED}/check-runs'
-    update_feed.failures[endpoint] = httpx.Response(500) if failure == 'http' else httpx.Response(
-        429, headers={'retry-after': '1'})
+    update_feed.failures[endpoint] = (
+        httpx.Response(500) if failure == 'http' else httpx.Response(429, headers={'retry-after': '1'})
+    )
     result = poll(delivered, database, update_feed, schedule)
     if failure == 'http':
         assert len(result['tasks_failed']) == 1
     else:
         assert result['status'] == 'rate_limited'
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['last_delivered_commit'] == fake_bb.state()['commit'] == UPDATED
     assert task['pr_read_pending'] == 1
     update_feed.failures.clear()
@@ -240,22 +260,25 @@ def test_new_commit_gets_log_even_if_previous_ci_was_reported(delivered, databas
 def test_adoption_keeps_conflict_detection(delivered, database, update_feed):
     update_feed.states[12]['mergeable'] = False
     assert poll(delivered, database, update_feed)['tasks_failed'] == []
-    conflict, = [t for t in rows(database, 'triggers') if t['kind'] == 'pr_conflict']
+    (conflict,) = [t for t in rows(database, 'triggers') if t['kind'] == 'pr_conflict']
     assert json.loads(conflict['body']) == {'head_sha': UPDATED, 'base_sha': BASE}
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
 
 
-@pytest.mark.parametrize('tracked_change', [None, 'unstaged', 'staged'],
-                         ids=['untracked-only', 'tracked-unstaged', 'tracked-staged'])
-def test_next_delivery_pushes_after_real_fast_forward(delivered, database, fake_bb, update_feed, tmp_path, monkeypatch,
-                                                     tracked_change):
+@pytest.mark.parametrize(
+    'tracked_change', [None, 'unstaged', 'staged'], ids=['untracked-only', 'tracked-unstaged', 'tracked-staged']
+)
+def test_next_delivery_pushes_after_real_fast_forward(
+    delivered, database, fake_bb, update_feed, tmp_path, monkeypatch, tracked_change
+):
     remote = tmp_path / 'origin.git'
     author = tmp_path / 'author'
     worker = tmp_path / 'worker'
 
     def git(path, *arguments):
-        return subprocess.run(['git', '-C', str(path), *arguments], check=True,
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.run(
+            ['git', '-C', str(path), *arguments], check=True, capture_output=True, text=True
+        ).stdout.strip()
 
     git(tmp_path, 'init', '--bare', '--initial-branch=main', str(remote))
     git(tmp_path, 'init', '--initial-branch=main', str(author))
@@ -300,7 +323,7 @@ def test_next_delivery_pushes_after_real_fast_forward(delivered, database, fake_
     def call(arguments, **kwargs):
         if arguments[:2] != ['terminal', 'run']:
             return original(arguments, **kwargs)
-        command = arguments[arguments.index('--') + 1:]
+        command = arguments[arguments.index('--') + 1 :]
         terminal_calls.append(command)
         if command[:3] == ['git', 'merge', '--ff-only']:
             assert rows(database, 'tasks')[0]['last_delivered_commit'] == previous

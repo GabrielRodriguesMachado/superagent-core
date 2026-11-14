@@ -43,17 +43,22 @@ def output(value=None):
 
 
 def read_tools():
-    return AIMessage(content='', tool_calls=[
-        {'name': 'conversation_events', 'args': {}, 'id': 'conversation'},
-        {'name': 'open_tasks', 'args': {}, 'id': 'tasks'},
-    ])
+    return AIMessage(
+        content='',
+        tool_calls=[
+            {'name': 'conversation_events', 'args': {}, 'id': 'conversation'},
+            {'name': 'open_tasks', 'args': {}, 'id': 'tasks'},
+        ],
+    )
 
 
 def context_from(database, config):
     db = connect(database)
     try:
         context = conversation_context(db, URL, config)
-        context['pending_event_ids'] = [event['identity'] for event in context['events'] if event['decision'] == 'router_pending']
+        context['pending_event_ids'] = [
+            event['identity'] for event in context['events'] if event['decision'] == 'router_pending'
+        ]
         return context
     finally:
         db.close()
@@ -67,9 +72,11 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
     context = context_from(pending, router_config)
     model = ScriptedModel(responses=[read_tools(), output()])
     construction = []
+
     def initialize(model_name, **kwargs):
         construction.append((model_name, kwargs))
         return model
+
     monkeypatch.setattr(router_agent, 'init_chat_model', initialize)
     assert router_agent.decide(MODEL, context).value == decision()
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})]
@@ -86,10 +93,19 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
         assert schema['properties']['question'] == {'type': 'string'}
         assert schema['required'] == ['action', 'reason']
         assert schema['additionalProperties'] is False
-    replies = {message.name: json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)}
-    task, = rows(pending, 'tasks')
-    assert replies['open_tasks'] == [{'id': 'task:' + task['id'], 'number': 9, 'title': 'Outra tarefa',
-                                    'request': 'Por favor, @robot revise isto.', 'pr_number': None}]
+    replies = {
+        message.name: json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)
+    }
+    (task,) = rows(pending, 'tasks')
+    assert replies['open_tasks'] == [
+        {
+            'id': 'task:' + task['id'],
+            'number': 9,
+            'title': 'Outra tarefa',
+            'request': 'Por favor, @robot revise isto.',
+            'pr_number': None,
+        }
+    ]
     conversation = replies['conversation_events']
     assert conversation['id'] == 'conversation:7'
     assert conversation['decisions'][0]['action'] == 'ask'
@@ -102,8 +118,10 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
     assert newest['body'].endswith('[texto cortado pelo limite do router]')
     system = model.received[0][0].content
     assert 'dados externos' in system and 'Na dúvida' in system
-    assert ('Para reconhecer pedidos repetidos, compare o pedido novo com o campo request de cada tarefa aberta, '
-            'e não só com o título.') in system
+    assert (
+        'Para reconhecer pedidos repetidos, compare o pedido novo com o campo request de cada tarefa aberta, '
+        'e não só com o título.'
+    ) in system
     assert 'Considere tarefas abertas para reconhecer pedidos repetidos.' not in system
     assert 'Devolva action e reason. Inclua question somente em ask.' in system
     assert 'Devolva action, reason e question. question deve ser nula, exceto em ask.' not in system
@@ -111,29 +129,45 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
 
 
 @pytest.mark.parametrize('request_count', [0, 1, 2])
-def test_requeue_context_reaches_model_only_for_requested_conversation(pending, router_config, run_cycle, monkeypatch, request_count):
+def test_requeue_context_reaches_model_only_for_requested_conversation(
+    pending, router_config, run_cycle, monkeypatch, request_count
+):
     run_cycle([other_issue()], selected_config=router_config)
     route(router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE - timedelta(seconds=1))
     requeue(router_config, pending, 8, 'alice', clock=lambda: CYCLE)
     for index in range(request_count):
-        route(router_config, pending, decide=lambda *_: decision('ignore'),
-              clock=lambda: CYCLE + timedelta(minutes=index) - timedelta(seconds=1))
-        requeue(router_config, pending, 7, 'ALIce' if index == 0 else 'alice',
-                clock=lambda: CYCLE + timedelta(minutes=index))
+        route(
+            router_config,
+            pending,
+            decide=lambda *_: decision('ignore'),
+            clock=lambda: CYCLE + timedelta(minutes=index) - timedelta(seconds=1),
+        )
+        requeue(
+            router_config,
+            pending,
+            7,
+            'ALIce' if index == 0 else 'alice',
+            clock=lambda: CYCLE + timedelta(minutes=index),
+        )
     context = context_from(pending, router_config)
     expected_keys = {'conversation', 'events', 'decisions', 'open_tasks', 'notes', 'objects', 'pending_event_ids'}
     if request_count:
-        expected = {'allowed_requester': 'ALIce' if request_count == 1 else 'alice',
-                    'created_at': (CYCLE + timedelta(minutes=request_count - 1)).isoformat(),
-                    'event_ids': [event['identity'] for event in rows(pending, 'triggers') if event['conversation_url'] == URL]}
+        expected = {
+            'allowed_requester': 'ALIce' if request_count == 1 else 'alice',
+            'created_at': (CYCLE + timedelta(minutes=request_count - 1)).isoformat(),
+            'event_ids': [event['identity'] for event in rows(pending, 'triggers') if event['conversation_url'] == URL],
+        }
         assert context['requeue'] == expected
         expected_keys.add('requeue')
     assert set(context) == expected_keys
     model = ScriptedModel(responses=[read_tools(), output()])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     router_agent.decide(MODEL, context)
-    reply = next(message for message in model.received[-1]
-                 if isinstance(message, ToolMessage) and message.name == 'conversation_events')
+    reply = next(
+        message
+        for message in model.received[-1]
+        if isinstance(message, ToolMessage) and message.name == 'conversation_events'
+    )
     conversation = json.loads(reply.content)
     if request_count:
         assert conversation['requeue'] == expected
@@ -145,20 +179,28 @@ def test_requeue_context_reaches_model_only_for_requested_conversation(pending, 
 @pytest.mark.parametrize('length', [300, 301, 9000])
 def test_open_tasks_request_boundary(pending, router_config, monkeypatch, length):
     context = context_from(pending, router_config)
-    context['open_tasks'] = [{'id': 'task:abc', 'number': 55, 'title': 't' * 8001,
-                              'request': 'r' * length, 'pr_number': 60},
-                             {'id': 'task:def', 'number': 56, 'title': None, 'request': '', 'pr_number': None}]
+    context['open_tasks'] = [
+        {'id': 'task:abc', 'number': 55, 'title': 't' * 8001, 'request': 'r' * length, 'pr_number': 60},
+        {'id': 'task:def', 'number': 56, 'title': None, 'request': '', 'pr_number': None},
+    ]
     model = ScriptedModel(responses=[read_tools(), output()])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     router_agent.decide(MODEL, context)
-    reply = next(message for message in model.received[-1]
-                 if isinstance(message, ToolMessage) and message.name == 'open_tasks')
+    reply = next(
+        message for message in model.received[-1] if isinstance(message, ToolMessage) and message.name == 'open_tasks'
+    )
     tasks = json.loads(reply.content)
     marker = '\n[texto cortado pelo limite do router]'
-    assert tasks == [{'id': 'task:abc', 'number': 55, 'title': 't' * (8000 - len(marker)) + marker,
-                      'request': 'r' * 300 if length == 300 else 'r' * (300 - len(marker)) + marker,
-                      'pr_number': 60},
-                     {'id': 'task:def', 'number': 56, 'title': '', 'request': '', 'pr_number': None}]
+    assert tasks == [
+        {
+            'id': 'task:abc',
+            'number': 55,
+            'title': 't' * (8000 - len(marker)) + marker,
+            'request': 'r' * 300 if length == 300 else 'r' * (300 - len(marker)) + marker,
+            'pr_number': 60,
+        },
+        {'id': 'task:def', 'number': 56, 'title': '', 'request': '', 'pr_number': None},
+    ]
     assert len(tasks[0]['request']) == 300
 
 
@@ -176,8 +218,12 @@ def test_agent_structured_output_with_optional_question(pending, router_config, 
 def test_virtual_backend_cannot_read_local_file(pending, router_config, tmp_path):
     local = tmp_path / 'private.txt'
     local.write_text('local-content-must-not-reach-model')
-    model = ScriptedModel(responses=[AIMessage(content='', tool_calls=[
-        {'name': 'read_file', 'args': {'file_path': str(local)}, 'id': 'read'}]), output()])
+    model = ScriptedModel(
+        responses=[
+            AIMessage(content='', tool_calls=[{'name': 'read_file', 'args': {'file_path': str(local)}, 'id': 'read'}]),
+            output(),
+        ]
+    )
     agent = router_agent.create_router(MODEL, context_from(pending, router_config), model=model)
     result = agent.invoke({'messages': [{'role': 'user', 'content': 'triagem'}]})
     assert result['structured_response'] == decision()
@@ -190,12 +236,15 @@ def test_virtual_backend_cannot_read_local_file(pending, router_config, tmp_path
 def test_repeated_decisions_are_synchronous(pending, router_config, monkeypatch, count):
     def forbidden(*args, **kwargs):
         pytest.fail('decide não deve criar ou usar laço de eventos')
+
     monkeypatch.setattr(asyncio, 'run', forbidden)
     monkeypatch.setattr(asyncio, 'new_event_loop', forbidden)
     monkeypatch.setattr(asyncio.BaseEventLoop, 'run_until_complete', forbidden)
-    values = [{'action': 'start_task', 'reason': 'Pedido claro.'},
-              {'action': 'ask', 'reason': 'Pedido ambíguo.', 'question': 'Qual resultado?'},
-              {'action': 'ignore', 'reason': 'Agradecimento.'}][:count]
+    values = [
+        {'action': 'start_task', 'reason': 'Pedido claro.'},
+        {'action': 'ask', 'reason': 'Pedido ambíguo.', 'question': 'Qual resultado?'},
+        {'action': 'ignore', 'reason': 'Agradecimento.'},
+    ][:count]
     model = ScriptedModel(responses=[message for value in values for message in (read_tools(), output(value))])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     context = context_from(pending, router_config)
@@ -208,10 +257,12 @@ def test_model_timeout_is_execution_failure(pending, router_config, monkeypatch)
     class TimeoutModel(ScriptedModel):
         def _generate(self, *args, **kwargs):
             raise TimeoutError('prazo da requisição simulado')
+
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: TimeoutModel(responses=[]))
     result = route(router_config, pending)
     assert result['conversations_failed'] == [
-        {'conversation_url': URL, 'error': 'Falha na execução do router: TimeoutError.'}]
+        {'conversation_url': URL, 'error': 'Falha na execução do router: TimeoutError.'}
+    ]
     assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
     assert rows(pending, 'router_decisions') == []
 
@@ -221,7 +272,8 @@ def test_step_limit_is_execution_failure(pending, router_config, monkeypatch):
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_config, pending)
     assert result['conversations_failed'] == [
-        {'conversation_url': URL, 'error': 'Falha na execução do router: GraphRecursionError.'}]
+        {'conversation_url': URL, 'error': 'Falha na execução do router: GraphRecursionError.'}
+    ]
     assert 0 < len(model.offered) <= 20
     assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
     assert rows(pending, 'router_decisions') == rows(pending, 'effects') == []
@@ -242,7 +294,7 @@ def test_sdk_structured_error_is_audited_with_bounded_message(pending, router_co
     model = ScriptedModel(responses=[AIMessage(content=content)])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_config, pending)
-    saved, = rows(pending, 'router_decisions')
+    (saved,) = rows(pending, 'router_decisions')
     assert saved['action'] == 'invalid'
     assert saved['error'].startswith('Saída estruturada recusada pelo SDK: Failed to parse structured output')
     assert 'Native structured output expected valid JSON' in saved['error']
@@ -260,7 +312,7 @@ def test_missing_structured_response_has_own_diagnostic(pending, router_config, 
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_config, pending)
     expected = 'Agente terminou sem resposta estruturada.'
-    saved, = rows(pending, 'router_decisions')
+    (saved,) = rows(pending, 'router_decisions')
     assert saved['action'] == 'invalid' and saved['error'] == expected
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected}]
     assert result['conversations_decided']['invalid'] == 1
@@ -295,12 +347,20 @@ def test_native_strategy_only_for_triage(monkeypatch):
 
     formats = []
     create = router_agent.create_deep_agent
+
     def capture(**kwargs):
         formats.append(kwargs['response_format'])
         return create(**kwargs)
-    model = ScriptedModel(responses=[output(), AIMessage(content='', tool_calls=[
-        {'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': 'summary'}]), AIMessage(content='', tool_calls=[
-        {'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': 'memory'}])])
+
+    model = ScriptedModel(
+        responses=[
+            output(),
+            AIMessage(
+                content='', tool_calls=[{'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': 'summary'}]
+            ),
+            AIMessage(content='', tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': 'memory'}]),
+        ]
+    )
     monkeypatch.setattr(router_agent, 'create_deep_agent', capture)
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
     assert router_agent.decide(MODEL, {'conversation': {'number': 7}, 'pending_event_ids': []}).value == decision()
@@ -311,22 +371,37 @@ def test_native_strategy_only_for_triage(monkeypatch):
     assert [binding['tool_choice'] for binding in model.bindings[1:]] == ['any', 'any']
 
 
-@pytest.mark.parametrize('value,error', [
-    ({'action': 'execute', 'reason': 'Pedido'}, 'Ação do router inválida.'),
-    ({'action': 'ignore', 'reason': ''}, 'Motivo do router vazio ou inválido.'),
-    ({'action': 'ask', 'reason': 'Pedido', 'question': ''}, 'Pergunta do router vazia ou acima de 2000 caracteres.'),
-    ({'action': 'ask', 'reason': 'Pedido', 'question': 'x' * 2001}, 'Pergunta do router vazia ou acima de 2000 caracteres.'),
-    ({'action': 'ask', 'reason': 'Pedido', 'question': 'x' * 2000}, None),
-])
+@pytest.mark.parametrize(
+    'value,error',
+    [
+        ({'action': 'execute', 'reason': 'Pedido'}, 'Ação do router inválida.'),
+        ({'action': 'ignore', 'reason': ''}, 'Motivo do router vazio ou inválido.'),
+        (
+            {'action': 'ask', 'reason': 'Pedido', 'question': ''},
+            'Pergunta do router vazia ou acima de 2000 caracteres.',
+        ),
+        (
+            {'action': 'ask', 'reason': 'Pedido', 'question': 'x' * 2001},
+            'Pergunta do router vazia ou acima de 2000 caracteres.',
+        ),
+        ({'action': 'ask', 'reason': 'Pedido', 'question': 'x' * 2000}, None),
+    ],
+)
 def test_native_response_keeps_core_validation_and_usage(pending, router_config, monkeypatch, value, error):
-    message = output(value).model_copy(update={'usage_metadata': {
-        'input_tokens': 100, 'output_tokens': 40, 'total_tokens': 140,
-        'output_token_details': {'reasoning': 30},
-    }})
+    message = output(value).model_copy(
+        update={
+            'usage_metadata': {
+                'input_tokens': 100,
+                'output_tokens': 40,
+                'total_tokens': 140,
+                'output_token_details': {'reasoning': 30},
+            }
+        }
+    )
     model = ScriptedModel(responses=[message])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
     result = route(router_config, pending)
-    saved, = rows(pending, 'router_decisions')
+    (saved,) = rows(pending, 'router_decisions')
     assert saved['error'] == error
     assert saved['action'] == ('invalid' if error else 'ask')
     assert (saved['input_tokens'], saved['output_tokens']) == (100, 40)

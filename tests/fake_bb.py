@@ -16,8 +16,12 @@ if database := os.environ.get("FAKE_BB_DATABASE"):
         record["effects"] = dict(db.execute("SELECT id, state FROM effects"))
         record["commits"] = dict(db.execute("SELECT id, last_delivered_commit FROM tasks"))
         record["archives"] = dict(db.execute("SELECT id, thread_archived_at FROM tasks"))
-        record["approvals"] = [dict(zip(("task_id", "revision", "state", "approver", "requested_at"), row))
-                               for row in db.execute("SELECT task_id, revision, approval_state, approver, approval_requested_at FROM plan_revisions")]
+        record["approvals"] = [
+            dict(zip(("task_id", "revision", "state", "approver", "requested_at"), row))
+            for row in db.execute(
+                "SELECT task_id, revision, approval_state, approver, approval_requested_at FROM plan_revisions"
+            )
+        ]
         db.rollback()
 with Path(os.environ["FAKE_BB_CALLS"]).open("a") as log:
     log.write(json.dumps(record) + "\n")
@@ -35,8 +39,7 @@ if args[:2] == ["machine", "list"]:
             time.sleep(0.01)
     response = state["machines"]
 elif args[:2] == ["thread", "list"]:
-    response = [thread for thread in state["threads"]
-                if "--include-archived" in args or not thread.get("archivedAt")]
+    response = [thread for thread in state["threads"] if "--include-archived" in args or not thread.get("archivedAt")]
 elif args[:2] == ["thread", "interactions"]:
     action = args[2]
     behavior = state.get(action, {})
@@ -61,7 +64,13 @@ elif args[:2] == ["thread", "interactions"]:
     else:
         print(json.dumps(behavior.get("response", response)))
     raise SystemExit(behavior.get("exit", 0))
-elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "archive"], ["thread", "queue"], ["thread", "log"]):
+elif args[:2] in (
+    ["thread", "tell"],
+    ["thread", "stop"],
+    ["thread", "archive"],
+    ["thread", "queue"],
+    ["thread", "log"],
+):
     action = args[1]
     behavior = state.get(action, {})
     thread_id = args[3] if action == "queue" else args[2]
@@ -72,14 +81,22 @@ elif args[:2] in (["thread", "tell"], ["thread", "stop"], ["thread", "archive"],
         delivery = behavior.get("delivery", "sent")
         response = {"ok": True, "delivery": delivery}
         if delivery == "queued":
-            queued = {"id": f"queue-{len(queue) + 1}", "content": [{"type": "text", "text": message}],
-                      "waitingOn": {"kind": "host-offline"}}
+            queued = {
+                "id": f"queue-{len(queue) + 1}",
+                "content": [{"type": "text", "text": message}],
+                "waitingOn": {"kind": "host-offline"},
+            }
             response["queuedMessage"] = queued
             if behavior.get("deliver", True):
                 queue.append(queued)
         elif behavior.get("deliver", True):
-            events.append({"seq": events[-1]["seq"] + 1 if events else 1, "type": "client/turn/requested",
-                           "data": {"input": [{"type": "text", "text": message}]}})
+            events.append(
+                {
+                    "seq": events[-1]["seq"] + 1 if events else 1,
+                    "type": "client/turn/requested",
+                    "data": {"input": [{"type": "text", "text": message}]},
+                }
+            )
     elif action == "stop":
         response = {"ok": True, "threadId": thread_id}
         if behavior.get("stop", True):
@@ -114,13 +131,20 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         thread = next((thread for thread in state["threads"] if thread["id"] == args[2]), None)
         if thread is not None:
             status = thread.get("status", state.get("thread_status", "idle"))
-            response = {"thread": {"status": status, "archivedAt": thread.get("archivedAt")},
-                        "environment": None if status == "error" else {
-                            "id": "env_test", "branchName": state.get("branches", {}).get(args[2], "bb/worker"), "path": "/work/worker"}}
+            response = {
+                "thread": {"status": status, "archivedAt": thread.get("archivedAt")},
+                "environment": None
+                if status == "error"
+                else {
+                    "id": "env_test",
+                    "branchName": state.get("branches", {}).get(args[2], "bb/worker"),
+                    "path": "/work/worker",
+                },
+            }
         else:
             response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
     else:
-        command = args[args.index("--") + 1:]
+        command = args[args.index("--") + 1 :]
         assert args[:8] == ["terminal", "run", "--environment", "env_test", "--timeout", "120s", "--json", "--"]
         if command == ["git", "rev-parse", "HEAD"]:
             behavior = state.get("head", {})
@@ -128,8 +152,7 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
             behavior = state.get("count", {})
             output = str(state.get("commit_count", 1))
-        elif command in (["git", "status", "--porcelain"],
-                         ["git", "status", "--porcelain", "--untracked-files=no"]):
+        elif command in (["git", "status", "--porcelain"], ["git", "status", "--porcelain", "--untracked-files=no"]):
             behavior = state.get("git_status", {})
             output = state.get("dirty", "")
         elif command == ["git", "fetch", "origin"]:

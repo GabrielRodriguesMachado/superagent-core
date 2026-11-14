@@ -17,10 +17,19 @@ def failed_worker(request, config, database, run_cycle, fake_bb):
     config = replace(config, approval=request.param)
     run_cycle([issue(title='Pedido original', body='@robot implemente o requisito completo: ação e condição.')])
     dispatch(config, database)
-    fake_bb.configure(thread_status='error', logs={'thr_test_1': [
-        {'seq': 1, 'type': 'client/turn/requested', 'data': {'input': [{'type': 'text', 'text': 'Pedido anterior'}]}},
-        {'seq': 2, 'type': 'system/error', 'data': {'code': 'provision_failed'}},
-    ]})
+    fake_bb.configure(
+        thread_status='error',
+        logs={
+            'thr_test_1': [
+                {
+                    'seq': 1,
+                    'type': 'client/turn/requested',
+                    'data': {'input': [{'type': 'text', 'text': 'Pedido anterior'}]},
+                },
+                {'seq': 2, 'type': 'system/error', 'data': {'code': 'provision_failed'}},
+            ]
+        },
+    )
     return config, rows(database, 'tasks')[0]
 
 
@@ -32,16 +41,17 @@ def test_recover_complete_request_and_dispatch(failed_worker, database, fake_bb)
     assert result['kind'] == 'tell' and result['machine'] == 'dev-mac'
     assert fake_bb.calls(['thread', 'tell']) == []
     dispatch(config, database)
-    tell, = fake_bb.calls(['thread', 'tell'])
-    spawn, = fake_bb.calls(['thread', 'spawn'])
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
     assert tell['stdin'] == f"superagent-effect: {result['id']}\n" + spawn['stdin']
     assert json.loads(tell['stdin'].split('Dados do pedido (JSON):\n')[1]) == {
-        'url': 'https://github.com/owner/project/issues/7', 'title': 'Pedido original',
+        'url': 'https://github.com/owner/project/issues/7',
+        'title': 'Pedido original',
         'body': '@robot implemente o requisito completo: ação e condição.',
     }
     assert ('--plan' in tell['args']) == (config.approval == 'before_code')
     assert tell['args'][3:5] == ['--mode', 'queue']
-    effect, = effects(database, 'tell')
+    (effect,) = effects(database, 'tell')
     assert effect['state'] == 'accepted'
     event = fake_bb.state()['logs']['thr_test_1'][-1]
     assert event['type'] == 'client/turn/requested'
@@ -51,11 +61,18 @@ def test_recover_complete_request_and_dispatch(failed_worker, database, fake_bb)
     assert second['id'] != result['id']
 
 
-@pytest.mark.parametrize('case,reason', [
-    ('author', 'allowed_authors'), ('missing', 'inexistente'), ('closed', 'encerrada'),
-    ('no_thread', 'sem thread'), ('idle', 'error'), ('started', 'iniciou um turno'),
-    ('previous', 'anterior ainda não aceita'),
-])
+@pytest.mark.parametrize(
+    'case,reason',
+    [
+        ('author', 'allowed_authors'),
+        ('missing', 'inexistente'),
+        ('closed', 'encerrada'),
+        ('no_thread', 'sem thread'),
+        ('idle', 'error'),
+        ('started', 'iniciou um turno'),
+        ('previous', 'anterior ainda não aceita'),
+    ],
+)
 def test_recover_refusals_create_no_effect(failed_worker, database, fake_bb, case, reason):
     config, task = failed_worker
     task_id = task['id']
@@ -92,7 +109,7 @@ def test_uncertain_recovery_reconciles_log_without_resend(failed_worker, databas
         recover(config, database, task['id'], 'alice')
     for _ in range(2):
         dispatch(config, database)
-    saved, = effects(database, 'tell')
+    (saved,) = effects(database, 'tell')
     assert saved['id'] == effect['id'] and saved['state'] == 'accepted'
     assert json.loads(saved['receipt']) == {'delivery': 'sent', 'seq': 3}
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
@@ -106,7 +123,7 @@ def test_recovery_queue_and_retry(failed_worker, database, fake_bb):
     assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'pending'
     fake_bb.configure(tell={'delivery': 'queued'})
     dispatch(config, database)
-    saved, = effects(database, 'tell')
+    (saved,) = effects(database, 'tell')
     assert saved['state'] == 'accepted'
     assert json.loads(saved['receipt']) == {'delivery': 'queued', 'queue_id': 'queue-1'}
 
@@ -147,7 +164,7 @@ def test_common_tell_waits_for_recovery(failed_worker, database, run_cycle, fake
     config, task = failed_worker
     run_cycle(comments=[comment(body="Inclua o caso novo.")])
     dispatch(config, database)
-    ordinary, = effects(database, "tell")
+    (ordinary,) = effects(database, "tell")
     assert ordinary["state"] == "pending"
     assert "recover" in ordinary["error"]
     assert fake_bb.calls(["thread", "tell"]) == []
@@ -160,7 +177,7 @@ def test_common_tell_waits_for_recovery(failed_worker, database, run_cycle, fake
     assert ordinary["state"] == "pending" and "recover" in ordinary["error"]
     assert recovered["id"] == recovery["id"] and recovered["state"] == "accepted"
     assert len(fake_bb.calls(["thread", "show"])) == before_show + 1
-    recovery_call, = fake_bb.calls(["thread", "tell"])
+    (recovery_call,) = fake_bb.calls(["thread", "tell"])
     assert recovery_call["stdin"].startswith(f"superagent-effect: {recovery['id']}\n")
     assert "Dados do pedido (JSON):" in recovery_call["stdin"]
 
@@ -172,7 +189,7 @@ def test_common_tell_waits_for_recovery(failed_worker, database, run_cycle, fake
         dispatch(config, database)
     recovery_call, ordinary_call = fake_bb.calls(["thread", "tell"])
     assert ordinary_call["stdin"].startswith(f"superagent-effect: {ordinary['id']}\n")
-    event, = json.loads(ordinary_call["stdin"].split("Dados dos eventos (JSON):\n")[1])
+    (event,) = json.loads(ordinary_call["stdin"].split("Dados dos eventos (JSON):\n")[1])
     assert event["body"] == "Inclua o caso novo."
 
 
@@ -186,7 +203,7 @@ def test_common_tell_state_and_log_cost(failed_worker, database, run_cycle, fake
     before_show = len(fake_bb.calls(["thread", "show"]))
     before_log = len(fake_bb.calls(["thread", "log"]))
     dispatch(config, database)
-    ordinary, = effects(database, "tell")
+    (ordinary,) = effects(database, "tell")
     assert ordinary["state"] == "accepted"
     assert len(fake_bb.calls(["thread", "tell"])) == 1
     assert len(fake_bb.calls(["thread", "show"])) == before_show + 1

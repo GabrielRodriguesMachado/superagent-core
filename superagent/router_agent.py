@@ -37,7 +37,9 @@ Você não escolhe máquina ou aprovação, não dispensa plano e não executa t
 Devolva action e reason. Inclua question somente em ask.
 """
 RESPONSE_SCHEMA = {
-    "title": "RouterDecision", "type": "object", "additionalProperties": False,
+    "title": "RouterDecision",
+    "type": "object",
+    "additionalProperties": False,
     "properties": {
         "action": {"type": "string", "enum": ["start_task", "ask", "ignore"]},
         "reason": {"type": "string"},
@@ -48,9 +50,12 @@ RESPONSE_SCHEMA = {
 
 
 def create_router(model_name, context, *, model=None):
-    register_harness_profile(model_name, HarnessProfile(
-        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-    ))
+    register_harness_profile(
+        model_name,
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
     backend = StateBackend()
 
     recall_calls = 0
@@ -72,10 +77,15 @@ def create_router(model_name, context, *, model=None):
         for event in context["events"]:
             title = limited(event["title"], EVENT_TEXT_LIMIT // 2)
             body = limited(event["body"], EVENT_TEXT_LIMIT - len(title))
-            events.append({key: event[key] for key in ("identity", "kind", "author", "decision", "reason")}
-                          | {"title": title, "body": body})
-        result = {"id": f"conversation:{context['conversation']['number']}",
-                  "events": events, "decisions": context["decisions"]}
+            events.append(
+                {key: event[key] for key in ("identity", "kind", "author", "decision", "reason")}
+                | {"title": title, "body": body}
+            )
+        result = {
+            "id": f"conversation:{context['conversation']['number']}",
+            "events": events,
+            "decisions": context["decisions"],
+        }
         if "requeue" in context:
             result["requeue"] = context["requeue"]
         return result
@@ -85,9 +95,16 @@ def create_router(model_name, context, *, model=None):
 
         request contém até 300 caracteres, incluindo a marca de corte.
         """
-        return [{"id": task["id"], "number": task["number"], "title": limited(task["title"] or "", EVENT_TEXT_LIMIT),
-                 "request": limited(task["request"], 300), "pr_number": task["pr_number"]}
-                for task in context["open_tasks"]]
+        return [
+            {
+                "id": task["id"],
+                "number": task["number"],
+                "title": limited(task["title"] or "", EVENT_TEXT_LIMIT),
+                "request": limited(task["request"], 300),
+                "pr_number": task["pr_number"],
+            }
+            for task in context["open_tasks"]
+        ]
 
     def repository_notes() -> list[str]:
         """Lê as notas deste repositório, da mais nova para a mais antiga."""
@@ -95,8 +112,11 @@ def create_router(model_name, context, *, model=None):
 
     return create_deep_agent(
         model=model if model is not None else init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[conversation_events, open_tasks, repository_notes, recall], system_prompt=SYSTEM_PROMPT,
-        backend=backend, middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])], subagents=[],
+        tools=[conversation_events, open_tasks, repository_notes, recall],
+        system_prompt=SYSTEM_PROMPT,
+        backend=backend,
+        middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])],
+        subagents=[],
         response_format=ProviderStrategy(RESPONSE_SCHEMA),
     )
 
@@ -106,8 +126,9 @@ class RouterUsage(BaseCallbackHandler):
         self.input_tokens = self.output_tokens = None
 
     def on_llm_end(self, response, **kwargs):
-        usage = model_usage(message_chunk_to_message(generation.message)
-                            for batch in response.generations for generation in batch)
+        usage = model_usage(
+            message_chunk_to_message(generation.message) for batch in response.generations for generation in batch
+        )
         if usage['input_tokens'] is not None:
             self.input_tokens = (self.input_tokens or 0) + usage['input_tokens']
             self.output_tokens = (self.output_tokens or 0) + usage['output_tokens']
@@ -121,9 +142,23 @@ def decide(model_name, context):
     agent = create_router(model_name, context)
     failed_usage = RouterUsage()
     try:
-        result = agent.invoke({"messages": [{"role": "user", "content": json.dumps({
-            "conversation": context["conversation"], "pending_event_ids": context["pending_event_ids"],
-        }, ensure_ascii=False)}]}, config={"recursion_limit": RECURSION_LIMIT, "callbacks": [failed_usage]})
+        result = agent.invoke(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "conversation": context["conversation"],
+                                "pending_event_ids": context["pending_event_ids"],
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            },
+            config={"recursion_limit": RECURSION_LIMIT, "callbacks": [failed_usage]},
+        )
     except StructuredOutputError as error:
         raise InvalidRouterOutput(f"Saída estruturada recusada pelo SDK: {str(error)[:300]}") from None
     except Exception as error:
@@ -148,7 +183,9 @@ Não execute trabalho nem responda perguntas de status. Não inclua credenciais.
 Devolva o campo summary.
 """
 SUMMARY_SCHEMA = {
-    "title": "WorkerSummary", "type": "object", "additionalProperties": False,
+    "title": "WorkerSummary",
+    "type": "object",
+    "additionalProperties": False,
     "properties": {"summary": {"type": "string", "minLength": 1}},
     "required": ["summary"],
 }
@@ -157,19 +194,27 @@ SUMMARY_SCHEMA = {
 def summarize(model_name, context):
     from .worker_summary import InvalidSummaryOutput
 
-    register_harness_profile(model_name, HarnessProfile(
-        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-    ))
+    register_harness_profile(
+        model_name,
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
     backend = StateBackend()
     agent = create_deep_agent(
         model=init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[], system_prompt=SUMMARY_SYSTEM_PROMPT,
-        backend=backend, middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])], subagents=[],
+        tools=[],
+        system_prompt=SUMMARY_SYSTEM_PROMPT,
+        backend=backend,
+        middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])],
+        subagents=[],
         response_format=ToolStrategy(SUMMARY_SCHEMA, handle_errors=False),
     )
     try:
-        result = agent.invoke({"messages": [{"role": "user", "content": json.dumps(context, ensure_ascii=False)}]},
-                              config={"recursion_limit": RECURSION_LIMIT})
+        result = agent.invoke(
+            {"messages": [{"role": "user", "content": json.dumps(context, ensure_ascii=False)}]},
+            config={"recursion_limit": RECURSION_LIMIT},
+        )
     except StructuredOutputError as error:
         raise InvalidSummaryOutput(f"Saída estruturada do resumo recusada pelo SDK: {str(error)[:300]}") from None
     usage = model_usage(result.get("messages", []))
@@ -202,7 +247,9 @@ Não escreva:
 Devolva no máximo duas notas novas, cada uma com uma frase curta. Não execute trabalho, não responda perguntas de status e não inclua credenciais.
 """
 MEMORY_SCHEMA = {
-    'title': 'RepositoryMemory', 'type': 'object', 'additionalProperties': False,
+    'title': 'RepositoryMemory',
+    'type': 'object',
+    'additionalProperties': False,
     'properties': {'new_notes': {'type': 'array', 'items': {'type': 'string'}}},
     'required': ['new_notes'],
 }
@@ -212,21 +259,31 @@ def remember(model_name, context):
     from .memory import InvalidMemoryOutput
     from .worker_summary import bounded_text
 
-    register_harness_profile(model_name, HarnessProfile(
-        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-    ))
+    register_harness_profile(
+        model_name,
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
     backend = StateBackend()
     agent = create_deep_agent(
         model=init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[], system_prompt=MEMORY_SYSTEM_PROMPT,
-        backend=backend, middleware=[FilesystemMiddleware(backend=backend, tools=['read_file'])], subagents=[],
+        tools=[],
+        system_prompt=MEMORY_SYSTEM_PROMPT,
+        backend=backend,
+        middleware=[FilesystemMiddleware(backend=backend, tools=['read_file'])],
+        subagents=[],
         response_format=ToolStrategy(MEMORY_SCHEMA, handle_errors=False),
     )
     try:
-        result = agent.invoke({'messages': [{'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]},
-                              config={'recursion_limit': RECURSION_LIMIT})
+        result = agent.invoke(
+            {'messages': [{'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]},
+            config={'recursion_limit': RECURSION_LIMIT},
+        )
     except StructuredOutputError as error:
-        raise InvalidMemoryOutput('Saída estruturada da memória recusada pelo SDK: ' + bounded_text(str(error), 300)) from None
+        raise InvalidMemoryOutput(
+            'Saída estruturada da memória recusada pelo SDK: ' + bounded_text(str(error), 300)
+        ) from None
     usage = model_usage(result.get('messages', []))
     value = result.get('structured_response')
     if value is None:

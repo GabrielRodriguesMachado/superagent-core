@@ -13,25 +13,42 @@ KINDS = ("comment", "push", "pr")
 def enqueue(db, task_id, kind, key, payload, depends_on=None):
     effect_id = str(uuid4())
     now = datetime.now(UTC).isoformat()
-    db.execute("""
+    db.execute(
+        """
         INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, dedupe_key, depends_on)
         VALUES (?, ?, ?, 'pending', '', ?, ?, ?, ?, ?)
-    """, (effect_id, task_id, kind, now, now, json.dumps(payload, ensure_ascii=False), key, depends_on))
+    """,
+        (effect_id, task_id, kind, now, now, json.dumps(payload, ensure_ascii=False), key, depends_on),
+    )
     return effect_id
 
 
 def plan_comment(db, plan, *, changed_before_approval=False):
-    number = db.execute("""SELECT conversations.number FROM tasks JOIN conversations ON conversation_url = url
-                           WHERE tasks.id = ?""", (plan["task_id"],)).fetchone()[0]
-    warning = ("Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.\n"
-               if changed_before_approval else "")
-    enqueue(db, plan["task_id"], "comment", f"plan:{plan['revision']}", {
-        "number": number,
-        "body": (f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}"
-                 "A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. "
-                 "Depois disso, o Superagent envia a aprovação ao worker. "
-                 "Qualquer outro comentário é tratado como pedido de revisão do plano."),
-    })
+    number = db.execute(
+        """SELECT conversations.number FROM tasks JOIN conversations ON conversation_url = url
+                           WHERE tasks.id = ?""",
+        (plan["task_id"],),
+    ).fetchone()[0]
+    warning = (
+        "Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.\n"
+        if changed_before_approval
+        else ""
+    )
+    enqueue(
+        db,
+        plan["task_id"],
+        "comment",
+        f"plan:{plan['revision']}",
+        {
+            "number": number,
+            "body": (
+                f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}"
+                "A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. "
+                "Depois disso, o Superagent envia a aprovação ao worker. "
+                "Qualquer outro comentário é tratado como pedido de revisão do plano."
+            ),
+        },
+    )
 
 
 def create_deliveries(db, api):
@@ -55,13 +72,18 @@ def create_deliveries(db, api):
     router = api.config.policy == "router"
     for task in tasks:
         try:
-            first_revision_delivery = not router and task["approval"] == "before_code" and not task["revision_delivered"]
+            first_revision_delivery = (
+                not router and task["approval"] == "before_code" and not task["revision_delivered"]
+            )
             message_plans = task["approval"] == "before_code" and task["interaction_id"] is None
             if message_plans:
-                plan_effects = {row[0] for row in db.execute(
-                    "SELECT id FROM effects WHERE task_id = ? AND (kind = 'spawn' OR (kind = 'tell' AND tell_plan = 1))",
-                    (task["id"],),
-                )}
+                plan_effects = {
+                    row[0]
+                    for row in db.execute(
+                        "SELECT id FROM effects WHERE task_id = ? AND (kind = 'spawn' OR (kind = 'tell' AND tell_plan = 1))",
+                        (task["id"],),
+                    )
+                }
                 selected = None
                 # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
                 for seq, status, text, effect_id in bb.turn_results(task["thread_id"], task["last_evaluated_turn_seq"]):
@@ -80,7 +102,9 @@ def create_deliveries(db, api):
                     continue
                 turn_seq, final_text, request_effect_id = selected
             elif router:
-                turn_seq, final_text, request_effect_id = bb.next_completed_turn(task["thread_id"], task["last_evaluated_turn_seq"])
+                turn_seq, final_text, request_effect_id = bb.next_completed_turn(
+                    task["thread_id"], task["last_evaluated_turn_seq"]
+                )
                 if turn_seq is None:
                     continue
             elif not first_revision_delivery:
@@ -102,30 +126,50 @@ def create_deliveries(db, api):
             if not no_change and task["pr_number"] is None and task["title"] is None:
                 raise SuperagentError("A ingestão ainda não registrou o título da issue para abrir o PR.")
             base = api.default_branch() if not no_change and task["pr_number"] is None else None
-            delivery_key = (task["revision"] if first_revision_delivery or (no_change and task["approval"] == "before_code")
-                            else "no-change" if no_change else commit)
-            payload = {"number": task["number"], "revision": task["revision"], "commit": commit,
-                       "environment": env["id"], "branch": env["branchName"]}
+            delivery_key = (
+                task["revision"]
+                if first_revision_delivery or (no_change and task["approval"] == "before_code")
+                else "no-change"
+                if no_change
+                else commit
+            )
+            payload = {
+                "number": task["number"],
+                "revision": task["revision"],
+                "commit": commit,
+                "environment": env["id"],
+                "branch": env["branchName"],
+            }
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 # Outra execução pode ter criado a entrega durante as consultas externas.
                 if task["approval"] == "before_code":
-                    current = db.execute("SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
+                    current = db.execute(
+                        "SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)
+                    ).fetchone()[0]
                     if current != task["revision"]:
                         continue
                 if db.execute(
                     "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell' AND state != 'accepted'", (task["id"],)
                 ).fetchone():
                     continue
-                current_task = db.execute("SELECT last_evaluated_turn_seq, closed_at FROM tasks WHERE id = ?", (task["id"],)).fetchone()
-                if current_task["closed_at"] is not None or (router and current_task["last_evaluated_turn_seq"] is not None
-                                                          and current_task["last_evaluated_turn_seq"] >= turn_seq):
+                current_task = db.execute(
+                    "SELECT last_evaluated_turn_seq, closed_at FROM tasks WHERE id = ?", (task["id"],)
+                ).fetchone()
+                if current_task["closed_at"] is not None or (
+                    router
+                    and current_task["last_evaluated_turn_seq"] is not None
+                    and current_task["last_evaluated_turn_seq"] >= turn_seq
+                ):
                     continue
                 db.execute("UPDATE tasks SET last_evaluated_turn_seq = ? WHERE id = ?", (turn_seq, task["id"]))
-                delivered = commit == task["last_delivered_commit"] or db.execute(
-                    "SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
-                    (task["id"], f"delivery:{delivery_key}")
-                ).fetchone()
+                delivered = (
+                    commit == task["last_delivered_commit"]
+                    or db.execute(
+                        "SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?",
+                        (task["id"], f"delivery:{delivery_key}"),
+                    ).fetchone()
+                )
                 if router:
                     comment_key = f"turn:{turn_seq}"
                 elif delivered:
@@ -136,31 +180,56 @@ def create_deliveries(db, api):
                 if no_change or delivered:
                     comment_payload = {
                         "number": task["number"],
-                        "body": (f"A execução da revisão {task['revision']} terminou sem alteração."
-                                 if task["approval"] == "before_code" else "A execução terminou sem alteração."),
+                        "body": (
+                            f"A execução da revisão {task['revision']} terminou sem alteração."
+                            if task["approval"] == "before_code"
+                            else "A execução terminou sem alteração."
+                        ),
                     }
                 else:
                     dependency = enqueue(db, task["id"], "push", f"push:{delivery_key}", payload)
                     if task["pr_number"] is None:
-                        dependency = enqueue(db, task["id"], "pr", f"pr:{delivery_key}", {
-                            **payload, "title": task["title"], "base": base,
-                            "body": (f"Closes #{task['number']}\n\n" + (
-                                f"{task['plan']}\n\nPR aberto pelo Superagent."
-                                if task["approval"] == "before_code" else
-                                "PR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação.")),
-                        }, dependency)
+                        dependency = enqueue(
+                            db,
+                            task["id"],
+                            "pr",
+                            f"pr:{delivery_key}",
+                            {
+                                **payload,
+                                "title": task["title"],
+                                "base": base,
+                                "body": (
+                                    f"Closes #{task['number']}\n\n"
+                                    + (
+                                        f"{task['plan']}\n\nPR aberto pelo Superagent."
+                                        if task["approval"] == "before_code"
+                                        else "PR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação."
+                                    )
+                                ),
+                            },
+                            dependency,
+                        )
                     comment_payload = payload
                 if router:
                     comment_payload["request_effect_id"] = (
-                        db.execute("SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()[0]
-                        if task["last_evaluated_turn_seq"] is None else request_effect_id
+                        db.execute(
+                            "SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)
+                        ).fetchone()[0]
+                        if task["last_evaluated_turn_seq"] is None
+                        else request_effect_id
                     )
                 comment_id = enqueue(db, task["id"], "comment", comment_key, comment_payload, dependency)
                 if router:
-                    db.execute("""INSERT INTO worker_summaries (task_id, turn_seq, effect_id, final_text, state)
+                    db.execute(
+                        """INSERT INTO worker_summaries (task_id, turn_seq, effect_id, final_text, state)
                                   VALUES (?, ?, ?, ?, 'pending')""",
-                               (task["id"], turn_seq, comment_id,
-                                bounded_text(final_text, FINAL_TEXT_LIMIT) if isinstance(final_text, str) else None))
+                        (
+                            task["id"],
+                            turn_seq,
+                            comment_id,
+                            bounded_text(final_text, FINAL_TEXT_LIMIT) if isinstance(final_text, str) else None,
+                        ),
+                    )
         except RateLimited:
             break
         except SuperagentError as failure:
@@ -193,8 +262,16 @@ def send(db, api, effect):
         receipt = api.pr_receipt(payload)
         if receipt:
             return receipt
-        item, _ = api.request("POST", "/pulls", body={
-            "title": payload["title"], "head": payload["branch"], "base": payload["base"], "body": payload["body"]})
+        item, _ = api.request(
+            "POST",
+            "/pulls",
+            body={
+                "title": payload["title"],
+                "head": payload["branch"],
+                "base": payload["base"],
+                "body": payload["body"],
+            },
+        )
         return api.receipt(item, "number")
     body = payload.get("body")
     if body is None:
@@ -205,5 +282,7 @@ def send(db, api, effect):
         summary = db.execute("SELECT summary FROM worker_summaries WHERE effect_id = ?", (effect["id"],)).fetchone()
         if summary is not None and summary["summary"]:
             body = body + "\n\n" + summary["summary"] if "commit" in payload else summary["summary"]
-    item, _ = api.request("POST", f"/issues/{payload['number']}/comments", body={"body": body + "\n\n" + marker(effect)})
+    item, _ = api.request(
+        "POST", f"/issues/{payload['number']}/comments", body={"body": body + "\n\n" + marker(effect)}
+    )
     return api.receipt(item, "id")

@@ -16,10 +16,11 @@ class HostDisconnected(BBError):
 
 
 def call(args: list[str], *, prompt: str | None = None):
-    args = [*args, "--json"] if "--" not in args else [*args[:args.index("--")], "--json", *args[args.index("--"):]]
+    args = [*args, "--json"] if "--" not in args else [*args[: args.index("--")], "--json", *args[args.index("--") :]]
     try:
-        result = subprocess.run(["bb", *args], input=prompt, text=True,
-                                encoding="utf-8", capture_output=True, timeout=CALL_TIMEOUT)
+        result = subprocess.run(
+            ["bb", *args], input=prompt, text=True, encoding="utf-8", capture_output=True, timeout=CALL_TIMEOUT
+        )
     except subprocess.TimeoutExpired:
         raise BBError("Prazo da chamada ao BB esgotado.") from None
     except (OSError, UnicodeError):
@@ -44,8 +45,8 @@ def call(args: list[str], *, prompt: str | None = None):
 def machines() -> list[dict]:
     result = call(["machine", "list"])
     if not isinstance(result, list) or not all(
-        isinstance(item, dict) and isinstance(item.get("name"), str)
-        and isinstance(item.get("status"), str) for item in result
+        isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("status"), str)
+        for item in result
     ):
         raise BBError("Lista de máquinas do BB inválida.")
     return result
@@ -54,20 +55,46 @@ def machines() -> list[dict]:
 def threads(project: str) -> list[dict]:
     result = call(["thread", "list", "--project", project, "--include-archived"])
     if not isinstance(result, list) or not all(
-        isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
-        and (item.get("title") is None or isinstance(item["title"], str)) for item in result
+        isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and item["id"]
+        and (item.get("title") is None or isinstance(item["title"], str))
+        for item in result
     ):
         raise BBError("Lista de threads do BB inválida.")
     return result
 
 
-def spawn(config: BBConfig, machine: str, title: str, prompt: str, *, base_branch: str, permission_mode: str, plan: bool) -> str:
-    result = call([
-        "thread", "spawn", "--project", config.project, "--machine", machine,
-        "--new-environment", "worktree", "--base-branch", base_branch, "--provider", config.provider, "--model", config.model,
-        *(["--reasoning-level", config.reasoning_level] if config.reasoning_level is not None else []),
-        "--permission-mode", permission_mode, *(["--plan"] if plan else []), "--title", title, "--prompt-file", "-",
-    ], prompt=prompt)
+def spawn(
+    config: BBConfig, machine: str, title: str, prompt: str, *, base_branch: str, permission_mode: str, plan: bool
+) -> str:
+    result = call(
+        [
+            "thread",
+            "spawn",
+            "--project",
+            config.project,
+            "--machine",
+            machine,
+            "--new-environment",
+            "worktree",
+            "--base-branch",
+            base_branch,
+            "--provider",
+            config.provider,
+            "--model",
+            config.model,
+            *(["--reasoning-level", config.reasoning_level] if config.reasoning_level is not None else []),
+            "--permission-mode",
+            permission_mode,
+            *(["--plan"] if plan else []),
+            "--title",
+            title,
+            "--prompt-file",
+            "-",
+        ],
+        prompt=prompt,
+    )
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
         raise BBError("Recibo do spawn sem id de thread válido.")
     return result["id"]
@@ -93,14 +120,17 @@ def pending_interactions(thread_id: str) -> list[dict]:
 
 
 def validate_interaction(result, thread_id: str, interaction_id: str | None = None):
-    if (not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]
-            or result.get("threadId") != thread_id
-            or (interaction_id is not None and result["id"] != interaction_id)
-            or result.get("status") not in ("pending", "resolving", "resolved", "interrupted")):
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("id"), str)
+        or not result["id"]
+        or result.get("threadId") != thread_id
+        or (interaction_id is not None and result["id"] != interaction_id)
+        or result.get("status") not in ("pending", "resolving", "resolved", "interrupted")
+    ):
         raise BBError("Interação do BB inválida.")
     if result["status"] == "resolved" and (
-        not isinstance(result.get("resolution"), dict)
-        or not isinstance(result["resolution"].get("decision"), str)
+        not isinstance(result.get("resolution"), dict) or not isinstance(result["resolution"].get("decision"), str)
     ):
         raise BBError("Resolução da interação do BB inválida.")
 
@@ -114,9 +144,10 @@ def show_interaction(interaction_id: str, thread_id: str) -> dict:
 def approve_interaction(interaction_id: str, thread_id: str) -> dict:
     result = call(["thread", "interactions", "approve", interaction_id, thread_id])
     validate_interaction(result, thread_id, interaction_id)
-    if not (result["status"] == "resolving" or (
-        result["status"] == "resolved" and result["resolution"]["decision"] == "allow_once"
-    )):
+    if not (
+        result["status"] == "resolving"
+        or (result["status"] == "resolved" and result["resolution"]["decision"] == "allow_once")
+    ):
         raise BBError(f"Resposta da aprovação com estado inesperado: {result['status']}.")
     return result
 
@@ -134,9 +165,11 @@ def archive(thread_id: str):
 
 
 def tell(thread_id: str, message: str, *, plan: bool) -> dict:
-    result = call(["thread", "tell", thread_id, "--mode", "queue", *(["--plan"] if plan else []), "--message-file", "-"], prompt=message)
-    if (not isinstance(result, dict) or result.get("ok") is not True
-            or result.get("delivery") not in ("sent", "queued")):
+    result = call(
+        ["thread", "tell", thread_id, "--mode", "queue", *(["--plan"] if plan else []), "--message-file", "-"],
+        prompt=message,
+    )
+    if not isinstance(result, dict) or result.get("ok") is not True or result.get("delivery") not in ("sent", "queued"):
         raise BBError("Recibo do tell inválido.")
     receipt = {"delivery": result["delivery"]}
     if result["delivery"] == "queued":
@@ -150,9 +183,13 @@ def tell(thread_id: str, message: str, *, plan: bool) -> dict:
 def text_contains_marker(blocks, marker: str) -> bool:
     if not isinstance(blocks, list):
         raise BBError("Blocos de texto do BB inválidos.")
-    return any(isinstance(block, dict) and block.get("type") == "text"
-               and isinstance(block.get("text"), str) and marker in block["text"]
-               for block in blocks)
+    return any(
+        isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+        and marker in block["text"]
+        for block in blocks
+    )
 
 
 def tell_receipt(thread_id: str, marker: str) -> dict | None:
@@ -176,9 +213,13 @@ def log_events(thread_id: str, after: int = 0):
         if not isinstance(events, list):
             raise BBError("Log do BB inválido.")
         for event in events:
-            if (not isinstance(event, dict) or not isinstance(event.get("seq"), int)
-                    or event["seq"] <= after or not isinstance(event.get("type"), str)
-                    or not isinstance(event.get("data"), dict)):
+            if (
+                not isinstance(event, dict)
+                or not isinstance(event.get("seq"), int)
+                or event["seq"] <= after
+                or not isinstance(event.get("type"), str)
+                or not isinstance(event.get("data"), dict)
+            ):
                 raise BBError("Evento do log do BB inválido.")
             after = event["seq"]
             yield event
@@ -188,8 +229,11 @@ def log_events(thread_id: str, after: int = 0):
 
 def show_thread(thread_id: str):
     result = call(["thread", "show", thread_id])
-    if (not isinstance(result, dict) or not isinstance(result.get("thread"), dict)
-            or not isinstance(result["thread"].get("status"), str)):
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("thread"), dict)
+        or not isinstance(result["thread"].get("status"), str)
+    ):
         raise BBError("Estado da thread inválido.")
     return result
 
@@ -199,8 +243,9 @@ def thread_environment(thread_id: str, *, require_idle=True):
     if require_idle and result["thread"]["status"] != "idle":
         return None
     env = result.get("environment")
-    if not isinstance(env, dict) or not all(isinstance(env.get(key), str) and env[key]
-                                          for key in ("id", "branchName", "path")):
+    if not isinstance(env, dict) or not all(
+        isinstance(env.get(key), str) and env[key] for key in ("id", "branchName", "path")
+    ):
         raise BBError("Ambiente da thread inválido.")
     return env
 
@@ -247,8 +292,12 @@ def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None):
 
 def terminal(environment: str, command: list[str]) -> str:
     result = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
-    if (not isinstance(result, dict) or result.get("status") != "exited" or result.get("exitCode") != 0
-            or not isinstance(result.get("output"), str)):
+    if (
+        not isinstance(result, dict)
+        or result.get("status") != "exited"
+        or result.get("exitCode") != 0
+        or not isinstance(result.get("output"), str)
+    ):
         raise BBError("Comando no terminal do BB não concluiu com sucesso.")
     return result["output"].strip()
 

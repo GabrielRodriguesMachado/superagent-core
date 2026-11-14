@@ -18,16 +18,17 @@ def test_worker_publication_is_adopted(config, database, run_cycle, fake_bb, fak
     completed(fake_bb)
     fake_bb.configure(remote_commit='a' * 40)
     if opened_pr:
-        fake_github.prs.append({'number': 81, 'head': 'bb/worker',
-                               'html_url': 'https://github.com/owner/project/pull/81'})
+        fake_github.prs.append(
+            {'number': 81, 'head': 'bb/worker', 'html_url': 'https://github.com/owner/project/pull/81'}
+        )
     dispatch(config, database)
     number = 81 if opened_pr else 12
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['pr_number'] == number
     assert len(fake_github.posts('/pulls')) == int(not opened_pr)
-    push, = effects(database, 'push')
+    (push,) = effects(database, 'push')
     assert push['state'] == 'accepted'
-    delivery, = fake_github.posts('/issues/7/comments')
+    (delivery,) = fake_github.posts('/issues/7/comments')
     assert f'/pull/{number}' in delivery['body']['body']
     before = rows(database, 'effects')
     for _ in range(3):
@@ -44,8 +45,8 @@ def test_worker_publication_is_adopted(config, database, run_cycle, fake_bb, fak
     assert (own['decision'], own['reason']) == ('ignored', 'self')
     assert review['task_id'] == task['id']
     dispatch(config, database)
-    tell, = fake_bb.calls(['thread', 'tell'])
+    (tell,) = fake_bb.calls(['thread', 'tell'])
     assert tell['args'][2] == task['thread_id']
-    event, = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    (event,) = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert event['body'] == 'Corrija esta linha.'
     assert event['kind'] == 'review_comment'

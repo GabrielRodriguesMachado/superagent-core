@@ -23,18 +23,17 @@ from superagent.route import route
 def task(config, database, run_cycle):
     run_cycle([issue()])
     dispatch(config, database)
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['pr_number'] is None and task['closed_at'] is None
     return task
 
 
 @pytest.fixture
 def pr_task(config, database, run_cycle):
-    run_cycle([issue(pull_request={}, user={'login': 'Bob'}, body='Mudança de outra pessoa.')],
-              comments=[comment()])
+    run_cycle([issue(pull_request={}, user={'login': 'Bob'}, body='Mudança de outra pessoa.')], comments=[comment()])
     dispatch(config, database)
-    task, = rows(database, 'tasks')
-    origin, = [event for event in rows(database, 'triggers') if event['identity'] == task['trigger_id']]
+    (task,) = rows(database, 'tasks')
+    (origin,) = [event for event in rows(database, 'triggers') if event['identity'] == task['trigger_id']]
     assert origin['kind'] == 'comment' and origin['author'] == 'Alice'
     assert task['pr_number'] is None and task['closed_at'] is None
     assert rows(database, 'conversations')[0]['is_pull_request'] == 1
@@ -42,8 +41,11 @@ def pr_task(config, database, run_cycle):
 
 
 def closure(task, **changes):
-    return issue(state='closed', closed_at=(datetime.fromisoformat(task['created_at']) + timedelta(seconds=1)).isoformat(),
-                 **changes)
+    return issue(
+        state='closed',
+        closed_at=(datetime.fromisoformat(task['created_at']) + timedelta(seconds=1)).isoformat(),
+        **changes,
+    )
 
 
 def cycle_at(task):
@@ -55,12 +57,12 @@ def test_issue_closure_and_open_counterexample(task, database, run_cycle, state,
     before = rows(database, 'triggers')
     data = closure(task) if state == 'closed' else issue()
     result, _ = run_cycle([data], now=cycle_at(task))
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     expected = (cycle_at(task).isoformat(), 'issue_closed') if state == 'closed' else (None, None)
     assert (saved['closed_at'], saved['closed_reason']) == expected
     assert result['inserted'] == 0 and rows(database, 'triggers') == before
     assert cli.main(['tasks', '--database', str(database)]) == 0
-    listed, = json.loads(capsys.readouterr().out)
+    (listed,) = json.loads(capsys.readouterr().out)
     assert (listed['closed_at'], listed['closed_reason']) == expected
     print(f'state={state}: closed_at={saved["closed_at"]}, closed_reason={saved["closed_reason"]}')
 
@@ -69,16 +71,19 @@ def test_issue_closure_and_open_counterexample(task, database, run_cycle, state,
 def test_closure_must_be_strictly_after_creation(task, database, run_cycle, seconds):
     closed_at = datetime.fromisoformat(task['created_at']) + timedelta(seconds=seconds)
     run_cycle([issue(state='closed', closed_at=closed_at.isoformat())], now=cycle_at(task))
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     assert saved['closed_reason'] == ('issue_closed' if seconds > 0 else None)
     print(f'closed_at - created_at = {seconds}s: reason={saved["closed_reason"]}')
 
 
 def test_closure_compares_instants_not_strings(task, database, run_cycle):
     from datetime import timezone
+
     closed_at = datetime.fromisoformat(task['created_at']) + timedelta(seconds=1)
-    run_cycle([issue(state='closed', closed_at=closed_at.astimezone(timezone(timedelta(hours=-3))).isoformat())],
-              now=cycle_at(task))
+    run_cycle(
+        [issue(state='closed', closed_at=closed_at.astimezone(timezone(timedelta(hours=-3))).isoformat())],
+        now=cycle_at(task),
+    )
     assert rows(database, 'tasks')[0]['closed_reason'] == 'issue_closed'
 
 
@@ -94,7 +99,7 @@ def test_origin_does_not_close_task_with_pr(request, origin_fixture, config, dat
     assert '/pulls/12' in feed.paths()
     feed.states[12] = {'state': 'closed', 'merged': True}
     ingest(config, database, transport=feed.transport, clock=lambda: cycle_at(task) + timedelta(minutes=1))
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     assert saved['closed_reason'] == 'merged'
     assert saved['closed_at'] == (cycle_at(task) + timedelta(minutes=1)).isoformat()
 
@@ -102,28 +107,37 @@ def test_origin_does_not_close_task_with_pr(request, origin_fixture, config, dat
 @pytest.mark.parametrize('state, merged', [('closed', False), ('closed', True), ('open', False)])
 def test_pr_origin_without_owned_pr_closes(pr_task, database, run_cycle, state, merged):
     closed_at = (datetime.fromisoformat(pr_task['created_at']) + timedelta(seconds=1)).isoformat()
-    data = issue(state=state, closed_at=closed_at if state == 'closed' else None,
-                 pull_request={'merged_at': closed_at if merged else None},
-                 user={'login': 'Bob'}, body='Mudança de outra pessoa.')
+    data = issue(
+        state=state,
+        closed_at=closed_at if state == 'closed' else None,
+        pull_request={'merged_at': closed_at if merged else None},
+        user={'login': 'Bob'},
+        body='Mudança de outra pessoa.',
+    )
     _, calls = run_cycle([data], comments=[comment(id=457, body='Ajuste no mesmo ciclo.')], now=cycle_at(pr_task))
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     expected = (cycle_at(pr_task).isoformat(), 'issue_closed') if state == 'closed' else (None, None)
     assert (saved['closed_at'], saved['closed_reason']) == expected
     assert [call.url.path for call in calls] == [
-        '/repos/owner/project/issues', '/repos/owner/project/issues/comments', '/repos/owner/project/pulls/comments']
-    run_cycle(comments=[comment(id=458, body='Ajuste no ciclo seguinte.')],
-              now=cycle_at(pr_task) + timedelta(minutes=1))
+        '/repos/owner/project/issues',
+        '/repos/owner/project/issues/comments',
+        '/repos/owner/project/pulls/comments',
+    ]
+    run_cycle(
+        comments=[comment(id=458, body='Ajuste no ciclo seguinte.')], now=cycle_at(pr_task) + timedelta(minutes=1)
+    )
     followups = [event for event in rows(database, 'triggers') if event['external_id'] in (457, 458)]
     assert len(followups) == 2
     assert [(event['decision'], event['reason']) for event in followups] == [
-        ('ignored', 'closed') if state == 'closed' else ('candidate', None)] * 2
+        ('ignored', 'closed') if state == 'closed' else ('candidate', None)
+    ] * 2
 
 
 @pytest.mark.parametrize('seconds', [-1, 0])
 def test_pr_origin_closure_must_be_after_creation(pr_task, database, run_cycle, seconds):
     closed_at = datetime.fromisoformat(pr_task['created_at']) + timedelta(seconds=seconds)
     run_cycle([issue(state='closed', closed_at=closed_at.isoformat(), pull_request={})], now=cycle_at(pr_task))
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     assert saved['closed_at'] is None and saved['closed_reason'] is None
 
 
@@ -134,8 +148,15 @@ def test_same_calls_without_tasks_and_with_two_tasks(config, database, run_cycle
     first, second = rows(database, 'tasks')
     result, after = run_cycle([closure(first), data[1]], now=cycle_at(second))
     assert len(before) == len(after) == 3
-    assert [r.url.path for r in before] == [r.url.path for r in after] == [
-        '/repos/owner/project/issues', '/repos/owner/project/issues/comments', '/repos/owner/project/pulls/comments']
+    assert (
+        [r.url.path for r in before]
+        == [r.url.path for r in after]
+        == [
+            '/repos/owner/project/issues',
+            '/repos/owner/project/issues/comments',
+            '/repos/owner/project/pulls/comments',
+        ]
+    )
     assert before[0].url.params['state'] == after[0].url.params['state'] == 'all'
     first, second = rows(database, 'tasks')
     assert first['closed_reason'] == 'issue_closed' and second['closed_at'] is None
@@ -155,21 +176,28 @@ def test_closure_is_not_rewritten_or_reopened(task, database, run_cycle):
 
 
 @pytest.mark.parametrize('state', ['closed', 'open'])
-def test_closed_task_suppresses_work_and_closes_watchdog(router_config, database, run_cycle, fake_bb, fake_github, state):
+def test_closed_task_suppresses_work_and_closes_watchdog(
+    router_config, database, run_cycle, fake_bb, fake_github, state
+):
     config = replace(router_config, approval='at_pr')
     run_cycle([issue()], selected_config=config)
     dispatch(config, database)
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     failed(fake_bb)
     sync(database, clock=lambda: cycle_at(task) - timedelta(minutes=31))
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['closed_at'] is None
     data = closure(task) if state == 'closed' else issue()
     run_cycle([data], comments=[comment(body='Faça o ajuste.')], now=cycle_at(task), selected_config=config)
-    run_cycle(comments=[comment(id=457, body='Outro pedido após o fechamento.')],
-              now=cycle_at(task) + timedelta(seconds=1), selected_config=config)
+    run_cycle(
+        comments=[comment(id=457, body='Outro pedido após o fechamento.')],
+        now=cycle_at(task) + timedelta(seconds=1),
+        selected_config=config,
+    )
     trigger = rows(database, 'triggers')[-1]
-    assert (trigger['decision'], trigger['reason']) == (('ignored', 'closed') if state == 'closed' else ('candidate', None))
+    assert (trigger['decision'], trigger['reason']) == (
+        ('ignored', 'closed') if state == 'closed' else ('candidate', None)
+    )
     turns(fake_bb, 'Implementei o ajuste.')
     fake_bb.configure(thread_status='idle')
     bb_before, github_before = fake_bb.calls(), list(fake_github.calls)
@@ -180,10 +208,15 @@ def test_closed_task_suppresses_work_and_closes_watchdog(router_config, database
         assert fake_bb.calls() == bb_before
     sync(database, clock=lambda: cycle_at(task))
     summaries = []
-    route(config, database, summarize=lambda _, context: summaries.append(context) or {'summary': 'Resumo'},
-          remember=lambda *_: [], clock=lambda: cycle_at(task))
+    route(
+        config,
+        database,
+        summarize=lambda _, context: summaries.append(context) or {'summary': 'Resumo'},
+        remember=lambda *_: [],
+        clock=lambda: cycle_at(task),
+    )
     if state == 'closed':
-        assert [call['args'] for call in fake_bb.calls()[len(bb_before):]] == [
+        assert [call['args'] for call in fake_bb.calls()[len(bb_before) :]] == [
             ['thread', 'show', task['thread_id'], '--json'],
             ['thread', 'interactions', 'list', task['thread_id'], '--json'],
             ['thread', 'archive', task['thread_id'], '--json'],
@@ -205,15 +238,22 @@ def test_issue_closed_memory_once_with_reason(task, router_config, database, run
     config = replace(router_config, policy=policy)
     contexts = []
     for _ in range(3):
-        route(config, database, remember=lambda model, context: contexts.append(context) or ['Use pytest.'],
-              clock=lambda: cycle_at(task))
+        route(
+            config,
+            database,
+            remember=lambda model, context: contexts.append(context) or ['Use pytest.'],
+            clock=lambda: cycle_at(task),
+        )
     expected = 1 if policy == 'router' else 0
     assert len(contexts) == len(rows(database, 'memory_calls')) == len(rows(database, 'repository_notes')) == expected
     if policy == 'router':
-        context, = contexts
+        (context,) = contexts
         assert context['closed_reason'] == 'issue_closed'
         assert context['task_id'] == task['id']
-    assert 'issue_closed significa que a issue ou o PR de origem fechou, e a tarefa não possui PR próprio.' in router_agent.MEMORY_SYSTEM_PROMPT
+    assert (
+        'issue_closed significa que a issue ou o PR de origem fechou, e a tarefa não possui PR próprio.'
+        in router_agent.MEMORY_SYSTEM_PROMPT
+    )
     assert 'Uma tarefa fechada sem merge não prova que o pedido foi recusado.' in router_agent.MEMORY_SYSTEM_PROMPT
     print(f'policy={policy}: chamadas de memória={len(contexts)} em três ciclos')
 
@@ -222,11 +262,14 @@ def test_issue_closed_memory_once_with_reason(task, router_config, database, run
 def test_failure_after_issue_read_does_not_close_or_advance(task, config, database, failure):
     feed = PRFeed()
     feed.issues = [closure(task)]
-    feed.failures['/pulls/comments'] = (httpx.Response(429, headers={'retry-after': '60'}) if failure == 'rate_limit'
-                                      else httpx.Response(200, json={}))
+    feed.failures['/pulls/comments'] = (
+        httpx.Response(429, headers={'retry-after': '60'}) if failure == 'rate_limit' else httpx.Response(200, json={})
+    )
     before = rows(database, 'source_state')[0]
     if failure == 'rate_limit':
-        assert ingest(config, database, transport=feed.transport, clock=lambda: cycle_at(task))['status'] == 'rate_limited'
+        assert (
+            ingest(config, database, transport=feed.transport, clock=lambda: cycle_at(task))['status'] == 'rate_limited'
+        )
     else:
         with pytest.raises(SuperagentError, match='Resposta inválida'):
             ingest(config, database, transport=feed.transport, clock=lambda: cycle_at(task))
@@ -236,7 +279,7 @@ def test_failure_after_issue_read_does_not_close_or_advance(task, config, databa
     feed.failures.clear()
     now = cycle_at(task) + timedelta(minutes=2)
     ingest(config, database, transport=feed.transport, clock=lambda: now)
-    saved, = rows(database, 'tasks')
+    (saved,) = rows(database, 'tasks')
     assert saved['closed_reason'] == 'issue_closed' and saved['closed_at'] == now.isoformat()
     assert rows(database, 'source_state')[0]['cursor'] == now.isoformat()
 
@@ -256,11 +299,18 @@ def test_closure_and_cursor_rollback_on_write_failure(task, database, run_cycle)
     assert rows(database, 'tasks')[0]['closed_reason'] == 'issue_closed'
 
 
-@pytest.mark.parametrize('changes', [
-    {'state': None}, {'state': 'merged'}, {'state': 1},
-    {'state': 'closed', 'closed_at': None}, {'state': 'closed', 'closed_at': 'bad'},
-    {'state': 'closed', 'closed_at': '2026-01-03T00:00:00'}, {'state': 'closed', 'closed_at': 42},
-])
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'state': None},
+        {'state': 'merged'},
+        {'state': 1},
+        {'state': 'closed', 'closed_at': None},
+        {'state': 'closed', 'closed_at': 'bad'},
+        {'state': 'closed', 'closed_at': '2026-01-03T00:00:00'},
+        {'state': 'closed', 'closed_at': 42},
+    ],
+)
 def test_invalid_issue_state_or_date_aborts_cycle(task, database, run_cycle, changes):
     before = rows(database, 'source_state')
     with pytest.raises(SuperagentError, match='Resposta inválida.*ciclo não gravado'):
@@ -288,43 +338,85 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         for index, reason in enumerate(['merged', 'closed', None]):
             task_id, url, trigger_id = f'task-{index}', f'url-{index}', f'trigger-{index}'
             db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, 'owner/project', index + 7))
-            db.execute('''INSERT INTO triggers VALUES (?, 'issue', ?, ?, 'Alice', 'Pedido', 'texto',
+            db.execute(
+                '''INSERT INTO triggers VALUES (?, 'issue', ?, ?, 'Alice', 'Pedido', 'texto',
                           '2026-01-01T12:00:00+00:00', 'candidate', NULL, NULL, NULL, NULL)''',
-                       (trigger_id, index, url))
-            db.execute('''INSERT INTO tasks VALUES (?, ?, ?, ?, '2026-01-02T00:00:00+00:00', 'git push',
+                (trigger_id, index, url),
+            )
+            db.execute(
+                '''INSERT INTO tasks VALUES (?, ?, ?, ?, '2026-01-02T00:00:00+00:00', 'git push',
                           ?, 'commit', 'at_pr', 42, ?, ?)''',
-                       (task_id, url, trigger_id, f'thr-{index}', index + 12 if reason else None,
-                        '2026-01-03T00:00:00+00:00' if reason else None, reason))
+                (
+                    task_id,
+                    url,
+                    trigger_id,
+                    f'thr-{index}',
+                    index + 12 if reason else None,
+                    '2026-01-03T00:00:00+00:00' if reason else None,
+                    reason,
+                ),
+            )
             db.execute('UPDATE triggers SET task_id = ? WHERE identity = ?', (task_id, trigger_id))
             for kind in ['spawn', 'comment']:
-                db.execute('''INSERT INTO effects (id, task_id, kind, state, machine, receipt, created_at, updated_at)
+                db.execute(
+                    '''INSERT INTO effects (id, task_id, kind, state, machine, receipt, created_at, updated_at)
                               VALUES (?, ?, ?, 'accepted', 'dev-mac', '{}', 'now', 'later')''',
-                           (f'{kind}-{index}', task_id, kind))
+                    (f'{kind}-{index}', task_id, kind),
+                )
             db.execute('INSERT INTO effect_triggers VALUES (?, ?)', (trigger_id, f'spawn-{index}'))
-            db.execute("INSERT INTO plan_revisions VALUES (?, 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)",
-                       (task_id,))
-            db.execute("INSERT INTO file_change_approvals VALUES (?, 'file', '{}', 0, 1, 'now', '{}', NULL)", (task_id,))
-            db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, effect_id)
-                          VALUES (?, 'thread_error', 'now', '{}', ?)""", (task_id, f'comment-{index}'))
-            db.execute("""INSERT INTO worker_summaries VALUES (?, 4, ?, 'Resposta', 'done', 'model', 'now', 'Resumo', NULL)""",
-                       (task_id, f'comment-{index}'))
-            db.execute("INSERT INTO memory_calls VALUES (?, ?, 'model', 'now', 'done', '[]', '[]', NULL)",
-                       (f'memory-{index}', task_id))
-            db.execute("INSERT INTO repository_notes VALUES (?, 'owner/project', 'Nota', ?, 'now')", (f'note-{index}', task_id))
-            db.execute("INSERT INTO note_deletions VALUES (?, 'owner/project', 'Removida', ?, 'alice', 'now')",
-                       (f'deleted-{index}', task_id))
+            db.execute(
+                "INSERT INTO plan_revisions VALUES (?, 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)",
+                (task_id,),
+            )
+            db.execute(
+                "INSERT INTO file_change_approvals VALUES (?, 'file', '{}', 0, 1, 'now', '{}', NULL)", (task_id,)
+            )
+            db.execute(
+                """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, effect_id)
+                          VALUES (?, 'thread_error', 'now', '{}', ?)""",
+                (task_id, f'comment-{index}'),
+            )
+            db.execute(
+                """INSERT INTO worker_summaries VALUES (?, 4, ?, 'Resposta', 'done', 'model', 'now', 'Resumo', NULL)""",
+                (task_id, f'comment-{index}'),
+            )
+            db.execute(
+                "INSERT INTO memory_calls VALUES (?, ?, 'model', 'now', 'done', '[]', '[]', NULL)",
+                (f'memory-{index}', task_id),
+            )
+            db.execute(
+                "INSERT INTO repository_notes VALUES (?, 'owner/project', 'Nota', ?, 'now')", (f'note-{index}', task_id)
+            )
+            db.execute(
+                "INSERT INTO note_deletions VALUES (?, 'owner/project', 'Removida', ?, 'alice', 'now')",
+                (f'deleted-{index}', task_id),
+            )
         assert db.execute('PRAGMA user_version').fetchone()[0] == 13
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         with pytest.raises(sqlite3.IntegrityError, match='CHECK'):
             db.execute("UPDATE tasks SET closed_reason = 'issue_closed' WHERE id = 'task-2'")
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        referencing = {table for table in tables
-                       if any(fk[2] == 'tasks' for fk in db.execute(f'PRAGMA foreign_key_list({table})'))}
-        assert referencing == {'triggers', 'effects', 'plan_revisions', 'file_change_approvals', 'watchdog_occurrences',
-                               'worker_summaries', 'memory_calls', 'repository_notes', 'note_deletions'}
+        referencing = {
+            table for table in tables if any(fk[2] == 'tasks' for fk in db.execute(f'PRAGMA foreign_key_list({table})'))
+        }
+        assert referencing == {
+            'triggers',
+            'effects',
+            'plan_revisions',
+            'file_change_approvals',
+            'watchdog_occurrences',
+            'worker_summaries',
+            'memory_calls',
+            'repository_notes',
+            'note_deletions',
+        }
         assert all(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] > 0 for table in referencing)
-        columns = {table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
-        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        columns = {
+            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+        }
+        before = {
+            table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
+        }
         foreign_keys = {table: db.execute(f'PRAGMA foreign_key_list({table})').fetchall() for table in tables}
     db = store.connect(path)
     try:
@@ -332,7 +424,9 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
-            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
+            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[
+                table
+            ]
             expected = {row[2:] for row in foreign_keys[table]}
             if table == 'plan_revisions':
                 expected.add(('effects', 'approval_effect_id', 'id', 'NO ACTION', 'NO ACTION', 'NONE'))
@@ -342,7 +436,9 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         with pytest.raises(sqlite3.IntegrityError, match='CHECK'):
             db.execute("UPDATE tasks SET closed_reason = 'invalid' WHERE id = 'task-2'")
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-        print(f'v13 -> v14 -> v15 -> v16 -> v17: {len(referencing)} tabelas referenciam tasks; dados e vínculos preservados; '
-              'foreign_key_check=[]; issue_closed aceito; invalid recusado')
+        print(
+            f'v13 -> v14 -> v15 -> v16 -> v17: {len(referencing)} tabelas referenciam tasks; dados e vínculos preservados; '
+            'foreign_key_check=[]; issue_closed aceito; invalid recusado'
+        )
     finally:
         db.close()
