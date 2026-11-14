@@ -48,6 +48,53 @@ def test_copy_preserves_rows_and_passes_integrity_check(
             assert copied.execute(f'SELECT * FROM {table} ORDER BY id').fetchall() == rows
 
 
+@pytest.mark.parametrize(
+    'before_migration, version, elapsed, expected_connections',
+    [
+        (False, store.SCHEMA_VERSION, 59, 0),
+        (False, store.SCHEMA_VERSION - 1, 59, 0),
+        (True, store.SCHEMA_VERSION - 1, 59, 2),
+        (True, store.SCHEMA_VERSION, 59, 1),
+        (False, store.SCHEMA_VERSION, 60, 2),
+    ],
+)
+def test_recent_copy_avoids_connection_unless_before_migration(
+    database, tmp_path, monkeypatch, before_migration, version, elapsed, expected_connections
+):
+    with closing(sqlite3.connect(database)) as source:
+        source.execute(f'PRAGMA user_version = {version}')
+    directory = tmp_path / 'backups'
+    first = backup.backup(database, directory, 60, 7, clock=lambda: CYCLE)
+    previous = directory / first['file']
+    previous_bytes = previous.read_bytes()
+    original_connect = sqlite3.connect
+    connections = []
+
+    def connect(path, **kwargs):
+        connections.append(path)
+        return original_connect(path, **kwargs)
+
+    monkeypatch.setattr(backup.sqlite3, 'connect', connect)
+    result = backup.backup(
+        database,
+        directory,
+        60,
+        7,
+        before_migration=before_migration,
+        clock=lambda: CYCLE + timedelta(seconds=elapsed),
+    )
+    assert len(connections) == expected_connections
+    assert previous.read_bytes() == previous_bytes
+    if expected_connections == 2:
+        assert result is not None
+        assert result['schema_version'] == version
+        assert set(directory.iterdir()) == {previous, directory / result['file']}
+        assert len(list(directory.iterdir())) == 2
+    else:
+        assert result is None
+        assert list(directory.iterdir()) == [previous]
+
+
 @pytest.mark.parametrize('elapsed, expected_count', [(59, 1), (60, 2), (61, 2)])
 def test_interval_uses_filename_time(database, tmp_path, elapsed, expected_count):
     directory = tmp_path / 'backups'
