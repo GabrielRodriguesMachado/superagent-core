@@ -33,7 +33,7 @@ def backup(database, directory, interval, keep, *, before_migration=False, clock
             return None
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as source:
             version = source.execute("PRAGMA user_version").fetchone()[0]
-            if recent and not (before_migration and version < SCHEMA_VERSION):
+            if recent and version >= SCHEMA_VERSION:
                 return None
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".backup-", suffix=".tmp", delete=False) as file:
                 temporary = Path(file.name)
