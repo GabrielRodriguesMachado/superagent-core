@@ -1,0 +1,41 @@
+services:
+  superagent:
+    build:
+      context: https://github.com/GabrielRodriguesMachado/superagent-core.git#main
+      target: app
+      secrets: [GIT_AUTH_TOKEN]
+    hostname: vps-superagent
+    init: true
+    entrypoint: ["sh", "/config/start.sh"]
+    environment:
+      BB_DATA_DIR: /var/lib/superagent/bb
+      BB_REMOTE_URL: ${BB_REMOTE_URL}
+      BB_BOOTSTRAP_B64: ${BB_BOOTSTRAP_B64:-}
+      SUPERAGENT_RUN: ${SUPERAGENT_RUN:-0}
+      SUPERAGENT_GITHUB_TOKEN: ${SUPERAGENT_GITHUB_TOKEN:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SUPERAGENT_WEBHOOK_SECRET: ${SUPERAGENT_WEBHOOK_SECRET:-}
+    configs:
+      - source: start
+        target: /config/start.sh
+      - source: bb_shim
+        target: /config/bb-shim.sh
+    volumes:
+      - bb_maquina:/var/lib/superagent/bb
+      - nucleo_dados:/data
+    restart: unless-stopped
+    mem_limit: 2560m
+
+configs:
+  start:
+    file: ./start.sh
+  bb_shim:
+    file: ./bb-shim.sh
+
+secrets:
+  GIT_AUTH_TOKEN:
+    environment: SUPERAGENT_GITHUB_TOKEN
+
+volumes:
+  bb_maquina:
+  nucleo_dados:
