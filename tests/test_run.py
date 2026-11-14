@@ -24,13 +24,13 @@ class Cycles:
         self.after_cycle = after_cycle
         self.intervals = []
 
-    def is_set(self):
-        return self.remaining == 0
-
     def wait(self, interval):
         self.intervals.append(interval)
         self.after_cycle()
         self.remaining -= 1
+        if self.remaining == 0:
+            signal.raise_signal(signal.SIGTERM)
+        return True
 
 
 def arguments(config_file, database):
@@ -65,8 +65,38 @@ def test_two_cycles(config_file, database, monkeypatch, capsys):
     ]
     assert [call[0] for call in calls] == ['ingest', 'sync', 'dispatch'] * 2
     assert calls[0][1][0] is calls[2][1][0] is calls[3][1][0] is calls[5][1][0]
-    assert cycles.intervals == [60, 60]
+    assert cycles.intervals == [0.1, 0.1]
     assert TOKEN not in output
+
+
+def test_wait_preserves_full_interval(config, database, monkeypatch):
+    elapsed = 0
+    waits = []
+    cycles = []
+
+    class WaitingEvent:
+        def wait(self, timeout):
+            nonlocal elapsed
+            assert 0 < timeout <= 0.1
+            waits.append(timeout)
+            assert len(waits) <= 11
+            elapsed += timeout
+            return False
+
+    def ingest(*args):
+        cycles.append(elapsed)
+        if len(cycles) == 2:
+            signal.raise_signal(signal.SIGTERM)
+        return {}
+
+    monkeypatch.setattr(cli, 'Event', WaitingEvent)
+    monkeypatch.setattr(cli, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(cli, 'ingest', ingest)
+    monkeypatch.setattr(cli, 'sync', lambda *_: {})
+    monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
+
+    assert cli.run(config, database, 1) == 0
+    assert cycles == [0, 1]
 
 
 def test_http_failure_continues_same_and_next_cycle(config_file, database, monkeypatch, capsys):
@@ -185,6 +215,76 @@ raise SystemExit(cli.main())
         steps = [json.loads(line)['step'] for line in output if line.startswith('{')]
         assert steps == (['ingest'] if during_step else ['ingest', 'sync', 'dispatch'])
         assert ('finished' in output) == during_step
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+
+
+@pytest.mark.parametrize('sig', [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize('locked', [False, True])
+@pytest.mark.parametrize('with_webhook', [False, True])
+def test_signal_returns_while_wait_lock_is_held(config_file, database, sig, locked, with_webhook):
+    script = f'''
+import os
+import signal
+import time
+from contextlib import nullcontext
+from superagent import cli
+
+class WaitingEvent(cli.Event):
+    def wait(self, timeout):
+        with self._cond if {locked!r} else nullcontext():
+            print("ready", flush=True)
+            started = time.monotonic()
+            signal.raise_signal({sig.value})
+            assert time.monotonic() - started < 0.5
+        return super().wait(timeout)
+
+closed = []
+class Receiver:
+    def __init__(self, *args):
+        pass
+    def start(self):
+        return self
+    def shutdown(self):
+        closed.append("shutdown")
+    def join(self):
+        closed.append("join")
+    def server_close(self):
+        closed.append("close")
+
+cli.Event = WaitingEvent
+cli.WebhookServer = Receiver
+os.environ["SUPERAGENT_WEBHOOK_SECRET"] = "test-secret"
+cli.ingest = lambda *args, **kwargs: {{}}
+cli.sync = cli.dispatch = lambda *args: {{}}
+result = cli.main()
+assert closed == ({with_webhook!r} and ["shutdown", "join", "close"] or [])
+raise SystemExit(result)
+'''
+    args = arguments(config_file, database)
+    if with_webhook:
+        args += ['--webhook-port', '8000', '--reconcile-interval', '600']
+    process = subprocess.Popen(
+        [sys.executable, '-u', '-c', script, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    )
+    try:
+        prefix = []
+        while True:
+            line = read_line(process)
+            prefix.append(line)
+            if line == 'ready':
+                break
+        started = time.monotonic()
+        stdout, stderr = process.communicate(timeout=2)
+        assert time.monotonic() - started < 1
+        assert process.returncode == 0, stderr
+        output = prefix + stdout.decode().splitlines()
+        assert [json.loads(line)['step'] for line in output if line.startswith('{')] == ['ingest', 'sync', 'dispatch']
     finally:
         if process.poll() is None:
             process.kill()

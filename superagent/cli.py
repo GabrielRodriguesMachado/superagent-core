@@ -7,6 +7,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
+from time import monotonic
 
 from .backup import backup
 from .config import Config, SuperagentError
@@ -54,15 +55,15 @@ def run(
     secret = os.environ.get("SUPERAGENT_WEBHOOK_SECRET") if webhook_port is not None else None
     if webhook_port is not None and not secret:
         raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
-    stopped = Event()
-    wake = Event() if webhook_port is not None else stopped
+    stopped = False
+    wake = Event()
     reconciliation = Reconciliation(reconcile_interval) if webhook_port is not None else None
     server = None
     thread = None
 
     def stop(signum, frame):
-        stopped.set()
-        wake.set()
+        nonlocal stopped
+        stopped = True
 
     def backup_step(*, before_migration=False):
         if backup_dir is None:
@@ -92,7 +93,7 @@ def run(
                 thread = server.start()
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
-        while not stopped.is_set():
+        while not stopped:
             backup_step()
             if reconciliation is not None:
                 wake.clear()
@@ -102,7 +103,7 @@ def run(
                 ("sync", sync, (database,)),
                 ("dispatch", dispatch, (config, database)),
             ):
-                if stopped.is_set():
+                if stopped:
                     break
                 try:
                     kwargs = (
@@ -117,8 +118,11 @@ def run(
                     json.dumps({"time": datetime.now(UTC).isoformat(), "step": step, **outcome}, ensure_ascii=False),
                     flush=True,
                 )
-            if not stopped.is_set():
-                wake.wait(interval)
+            deadline = monotonic() + interval
+            while not stopped:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or wake.wait(min(0.1, remaining)):
+                    break
     finally:
         if server is not None:
             if thread is not None:

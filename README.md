@@ -114,7 +114,8 @@ O limite de taxa mantém o resultado normal e o prazo persistido em `next_poll_a
 Uma exceção inesperada encerra o processo com código de erro e traceback; o ambiente deve reiniciá-lo.
 
 `SIGTERM` e `SIGINT` deixam o passo atual terminar e impedem o início de outro passo.
-Durante a espera entre ciclos, os sinais encerram o comando imediatamente. A parada solicitada retorna código 0.
+O tratador apenas registra a parada, sem adquirir locks. Durante a espera entre ciclos, o comando verifica essa marca a cada 100 ms.
+Nessa espera, os sinais encerram o comando em até um segundo. A parada solicitada encerra o receptor de webhook e retorna código 0.
 A credencial da API continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.
 
 ### Cópias agendadas do banco
