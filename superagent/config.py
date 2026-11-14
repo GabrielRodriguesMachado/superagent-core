@@ -23,6 +23,7 @@ class ReviewConfig:
     provider: str
     model: str
     reasoning_level: str | None = None
+    deliver_findings: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,8 +109,13 @@ class Config:
                 and (
                     review is None
                     or isinstance(review, dict)
-                    and set(review) - {"reasoning_level"} == {"provider", "model"}
-                    and all(isinstance(value, str) and value.strip() for value in review.values())
+                    and set(review) - {"reasoning_level", "deliver_findings"} == {"provider", "model"}
+                    and all(
+                        isinstance(value, str) and value.strip()
+                        for key, value in review.items()
+                        if key != "deliver_findings"
+                    )
+                    and isinstance(review.get("deliver_findings", False), bool)
                     and ("reasoning_level" not in review or re.fullmatch(r"\S+", review["reasoning_level"]))
                 )
                 and set(watchdog) - {"pr_stale_minutes"} == {"stale_minutes"}
@@ -154,6 +160,6 @@ class Config:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         raise SuperagentError(
-            "Confira também review (provider, model e reasoning_level opcional). "
+            "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
             "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
         )
