@@ -52,7 +52,8 @@ def test_evaluated_turn_reads_one_page_without_terminal(evaluated, config, datab
     assert fake_bb.calls(['terminal', 'run']) == terminal_before
     assert rows(database, 'effects') == effects_before
     assert [call['args'] for call in fake_bb.calls(['thread', 'log'])[logs_before:]] == [
-        ['thread', 'log', evaluated['thread_id'], '--after-seq', '250', '--json']]
+        ['thread', 'log', evaluated['thread_id'], '--after-seq', '250', '--json']
+    ]
 
 
 @pytest.mark.parametrize('new_events', [1, 151])
@@ -68,8 +69,9 @@ def test_new_completed_turn_delivered_once(evaluated, config, database, fake_bb,
     comments_before = len(fake_github.posts('/issues/7/comments'))
     assert dispatch(config, database)['tasks_failed'] == []
     assert [call['args'][4] for call in fake_bb.calls(['thread', 'log'])[logs_before:]] == (
-        ['250'] if new_events == 1 else ['250', '350'])
-    task, = rows(database, 'tasks')
+        ['250'] if new_events == 1 else ['250', '350']
+    )
+    (task,) = rows(database, 'tasks')
     assert (task['last_evaluated_turn_seq'], task['last_delivered_commit']) == (seq, 'b' * 40)
     terminal_before = fake_bb.calls(['terminal', 'run'])
     assert dispatch(config, database)['tasks_failed'] == []
@@ -81,10 +83,12 @@ def test_new_completed_turn_delivered_once(evaluated, config, database, fake_bb,
 def test_interrupted_turn_waits_for_later_completion(evaluated, config, database, fake_bb, fake_github):
     thread_id = evaluated['thread_id']
     events = fake_bb.state()['logs'][thread_id]
-    events.extend([
-        {'seq': 251, 'type': 'turn/completed', 'data': {'status': 'completed'}},
-        {'seq': 252, 'type': 'turn/completed', 'data': {'status': 'interrupted'}},
-    ])
+    events.extend(
+        [
+            {'seq': 251, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+            {'seq': 252, 'type': 'turn/completed', 'data': {'status': 'interrupted'}},
+        ]
+    )
     fake_bb.configure(logs={thread_id: events}, commit='b' * 40)
     terminal_before = fake_bb.calls(['terminal', 'run'])
     effects_before = rows(database, 'effects')
@@ -97,7 +101,7 @@ def test_interrupted_turn_waits_for_later_completion(evaluated, config, database
     events.append({'seq': 253, 'type': 'turn/completed', 'data': {'status': 'completed'}})
     fake_bb.configure(logs={thread_id: events})
     assert dispatch(config, database)['tasks_failed'] == []
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert (task['last_evaluated_turn_seq'], task['last_delivered_commit']) == (253, 'b' * 40)
     assert len(pushes(fake_bb)) == pushes_before + 1
     assert len(fake_github.posts('/issues/7/comments')) == comments_before + 1
@@ -109,6 +113,6 @@ def test_no_saved_seq_reads_all_pages(ready, config, database, fake_bb, fake_git
     logs_before = len(fake_bb.calls(['thread', 'log']))
     assert dispatch(config, database)['tasks_failed'] == []
     assert [call['args'][4] for call in fake_bb.calls(['thread', 'log'])[logs_before:]] == ['0', '100', '200']
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert (task['last_evaluated_turn_seq'], task['last_delivered_commit'], task['pr_number']) == (250, 'a' * 40, 12)
     assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1

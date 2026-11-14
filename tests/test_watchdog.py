@@ -22,8 +22,7 @@ def at(minutes=0):
 
 
 def warnings(database):
-    return [effect for effect in rows(database, 'effects')
-            if (effect['dedupe_key'] or '').startswith('watchdog:')]
+    return [effect for effect in rows(database, 'effects') if (effect['dedupe_key'] or '').startswith('watchdog:')]
 
 
 def cycle(config, database, minutes):
@@ -32,43 +31,68 @@ def cycle(config, database, minutes):
 
 
 def failed(fake_bb, *, started=False, detail='Falha ao preparar a worktree'):
-    events = ([{'seq': 1, 'type': 'turn/started', 'data': {}}] if started else [])
+    events = [{'seq': 1, 'type': 'turn/started', 'data': {}}] if started else []
     events.append({'seq': 2, 'type': 'system/error', 'data': {'code': 'provision_failed', 'detail': detail}})
     fake_bb.configure(thread_status='error', logs={'thr_test_1': events})
 
 
-@pytest.mark.parametrize('first_seen_at', [
-    '2026-11-13T02:31:08.687196+00:00',
-    '2026-11-12T23:31:08.687196-03:00',
-])
-@pytest.mark.parametrize('reason, details, expected', [
-    ('pending_plan', {'revision': 2},
-     'O plano da revisão 2 aguarda aprovação desde DATA.\n\n'
-     'Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão.'),
-    ('stale_pr', {'pr_number': 12},
-     'A tarefa do PR #12 está sem atividade desde DATA.\n\n'
-     'Revise o PR #12, comente nele ou faça o merge.'),
-    ('thread_error', {'started': False, 'error': 'Falha registrada'},
-     'A thread está em erro desde DATA.\n\nCausa registrada:\n```\nFalha registrada\n```\n\n'
-     'Corrija a causa e execute recover task-1 --requester LOGIN --config CONFIG --database BANCO.'),
-    ('thread_error', {'started': True, 'error': 'Falha registrada'},
-     'A thread está em erro desde DATA.\n\nCausa registrada:\n```\nFalha registrada\n```\n\n'
-     'Envie uma mensagem à thread thr_test_1 no BB para continuar.'),
-    ('thread_error', {'started': None, 'error': 'causa ainda indisponível'},
-     'A thread está em erro desde DATA.\n\nCausa registrada:\n```\ncausa ainda indisponível\n```\n\n'
-     'Envie uma mensagem à thread thr_test_1 no BB para continuar.'),
-    ('pending_command', {'command': 'git status'},
-     'A tarefa aguarda aprovação de comando desde DATA.\n\n'
-     'Comando pedido (dado externo):\n```\ngit status\n```\n\n'
-     'Aprove ou negue o comando no BB, na thread thr_test_1.'),
-    ('uncertain_effect', [{'kind': 'tell', 'id': 'effect-1'}],
-     'A tarefa tem efeito incerto desde DATA.\n\n'
-     'Efeito tell: retry effect-1 --requester LOGIN --config CONFIG --database BANCO.\n\n'
-     'Confira o resultado e solicite a nova tentativa. O núcleo confere o recibo antes de liberar o envio.'),
-])
+@pytest.mark.parametrize(
+    'first_seen_at',
+    [
+        '2026-11-13T02:31:08.687196+00:00',
+        '2026-11-12T23:31:08.687196-03:00',
+    ],
+)
+@pytest.mark.parametrize(
+    'reason, details, expected',
+    [
+        (
+            'pending_plan',
+            {'revision': 2},
+            'O plano da revisão 2 aguarda aprovação desde DATA.\n\n'
+            'Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão.',
+        ),
+        (
+            'stale_pr',
+            {'pr_number': 12},
+            'A tarefa do PR #12 está sem atividade desde DATA.\n\nRevise o PR #12, comente nele ou faça o merge.',
+        ),
+        (
+            'thread_error',
+            {'started': False, 'error': 'Falha registrada'},
+            'A thread está em erro desde DATA.\n\nCausa registrada:\n```\nFalha registrada\n```\n\n'
+            'Corrija a causa e execute recover task-1 --requester LOGIN --config CONFIG --database BANCO.',
+        ),
+        (
+            'thread_error',
+            {'started': True, 'error': 'Falha registrada'},
+            'A thread está em erro desde DATA.\n\nCausa registrada:\n```\nFalha registrada\n```\n\n'
+            'Envie uma mensagem à thread thr_test_1 no BB para continuar.',
+        ),
+        (
+            'thread_error',
+            {'started': None, 'error': 'causa ainda indisponível'},
+            'A thread está em erro desde DATA.\n\nCausa registrada:\n```\ncausa ainda indisponível\n```\n\n'
+            'Envie uma mensagem à thread thr_test_1 no BB para continuar.',
+        ),
+        (
+            'pending_command',
+            {'command': 'git status'},
+            'A tarefa aguarda aprovação de comando desde DATA.\n\n'
+            'Comando pedido (dado externo):\n```\ngit status\n```\n\n'
+            'Aprove ou negue o comando no BB, na thread thr_test_1.',
+        ),
+        (
+            'uncertain_effect',
+            [{'kind': 'tell', 'id': 'effect-1'}],
+            'A tarefa tem efeito incerto desde DATA.\n\n'
+            'Efeito tell: retry effect-1 --requester LOGIN --config CONFIG --database BANCO.\n\n'
+            'Confira o resultado e solicite a nova tentativa. O núcleo confere o recibo antes de liberar o envio.',
+        ),
+    ],
+)
 def test_warning_text_formats_date_in_utc(first_seen_at, reason, details, expected):
-    occurrence = {'task_id': 'task-1', 'reason': reason, 'details': json.dumps(details),
-                  'first_seen_at': first_seen_at}
+    occurrence = {'task_id': 'task-1', 'reason': reason, 'details': json.dumps(details), 'first_seen_at': first_seen_at}
     assert watchdog.warning(occurrence, 'thr_test_1') == expected.replace('DATA', '13/11/2026 às 02:31 UTC')
 
 
@@ -83,9 +107,18 @@ def test_notice_converts_stored_offset_without_changing_timestamp(worker, config
     assert rows(database, 'watchdog_occurrences')[0]['first_seen_at'] == first_seen_at
 
 
-@pytest.mark.parametrize('section', ['', '[watchdog]\n', '[watchdog]\nstale_minutes = 0\n',
-                                    '[watchdog]\nstale_minutes = -1\n', '[watchdog]\nstale_minutes = "texto"\n',
-                                    '[watchdog]\nstale_minutes = true\n', '[watchdog]\nstale_minutes = 1.5\n'])
+@pytest.mark.parametrize(
+    'section',
+    [
+        '',
+        '[watchdog]\n',
+        '[watchdog]\nstale_minutes = 0\n',
+        '[watchdog]\nstale_minutes = -1\n',
+        '[watchdog]\nstale_minutes = "texto"\n',
+        '[watchdog]\nstale_minutes = true\n',
+        '[watchdog]\nstale_minutes = 1.5\n',
+    ],
+)
 def test_config_requires_watchdog(config_file, section):
     assert Config.load(config_file).stale_minutes == 30
     config_file.write_text(config_file.read_text().replace('[watchdog]\nstale_minutes = 30\n', section))
@@ -101,10 +134,10 @@ def test_error_deadline_and_unique_notice(worker, config, database, fake_bb, fak
     cycle(config, database, 0)
     cycle(config, database, 29.999)
     assert warnings(database) == []
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['first_seen_at'] == at().isoformat()
     cycle(config, database, 30)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'accepted'
     body = fake_github.comments[0]['body']
     assert 'provision_failed: Falha ao preparar a worktree' in body
@@ -125,7 +158,7 @@ def test_command_is_literal_and_truncated(worker, config, database, fake_bb, fak
     cycle(config, database, 0)
     assert not warnings(database)
     cycle(config, database, 30)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     body = fake_github.comments[0]['body']
     assert notice['state'] == 'accepted'
     assert 'Aprove ou negue o comando no BB' in body
@@ -147,7 +180,7 @@ def test_disappearance_closes_and_reappearance_restarts(worker, config, database
         assert len(warnings(database)) == 1
     fake_bb.configure(thread_status='idle')
     cycle(config, database, 31)
-    first, = rows(database, 'watchdog_occurrences')
+    (first,) = rows(database, 'watchdog_occurrences')
     assert first['closed_at'] == at(31).isoformat()
     cycle(config, database, 70)
     assert len(fake_github.comments) == int(after_notice)
@@ -211,7 +244,7 @@ def test_closed_task_never_warns(worker, config, database, fake_bb, fake_github,
     assert not warnings(database) and not fake_github.comments
     assert len(rows(database, 'watchdog_occurrences')) == int(observed)
     assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
-    assert [call['args'] for call in fake_bb.calls()[len(before):]] == [
+    assert [call['args'] for call in fake_bb.calls()[len(before) :]] == [
         ['thread', 'show', worker['thread_id'], '--json'],
         ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
         ['thread', 'archive', worker['thread_id'], '--json'],
@@ -222,14 +255,14 @@ def uncertain_tell(config, database, run_cycle, fake_bb):
     run_cycle(comments=[comment(body='Faça a correção')])
     fake_bb.configure(tell={'raw': 'resposta perdida', 'deliver': False})
     dispatch(config, database, clock=lambda: at())
-    effect, = [e for e in rows(database, 'effects') if e['kind'] == 'tell']
+    (effect,) = [e for e in rows(database, 'effects') if e['kind'] == 'tell']
     assert effect['state'] == 'uncertain'
     return effect
 
 
 def test_uncertain_effect_needs_human_retry(worker, config, database, run_cycle, fake_bb, fake_github):
     effect = uncertain_tell(config, database, run_cycle, fake_bb)
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['first_seen_at'] == at().isoformat()
     cycle(config, database, 0)
     cycle(config, database, 29)
@@ -246,7 +279,7 @@ def test_uncertain_effect_needs_human_retry(worker, config, database, run_cycle,
     assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'pending'
     fake_bb.configure(tell={})
     cycle(config, database, 61)
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['closed_at'] == at(61).isoformat()
 
 
@@ -262,8 +295,9 @@ def uncertain_comment(database, task_id, key):
 
 
 @pytest.mark.parametrize('resolve_first', [True, False])
-def test_new_uncertain_effect_gets_its_own_notice(worker, config, database, run_cycle, fake_bb, fake_github,
-                                               resolve_first):
+def test_new_uncertain_effect_gets_its_own_notice(
+    worker, config, database, run_cycle, fake_bb, fake_github, resolve_first
+):
     first = uncertain_tell(config, database, run_cycle, fake_bb)
     cycle(config, database, 30)
     assert len(fake_github.comments) == 1
@@ -348,12 +382,20 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
     cycle(config, database, 0)
     cycle(config, database, 30)
     with sqlite3.connect(database) as db:
-        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, closed_at, details)
-                      VALUES (?, 'thread_error', ?, ?, '{}')""", (worker['id'], at().isoformat(), at(1).isoformat()))
-        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
-                      VALUES (?, 'pending_command', ?, '{"command": "ls"}')""", (worker['id'], at().isoformat()))
+        db.execute(
+            """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, closed_at, details)
+                      VALUES (?, 'thread_error', ?, ?, '{}')""",
+            (worker['id'], at().isoformat(), at(1).isoformat()),
+        )
+        db.execute(
+            """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+                      VALUES (?, 'pending_command', ?, '{"command": "ls"}')""",
+            (worker['id'], at().isoformat()),
+        )
         db.execute('DROP INDEX one_open_watchdog_reason')
-        db.execute('CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason) WHERE closed_at IS NULL')
+        db.execute(
+            'CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason) WHERE closed_at IS NULL'
+        )
         db.execute("DROP TABLE router_failures")
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('DROP TABLE webhook_deliveries')
@@ -368,18 +410,28 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None) if table == 'tasks' else row for row in records]
-        db.execute("""INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
-                      VALUES (?, 'uncertain_effect', ?, '[]')""", (worker['id'], at(31).isoformat()))
+                (*row, 0, None) if table == 'tasks' else row for row in records
+            ]
+        db.execute(
+            """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+                      VALUES (?, 'uncertain_effect', ?, '[]')""",
+            (worker['id'], at(31).isoformat()),
+        )
         for reason in ('thread_error', 'pending_plan', 'stale_pr'):
-            db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                       (worker['id'], reason, at(31).isoformat(), '{}'))
+            db.execute(
+                'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                (worker['id'], reason, at(31).isoformat(), '{}'),
+            )
         for reason in ('thread_error', 'pending_command', 'pending_plan', 'stale_pr'):
             with pytest.raises(sqlite3.IntegrityError):
-                db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                           (worker['id'], reason, at(31).isoformat(), '{}'))
+                db.execute(
+                    'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                    (worker['id'], reason, at(31).isoformat(), '{}'),
+                )
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES ('missing', 'uncertain_effect', 'now', '[]')")
+            db.execute(
+                "INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES ('missing', 'uncertain_effect', 'now', '[]')"
+            )
     finally:
         db.close()
 
@@ -389,7 +441,7 @@ def test_uncertain_notice_does_not_warn_about_itself(worker, config, database, f
     cycle(config, database, 0)
     fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(500)
     cycle(config, database, 30)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'uncertain'
     for minutes in (31, 61, 100):
         cycle(config, database, minutes)
@@ -402,20 +454,22 @@ def test_lost_comment_response_adopts_receipt_without_republish(worker, config, 
     failed(fake_bb)
     cycle(config, database, 0)
     respond = fake_github.respond
+
     def lose_response(request):
         response = respond(request)
         if request.method == 'POST':
             raise httpx.ReadTimeout('lost')
         return response
+
     fake_github.transport = httpx.MockTransport(lose_response)
     cycle(config, database, 30)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'uncertain'
     assert len(fake_github.comments) == 1
     fake_github.transport = httpx.MockTransport(respond)
     cycle(config, database, 31)
     cycle(config, database, 60)
-    accepted, = warnings(database)
+    (accepted,) = warnings(database)
     assert accepted['id'] == notice['id'] and accepted['state'] == 'accepted'
     assert json.loads(accepted['receipt'])['id'] == fake_github.comments[0]['id']
     assert len(fake_github.posts('/issues/7/comments')) == 1
@@ -427,7 +481,7 @@ def test_failed_publish_requires_retry_then_publishes_once(worker, config, datab
     cycle(config, database, 0)
     fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(500)
     cycle(config, database, 30)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     fake_github.failures.clear()
     cycle(config, database, 31)
     assert not fake_github.comments
@@ -444,7 +498,7 @@ def test_tasks_lists_open_reasons_read_only(worker, config, database, fake_bb, c
     cycle(config, database, 0)
     before = database.read_bytes()
     assert cli.main(['tasks', '--database', str(database)]) == 0
-    task, = json.loads(capsys.readouterr().out)
+    (task,) = json.loads(capsys.readouterr().out)
     assert task['stalled_reasons'] == [{'reason': 'thread_error', 'first_seen_at': at().isoformat()}]
     assert database.read_bytes() == before
     fake_bb.configure(thread_status='idle')
@@ -455,30 +509,40 @@ def test_tasks_lists_open_reasons_read_only(worker, config, database, fake_bb, c
 def test_healthy_cycle_only_reads_message_plan_log(worker, config, database, fake_bb, fake_github, monkeypatch):
     def calls():
         return [call['args'] for call in fake_bb.calls()], [(c['method'], c['suffix']) for c in fake_github.calls]
+
     before_bb, before_gh = calls()
     cycle(config, database, 0)
     after_bb, after_gh = calls()
-    actual = (after_bb[len(before_bb):], after_gh[len(before_gh):])
+    actual = (after_bb[len(before_bb) :], after_gh[len(before_gh) :])
     monkeypatch.setattr(watchdog, 'observe', lambda *args: None)
     monkeypatch.setattr(watchdog, 'evaluate', lambda *args: None)
     cycle(config, database, 31)
     plain_bb, plain_gh = calls()
-    assert actual == (plain_bb[len(after_bb):], plain_gh[len(after_gh):])
-    assert actual == ([['thread', 'show', worker['thread_id'], '--json'],
-                       ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
-                       ['thread', 'log', worker['thread_id'], '--after-seq', '0', '--json']], [])
+    assert actual == (plain_bb[len(after_bb) :], plain_gh[len(after_gh) :])
+    assert actual == (
+        [
+            ['thread', 'show', worker['thread_id'], '--json'],
+            ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
+            ['thread', 'log', worker['thread_id'], '--after-seq', '0', '--json'],
+        ],
+        [],
+    )
     assert not rows(database, 'watchdog_occurrences')
 
 
-def test_run_observes_each_cycle_with_advancing_clock(worker, config_file, config, database, fake_bb, fake_github, monkeypatch, capsys):
+def test_run_observes_each_cycle_with_advancing_clock(
+    worker, config_file, config, database, fake_bb, fake_github, monkeypatch, capsys
+):
     failed(fake_bb)
     minutes = [0]
     monkeypatch.setattr(cli, 'Event', lambda: Cycles(2, lambda: minutes.__setitem__(0, minutes[0] + 31)))
     monkeypatch.setattr(cli, 'ingest', lambda *args: {'status': 'ignored'})
     observed = []
+
     def synced(path):
         observed.append(minutes[0])
         return sync(path, clock=lambda: at(minutes[0]))
+
     monkeypatch.setattr(cli, 'sync', synced)
     monkeypatch.setattr(cli, 'dispatch', lambda cfg, path: dispatch(cfg, path, clock=lambda: at(minutes[0])))
     assert cli.main(['run', '--config', str(config_file), '--database', str(database), '--interval', '60']) == 0
@@ -492,34 +556,51 @@ def test_run_observes_each_cycle_with_advancing_clock(worker, config_file, confi
 def test_notice_omits_credentials_from_error_and_command(worker, config, database, fake_bb, fake_github, monkeypatch):
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'sdk-private-value')
     failed(fake_bb, detail=f'Falha com {TOKEN} e sdk-private-value')
-    fake_bb.configure(interactions=[interaction('cmd', kind='command', text=(
-        f'curl -H "Authorization: Bearer {TOKEN}" https://name:url-private-value@example.test; '
-        'echo sdk-private-value'))])
+    fake_bb.configure(
+        interactions=[
+            interaction(
+                'cmd',
+                kind='command',
+                text=(
+                    f'curl -H "Authorization: Bearer {TOKEN}" https://name:url-private-value@example.test; '
+                    'echo sdk-private-value'
+                ),
+            )
+        ]
+    )
     cycle(config, database, 0)
     cycle(config, database, 30)
     assert len(fake_github.comments) == 2
-    text = json.dumps(fake_github.comments) + json.dumps(warnings(database)) + json.dumps(rows(database, 'watchdog_occurrences'))
+    text = (
+        json.dumps(fake_github.comments)
+        + json.dumps(warnings(database))
+        + json.dumps(rows(database, 'watchdog_occurrences'))
+    )
     for secret in (TOKEN, 'sdk-private-value', 'url-private-value'):
         assert secret not in text
     assert 'credencial omitida' in text
     assert 'Falha com' in text and 'curl' in text
 
 
-@pytest.mark.parametrize('command,expected', [
-    ('git push -u origin HEAD', 'git push -u origin HEAD'),
-    ('curl -u usuario:valor https://example.test', 'curl -u usuario:valor https://example.test'),
-    ('pytest --token-count 3', 'pytest --token-count 3'),
-    (f'echo {TOKEN}', 'echo [credencial omitida]'),
-    ('echo sdk-private-value', 'echo [credencial omitida]'),
-    ('curl https://usuario:senha@example.test/path', 'curl https://[credencial omitida]@example.test/path'),
-])
-def test_notice_preserves_commands_and_redacts_known_values(worker, config, database, fake_bb, fake_github,
-                                                           monkeypatch, command, expected):
+@pytest.mark.parametrize(
+    'command,expected',
+    [
+        ('git push -u origin HEAD', 'git push -u origin HEAD'),
+        ('curl -u usuario:valor https://example.test', 'curl -u usuario:valor https://example.test'),
+        ('pytest --token-count 3', 'pytest --token-count 3'),
+        (f'echo {TOKEN}', 'echo [credencial omitida]'),
+        ('echo sdk-private-value', 'echo [credencial omitida]'),
+        ('curl https://usuario:senha@example.test/path', 'curl https://[credencial omitida]@example.test/path'),
+    ],
+)
+def test_notice_preserves_commands_and_redacts_known_values(
+    worker, config, database, fake_bb, fake_github, monkeypatch, command, expected
+):
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'sdk-private-value')
     fake_bb.configure(interactions=[interaction('cmd', kind='command', text=command)])
     cycle(config, database, 0)
     cycle(config, database, 30)
-    notice, = fake_github.comments
+    (notice,) = fake_github.comments
     assert f'```\n{expected}\n```' in notice['body']
     if command != expected:
         assert command not in notice['body']
@@ -548,8 +629,14 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
     fake_bb.configure(interactions=[interaction('files', kind='file_change', text='edição')])
     sync(database, clock=lambda: at())
     router_config = replace(config, policy='router', router=RouterConfig(MODEL, 10, 10, 0.10, 0.50))
-    run_cycle([issue(id=888, number=8, url='https://api.github.com/repos/owner/project/issues/8', body='Um pedido sem menção')],
-              selected_config=router_config)
+    run_cycle(
+        [
+            issue(
+                id=888, number=8, url='https://api.github.com/repos/owner/project/issues/8', body='Um pedido sem menção'
+            )
+        ],
+        selected_config=router_config,
+    )
     route(router_config, database, decide=ask, clock=lambda: at())
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE worker_summaries')
@@ -567,7 +654,9 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}
-        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        before = {
+            table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
+        }
     db = store.connect(database)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
@@ -577,12 +666,16 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
             assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == records
         assert all(before[table] for table in tables)
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO watchdog_occurrences(task_id,reason,first_seen_at,details) VALUES ('missing','thread_error','now','{}')")
+            db.execute(
+                "INSERT INTO watchdog_occurrences(task_id,reason,first_seen_at,details) VALUES ('missing','thread_error','now','{}')"
+            )
     finally:
         db.close()
 
 
-def test_bb_failure_preserves_occurrence_and_other_task_advances(worker, config, database, run_cycle, fake_bb, fake_github, monkeypatch):
+def test_bb_failure_preserves_occurrence_and_other_task_advances(
+    worker, config, database, run_cycle, fake_bb, fake_github, monkeypatch
+):
     from superagent import bb
 
     failed(fake_bb)
@@ -590,15 +683,21 @@ def test_bb_failure_preserves_occurrence_and_other_task_advances(worker, config,
     run_cycle([issue(id=888, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
     dispatch(config, database, clock=lambda: at())
     first, second = rows(database, 'tasks')
-    fake_bb.configure(thread_status='idle', interactions=[interaction('cmd', kind='command', text='ls', threadId=second['thread_id'])])
+    fake_bb.configure(
+        thread_status='idle', interactions=[interaction('cmd', kind='command', text='ls', threadId=second['thread_id'])]
+    )
     original = bb.show_thread
+
     def show(thread_id):
         if thread_id == first['thread_id']:
             raise bb.BBError('Consulta indisponível')
         return original(thread_id)
+
     monkeypatch.setattr(bb, 'show_thread', show)
     result = sync(database, clock=lambda: at(10))
-    assert result['tasks_failed'] == [{'task_id': first['id'], 'thread_id': first['thread_id'], 'error': 'Consulta indisponível'}]
+    assert result['tasks_failed'] == [
+        {'task_id': first['id'], 'thread_id': first['thread_id'], 'error': 'Consulta indisponível'}
+    ]
     cycle(config, database, 40)
     assert len(fake_github.comments) == 2
     assert {row['task_id'] for row in warnings(database)} == {first['id'], second['id']}
@@ -612,7 +711,7 @@ def test_queued_notice_is_not_sent_after_task_closes(worker, config, database, f
     with sqlite3.connect(database) as db:
         db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
     cycle(config, database, 30)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'pending' and not fake_github.comments
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(31).isoformat(),))
@@ -644,10 +743,10 @@ def test_uncertain_spawn_without_thread_is_observed(config, database, run_cycle,
     run_cycle([issue()])
     fake_bb.configure(spawn={'create': False, 'raw': 'resposta perdida'})
     dispatch(config, database, clock=lambda: at())
-    task, = rows(database, 'tasks')
-    effect, = rows(database, 'effects')
+    (task,) = rows(database, 'tasks')
+    (effect,) = rows(database, 'effects')
     assert task['thread_id'] is None and effect['state'] == 'uncertain'
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['first_seen_at'] == at().isoformat()
     cycle(config, database, 29)
     assert not warnings(database)
@@ -663,7 +762,7 @@ def test_error_observed_even_when_log_fails(worker, config, database, fake_bb, f
     fake_bb.configure(log={'raw': 'log indisponível'})
     result = sync(database, clock=lambda: at())
     assert 'JSON' in result['tasks_failed'][0]['error']
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['first_seen_at'] == at().isoformat()
     assert json.loads(occurrence['details'])['started'] is None
     if log_recovers:

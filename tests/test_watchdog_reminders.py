@@ -33,6 +33,7 @@ def advance(monkeypatch):
 
     def move(minutes):
         Clock.instant = at(minutes)
+
     return move
 
 
@@ -66,7 +67,7 @@ def test_plan_deadline_and_receipt_once(published_plan, config, database, fake_g
         assert warnings(database) == []
     advance(30)
     dispatch(config, database)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'accepted'
     assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']
     body = fake_github.comments[-1]['body']
@@ -80,7 +81,9 @@ def test_plan_deadline_and_receipt_once(published_plan, config, database, fake_g
 
 
 @pytest.mark.parametrize('revision_at', [10, 40])
-def test_new_revision_restarts_plan_deadline(published_plan, config, database, fake_bb, fake_github, advance, revision_at):
+def test_new_revision_restarts_plan_deadline(
+    published_plan, config, database, fake_bb, fake_github, advance, revision_at
+):
     if revision_at == 40:
         advance(30)
         dispatch(config, database)
@@ -119,7 +122,7 @@ def test_requested_approval_stops_plan_reminder(published_plan, config, database
     advance(60)
     dispatch(config, database)
     assert warnings(database) == []
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['closed_at'] == at(60).isoformat()
 
 
@@ -147,7 +150,7 @@ def test_queued_plan_notice_is_not_sent_after_task_closes(published_plan, config
         db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
     advance(30)
     dispatch(config, database)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'pending'
     advance(40)
     with sqlite3.connect(database) as db:
@@ -160,14 +163,18 @@ def test_queued_plan_notice_is_not_sent_after_task_closes(published_plan, config
 
 @pytest.mark.parametrize('value', ['0', '-1', 'true', '1.5', '"texto"'])
 def test_invalid_pr_timeout_is_rejected(config_file, value):
-    config_file.write_text(config_file.read_text().replace('stale_minutes = 30', f'stale_minutes = 30\npr_stale_minutes = {value}'))
+    config_file.write_text(
+        config_file.read_text().replace('stale_minutes = 30', f'stale_minutes = 30\npr_stale_minutes = {value}')
+    )
     with pytest.raises(SuperagentError, match='watchdog.pr_stale_minutes'):
         Config.load(config_file)
 
 
 def test_pr_timeout_is_optional(config_file):
     assert Config.load(config_file).pr_stale_minutes is None
-    config_file.write_text(config_file.read_text().replace('stale_minutes = 30', 'stale_minutes = 30\npr_stale_minutes = 20'))
+    config_file.write_text(
+        config_file.read_text().replace('stale_minutes = 30', 'stale_minutes = 30\npr_stale_minutes = 20')
+    )
     assert Config.load(config_file).pr_stale_minutes == 20
 
 
@@ -184,24 +191,30 @@ def test_pr_deadline_and_notice_do_not_restart_inactivity(pr_task, database, fak
     assert not warnings(database)
     advance(20)
     dispatch(pr_task, database)
-    notice, = warnings(database)
+    (notice,) = warnings(database)
     assert notice['state'] == 'accepted'
     body = fake_github.comments[-1]['body']
     assert 'desde 02/01/2026 às 00:00 UTC.' in body
     assert 'PR #12' in body and 'Revise' in body and 'comente nele' in body and 'merge' in body
     assert fake_github.comments[-1]['issue_url'].endswith('/7')
     assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']
-    run_cycle(comments=[comment(**fake_github.comments[-1], created_at=at(20).isoformat())], now=at(21), selected_config=pr_task)
+    run_cycle(
+        comments=[comment(**fake_github.comments[-1], created_at=at(20).isoformat())],
+        now=at(21),
+        selected_config=pr_task,
+    )
     for minute in (21, 40, 100):
         advance(minute)
         dispatch(pr_task, database)
     assert len(warnings(database)) == 1
-    occurrence, = rows(database, 'watchdog_occurrences')
+    (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['closed_at'] is None and occurrence['first_seen_at'] == at().isoformat()
 
 
 @pytest.mark.parametrize('activity', ['issue_event', 'pr_event', 'effect', 'edited_event'])
-def test_activity_closes_occurrence_and_next_idle_period_warns(pr_task, database, fake_github, run_cycle, advance, activity):
+def test_activity_closes_occurrence_and_next_idle_period_warns(
+    pr_task, database, fake_github, run_cycle, advance, activity
+):
     advance(20)
     dispatch(pr_task, database)
     advance(25)
@@ -252,10 +265,14 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
     with sqlite3.connect(database) as db:
         db.executescript('DROP TABLE watchdog_occurrences;')
         db.executescript(store.MIGRATION_V11)
-        db.execute("INSERT INTO watchdog_occurrences VALUES (7, ?, 'thread_error', ?, ?, '{}', ?)",
-                   (worker['id'], at().isoformat(), at(30).isoformat(), warnings(database)[0]['id']))
-        db.execute("INSERT INTO watchdog_occurrences VALUES (12, ?, 'pending_command', ?, NULL, '{}', NULL)",
-                   (worker['id'], at(30).isoformat()))
+        db.execute(
+            "INSERT INTO watchdog_occurrences VALUES (7, ?, 'thread_error', ?, ?, '{}', ?)",
+            (worker['id'], at().isoformat(), at(30).isoformat(), warnings(database)[0]['id']),
+        )
+        db.execute(
+            "INSERT INTO watchdog_occurrences VALUES (12, ?, 'pending_command', ?, NULL, '{}', NULL)",
+            (worker['id'], at(30).isoformat()),
+        )
         db.execute("DROP TABLE router_failures")
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('DROP TABLE webhook_deliveries')
@@ -270,14 +287,21 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None) if table == 'tasks' else row for row in records]
+                (*row, 0, None) if table == 'tasks' else row for row in records
+            ]
         for reason in ('pending_plan', 'stale_pr'):
-            db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                       (worker['id'], reason, at(30).isoformat(), '{}'))
+            db.execute(
+                'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                (worker['id'], reason, at(30).isoformat(), '{}'),
+            )
             with pytest.raises(sqlite3.IntegrityError):
-                db.execute('INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                           (worker['id'], reason, at(30).isoformat(), '{}'))
+                db.execute(
+                    'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
+                    (worker['id'], reason, at(30).isoformat(), '{}'),
+                )
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES ('missing', 'stale_pr', 'now', '{}')")
+            db.execute(
+                "INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES ('missing', 'stale_pr', 'now', '{}')"
+            )
     finally:
         db.close()

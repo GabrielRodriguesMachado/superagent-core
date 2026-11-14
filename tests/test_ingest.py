@@ -17,7 +17,7 @@ from superagent.store import SCHEMA_VERSION, list_triggers
 def test_new_issue_is_candidate_and_request_contract(run_cycle, database):
     result, requests = run_cycle([issue()])
     assert result["inserted"] == 1
-    trigger, = list_triggers(database)
+    (trigger,) = list_triggers(database)
     assert (trigger["decision"], trigger["reason"]) == ("candidate", None)
     assert trigger["kind"] == "issue"
     assert trigger["external_id"] == 123
@@ -62,7 +62,7 @@ def test_comment_identity_edit_and_parent_pr(run_cycle, database):
     result, _ = run_cycle(comments=[comment(body="@robot outra resposta")])
     assert result["inserted"] == 1
     assert len(list_triggers(database)) == 3
-    conversation, = rows(database, "conversations")
+    (conversation,) = rows(database, "conversations")
     assert conversation["number"] == 7
     assert conversation["is_pull_request"] == 1
     assert all(t["conversation_url"] == conversation["url"] for t in list_triggers(database))
@@ -83,23 +83,44 @@ def test_self_and_disallowed_authors_for_both_types(run_cycle, database, author,
     assert {(t["decision"], t["reason"]) for t in triggers} == {("ignored", reason)}
 
 
-@pytest.mark.parametrize("body", [
-    "```python\n@robot\n```", "~~~\n@robot\n~~~", "antes `@robot` depois",
-    "    @robot", "> @robot", "> externo\n>> @robot", "<!-- @robot -->",
-    "texto <!--\n@robot\n--> fim", "<code>@robot</code>", "<pre><code>@robot</code></pre>",
-    "antes <code class='x'>@robot</code> depois", "<pre>\n@robot\n</pre>",
-    "<blockquote>@robot</blockquote>", "@robot-extra", "@robot2", "x@robot", "@@robot",
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```python\n@robot\n```",
+        "~~~\n@robot\n~~~",
+        "antes `@robot` depois",
+        "    @robot",
+        "> @robot",
+        "> externo\n>> @robot",
+        "<!-- @robot -->",
+        "texto <!--\n@robot\n--> fim",
+        "<code>@robot</code>",
+        "<pre><code>@robot</code></pre>",
+        "antes <code class='x'>@robot</code> depois",
+        "<pre>\n@robot\n</pre>",
+        "<blockquote>@robot</blockquote>",
+        "@robot-extra",
+        "@robot2",
+        "x@robot",
+        "@@robot",
+    ],
+)
 def test_excluded_mentions(run_cycle, database, body):
     run_cycle([issue(body=body)])
     assert list_triggers(database)[0]["reason"] == "mention"
 
 
-@pytest.mark.parametrize("changes", [
-    {"body": "Antes, @RoBoT, depois."}, {"title": "@robot revise", "body": "Sem pedido no corpo"},
-    {"body": "`ignorar` e @robot"}, {"body": "<!-- ignorar --> e @robot"},
-    {"body": "<code>ignorar</code> e @robot"}, {"body": "> ignorar\n\n@robot"},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"body": "Antes, @RoBoT, depois."},
+        {"title": "@robot revise", "body": "Sem pedido no corpo"},
+        {"body": "`ignorar` e @robot"},
+        {"body": "<!-- ignorar --> e @robot"},
+        {"body": "<code>ignorar</code> e @robot"},
+        {"body": "> ignorar\n\n@robot"},
+    ],
+)
 def test_visible_mentions(run_cycle, database, changes):
     run_cycle([issue(**changes)])
     assert list_triggers(database)[0]["decision"] == "candidate"
@@ -123,22 +144,31 @@ def test_first_execution_has_no_api_or_triggers(tmp_path, config, monkeypatch):
     assert result["status"] == "initialized"
     assert list_triggers(database) == []
     assert rows(database, "conversations") == []
-    assert rows(database, "source_state") == [{
-        "repository": "owner/project", "baseline": BASELINE.isoformat(),
-        "cursor": BASELINE.isoformat(), "next_poll_at": None,
-    }]
+    assert rows(database, "source_state") == [
+        {
+            "repository": "owner/project",
+            "baseline": BASELINE.isoformat(),
+            "cursor": BASELINE.isoformat(),
+            "next_poll_at": None,
+        }
+    ]
 
 
 def test_foreign_repository_rejected_before_other_rules(run_cycle, database):
-    run_cycle([issue(url="https://api.github.com/repos/other/repo/issues/7", user={"login": "robot"})],
-              [comment(issue_url="https://api.github.com/repos/other/repo/issues/7")])
+    run_cycle(
+        [issue(url="https://api.github.com/repos/other/repo/issues/7", user={"login": "robot"})],
+        [comment(issue_url="https://api.github.com/repos/other/repo/issues/7")],
+    )
     triggers = list_triggers(database)
     assert len(triggers) == 2
     assert all(t["decision"] == "ignored" and t["reason"] == "repository" for t in triggers)
     assert all(t["conversation_url"] == "https://api.github.com/repos/other/repo/issues/7" for t in triggers)
 
 
-@pytest.mark.parametrize("author,body,reason", [("robot", "nenhuma", "self"), ("stranger", "nenhuma", "author"), ("Alice", "nenhuma", "mention")])
+@pytest.mark.parametrize(
+    "author,body,reason",
+    [("robot", "nenhuma", "self"), ("stranger", "nenhuma", "author"), ("Alice", "nenhuma", "mention")],
+)
 def test_fast_path_order_before_baseline(run_cycle, database, author, body, reason):
     run_cycle([issue(user={"login": author}, body=body, created_at="2025-01-01T00:00:00Z")])
     assert list_triggers(database)[0]["reason"] == reason
@@ -148,14 +178,19 @@ def test_fast_path_order_before_baseline(run_cycle, database, author, body, reas
 def test_second_page_failure_rolls_back_entire_cycle(run_cycle, database, failing_endpoint):
     before = rows(database, "source_state")
     calls = []
+
     def respond(request):
         calls.append(request)
         if request.url.params.get("page") == "2":
             return httpx.Response(500, text=TOKEN)
         if request.url.path.endswith(failing_endpoint):
-            return httpx.Response(200, json=[issue()] if failing_endpoint == "issues" else [comment()],
-                                  headers={"Link": f'<{request.url}&page=2>; rel="next"'})
+            return httpx.Response(
+                200,
+                json=[issue()] if failing_endpoint == "issues" else [comment()],
+                headers={"Link": f'<{request.url}&page=2>; rel="next"'},
+            )
         return httpx.Response(200, json=[issue()])
+
     with pytest.raises(SuperagentError, match="HTTP 500"):
         run_cycle(handler=respond)
     assert calls[-1].url.params["page"] == "2"
@@ -172,6 +207,7 @@ def test_both_endpoints_paginate_successfully(run_cycle, database):
         page = request.url.params.get("page")
         headers = {} if page else {"Link": f'<{request.url}&page=2>; rel="next", <{request.url}&page=2>; rel="last"'}
         return httpx.Response(200, json=[factory(id=2 if page else 1)], headers=headers)
+
     result, requests = run_cycle(handler=respond)
     assert len(requests) == 5
     assert result["inserted"] == 4
@@ -190,19 +226,27 @@ def test_write_failure_rolls_back_triggers_conversations_and_cursor(run_cycle, d
     assert rows(database, "source_state") == before
 
 
-@pytest.mark.parametrize("status,headers,seconds", [
-    (429, {"retry-after": "120"}, 120),
-    (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(CYCLE.timestamp()) + 120)}, 120),
-    (200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(CYCLE.timestamp()) + 120)}, 120),
-    (429, {}, 60),
-    (403, {"retry-after": "Fri, 02 Jan 2026 00:02:00 GMT"}, 120),
-    (429, {"retry-after": "30", "x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(CYCLE.timestamp()) + 120)}, 120),
-])
+@pytest.mark.parametrize(
+    "status,headers,seconds",
+    [
+        (429, {"retry-after": "120"}, 120),
+        (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(CYCLE.timestamp()) + 120)}, 120),
+        (200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(CYCLE.timestamp()) + 120)}, 120),
+        (429, {}, 60),
+        (403, {"retry-after": "Fri, 02 Jan 2026 00:02:00 GMT"}, 120),
+        (
+            429,
+            {"retry-after": "30", "x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(CYCLE.timestamp()) + 120)},
+            120,
+        ),
+    ],
+)
 def test_rate_limit_preserves_cursor_and_defers_requests(run_cycle, database, status, headers, seconds):
     def respond(request):
         if request.url.path.endswith("comments"):
             return httpx.Response(status, headers=headers, text=TOKEN)
         return httpx.Response(200, json=[issue()])
+
     result, requests = run_cycle(handler=respond)
     assert len(requests) == 2
     assert result == {"status": "rate_limited", "next_poll_at": (CYCLE + timedelta(seconds=seconds)).isoformat()}
@@ -230,6 +274,7 @@ def test_access_errors_are_clear_and_secret_free(run_cycle, database, status):
 def test_timeout_error_does_not_disclose_token(run_cycle, database):
     def respond(request):
         raise httpx.ReadTimeout(TOKEN, request=request)
+
     with pytest.raises(SuperagentError) as error:
         run_cycle(handler=respond)
     assert TOKEN not in str(error.value)
@@ -262,9 +307,11 @@ def test_ignore_to_explicit_initializes_normally(tmp_path, config):
 
 def test_pagination_cannot_send_token_to_another_host(run_cycle, database):
     calls = []
+
     def respond(request):
         calls.append(request)
         return httpx.Response(200, json=[issue()], headers={"Link": '<https://attacker.invalid/>; rel="next"'})
+
     with pytest.raises(SuperagentError, match="paginação"):
         run_cycle(handler=respond)
     assert len(calls) == 1
@@ -283,7 +330,24 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
-            "triggers", "conversations", "source_state", "tasks", "effects", "plan_revisions", "effect_triggers", "file_change_approvals", "router_decisions", "router_decision_events", "watchdog_occurrences", "worker_summaries", "memory_calls", "repository_notes", "note_deletions", "router_requeues", "router_failures", "webhook_deliveries",
+            "triggers",
+            "conversations",
+            "source_state",
+            "tasks",
+            "effects",
+            "plan_revisions",
+            "effect_triggers",
+            "file_change_approvals",
+            "router_decisions",
+            "router_decision_events",
+            "watchdog_occurrences",
+            "worker_summaries",
+            "memory_calls",
+            "repository_notes",
+            "note_deletions",
+            "router_requeues",
+            "router_failures",
+            "webhook_deliveries",
         }
 
 
@@ -307,8 +371,9 @@ def test_dispatch_can_write_while_ingest_waits_for_network(database, run_cycle, 
         return httpx.Response(200, json=[])
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        ingestion = pool.submit(ingest, config, database, clock=lambda: CYCLE + timedelta(days=1),
-                                transport=httpx.MockTransport(respond))
+        ingestion = pool.submit(
+            ingest, config, database, clock=lambda: CYCLE + timedelta(days=1), transport=httpx.MockTransport(respond)
+        )
         try:
             assert waiting.wait(timeout=5)
             assert dispatch(config, database)["effects_accepted"] == 1
@@ -332,8 +397,9 @@ def test_overlapping_ingestion_keeps_newer_cursor_and_both_batches(database, con
         return httpx.Response(200, json=[comment()] if request.url.path.endswith("issues/comments") else [])
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        older_cycle = pool.submit(ingest, config, database, clock=lambda: CYCLE,
-                                  transport=httpx.MockTransport(older_response))
+        older_cycle = pool.submit(
+            ingest, config, database, clock=lambda: CYCLE, transport=httpx.MockTransport(older_response)
+        )
         try:
             assert waiting.wait(timeout=5)
             result = ingest(config, database, clock=lambda: newer, transport=httpx.MockTransport(newer_response))
@@ -362,18 +428,21 @@ def test_overlapping_ingestion_preserves_rate_limit_and_cursor(database, config,
         return httpx.Response(newer_status, json=[], headers={"retry-after": "120"} if newer_status == 429 else {})
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        older_cycle = pool.submit(ingest, config, database, clock=lambda: CYCLE,
-                                  transport=httpx.MockTransport(older_response))
+        older_cycle = pool.submit(
+            ingest, config, database, clock=lambda: CYCLE, transport=httpx.MockTransport(older_response)
+        )
         try:
             assert waiting.wait(timeout=5)
             ingest(config, database, clock=lambda: newer, transport=httpx.MockTransport(newer_response))
         finally:
             release.set()
         older_cycle.result(timeout=5)
-    state, = rows(database, "source_state")
+    (state,) = rows(database, "source_state")
     expected_cursor = newer if newer_status == 200 else CYCLE if older_status == 200 else BASELINE
     expected_deadline = deadline if newer_status == 429 else CYCLE + timedelta(seconds=60)
     assert state["cursor"] == expected_cursor.isoformat()
     assert state["next_poll_at"] == expected_deadline.isoformat()
     assert ingest(config, database, clock=lambda: newer + timedelta(seconds=1)) == {
-        "status": "rate_limited", "next_poll_at": expected_deadline.isoformat()}
+        "status": "rate_limited",
+        "next_poll_at": expected_deadline.isoformat(),
+    }

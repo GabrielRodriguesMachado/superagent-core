@@ -17,21 +17,30 @@ from superagent.route import route
 from superagent.usage import AgentResult, usage
 
 
-@pytest.mark.parametrize('counts,expected', [
-    ((None, None), (None, None)), ((120, 30), (120, 30)), ((0, 0), (0, 0)),
-    ((True, 'private-token'), (None, None)), ((-1, 1.5), (None, None)),
-])
+@pytest.mark.parametrize(
+    'counts,expected',
+    [
+        ((None, None), (None, None)),
+        ((120, 30), (120, 30)),
+        ((0, 0), (0, 0)),
+        ((True, 'private-token'), (None, None)),
+        ((-1, 1.5), (None, None)),
+    ],
+)
 def test_failure_persisted_once_per_conversation_and_attempt(
-        pending, router_config, router_file, run_cycle, monkeypatch, capsys, counts, expected):
+    pending, router_config, router_file, run_cycle, monkeypatch, capsys, counts, expected
+):
     run_cycle(comments=[comment(body='Confira também a divisão.')], selected_config=router_config)
     before = rows(pending, 'triggers')
     assert len(before) == 2 and all(event['decision'] == 'router_pending' for event in before)
     secret = 'private-token'
     monkeypatch.setenv('ANTHROPIC_API_KEY', secret)
+
     def fail(*_):
         error = TimeoutError(f'{TOKEN} {secret} request-body-private')
         error.input_tokens, error.output_tokens = counts
         raise error
+
     for attempt in range(2):
         now = CYCLE + timedelta(minutes=attempt)
         result = route(router_config, pending, decide=fail, clock=lambda: now)
@@ -39,10 +48,16 @@ def test_failure_persisted_once_per_conversation_and_attempt(
         assert len(failures) == attempt + 1
         saved = failures[-1]
         assert saved == {
-            'id': saved['id'], 'conversation_url': URL, 'model': MODEL, 'created_at': now.isoformat(),
+            'id': saved['id'],
+            'conversation_url': URL,
+            'model': MODEL,
+            'created_at': now.isoformat(),
             'error': 'Falha na execução do router: TimeoutError.',
-            'input_tokens': expected[0], 'output_tokens': expected[1],
-            'publication_required': 0, 'receipt': None, 'publication_error': None,
+            'input_tokens': expected[0],
+            'output_tokens': expected[1],
+            'publication_required': 0,
+            'receipt': None,
+            'publication_error': None,
         }
         assert saved['id'] and len({row['id'] for row in failures}) == attempt + 1
         assert result['conversations_failed'] == [{'conversation_url': URL, 'error': saved['error']}]
@@ -53,31 +68,45 @@ def test_failure_persisted_once_per_conversation_and_attempt(
     captured = capsys.readouterr()
     report, total = json.loads(captured.out)
     assert report == total | {'day': '2026-01-02', 'kind': 'triage'}
-    assert (report['calls'], report['failed_calls'], report['calls_without_usage']) == (2, 2, 2 if expected[0] is None else 0)
+    assert (report['calls'], report['failed_calls'], report['calls_without_usage']) == (
+        2,
+        2,
+        2 if expected[0] is None else 0,
+    )
     assert (report['input_tokens'], report['output_tokens']) == (2 * (expected[0] or 0), 2 * (expected[1] or 0))
     with sqlite3.connect(pending) as db:
         observed = '\n'.join(db.iterdump()) + json.dumps(result) + captured.out + captured.err
     for text in (TOKEN, secret, 'request-body-private'):
         assert text not in observed
-    route(router_config, pending, decide=lambda *_: AgentResult(decision('ignore'), 10, 2), clock=lambda: CYCLE + timedelta(minutes=3))
+    route(
+        router_config,
+        pending,
+        decide=lambda *_: AgentResult(decision('ignore'), 10, 2),
+        clock=lambda: CYCLE + timedelta(minutes=3),
+    )
     assert all(event['decision'] == 'ignored' for event in rows(pending, 'triggers'))
     assert len(rows(pending, 'router_decisions')) == 1
     assert len(rows(pending, 'router_failures')) == 2
     assert (usage(router_config, pending)[-1]['calls'], usage(router_config, pending)[-1]['failed_calls']) == (3, 2)
 
 
-@pytest.mark.parametrize('metadata,expected', [
-    (None, (None, None)), ({'input_tokens': 100, 'output_tokens': 20}, (100, 20)),
-    ({'input_tokens': 0, 'output_tokens': 0}, (0, 0)),
-    ({'input_tokens': True, 'output_tokens': 20}, (None, None)),
-    ({'input_tokens': 1, 'output_tokens': 'private'}, (None, None)),
-])
+@pytest.mark.parametrize(
+    'metadata,expected',
+    [
+        (None, (None, None)),
+        ({'input_tokens': 100, 'output_tokens': 20}, (100, 20)),
+        ({'input_tokens': 0, 'output_tokens': 0}, (0, 0)),
+        ({'input_tokens': True, 'output_tokens': 20}, (None, None)),
+        ({'input_tokens': 1, 'output_tokens': 'private'}, (None, None)),
+    ],
+)
 def test_sdk_failure_preserves_usage_from_completed_model_call(pending, router_config, monkeypatch, metadata, expected):
     class TimeoutAfterTools(ScriptedModel):
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             if not self.responses:
                 raise TimeoutError('private-body')
             return super()._generate(messages, stop, run_manager, **kwargs)
+
     for attempt in range(2):
         model = TimeoutAfterTools(responses=[read_tools().model_copy(update={'usage_metadata': metadata})])
         monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
@@ -98,13 +127,16 @@ def test_sdk_error_callback_preserves_partial_response_usage(pending, router_con
             message = AIMessageChunk(content='partial')
             yield ChatGenerationChunk(message=tokens(message, *counts) if counts is not None else message)
             raise TimeoutError('private-body')
+
     model = InterruptedStream(responses=[])
+
     class StreamingAgent:
         def invoke(self, value, config):
             list(model.stream(value['messages'], config=config))
+
     monkeypatch.setattr(router_agent, 'create_router', lambda *_: StreamingAgent())
     route(router_config, pending)
-    saved, = rows(pending, 'router_failures')
+    (saved,) = rows(pending, 'router_failures')
     assert (saved['input_tokens'], saved['output_tokens']) == (counts if counts is not None else (None, None))
     assert saved['error'] == 'Falha na execução do router: TimeoutError.'
 
@@ -112,16 +144,24 @@ def test_sdk_error_callback_preserves_partial_response_usage(pending, router_con
 def test_usage_mixed_failures_days_and_repositories(usage_data, database, run_cycle):
     run_cycle([other_issue(13)], selected_config=usage_data)
     for attempt, counts in enumerate(((70, 9), (None, None))):
+
         def fail(*_):
             error = TimeoutError()
             error.input_tokens, error.output_tokens = counts
             raise error
+
         route(usage_data, database, decide=fail, clock=lambda: CYCLE + timedelta(minutes=attempt))
-    route(usage_data, database, decide=lambda *_: AgentResult(decision('invalid'), 30, 4),
-          clock=lambda: CYCLE + timedelta(days=1))
+    route(
+        usage_data,
+        database,
+        decide=lambda *_: AgentResult(decision('invalid'), 30, 4),
+        clock=lambda: CYCLE + timedelta(days=1),
+    )
     with sqlite3.connect(database) as db:
-        db.execute("INSERT INTO router_failures (id, conversation_url, model, created_at, error, input_tokens, output_tokens) VALUES ('other', 'other', 'model', ?, 'failed', 90000, 80000)",
-                   (CYCLE.isoformat(),))
+        db.execute(
+            "INSERT INTO router_failures (id, conversation_url, model, created_at, error, input_tokens, output_tokens) VALUES ('other', 'other', 'model', ?, 'failed', 90000, 80000)",
+            (CYCLE.isoformat(),),
+        )
     before = database.read_bytes(), database.stat().st_mtime_ns
     report = usage(replace(usage_data, repository='OWNER/PROJECT'), database)
     fields = ('day', 'kind', 'calls', 'failed_calls', 'calls_without_usage', 'input_tokens', 'output_tokens')
@@ -140,12 +180,14 @@ def test_failure_consumes_daily_limit(pending, router_config, run_cycle):
     run_cycle([other_issue(8), other_issue(9)], selected_config=router_config)
     config = replace(router_config, router=replace(router_config.router, daily_event_limit=1))
     called = []
+
     def respond(_, context):
         number = context['conversation']['number']
         called.append(number)
         if number == 7:
             raise TimeoutError()
         return decision('ignore')
+
     result = route(config, pending, decide=respond, clock=lambda: CYCLE)
     assert called == [7] and result['limit_reached'] == 'daily'
     assert len(rows(pending, 'router_failures')) == 1
@@ -159,10 +201,12 @@ def test_failure_write_error_is_sanitized_and_other_conversations_continue(pendi
     with sqlite3.connect(pending) as db:
         db.execute("""CREATE TRIGGER fail_record BEFORE INSERT ON router_failures
                       BEGIN SELECT RAISE(ABORT, 'private-db-error'); END""")
+
     def respond(_, context):
         if context['conversation']['number'] == 7:
             raise TimeoutError('private-request')
         return decision('ignore')
+
     result = route(router_config, pending, decide=respond)
     assert result['conversations_failed'] == [
         {'conversation_url': URL, 'error': 'Falha na execução do router: TimeoutError.'},
@@ -180,7 +224,9 @@ def test_v21_migration_preserves_existing_rows_and_usage(usage_data, database):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid').fetchall() for table in tables}
         schema = db.execute('SELECT name, sql, rootpage FROM sqlite_master ORDER BY name').fetchall()
-    assert all(before[table] for table in ('router_decisions', 'worker_summaries', 'memory_calls', 'router_decision_events'))
+    assert all(
+        before[table] for table in ('router_decisions', 'worker_summaries', 'memory_calls', 'router_decision_events')
+    )
     original = database.read_bytes()
     with pytest.raises(sqlite3.OperationalError, match='no such table: router_failures'):
         usage(usage_data, database)
@@ -201,4 +247,9 @@ def test_v21_migration_preserves_existing_rows_and_usage(usage_data, database):
     finally:
         db.close()
     report = usage(usage_data, database)
-    assert (report[-1]['calls'], report[-1]['failed_calls'], report[-1]['input_tokens'], report[-1]['output_tokens']) == (7, 1, 5400, 750)
+    assert (
+        report[-1]['calls'],
+        report[-1]['failed_calls'],
+        report[-1]['input_tokens'],
+        report[-1]['output_tokens'],
+    ) == (7, 1, 5400, 750)

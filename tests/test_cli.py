@@ -14,18 +14,34 @@ from superagent.ingest import ingest
 
 def test_config_and_entrypoint(config_file, config, tmp_path):
     assert Config.load(config_file) == config
-    result = subprocess.run([sys.executable, "-m", "superagent.cli", "ingest", "--config", str(config_file),
-                             "--database", str(tmp_path / "new.sqlite3")], text=True, capture_output=True)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "superagent.cli",
+            "ingest",
+            "--config",
+            str(config_file),
+            "--database",
+            str(tmp_path / "new.sqlite3"),
+        ],
+        text=True,
+        capture_output=True,
+    )
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "initialized"
     assert TOKEN not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("content", [
-    "not toml", 'repository = "oops"',
-    'repository = "owner/project"\nagent_login = "robot"\nallowed_authors = "alice"\n[github]\npolicy = "explicit"',
-    'repository = "owner/project"\nagent_login = "robot"\nallowed_authors = []\n[github]\npolicy = "unsupported"',
-])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not toml",
+        'repository = "oops"',
+        'repository = "owner/project"\nagent_login = "robot"\nallowed_authors = "alice"\n[github]\npolicy = "explicit"',
+        'repository = "owner/project"\nagent_login = "robot"\nallowed_authors = []\n[github]\npolicy = "unsupported"',
+    ],
+)
 def test_invalid_config_is_not_echoed(config_file, content):
     config_file.write_text(content + f'\n# {TOKEN}\n')
     with pytest.raises(SuperagentError) as error:
@@ -45,15 +61,20 @@ def test_cli_lists_json_and_filters(database, run_cycle, capsys):
     assert len(json.loads(capsys.readouterr().out)) == 2
     for decision in ("candidate", "ignored"):
         assert cli.main(["triggers", "--database", str(database), "--decision", decision]) == 0
-        trigger, = json.loads(capsys.readouterr().out)
+        (trigger,) = json.loads(capsys.readouterr().out)
         assert trigger["decision"] == decision
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 500])
 def test_cli_api_errors_do_not_disclose_token(config_file, database, monkeypatch, capsys, status):
     def run(config, path):
-        return ingest(config, path, clock=lambda: CYCLE,
-                      transport=httpx.MockTransport(lambda request: httpx.Response(status, text=TOKEN)))
+        return ingest(
+            config,
+            path,
+            clock=lambda: CYCLE,
+            transport=httpx.MockTransport(lambda request: httpx.Response(status, text=TOKEN)),
+        )
+
     monkeypatch.setattr(cli, "ingest", run)
     assert cli.main(["ingest", "--config", str(config_file), "--database", str(database)]) == 1
     captured = capsys.readouterr()
@@ -72,28 +93,53 @@ def test_cli_database_errors_do_not_disclose_token_or_create_file(tmp_path, caps
 
 def test_cli_deliveries_lists_and_filters_read_only(database, capsys, monkeypatch):
     expected = [
-        {'delivery_id': 'z-pending', 'event_type': 'issues', 'received_at': '2026-01-02T00:00:00+00:00',
-         'state': 'pending', 'error': None},
-        {'delivery_id': 'a-processed', 'event_type': 'push', 'received_at': '2026-01-01T00:00:00+00:00',
-         'state': 'processed', 'error': None},
-        {'delivery_id': 'b-failed', 'event_type': 'issues', 'received_at': '2026-01-03T00:00:00+00:00',
-         'state': 'failed', 'error': 'normalize_delivery: ValueError'},
+        {
+            'delivery_id': 'z-pending',
+            'event_type': 'issues',
+            'received_at': '2026-01-02T00:00:00+00:00',
+            'state': 'pending',
+            'error': None,
+        },
+        {
+            'delivery_id': 'a-processed',
+            'event_type': 'push',
+            'received_at': '2026-01-01T00:00:00+00:00',
+            'state': 'processed',
+            'error': None,
+        },
+        {
+            'delivery_id': 'b-failed',
+            'event_type': 'issues',
+            'received_at': '2026-01-03T00:00:00+00:00',
+            'state': 'failed',
+            'error': 'normalize_delivery: ValueError',
+        },
     ]
     with sqlite3.connect(database) as db:
         for item in expected:
-            db.execute('''INSERT INTO webhook_deliveries
+            db.execute(
+                '''INSERT INTO webhook_deliveries
                           (delivery_id, event_type, received_at, state, error, repository, payload)
                           VALUES (:delivery_id, :event_type, :received_at, :state, :error, :repository, :payload)''',
-                       {**item, 'repository': 'owner/project',
-                        'payload': json.dumps({'secret': TOKEN}) if item['state'] == 'pending' else None})
+                {
+                    **item,
+                    'repository': 'owner/project',
+                    'payload': json.dumps({'secret': TOKEN}) if item['state'] == 'pending' else None,
+                },
+            )
     before = database.read_bytes(), database.stat().st_mtime_ns
     original_connect = sqlite3.connect
+
     def connect(path, **kwargs):
         assert path.endswith('?mode=ro') and kwargs == {'uri': True}
         db = original_connect(path, **kwargs)
-        db.set_authorizer(lambda action, *args: sqlite3.SQLITE_OK if action in (
-            sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ) else sqlite3.SQLITE_DENY)
+        db.set_authorizer(
+            lambda action, *args: (
+                sqlite3.SQLITE_OK if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ) else sqlite3.SQLITE_DENY
+            )
+        )
         return db
+
     monkeypatch.setattr(sqlite3, 'connect', connect)
     monkeypatch.delenv('SUPERAGENT_GITHUB_TOKEN')
     for state in (None, 'pending', 'processed', 'failed'):
@@ -124,6 +170,7 @@ def test_cli_deliveries_invalid_state_is_usage_error(tmp_path, capsys):
 
 def test_cli_deliveries_does_not_migrate_legacy_database(tmp_path, capsys):
     from superagent import store
+
     database = tmp_path / 'legacy.sqlite3'
     with sqlite3.connect(database) as db:
         db.executescript(store.MIGRATION_V25)
@@ -154,8 +201,11 @@ def test_missing_token_preserves_state(config_file, database, monkeypatch, capsy
 
 @pytest.mark.parametrize('value', [None, '0', '-1', '"texto"', 'true', '1.5'])
 def test_ci_fix_attempts_required_positive_integer(config_file, capsys, tmp_path, value):
-    config_file.write_text(config_file.read_text().replace(
-        'ci_fix_attempts = 3\n', '' if value is None else f'ci_fix_attempts = {value}\n'))
+    config_file.write_text(
+        config_file.read_text().replace(
+            'ci_fix_attempts = 3\n', '' if value is None else f'ci_fix_attempts = {value}\n'
+        )
+    )
     database = tmp_path / 'not-created.sqlite3'
     assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 1
     assert 'ci_fix_attempts' in capsys.readouterr().err

@@ -34,15 +34,18 @@ def test_valid_config(config_file, approval, mode):
     assert config.machines == {'dev-mac': mode}
 
 
-@pytest.mark.parametrize('old,new', [
-    ('approval = "before_code"\n', ''),
-    ('approval = "before_code"', 'approval = "sometimes"'),
-    ('[machines.dev-mac]\npermission_mode = "accept-edits"\n', ''),
-    ('permission_mode = "accept-edits"', 'permission_mode = "invalid"'),
-    ('[machines.dev-mac]', '[machines.dev-linux]'),
-    ('permission_mode = "accept-edits"', 'permission_mode = []'),
-    ('[machines.dev-mac]\npermission_mode = "accept-edits"', '[machines]'),
-])
+@pytest.mark.parametrize(
+    'old,new',
+    [
+        ('approval = "before_code"\n', ''),
+        ('approval = "before_code"', 'approval = "sometimes"'),
+        ('[machines.dev-mac]\npermission_mode = "accept-edits"\n', ''),
+        ('permission_mode = "accept-edits"', 'permission_mode = "invalid"'),
+        ('[machines.dev-mac]', '[machines.dev-linux]'),
+        ('permission_mode = "accept-edits"', 'permission_mode = []'),
+        ('[machines.dev-mac]\npermission_mode = "accept-edits"', '[machines]'),
+    ],
+)
 def test_invalid_autonomy_config(config_file, old, new):
     config_file.write_text(config_file.read_text().replace(old, new))
     with pytest.raises(SuperagentError, match='approval.*machines'):
@@ -76,14 +79,19 @@ def test_spawn_uses_effect_machine_mode(database, config, run_cycle, fake_bb, mo
     run_cycle([issue()])
     fake_bb.configure(machines=[])
     dispatch(config, database)
-    changed = replace(config, bb=replace(config.bb, machine='dev-linux'),
-                      machines={'dev-linux': 'auto' if mode != 'auto' else 'full', 'dev-mac': mode})
-    fake_bb.configure(machines=[{'name': 'dev-mac', 'status': 'connected'}, {'name': 'dev-linux', 'status': 'connected'}])
+    changed = replace(
+        config,
+        bb=replace(config.bb, machine='dev-linux'),
+        machines={'dev-linux': 'auto' if mode != 'auto' else 'full', 'dev-mac': mode},
+    )
+    fake_bb.configure(
+        machines=[{'name': 'dev-mac', 'status': 'connected'}, {'name': 'dev-linux', 'status': 'connected'}]
+    )
     dispatch(changed, database)
-    call, = fake_bb.calls(['thread', 'spawn'])
+    (call,) = fake_bb.calls(['thread', 'spawn'])
     assert call['args'][call['args'].index('--machine') + 1] == 'dev-mac'
     assert call['args'][call['args'].index('--permission-mode') + 1] == mode
-    effect, = rows(database, 'effects')
+    (effect,) = rows(database, 'effects')
     assert call['effects'][effect['id']] == 'inflight'
     assert effect['state'] == 'accepted'
 
@@ -97,7 +105,7 @@ def test_missing_effect_machine_stays_pending(database, config, run_cycle, fake_
     for _ in range(2):
         dispatch(changed, database)
     assert fake_bb.calls(['thread', 'spawn']) == []
-    effect, = rows(database, 'effects')
+    (effect,) = rows(database, 'effects')
     assert effect['state'] == 'pending'
     assert 'dev-mac' in effect['error']
     assert rows(database, 'tasks')[0]['thread_id'] is None
@@ -108,7 +116,7 @@ def test_missing_effect_machine_stays_pending(database, config, run_cycle, fake_
 def test_spawn_plan_and_worker_instructions(database, config, run_cycle, fake_bb, approval, mode):
     run_cycle([issue()])
     dispatch(replace(config, approval=approval, machines={'dev-mac': mode}), database)
-    call, = fake_bb.calls(['thread', 'spawn'])
+    (call,) = fake_bb.calls(['thread', 'spawn'])
     assert ('--plan' in call['args']) == (approval == 'before_code')
     prompt = call['stdin']
     if approval == 'before_code':
@@ -119,7 +127,10 @@ def test_spawn_plan_and_worker_instructions(database, config, run_cycle, fake_bb
         assert 'Implemente o pedido e faça commit na branch atual; não é preciso apresentar plano.' in prompt
         assert 'Apresente um plano' not in prompt
     if mode == 'full':
-        assert 'Você pode instalar dependências, executar testes, usar a rede e publicar no GitHub quando a tarefa exigir.' in prompt
+        assert (
+            'Você pode instalar dependências, executar testes, usar a rede e publicar no GitHub quando a tarefa exigir.'
+            in prompt
+        )
         assert 'não use a rede' not in prompt
     else:
         assert 'A máquina não dá rede ao worker. O Superagent publica a entrega.' in prompt
@@ -129,7 +140,7 @@ def test_spawn_plan_and_worker_instructions(database, config, run_cycle, fake_bb
         assert prohibition not in prompt.lower()
     run_cycle(comments=[comment(body='Ajuste solicitado')])
     dispatch(replace(config, approval=approval, machines={'dev-mac': mode}), database)
-    tell, = fake_bb.calls(['thread', 'tell'])
+    (tell,) = fake_bb.calls(['thread', 'tell'])
     assert 'O merge do pull request é decisão humana.' in tell['stdin']
     for prohibition in ('não faça push', 'não abra pull request', 'não publique comentários'):
         assert prohibition not in tell['stdin'].lower()
@@ -145,14 +156,14 @@ def test_task_keeps_approval(database, config, run_cycle, fake_bb, approval, cha
     dispatch(original, database)
     fake_bb.configure(machines=[{'name': 'dev-mac', 'status': 'connected'}])
     dispatch(changed, database)
-    spawn, = fake_bb.calls(['thread', 'spawn'])
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
     assert ('--plan' in spawn['args']) == (approval == 'before_code')
     assert rows(database, 'tasks')[0]['approval'] == approval
     fake_bb.configure(interactions=[interaction()])
     assert sync(database)['revisions_created'] == int(approval == 'before_code')
     run_cycle(comments=[comment(body='Evento seguinte')])
     dispatch(changed, database)
-    tell, = fake_bb.calls(['thread', 'tell'])
+    (tell,) = fake_bb.calls(['thread', 'tell'])
     assert ('--plan' in tell['args']) == (approval == 'before_code')
     assert bool(fake_bb.calls(['thread', 'stop'])) == (approval == 'before_code')
     fake_bb.configure(interactions=[])
@@ -180,9 +191,9 @@ def test_at_pr_ignores_plan_and_only_approves_files(autonomous, database, fake_b
     assert rows(database, 'plan_revisions') == []
     assert effects(database, 'comment') == []
     assert fake_github.posts('/issues/7/comments') == []
-    approval, = calls(fake_bb, 'approve')
+    (approval,) = calls(fake_bb, 'approve')
     assert approval['args'] == ['thread', 'interactions', 'approve', 'file-1', 'thr_test_1', '--json']
-    saved, = rows(database, 'file_change_approvals')
+    (saved,) = rows(database, 'file_change_approvals')
     assert saved['approved_revision'] is None
     assert saved['approved_at'] and saved['pending'] == 0
     assert json.loads(saved['subject']) == request['payload']['subject']
@@ -195,8 +206,8 @@ def test_at_pr_tell_without_plan_or_stop_and_marker_receipt(autonomous, database
     fake_bb.configure(interactions=[interaction()], tell={'delivery': delivery, 'raw': 'invalid receipt'})
     run_cycle(comments=[comment(body='Corrija o caso novo')])
     dispatch(autonomous, database)
-    tell, = fake_bb.calls(['thread', 'tell'])
-    effect, = effects(database, 'tell')
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    (effect,) = effects(database, 'tell')
     assert tell['args'] == ['thread', 'tell', 'thr_test_1', '--mode', 'queue', '--message-file', '-', '--json']
     assert tell['stdin'].startswith(f"superagent-effect: {effect['id']}\n")
     assert 'Há eventos novos na conversa. Trate-os e faça commit na branch atual.' in tell['stdin']
@@ -206,32 +217,40 @@ def test_at_pr_tell_without_plan_or_stop_and_marker_receipt(autonomous, database
     assert tell['effects'][effect['id']] == 'inflight'
     assert effect['state'] == 'uncertain'
     state = fake_bb.state()
-    text = (state['queues']['thr_test_1'][0]['content'][0]['text'] if delivery == 'queued'
-            else state['logs']['thr_test_1'][0]['data']['input'][0]['text'])
+    text = (
+        state['queues']['thr_test_1'][0]['content'][0]['text']
+        if delivery == 'queued'
+        else state['logs']['thr_test_1'][0]['data']['input'][0]['text']
+    )
     assert text == tell['stdin']
     dispatch(autonomous, database)
-    saved, = effects(database, 'tell')
+    (saved,) = effects(database, 'tell')
     assert saved['state'] == 'accepted'
-    assert json.loads(saved['receipt']) == ({'delivery': 'queued', 'queue_id': 'queue-1'} if delivery == 'queued'
-                                          else {'delivery': 'sent', 'seq': 1})
+    assert json.loads(saved['receipt']) == (
+        {'delivery': 'queued', 'queue_id': 'queue-1'} if delivery == 'queued' else {'delivery': 'sent', 'seq': 1}
+    )
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
 
 
 def test_at_pr_delivery_and_second_commit(autonomous, database, run_cycle, fake_bb, fake_github):
     completed(fake_bb)
     dispatch(autonomous, database)
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert (task['pr_number'], task['last_delivered_commit']) == (12, 'a' * 40)
-    post, = fake_github.posts('/pulls')
-    assert post['body'] == {'title': 'Pedido', 'head': 'bb/worker', 'base': 'main', 'body':
-                           'Closes #7\n\nPR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação.'}
-    push, = effects(database, 'push')
-    pr, = effects(database, 'pr')
-    delivery, = effects(database, 'comment')
+    (post,) = fake_github.posts('/pulls')
+    assert post['body'] == {
+        'title': 'Pedido',
+        'head': 'bb/worker',
+        'base': 'main',
+        'body': 'Closes #7\n\nPR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação.',
+    }
+    (push,) = effects(database, 'push')
+    (pr,) = effects(database, 'pr')
+    (delivery,) = effects(database, 'comment')
     assert pushes(fake_bb)[0]['effects'][push['id']] == 'inflight'
     assert post['states'][push['id']] == 'accepted'
     assert post['states'][pr['id']] == 'inflight'
-    published, = fake_github.posts('/issues/7/comments')
+    (published,) = fake_github.posts('/issues/7/comments')
     assert published['states'][pr['id']] == 'accepted'
     assert published['states'][delivery['id']] == 'inflight'
     assert 'https://github.com/owner/project/pull/12' in published['body']['body']
@@ -249,7 +268,7 @@ def test_at_pr_delivery_and_second_commit(autonomous, database, run_cycle, fake_
         dispatch(autonomous, database)
     assert len(pushes(fake_bb)) == len(fake_github.posts('/issues/7/comments')) == 2
     assert len(fake_github.posts('/pulls')) == 1
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert (task['pr_number'], task['last_delivered_commit']) == (12, 'b' * 40)
     assert ('b' * 40) in fake_github.posts('/issues/7/comments')[-1]['body']['body']
     fake_bb.configure(commit='a' * 40)
@@ -258,7 +277,9 @@ def test_at_pr_delivery_and_second_commit(autonomous, database, run_cycle, fake_
     assert len(pushes(fake_bb)) == 2
 
 
-@pytest.mark.parametrize('condition', ['active', 'interaction', 'interrupted', 'tell_pending', 'tell_inflight', 'tell_uncertain'])
+@pytest.mark.parametrize(
+    'condition', ['active', 'interaction', 'interrupted', 'tell_pending', 'tell_inflight', 'tell_uncertain']
+)
 def test_at_pr_each_readiness_condition(autonomous, database, run_cycle, fake_bb, fake_github, condition):
     completed(fake_bb)
     if condition == 'active':
@@ -266,9 +287,14 @@ def test_at_pr_each_readiness_condition(autonomous, database, run_cycle, fake_bb
     elif condition == 'interaction':
         fake_bb.configure(interactions=[interaction('command', kind='command', text='git commit')])
     elif condition == 'interrupted':
-        fake_bb.configure(logs={'thr_test_1': [
-            {'seq': i, 'type': 'turn/completed', 'data': {'status': 'completed' if i <= 100 else 'interrupted'}}
-            for i in range(1, 102)]})
+        fake_bb.configure(
+            logs={
+                'thr_test_1': [
+                    {'seq': i, 'type': 'turn/completed', 'data': {'status': 'completed' if i <= 100 else 'interrupted'}}
+                    for i in range(1, 102)
+                ]
+            }
+        )
     else:
         run_cycle(comments=[comment(body='Ajuste o pedido')])
         db = connect(database)
@@ -281,7 +307,7 @@ def test_at_pr_each_readiness_condition(autonomous, database, run_cycle, fake_bb
     assert fake_github.posts('/pulls') == fake_github.posts('/issues/7/comments') == []
     assert not any(effect['kind'] in ('push', 'pr', 'comment') for effect in effects(database))
     if condition in ('tell_inflight', 'tell_uncertain'):
-        effect, = effects(database, 'tell')
+        (effect,) = effects(database, 'tell')
         retry_effect(autonomous, database, effect['id'], 'alice')
         dispatch(autonomous, database)
     fake_bb.configure(thread_status='idle', interactions=[])
@@ -303,10 +329,10 @@ def test_at_pr_no_change_once_then_new_commit_delivered(autonomous, database, ru
     terminal = fake_bb.calls(['terminal', 'run'])
     dispatch(autonomous, database)
     assert fake_bb.calls(['terminal', 'run']) == terminal
-    post, = fake_github.posts('/issues/7/comments')
+    (post,) = fake_github.posts('/issues/7/comments')
     assert 'A execução terminou sem alteração.' in post['body']['body']
     assert pushes(fake_bb) == fake_github.posts('/pulls') == []
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert task['last_delivered_commit'] is None and task['pr_number'] is None
     fake_bb.configure(commit='b' * 40, commit_count=1)
     next_completed(fake_bb)
@@ -316,10 +342,24 @@ def test_at_pr_no_change_once_then_new_commit_delivered(autonomous, database, ru
 
 
 def test_at_pr_approve_refused(autonomous, database, config_file, fake_bb, capsys):
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     before = fake_bb.calls()
-    assert cli.main(['approve', task['id'], '1', '--approver', 'alice', '--config', str(config_file),
-                     '--database', str(database)]) == 1
+    assert (
+        cli.main(
+            [
+                'approve',
+                task['id'],
+                '1',
+                '--approver',
+                'alice',
+                '--config',
+                str(config_file),
+                '--database',
+                str(database),
+            ]
+        )
+        == 1
+    )
     message = capsys.readouterr().err
     assert 'at_pr' in message and 'não aceita aprovação de plano' in message
     assert fake_bb.calls() == before
@@ -332,15 +372,27 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
             db.executescript(migration)
         db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', NULL)")
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
-        db.execute("INSERT INTO triggers VALUES ('trigger', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL)")
+        db.execute(
+            "INSERT INTO triggers VALUES ('trigger', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL)"
+        )
         db.execute("INSERT INTO tasks VALUES ('task', 'url', 'trigger', 'thr_legacy', 'now', 'git push', 12, 'commit')")
         db.execute("""INSERT INTO effects (id, task_id, kind, state, machine, receipt, created_at, updated_at)
                       VALUES ('effect', 'task', 'spawn', 'accepted', 'dev-mac', 'thr_legacy', 'now', 'now')""")
         db.execute("INSERT INTO effect_triggers VALUES ('trigger', 'effect')")
-        db.execute("INSERT INTO plan_revisions VALUES ('task', 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)")
+        db.execute(
+            "INSERT INTO plan_revisions VALUES ('task', 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)"
+        )
         db.execute("INSERT INTO file_change_approvals VALUES ('task', 'file', '{}', 0, 1, 'now', '{}', NULL)")
-    tables = ('source_state', 'conversations', 'triggers', 'tasks', 'effects', 'effect_triggers',
-              'plan_revisions', 'file_change_approvals')
+    tables = (
+        'source_state',
+        'conversations',
+        'triggers',
+        'tasks',
+        'effects',
+        'effect_triggers',
+        'plan_revisions',
+        'file_change_approvals',
+    )
     expected = {table: rows(path, table) for table in tables}
     for plan in expected['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
@@ -368,16 +420,20 @@ def test_at_pr_task_failure_does_not_block_others(autonomous, database, run_cycl
         fake_bb.configure(interactions=[request])
         result = sync(database)
         assert result['file_changes_approved'] == 1
-        approval, = calls(fake_bb, 'approve')
+        (approval,) = calls(fake_bb, 'approve')
         assert approval['args'][3:5] == ['file-1', 'thr_test_2']
     else:
-        fake_bb.configure(logs={thread: [{'seq': 1, 'type': 'turn/completed', 'data': {'status': 'completed'}}]
-                                for thread in ('thr_test_1', 'thr_test_2')})
+        fake_bb.configure(
+            logs={
+                thread: [{'seq': 1, 'type': 'turn/completed', 'data': {'status': 'completed'}}]
+                for thread in ('thr_test_1', 'thr_test_2')
+            }
+        )
         result = dispatch(autonomous, database)
         assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
         assert len(fake_github.posts('/issues/8/comments')) == 1
         assert fake_github.posts('/issues/7/comments') == []
-    failure, = result['tasks_failed']
+    (failure,) = result['tasks_failed']
     assert failure['task_id'] == tasks[0]['id']
     assert failure['thread_id'] == 'thr_test_1'
     assert 'thread_not_found' in failure['error']
@@ -421,14 +477,14 @@ def test_at_pr_new_turn_same_commit_evaluated_once(autonomous, database, fake_bb
 def test_at_pr_failed_evaluation_retries_next_cycle(autonomous, database, fake_bb):
     seq = next_completed(fake_bb)
     fake_bb.configure(head={'exit': 1})
-    failure, = dispatch(autonomous, database)['tasks_failed']
+    (failure,) = dispatch(autonomous, database)['tasks_failed']
     assert 'código 1' in failure['error']
     assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] is None
     assert effects(database) == []
     fake_bb.configure(head={})
     assert dispatch(autonomous, database)['tasks_failed'] == []
     assert len(pushes(fake_bb)) == 1
-    task, = rows(database, 'tasks')
+    (task,) = rows(database, 'tasks')
     assert (task['last_evaluated_turn_seq'], task['last_delivered_commit']) == (seq, 'a' * 40)
 
 

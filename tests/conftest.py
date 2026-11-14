@@ -18,19 +18,30 @@ TOKEN = "test-secret-never-disclose"
 
 def issue(**changes):
     return {
-        "id": 123, "number": 7, "url": "https://api.github.com/repos/owner/project/issues/7",
-        "user": {"login": "Alice"}, "title": "Pedido", "body": "Por favor, @robot revise isto.",
-        "state": "open", "closed_at": None,
-        "created_at": "2026-01-01T12:00:00Z", "updated_at": "2026-01-01T12:00:00Z", **changes,
+        "id": 123,
+        "number": 7,
+        "url": "https://api.github.com/repos/owner/project/issues/7",
+        "user": {"login": "Alice"},
+        "title": "Pedido",
+        "body": "Por favor, @robot revise isto.",
+        "state": "open",
+        "closed_at": None,
+        "created_at": "2026-01-01T12:00:00Z",
+        "updated_at": "2026-01-01T12:00:00Z",
+        **changes,
     }
 
 
 def comment(**changes):
     return {
-        "id": 456, "issue_url": "https://api.github.com/repos/owner/project/issues/7",
+        "id": 456,
+        "issue_url": "https://api.github.com/repos/owner/project/issues/7",
         "url": "https://api.github.com/repos/owner/project/issues/comments/456",
-        "user": {"login": "Alice"}, "body": "Por favor, @robot revise isto.",
-        "created_at": "2026-01-01T13:00:00Z", "updated_at": "2026-01-01T13:00:00Z", **changes,
+        "user": {"login": "Alice"},
+        "body": "Por favor, @robot revise isto.",
+        "created_at": "2026-01-01T13:00:00Z",
+        "updated_at": "2026-01-01T13:00:00Z",
+        **changes,
     }
 
 
@@ -44,15 +55,24 @@ def rows(database: Path, table: str):
 def no_network(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Teste tentou usar a rede real")
+
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
     monkeypatch.setenv("SUPERAGENT_GITHUB_TOKEN", TOKEN)
 
 
 @pytest.fixture
 def config():
-    return Config("owner/project", "robot", ("alice",), "explicit",
-                  BBConfig("proj_test", "dev-mac", "claude-code", "claude-haiku-5-5"),
-                  "before_code", {"dev-mac": "accept-edits"}, 3, 30)
+    return Config(
+        "owner/project",
+        "robot",
+        ("alice",),
+        "explicit",
+        BBConfig("proj_test", "dev-mac", "claude-code", "claude-haiku-5-5"),
+        "before_code",
+        {"dev-mac": "accept-edits"},
+        3,
+        30,
+    )
 
 
 @pytest.fixture
@@ -66,6 +86,7 @@ def database(tmp_path, config):
 def run_cycle(config, database, fake_github):
     def run(issues=(), comments=(), *, now=CYCLE, selected_config=None, handler=None):
         requests = []
+
         def respond(request):
             requests.append(request)
             if handler:
@@ -75,8 +96,10 @@ def run_cycle(config, database, fake_github):
                 data = {"/issues": issues, "/issues/comments": comments, "/pulls/comments": []}[suffix]
                 return httpx.Response(200, json=list(data))
             return fake_github.respond(request)
+
         result = ingest(selected_config or config, database, clock=lambda: now, transport=httpx.MockTransport(respond))
         return result, requests
+
     return run
 
 
@@ -84,8 +107,9 @@ class FakeBB:
     def __init__(self, directory):
         self.state_path = directory / "bb-state.json"
         self.calls_path = directory / "bb-calls.jsonl"
-        self.state_path.write_text(json.dumps({"machines": [{"name": "dev-mac", "status": "connected"}],
-                                               "threads": []}))
+        self.state_path.write_text(
+            json.dumps({"machines": [{"name": "dev-mac", "status": "connected"}], "threads": []})
+        )
         self.calls_path.touch()
 
     def state(self):

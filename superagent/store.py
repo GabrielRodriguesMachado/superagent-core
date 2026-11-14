@@ -719,15 +719,34 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def save_event(db, event, decision, reason, task_id=None):
-    db.execute("""
+    db.execute(
+        """
         INSERT INTO conversations VALUES (?, ?, ?, ?)
         ON CONFLICT(url) DO UPDATE SET is_pull_request = COALESCE(excluded.is_pull_request, conversations.is_pull_request)
-    """, (event.conversation_url, event.repository, event.number, event.is_pull_request))
-    return db.execute("""
+    """,
+        (event.conversation_url, event.repository, event.number, event.is_pull_request),
+    )
+    return db.execute(
+        """
         INSERT INTO triggers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(identity) DO NOTHING
-    """, (event.identity, event.kind, event.external_id, event.conversation_url, event.author,
-          event.title, event.body, event.created_at, decision, reason, task_id, event.path, event.line)).rowcount
+    """,
+        (
+            event.identity,
+            event.kind,
+            event.external_id,
+            event.conversation_url,
+            event.author,
+            event.title,
+            event.body,
+            event.created_at,
+            decision,
+            reason,
+            task_id,
+            event.path,
+            event.line,
+        ),
+    ).rowcount
 
 
 def list_deliveries(path: Path, state: str | None = None) -> list[dict]:
@@ -762,20 +781,31 @@ def list_tasks(path: Path) -> list[dict]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
-        tasks = [dict(row) for row in db.execute("""
+        tasks = [
+            dict(row)
+            for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
                    effects.machine, effects.receipt, effects.error
             FROM tasks JOIN effects ON effects.task_id = tasks.id AND effects.kind = 'spawn'
             ORDER BY tasks.created_at, tasks.rowid
-        """)]
+        """)
+        ]
         for task in tasks:
-            task["stalled_reasons"] = [dict(row) for row in db.execute(
-                """SELECT reason, first_seen_at FROM watchdog_occurrences
-                   WHERE task_id = ? AND closed_at IS NULL ORDER BY id""", (task["id"],))]
+            task["stalled_reasons"] = [
+                dict(row)
+                for row in db.execute(
+                    """SELECT reason, first_seen_at FROM watchdog_occurrences
+                   WHERE task_id = ? AND closed_at IS NULL ORDER BY id""",
+                    (task["id"],),
+                )
+            ]
             task["pending_file_changes"] = [
                 {"interaction_id": row["interaction_id"], "subject": json.loads(row["subject"]), "error": row["error"]}
-                for row in db.execute("""SELECT interaction_id, subject, error FROM file_change_approvals
-                                         WHERE task_id = ? AND pending = 1 ORDER BY rowid""", (task["id"],))
+                for row in db.execute(
+                    """SELECT interaction_id, subject, error FROM file_change_approvals
+                                         WHERE task_id = ? AND pending = 1 ORDER BY rowid""",
+                    (task["id"],),
+                )
             ]
         return tasks
     finally:
@@ -786,11 +816,14 @@ def list_plans(path: Path) -> list[dict]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
-        return [dict(row) for row in db.execute("""
+        return [
+            dict(row)
+            for row in db.execute("""
             SELECT * FROM plan_revisions AS plan
             WHERE revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = plan.task_id)
             ORDER BY rowid
-        """)]
+        """)
+        ]
     finally:
         db.close()
 
@@ -799,7 +832,9 @@ def list_effects(path: Path, task_id: str) -> list[dict]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
-        return [dict(row) for row in db.execute(
-            "SELECT * FROM effects WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))]
+        return [
+            dict(row)
+            for row in db.execute("SELECT * FROM effects WHERE task_id = ? ORDER BY created_at, rowid", (task_id,))
+        ]
     finally:
         db.close()

@@ -10,7 +10,7 @@ EVENT_TEXT_LIMIT = 8000
 
 def limited(text, limit):
     marker = "\n[texto cortado pelo limite do router]"
-    return text if len(text) <= limit else text[:limit - len(marker)] + marker
+    return text if len(text) <= limit else text[: limit - len(marker)] + marker
 
 
 class RepositoryObjects:
@@ -33,61 +33,114 @@ class RepositoryObjects:
             return self._event(db, id, match[6], match[7])
 
     def _conversation(self, db, id, number):
-        conversation = db.execute('''SELECT * FROM conversations
-            WHERE lower(repository) = ? AND number = ?''', (self.repository, number)).fetchone()
+        conversation = db.execute(
+            '''SELECT * FROM conversations
+            WHERE lower(repository) = ? AND number = ?''',
+            (self.repository, number),
+        ).fetchone()
         if conversation is None:
             return None
-        events = [row for row in db.execute('''SELECT rowid, * FROM triggers
-            WHERE conversation_url = ? ORDER BY created_at, rowid''', (conversation['url'],))
-            if row['author'].casefold() in self.authors]
-        issue = max((event for event in events if event['kind'] == 'issue'),
-                    key=lambda event: event['rowid'], default=None)
-        task = db.execute('''SELECT tasks.id FROM tasks JOIN conversations ON tasks.conversation_url = url
+        events = [
+            row
+            for row in db.execute(
+                '''SELECT rowid, * FROM triggers
+            WHERE conversation_url = ? ORDER BY created_at, rowid''',
+                (conversation['url'],),
+            )
+            if row['author'].casefold() in self.authors
+        ]
+        issue = max(
+            (event for event in events if event['kind'] == 'issue'), key=lambda event: event['rowid'], default=None
+        )
+        task = db.execute(
+            '''SELECT tasks.id FROM tasks JOIN conversations ON tasks.conversation_url = url
             WHERE lower(repository) = ? AND (conversation_url = ? OR pr_number = ?)
             ORDER BY (pr_number = ?) DESC, tasks.rowid LIMIT 1''',
-            (self.repository, conversation['url'], conversation['number'], conversation['number'])).fetchone()
-        decisions = [dict(row) for row in db.execute('''SELECT action, reason, question, created_at
-            FROM router_decisions WHERE conversation_url = ? ORDER BY rowid''', (conversation['url'],))]
+            (self.repository, conversation['url'], conversation['number'], conversation['number']),
+        ).fetchone()
+        decisions = [
+            dict(row)
+            for row in db.execute(
+                '''SELECT action, reason, question, created_at
+            FROM router_decisions WHERE conversation_url = ? ORDER BY rowid''',
+                (conversation['url'],),
+            )
+        ]
         for decision in decisions:
             for field in ('reason', 'question'):
                 if decision[field] is not None:
                     decision[field] = limited(decision[field], 300)
-        return {'id': id, 'type': 'conversation', 'number': conversation['number'],
-                'kind': {0: 'issue', 1: 'pull_request', None: 'unknown'}[conversation['is_pull_request']],
-                'title': issue['title'] if issue else '', 'task': 'task:' + task['id'] if task else None,
-                'events': [{'id': f"event:{event['kind']}:{event['external_id']}",
-                            'kind': event['kind'], 'author': event['author'], 'created_at': event['created_at'],
-                            'text': limited(visible_text(event['body']).strip(), 300)} for event in events[-20:]],
-                'omitted_events': max(0, len(events) - 20), 'decisions': decisions}
+        return {
+            'id': id,
+            'type': 'conversation',
+            'number': conversation['number'],
+            'kind': {0: 'issue', 1: 'pull_request', None: 'unknown'}[conversation['is_pull_request']],
+            'title': issue['title'] if issue else '',
+            'task': 'task:' + task['id'] if task else None,
+            'events': [
+                {
+                    'id': f"event:{event['kind']}:{event['external_id']}",
+                    'kind': event['kind'],
+                    'author': event['author'],
+                    'created_at': event['created_at'],
+                    'text': limited(visible_text(event['body']).strip(), 300),
+                }
+                for event in events[-20:]
+            ],
+            'omitted_events': max(0, len(events) - 20),
+            'decisions': decisions,
+        }
 
     def _task(self, db, id, task_id):
-        task = db.execute('''SELECT tasks.*, conversations.number, origin.kind, origin.external_id, origin.body,
+        task = db.execute(
+            '''SELECT tasks.*, conversations.number, origin.kind, origin.external_id, origin.body,
             EXISTS(SELECT 1 FROM conversations AS pr
                    WHERE lower(pr.repository) = ? AND pr.number = tasks.pr_number) AS known_pr
             FROM tasks JOIN conversations ON tasks.conversation_url = url
             JOIN triggers AS origin ON trigger_id = origin.identity
-            WHERE lower(repository) = ? AND tasks.id = ?''', (self.repository, self.repository, task_id)).fetchone()
+            WHERE lower(repository) = ? AND tasks.id = ?''',
+            (self.repository, self.repository, task_id),
+        ).fetchone()
         if task is None:
             return None
-        summary = db.execute('''SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
+        summary = db.execute(
+            '''SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
             WHERE worker_summaries.task_id = ? AND summary IS NOT NULL AND effects.state = 'accepted'
-            ORDER BY turn_seq DESC LIMIT 1''', (task_id,)).fetchone()
-        return {'id': id, 'type': 'task', 'state': 'closed' if task['closed_at'] else 'open',
-                'closed_reason': task['closed_reason'] if task['closed_at'] else None,
-                'created_at': task['created_at'], 'closed_at': task['closed_at'],
-                'origin_conversation': f"conversation:{task['number']}",
-                'origin_event': f"event:{task['kind']}:{task['external_id']}",
-                'request': limited(visible_text(task['body']).strip(), 300), 'pr_number': task['pr_number'],
-                'pr_conversation': f"conversation:{task['pr_number']}" if task['known_pr'] else None,
-                'last_summary': limited(summary['summary'], 500) if summary else None}
+            ORDER BY turn_seq DESC LIMIT 1''',
+            (task_id,),
+        ).fetchone()
+        return {
+            'id': id,
+            'type': 'task',
+            'state': 'closed' if task['closed_at'] else 'open',
+            'closed_reason': task['closed_reason'] if task['closed_at'] else None,
+            'created_at': task['created_at'],
+            'closed_at': task['closed_at'],
+            'origin_conversation': f"conversation:{task['number']}",
+            'origin_event': f"event:{task['kind']}:{task['external_id']}",
+            'request': limited(visible_text(task['body']).strip(), 300),
+            'pr_number': task['pr_number'],
+            'pr_conversation': f"conversation:{task['pr_number']}" if task['known_pr'] else None,
+            'last_summary': limited(summary['summary'], 500) if summary else None,
+        }
 
     def _event(self, db, id, kind, external_id):
-        event = db.execute('''SELECT triggers.*, conversations.number FROM triggers
+        event = db.execute(
+            '''SELECT triggers.*, conversations.number FROM triggers
             JOIN conversations ON conversation_url = url
             WHERE lower(repository) = ? AND kind = ? AND external_id = ?
-            ORDER BY triggers.rowid DESC LIMIT 1''', (self.repository, kind, external_id)).fetchone()
+            ORDER BY triggers.rowid DESC LIMIT 1''',
+            (self.repository, kind, external_id),
+        ).fetchone()
         if event is None or event['author'].casefold() not in self.authors:
             return None
-        return {'id': id, 'type': 'event', 'kind': event['kind'], 'author': event['author'],
-                'created_at': event['created_at'], 'conversation': f"conversation:{event['number']}",
-                'title': event['title'], 'text': limited(visible_text(event['body']).strip(), EVENT_TEXT_LIMIT)}
+        return {
+            'id': id,
+            'type': 'event',
+            'kind': event['kind'],
+            'author': event['author'],
+            'created_at': event['created_at'],
+            'conversation': f"conversation:{event['number']}",
+            'title': event['title'],
+            'text': limited(visible_text(event['body']).strip(), EVENT_TEXT_LIMIT),
+        }

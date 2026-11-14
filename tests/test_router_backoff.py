@@ -17,9 +17,11 @@ from superagent import store
 from superagent.route import route
 from superagent.worker_summary import daily_calls
 
-NOTICE = ('A triagem deste pedido falhou 3 vezes seguidas. '
-          'O Superagent continua tentando com intervalo crescente de até 60 minutos. '
-          'Nenhuma ação é necessária.')
+NOTICE = (
+    'A triagem deste pedido falhou 3 vezes seguidas. '
+    'O Superagent continua tentando com intervalo crescente de até 60 minutos. '
+    'Nenhuma ação é necessária.'
+)
 
 
 def fail(*_):
@@ -50,21 +52,26 @@ def test_backoff_boundaries_cap_and_pending_events(pending, router_config, fake_
 
 def test_waiting_conversation_skips_context_and_cycle_budget(pending, router_config, run_cycle, monkeypatch):
     import importlib
+
     module = importlib.import_module('superagent.route')
     route(router_config, pending, decide=fail, clock=lambda: CYCLE)
     run_cycle([other_issue()], comments=[comment(body='Mais detalhes')], selected_config=router_config)
     original = module.conversation_context
     contexts = []
+
     def context(db, url, config):
         assert url != URL
         contexts.append(url)
         return original(db, url, config)
+
     monkeypatch.setattr(module, 'conversation_context', context)
     config = replace(router_config, router=replace(router_config.router, cycle_event_limit=1))
     called = []
+
     def decide(_, context):
         called.append(context['conversation']['number'])
         return decision('ignore')
+
     result = route(config, pending, decide=decide, clock=lambda: CYCLE + timedelta(seconds=30))
     assert called == [8] and contexts == [URL[:-1] + '8']
     assert result['limit_reached'] is None
@@ -92,7 +99,10 @@ def test_decision_resets_wait_and_allows_new_notice(pending, router_config, fake
     assert len(comments) == 2
     for item, saved in zip(comments, notices, strict=True):
         assert item['body'] == f"{NOTICE}\n\n<!-- superagent-router-failure: {saved['id']} -->"
-        assert all(secret not in item['body'] for secret in (TOKEN, 'private-credential', 'private-request-body', 'TimeoutError'))
+        assert all(
+            secret not in item['body']
+            for secret in (TOKEN, 'private-credential', 'private-request-body', 'TimeoutError')
+        )
     assert rows(pending, 'triggers')[-1]['decision'] == 'router_pending'
 
 
@@ -135,8 +145,12 @@ result = route(Config.load(Path(sys.argv[1])), Path(sys.argv[2]), decide=forbidd
 print(json.dumps({'result': result, 'requests': requests}))
 """
     for attempt in range(2):
-        completed = subprocess.run([sys.executable, '-c', script, str(router_file), str(pending),
-                                    json.dumps(fake_github.comments)], capture_output=True, text=True, timeout=30)
+        completed = subprocess.run(
+            [sys.executable, '-c', script, str(router_file), str(pending), json.dumps(fake_github.comments)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         assert completed.returncode == 0, completed.stderr
         report = json.loads(completed.stdout)
         assert report['requests'] == (['GET'] if lost_response and attempt == 0 else [])
@@ -151,7 +165,9 @@ def test_notice_retry_during_wait_and_daily_limit(pending, router_config, fake_g
     config = replace(router_config, router=replace(router_config.router, daily_event_limit=3))
     for minute in (0, 1):
         route(config, pending, decide=fail, clock=lambda: CYCLE + timedelta(minutes=minute))
-    fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(status, headers={'retry-after': '60'} if status == 429 else {})
+    fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(
+        status, headers={'retry-after': '60'} if status == 429 else {}
+    )
     result = route(config, pending, decide=fail, clock=lambda: CYCLE + timedelta(minutes=3))
     saved = rows(pending, 'router_failures')[-1]
     assert saved['publication_required'] == 1 and saved['receipt'] is None
@@ -177,13 +193,21 @@ def test_daily_budget_counts_all_call_types_by_repository_and_utc_day(usage_data
     run_cycle([other_issue(13)], selected_config=usage_data)
     route(usage_data, database, decide=fail, clock=lambda: CYCLE)
     with sqlite3.connect(database) as db:
-        db.execute("""INSERT INTO router_failures (id, conversation_url, model, created_at, error)
-                      VALUES ('other-failure', 'other', 'model', ?, 'failed')""", (CYCLE.isoformat(),))
+        db.execute(
+            """INSERT INTO router_failures (id, conversation_url, model, created_at, error)
+                      VALUES ('other-failure', 'other', 'model', ?, 'failed')""",
+            (CYCLE.isoformat(),),
+        )
         assert daily_calls(db, 'owner/project', '2026-01-02') == 7
         assert daily_calls(db, 'owner/project', '2026-01-03') == 1
         assert daily_calls(db, 'other/repository', '2026-01-02') == 2
     config = replace(usage_data, repository='OWNER/PROJECT', router=replace(usage_data.router, daily_event_limit=7))
-    result = route(config, database, decide=forbidden, clock=lambda: (CYCLE + timedelta(hours=1)).astimezone(timezone(timedelta(hours=-3))))
+    result = route(
+        config,
+        database,
+        decide=forbidden,
+        clock=lambda: (CYCLE + timedelta(hours=1)).astimezone(timezone(timedelta(hours=-3))),
+    )
     assert result['limit_reached'] == 'daily'
     result = route(config, database, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE + timedelta(days=1))
     assert result['conversations_decided']['ignore'] == 1 and result['limit_reached'] is None
@@ -201,18 +225,39 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 23')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        columns = {table: ', '.join(['rowid', *(row[1] for row in db.execute(f'PRAGMA table_info({table})'))]) for table in tables}
-        before = {table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables}
-    assert all(before[table] for table in ('router_failures', 'router_decisions', 'worker_summaries', 'memory_calls', 'router_decision_events'))
+        columns = {
+            table: ', '.join(['rowid', *(row[1] for row in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
+        }
+        before = {
+            table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
+        }
+    assert all(
+        before[table]
+        for table in (
+            'router_failures',
+            'router_decisions',
+            'worker_summaries',
+            'memory_calls',
+            'router_decision_events',
+        )
+    )
     for _ in range(2):
         db = store.connect(database)
         try:
             assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-            assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(tables) | {'webhook_deliveries'}
+            assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(
+                tables
+            ) | {'webhook_deliveries'}
             for table in tables:
-                assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[table]
-            assert [tuple(row) for row in db.execute('SELECT publication_required, receipt, publication_error FROM router_failures')] == [(0, None, None)] * 2
+                assert [
+                    tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')
+                ] == before[table]
+            assert [
+                tuple(row)
+                for row in db.execute('SELECT publication_required, receipt, publication_error FROM router_failures')
+            ] == [(0, None, None)] * 2
         finally:
             db.close()
     route(usage_data, database, decide=forbidden, clock=lambda: CYCLE + timedelta(minutes=2))
@@ -226,8 +271,9 @@ def test_unsaved_decision_does_not_reset_failure_sequence(pending, router_config
     with sqlite3.connect(pending) as db:
         db.execute("""CREATE TRIGGER reject_decision BEFORE INSERT ON router_decisions
                       BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
-    result = route(router_config, pending, decide=lambda *_: decision('ignore'),
-                   clock=lambda: CYCLE + timedelta(minutes=7))
+    result = route(
+        router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE + timedelta(minutes=7)
+    )
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': 'Falha ao gravar decisão do router.'}]
     assert rows(pending, 'router_decisions') == []
     route(router_config, pending, decide=fail, clock=lambda: CYCLE + timedelta(minutes=7))

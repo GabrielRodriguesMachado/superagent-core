@@ -27,8 +27,15 @@ class FakeGitHub:
             db.execute('BEGIN IMMEDIATE')
             states = dict(db.execute('SELECT id, state FROM effects'))
             db.rollback()
-        self.calls.append({'method': request.method, 'suffix': suffix, 'body': body,
-                           'params': dict(request.url.params), 'states': states})
+        self.calls.append(
+            {
+                'method': request.method,
+                'suffix': suffix,
+                'body': body,
+                'params': dict(request.url.params),
+                'states': states,
+            }
+        )
         key = (request.method, suffix)
         if failure := self.failures.get(key):
             if isinstance(failure, Exception):
@@ -53,11 +60,18 @@ class FakeGitHub:
                 page = int(request.url.params.get('page', '1'))
                 issue_url = str(request.url.copy_with(query=None)).removesuffix('/comments')
                 comments = [item for item in self.comments if item['issue_url'] == issue_url]
-                data = comments[(page - 1) * 100:page * 100]
-                headers = {'Link': f'<https://api.github.com/repos/owner/project{suffix}?per_page=100&page={page + 1}>; rel="next"'} if len(comments) > page * 100 else {}
+                data = comments[(page - 1) * 100 : page * 100]
+                headers = (
+                    {
+                        'Link': f'<https://api.github.com/repos/owner/project{suffix}?per_page=100&page={page + 1}>; rel="next"'
+                    }
+                    if len(comments) > page * 100
+                    else {}
+                )
                 return httpx.Response(200, json=data, headers=headers)
             elif suffix.startswith('/issues/'):
                 from conftest import issue
+
                 number = int(suffix.split('/')[2])
                 data = issue(number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')
             else:
@@ -65,12 +79,20 @@ class FakeGitHub:
             return httpx.Response(200, json=data)
         assert request.method == 'POST'
         if suffix == '/pulls':
-            data = {'number': 12 + len(self.prs), 'head': body['head'], 'html_url': f'https://github.com/owner/project/pull/{12 + len(self.prs)}'}
+            data = {
+                'number': 12 + len(self.prs),
+                'head': body['head'],
+                'html_url': f'https://github.com/owner/project/pull/{12 + len(self.prs)}',
+            }
             self.prs.append(data)
         elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
-            data = {'id': len(self.comments) + 1, 'html_url': f'https://github.com/owner/project{suffix.removesuffix("/comments")}#issuecomment-{len(self.comments) + 1}',
-                    'issue_url': str(request.url).removesuffix('/comments'),
-                    'body': body['body'], 'user': {'login': 'robot'}}
+            data = {
+                'id': len(self.comments) + 1,
+                'html_url': f'https://github.com/owner/project{suffix.removesuffix("/comments")}#issuecomment-{len(self.comments) + 1}',
+                'issue_url': str(request.url).removesuffix('/comments'),
+                'body': body['body'],
+                'user': {'login': 'robot'},
+            }
             self.comments.append(data)
         else:
             raise AssertionError(str(request.url))
