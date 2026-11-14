@@ -151,7 +151,12 @@ def capture_message_plans(db, task):
                 plan = db.execute(
                     "SELECT * FROM plan_revisions WHERE task_id = ? AND turn_seq = ?", (task["id"], turn_seq)
                 ).fetchone()
-                plan_comment(db, plan, changed_before_approval=bool(dirty) or int(count) > 0)
+                plan_comment(
+                    db,
+                    plan,
+                    request_effect_id=request_effect_id,
+                    changed_before_approval=bool(dirty) or int(count) > 0,
+                )
                 db.execute(
                     """UPDATE tasks SET last_evaluated_turn_seq = MAX(COALESCE(last_evaluated_turn_seq, 0), ?)
                               WHERE id = ?""",
@@ -233,6 +238,25 @@ def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
                     db.execute("BEGIN IMMEDIATE")
                     watchdog.observe(db, task["id"], "thread_error", thread_error, clock())
                 interactions = bb.pending_interactions(task["thread_id"])
+                plan_request_id = None
+                if (
+                    not thread_error
+                    and task["approval"] == "before_code"
+                    and any(
+                        item["payload"].get("subject", {}).get("kind") == "plan"
+                        and not db.execute(
+                            "SELECT 1 FROM plan_revisions WHERE task_id = ? AND interaction_id = ?",
+                            (task["id"], item["id"]),
+                        ).fetchone()
+                        for item in interactions
+                    )
+                    and db.execute(
+                        "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell'", (task["id"],)
+                    ).fetchone()
+                ):
+                    for seq, _, _, effect_id in bb.turn_results(task["thread_id"], None, include_active=True):
+                        if seq is None:
+                            plan_request_id = effect_id
             except bb.BBError as failure:
                 if thread_error is not None:
                     with db:
@@ -286,7 +310,7 @@ def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
                                 "SELECT * FROM plan_revisions WHERE task_id = ? AND interaction_id = ?",
                                 (task["id"], interaction["id"]),
                             ).fetchone()
-                            plan_comment(db, plan)
+                            plan_comment(db, plan, request_effect_id=plan_request_id)
             if task["approval"] == "before_code" and not any(
                 item["payload"].get("kind") == "approval" and item["payload"]["subject"].get("kind") == "plan"
                 for item in interactions
@@ -391,27 +415,27 @@ def approve_revision(db, task_id, revision, approver, *, only_unrequested=False)
 
 def approve_comments(db, failures):
     plans = db.execute("""
-        SELECT plan_revisions.*, tasks.thread_id, tasks.conversation_url, effects.receipt AS comment_receipt
+        SELECT plan_revisions.*, tasks.thread_id, triggers.author AS command_author
         FROM plan_revisions JOIN tasks ON tasks.id = plan_revisions.task_id
-        JOIN effects ON effects.task_id = tasks.id AND effects.dedupe_key = 'plan:' || revision
+        JOIN effects ON effects.task_id = tasks.id
+            AND (effects.dedupe_key = 'plan:' || revision
+                 OR effects.dedupe_key GLOB 'plan:' || revision || ':destination:*')
+        JOIN triggers ON (triggers.task_id = tasks.id OR triggers.conversation_url = tasks.conversation_url)
+            AND triggers.kind IN ('comment', 'pr_comment')
+        JOIN conversations ON conversations.url = triggers.conversation_url
         WHERE tasks.closed_at IS NULL AND tasks.approval = 'before_code'
         AND approval_state IS NULL AND effects.state = 'accepted'
         AND revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
-        ORDER BY plan_revisions.rowid
+        AND conversations.number = json_extract(effects.payload, '$.number')
+        AND triggers.decision = 'ignored' AND triggers.reason = 'plan_approval'
+        AND triggers.external_id > json_extract(effects.receipt, '$.id')
+        ORDER BY plan_revisions.rowid, triggers.external_id, triggers.rowid
     """).fetchall()
+    first_commands = {}
     for plan in plans:
-        comment_id = json.loads(plan["comment_receipt"])["id"]
-        command = db.execute(
-            """
-            SELECT author FROM triggers WHERE conversation_url = ? AND kind = 'comment'
-            AND decision = 'ignored' AND reason = 'plan_approval' AND external_id > ?
-            ORDER BY external_id, rowid LIMIT 1
-        """,
-            (plan["conversation_url"], comment_id),
-        ).fetchone()
-        if command is None:
-            continue
+        first_commands.setdefault(plan["task_id"], plan)
+    for plan in first_commands.values():
         try:
-            approve_revision(db, plan["task_id"], plan["revision"], command["author"], only_unrequested=True)
+            approve_revision(db, plan["task_id"], plan["revision"], plan["command_author"], only_unrequested=True)
         except SuperagentError as failure:
             failures.append({"task_id": plan["task_id"], "thread_id": plan["thread_id"], "error": str(failure)})

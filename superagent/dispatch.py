@@ -429,7 +429,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     if (
                         config.policy == "router"
                         and db.execute(
-                            "SELECT 1 FROM worker_summaries WHERE effect_id = ? AND state != 'done'", (effect["id"],)
+                            "SELECT 1 FROM worker_summaries WHERE effect_id = ? AND state != 'done'",
+                            (json.loads(effect["payload"]).get("summary_effect_id", effect["id"]),),
                         ).fetchone()
                     ):
                         continue
