@@ -9,10 +9,11 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "ruff==0.17.5"]
+dev = ["pytest>=8,<10", "pytest-xdist==3.8.0", "ruff==0.17.5"]
 router = ["deepagents==0.7.35", "langchain-anthropic==1.7.10"]
 
 [tool.pytest.ini_options]
+addopts = "-n auto"
 testpaths = ["tests"]
 
 [tool.ruff]

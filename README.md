@@ -1384,6 +1384,15 @@ docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
 ```
 
 O alvo padrão `tests` e o CI instalam todos os grupos e executam a suíte completa com Python 3.12 e o lock de dependências.
+A suíte roda em paralelo por padrão no CI, no comando acima e na imagem `tests`.
+A opção `addopts = "-n auto"` em `pyproject.toml` centraliza essa configuração.
+Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -q -n 0`.
+
+Cada teste deve ser independente, com pasta, banco, porta e variáveis de ambiente próprios, sem depender da ordem de execução.
+Um teste que falha só de vez em quando é um defeito e deve ser corrigido assim que aparecer.
+Não é aceito repetir a execução até passar, marcar o teste para ser ignorado nem aumentar o tempo de espera sem identificar a causa.
+Quem encontrar a falha deve registrar o teste, a mensagem e a causa na correção.
+
 A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
 O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
 Os testes de queda encerram o despacho após criar a thread ou entregar a mensagem simulada e verificam a recuperação do recibo.
