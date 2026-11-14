@@ -94,6 +94,29 @@ def test_spawn_and_recover_include_related(config, database, run_cycle, fake_bb,
     assert json.loads(recovery['payload'])['message'] == f"superagent-effect: {recovery['id']}\n" + prompt
 
 
+@pytest.mark.parametrize('path', ['spawn', 'recover'])
+@pytest.mark.parametrize('visible', [False, True])
+def test_related_query_uses_visible_origin_body(config, database, run_cycle, fake_bb, history, path, visible):
+    history(47, title='Autorização')
+    body = '<!-- autorização -->\n\n@robot calendário' + (' autorização' if visible else '')
+    run_cycle([issue(body=body)])
+    dispatch(config, database)
+    if path == 'spawn':
+        (call,) = fake_bb.calls(['thread', 'spawn'])
+        prompt = call['stdin']
+    else:
+        task = next(task for task in rows(database, 'tasks') if task['id'] != 'history-47')
+        fake_bb.configure(thread_status='error')
+        recovery = recover(config, database, task['id'], 'alice')
+        prompt = json.loads(recovery['payload'])['message']
+    data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
+    assert data['body'] == body
+    if visible:
+        assert [item['number'] for item in data['related']] == [47]
+    else:
+        assert 'related' not in data
+
+
 def test_filters_and_three_results_preserve_search_order(database, history):
     current = history(40, title='autorização token')
     history(41, title='autorização token', closed=False)

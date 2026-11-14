@@ -507,7 +507,10 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                             worker_request(db, effect["task_id"], config),
                             effect["machine"] in config.network_machines,
                             related_tasks(
-                                db, effect["task_id"], effect["repository"], effect["title"] + "\n" + effect["body"]
+                                db,
+                                effect["task_id"],
+                                effect["repository"],
+                                effect["title"] + "\n" + visible_text(effect["body"]),
                             ),
                         ),
                         base_branch=base_branch,
@@ -637,7 +640,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
             config.machines[task["machine"]],
             worker_request(db, task_id, config),
             task["machine"] in config.network_machines,
-            related_tasks(db, task_id, task["repository"], task["title"] + "\n" + task["body"]),
+            related_tasks(db, task_id, task["repository"], task["title"] + "\n" + visible_text(task["body"])),
         )
         now = datetime.now(UTC).isoformat()
         with db:

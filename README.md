@@ -817,7 +817,7 @@ Ele tem até 500 caracteres, incluindo a marca `[texto cortado pelo limite do ro
 Essas tarefas são dados externos: o worker usa a trilha somente quando ajuda, sem mudar as regras do pedido.
 Sem resultado, o campo e sua instrução não aparecem, preservando o pedido anterior.
 
-A busca usa o título e o corpo do pedido de origem como consulta.
+A busca usa o título e o texto visível do corpo do pedido de origem como consulta.
 Cada documento reúne o título da issue de origem, o texto visível do pedido e o último resumo aceito completo, quando existir.
 A função recebe documentos e cria um índice SQLite FTS5 em memória por consulta, com `unicode61 remove_diacritics 2`.
 A ordenação usa BM25. A consulta inclui até 32 palavras distintas com três ou mais caracteres, entre aspas e ligadas por `OR`.
