@@ -118,14 +118,26 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert sent['effects'][reading['effect_id']] == 'inflight'
     assert reading['effect_id'] in args[args.index('--title') + 1]
     assert reading['thread_id'] != worker['thread_id']
-    assert (reading['commit_sha'], reading['base_sha'], reading['type']) == (HEAD, BASE, 'review')
+    assert (reading['commit_sha'], reading['base_sha'], reading['type']) == (HEAD, 'origin/main', 'review')
     assert sent['stdin'].startswith(REVIEW_RULES)
     assert (
         hashlib.sha256(REVIEW_RULES.encode()).hexdigest()
-        == 'c58a4f50fa7a382d250e78c1cff081bb3141580df2f9b21d7c58c25fb644f18f'
+        == 'dbb603f1fbfc75fb5d4e8696da9ee5b47d427c2f445056d583ea69ab461d9c3f'
     )
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
-    assert data['head'] == HEAD and data['base'] == BASE and data['pr_number'] == 12
+    assert data['head'] == HEAD and data['base'] == 'origin/main' and data['pr_number'] == 12
+    assert data['base'] != BASE
+    assert sent['stdin'].startswith(
+        'Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, '
+        'não faça commit e não publique nada.\n'
+        'Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, '
+        'e nunca fora dela.\n'
+    )
+    assert (
+        'Leia o AGENTS.md do repositório, se existir, e o diff com `git diff BASE...HEAD`, '
+        'em que BASE é a referência `base` dos dados e HEAD é o commit `head` dos dados. '
+        'Leia os arquivos, os chamadores e os testes necessários para entender cada mudança.\n'
+    ) in sent['stdin']
     assert data['issue']['title'] == 'Pedido'
     fake_bb.configure(commit='c' * 40)
     complete(fake_bb, worker['thread_id'], seq=4)
@@ -567,14 +579,39 @@ def test_worker_permission_does_not_change_review_permission(ready, config, data
     assert args[args.index('--permission-mode') + 1] == 'accept-edits'
 
 
-@pytest.mark.parametrize('base', [None, [], {'sha': ''}, {'sha': 'main'}])
-def test_bad_base_does_not_block_worker_delivery(ready, config, database, fake_github, base):
+@pytest.mark.parametrize('ref', ['main', 'release/V2.0_fix-1'])
+def test_review_base_uses_pr_ref(ready, config, database, fake_bb, fake_github, ref):
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json={'base': {'sha': BASE, 'ref': ref}})
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
+    sent = fake_bb.calls(['thread', 'spawn'])[1]
+    data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert data['base'] == f'origin/{ref}' and data['base'] != BASE
+    assert rows(database, 'read_threads')[0]['base_sha'] == f'origin/{ref}'
+    assert len([c for c in fake_github.calls if c['method'] == 'GET' and c['suffix'] == '/pulls/12']) == 1
+
+
+@pytest.mark.parametrize(
+    'base',
+    [None, [], {'sha': BASE}]
+    + [{'sha': BASE, 'ref': ref} for ref in [None, 1, [], '', 'main branch', 'main~1', 'main\n', 'ação']],
+)
+def test_bad_base_does_not_block_worker_delivery(ready, config, database, fake_bb, fake_github, base):
     fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json={'base': base})
     cycle = dispatch(config, database, clock=lambda: CYCLE)
     assert cycle['reviews_failed'] == 1
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == HEAD
     assert rows(database, 'read_threads')[0]['state'] == 'failed'
     assert len(fake_github.posts('/issues/7/comments')) == 1
+    dispatch(config, database, clock=lambda: CYCLE)
+    posts = fake_github.posts('/issues/12/comments')
+    assert len(posts) == 1
+    assert (
+        'A revisão automática não foi concluída: Commit base do PR inválido.\n\n'
+        'O PR segue para a revisão de uma pessoa.'
+    ) in posts[0]['body']['body']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    assert fake_bb.calls(['thread', 'tell']) == []
 
 
 def test_disconnected_spawn_keeps_worker_policy(ready, config, database, fake_bb):

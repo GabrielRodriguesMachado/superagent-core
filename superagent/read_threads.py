@@ -7,10 +7,11 @@ from markdown_it import MarkdownIt
 from . import bb, publication, watchdog
 from .config import BBConfig, SuperagentError
 
-REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê: não altere arquivos, não faça commit e não publique nada.
+REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
+Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.
 Não execute testes nem outros comandos além de consultas do git. O CI já roda a suíte, o lint e a formatação.
 O pedido da issue é o contrato. Revise somente o que o diff muda, contra esse pedido, incluindo as restrições do pedido.
-Leia o AGENTS.md do repositório, se existir, e o diff com `git diff BASE...HEAD`, usando os commits informados nos dados. Leia os arquivos, os chamadores e os testes necessários para entender cada mudança.
+Leia o AGENTS.md do repositório, se existir, e o diff com `git diff BASE...HEAD`, em que BASE é a referência `base` dos dados e HEAD é o commit `head` dos dados. Leia os arquivos, os chamadores e os testes necessários para entender cada mudança.
 Responda em português.
 
 Método:
@@ -248,11 +249,12 @@ def dispatch(db, config, api, clock, failures):
                 continue
             pr, _ = api.request('GET', f"/pulls/{reading['pr_number']}")
             base = pr.get('base') if isinstance(pr, dict) else None
-            base = base.get('sha') if isinstance(base, dict) else None
-            if not isinstance(base, str) or not re.fullmatch('[0-9a-f]{40}', base):
+            base = base.get('ref') if isinstance(base, dict) else None
+            if not isinstance(base, str) or not re.fullmatch('[A-Za-z0-9._/-]+', base):
                 if finish(db, reading, error='Commit base do PR inválido.'):
                     counts['failed'] += 1
                 continue
+            base = f'origin/{base}'
             request = prompt(db, reading, config, base)
             with db:
                 claimed = db.execute(
