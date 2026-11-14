@@ -29,6 +29,12 @@ def test_vps_compose_uses_environment_references_for_secrets():
     assert '\nsecrets:\n  GIT_AUTH_TOKEN:\n    environment: SUPERAGENT_GITHUB_TOKEN\n' in compose
 
 
+def test_vps_compose_uses_environment_reference_for_commit():
+    compose = (DEPLOY / 'compose.yml').read_text()
+    values = re.findall(r'^      SUPERAGENT_COMMIT:[ \t]*(.*)$', compose, re.MULTILINE)
+    assert values == ['${SUPERAGENT_COMMIT:-}']
+
+
 def test_vps_backups_have_persistent_volume_and_run_option():
     compose = (DEPLOY / 'compose.yml').read_text()
     assert '      - nucleo_copias:/backups' in compose.splitlines()

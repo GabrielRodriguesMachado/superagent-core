@@ -14,9 +14,13 @@ O contêiner espera estas variáveis:
 - `BB_REMOTE_URL`
 - `BB_BOOTSTRAP_B64`
 - `SUPERAGENT_RUN`
+- `SUPERAGENT_COMMIT`
 - `SUPERAGENT_GITHUB_TOKEN`
 - `ANTHROPIC_API_KEY`
 - `SUPERAGENT_WEBHOOK_SECRET`
+
+O ambiente de implantação fornece o commit implantado em `SUPERAGENT_COMMIT`, usado pelo comando `version`.
+Se a variável estiver ausente ou vazia, o comando informa `null` para o commit.
 
 A construção usa o segredo `GIT_AUTH_TOKEN`, fornecido pela variável `SUPERAGENT_GITHUB_TOKEN`.
 Forneça as credenciais pelo ambiente de implantação; não grave seus valores no repositório.
