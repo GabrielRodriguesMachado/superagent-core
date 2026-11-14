@@ -851,7 +851,7 @@ def list_triggers(path: Path, decision: str | None = None) -> list[dict]:
         db.close()
 
 
-def list_tasks(path: Path) -> list[dict]:
+def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
@@ -865,6 +865,16 @@ def list_tasks(path: Path) -> list[dict]:
         """)
         ]
         for task in tasks:
+            if include_issue:
+                task.update(
+                    db.execute(
+                        """SELECT conversations.number,
+                            (SELECT title FROM triggers WHERE conversation_url = ? AND kind = 'issue'
+                             ORDER BY rowid DESC LIMIT 1) AS title
+                           FROM conversations WHERE conversations.url = ?""",
+                        (task["conversation_url"], task["conversation_url"]),
+                    ).fetchone()
+                )
             task["stalled_reasons"] = [
                 dict(row)
                 for row in db.execute(

@@ -916,7 +916,8 @@ uv run python -m superagent.cli tasks --database superagent.sqlite3 --format tex
 ```
 
 O formato padrão continua sendo JSON; `--format json` também o seleciona explicitamente.
-O formato `text` lista somente tarefas abertas, com identificação e endereço da conversa de origem.
+O formato `text` lista somente tarefas abertas, com número, título e endereço da issue de origem, sem o identificador interno da tarefa.
+Ele usa o título mais recente registrado no banco. Sem título disponível, mostra `Título não registrado`.
 Ele separa as tarefas em dois grupos:
 
 - `Em andamento`: sem parada registrada, com o tempo desde a criação da tarefa.

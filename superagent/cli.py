@@ -64,8 +64,9 @@ def format_tasks(tasks, now):
         if not stopped:
             details.insert(0, f"aberta há {elapsed(task['created_at'])}; sem parada registrada")
         url = task["conversation_url"].replace("https://api.github.com/repos/", "https://github.com/", 1)
+        title = " ".join((task["title"] or "").split()) or "Título não registrado"
         groups["Paradas ou aguardando" if stopped else "Em andamento"].append(
-            f"{task['id']} — {'; '.join(details)}\n  {url}"
+            f"#{task['number']} — {title} — {'; '.join(details)}\n  {url}"
         )
     return "\n\n".join(f"{heading}\n" + "\n".join(lines or ["Nenhuma tarefa."]) for heading, lines in groups.items())
 
@@ -291,7 +292,7 @@ def main(argv=None) -> int:
         elif args.command == "forget":
             result = forget(Config.load(args.config), args.database, args.note, args.requester)
         elif args.command == "tasks":
-            result = list_tasks(args.database)
+            result = list_tasks(args.database, include_issue=args.format == "text")
             if args.format == "text":
                 print(format_tasks(result, datetime.now(UTC)))
                 return 0

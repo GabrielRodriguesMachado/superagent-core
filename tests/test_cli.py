@@ -6,7 +6,7 @@ from datetime import datetime
 
 import httpx
 import pytest
-from conftest import BASELINE, rows
+from conftest import BASELINE, comment, rows
 from helpers import CYCLE, TOKEN, issue
 
 from superagent import cli
@@ -121,13 +121,18 @@ def test_cli_database_errors_do_not_disclose_token_or_create_file(tmp_path, caps
 
 
 def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatch, capsys, fake_bb, fake_github):
-    run_cycle([issue(id=n, number=n, url=f'https://api.github.com/repos/owner/project/issues/{n}') for n in (7, 8, 9)])
+    issues = [
+        issue(id=n, number=n, url=f'https://api.github.com/repos/owner/project/issues/{n}', title=f'Pedido {n}')
+        for n in (7, 8, 9)
+    ]
+    run_cycle(issues)
     db = connect(database)
     try:
         create_tasks(db, config.bb.machine, config.approval)
     finally:
         db.close()
     active, stopped, closed = rows(database, 'tasks')
+    run_cycle([issues[0] | {'title': 'Título atualizado'}], [comment()])
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET created_at = '2026-01-01T21:45:00+00:00'")
         db.execute(
@@ -145,6 +150,7 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
                 (task['id'], reason, since, resolved, '{}'),
             )
     expected_json = list_tasks(database)
+    assert all('number' not in task and 'title' not in task for task in expected_json)
     before = database.read_bytes(), database.stat().st_mtime_ns
     bb_calls, gh_calls = fake_bb.calls(), list(fake_github.calls)
 
@@ -178,10 +184,10 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
     assert output.err == ''
     assert output.out == (
         'Em andamento\n'
-        f"{active['id']} — aberta há 2h 15min; sem parada registrada; PR sem atividade há 1h 0min\n"
+        '#7 — Título atualizado — aberta há 2h 15min; sem parada registrada; PR sem atividade há 1h 0min\n'
         '  https://github.com/owner/project/issues/7\n\n'
         'Paradas ou aguardando\n'
-        f"{stopped['id']} — plano aguardando aprovação há 45min; thread em erro há 2h 15min\n"
+        '#8 — Pedido 8 — plano aguardando aprovação há 45min; thread em erro há 2h 15min\n'
         '  https://github.com/owner/project/issues/8\n'
     )
     for options in ([], ['--format', 'json']):
@@ -204,6 +210,8 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
 def test_tasks_text_stops_for_each_reason(reason, label):
     task = {
         'id': 'task-1',
+        'number': 7,
+        'title': 'Pedido',
         'closed_at': None,
         'created_at': CYCLE.isoformat(),
         'conversation_url': 'https://api.github.com/repos/owner/project/issues/7',
@@ -211,11 +219,11 @@ def test_tasks_text_stops_for_each_reason(reason, label):
     }
     assert cli.format_tasks([task], CYCLE) == (
         'Em andamento\nNenhuma tarefa.\n\nParadas ou aguardando\n'
-        f'task-1 — {label} há 45min\n  https://github.com/owner/project/issues/7'
+        f'#7 — Pedido — {label} há 45min\n  https://github.com/owner/project/issues/7'
     )
     task['stalled_reasons'] = []
     assert cli.format_tasks([task], CYCLE) == (
-        'Em andamento\ntask-1 — aberta há 0min; sem parada registrada\n'
+        'Em andamento\n#7 — Pedido — aberta há 0min; sem parada registrada\n'
         '  https://github.com/owner/project/issues/7\n\nParadas ou aguardando\nNenhuma tarefa.'
     )
 
@@ -234,12 +242,33 @@ def test_tasks_text_stops_for_each_reason(reason, label):
 def test_tasks_text_elapsed(since, elapsed):
     task = {
         'id': 'task-1',
+        'number': 7,
+        'title': 'Pedido',
         'closed_at': None,
         'created_at': since,
         'conversation_url': 'https://github.com/owner/project/issues/7',
         'stalled_reasons': [],
     }
-    assert f'task-1 — aberta há {elapsed}; sem parada registrada' in cli.format_tasks([task], CYCLE)
+    assert f'#7 — Pedido — aberta há {elapsed}; sem parada registrada' in cli.format_tasks([task], CYCLE)
+
+
+@pytest.mark.parametrize('title', ['Título da issue\ncom quebra', None])
+def test_cli_tasks_text_issue_title_for_comment_task(title, database, config, run_cycle, capsys):
+    run_cycle([issue(title=title, body='Sem menção ao agente')] if title is not None else [], [comment()])
+    db = connect(database)
+    try:
+        create_tasks(db, config.bb.machine, config.approval)
+    finally:
+        db.close()
+    (task,) = rows(database, 'tasks')
+    origin = next(trigger for trigger in rows(database, 'triggers') if trigger['identity'] == task['trigger_id'])
+    assert origin['kind'] == 'comment' and origin['title'] == ''
+    assert cli.main(['tasks', '--database', str(database), '--format', 'text']) == 0
+    output = capsys.readouterr()
+    expected_title = 'Título da issue com quebra' if title is not None else 'Título não registrado'
+    assert f'#7 — {expected_title} — aberta há ' in output.out
+    assert task['id'] not in output.out
+    assert not output.err
 
 
 def test_cli_tasks_text_empty(database, capsys):
