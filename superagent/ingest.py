@@ -1,7 +1,7 @@
-from datetime import UTC, datetime, timedelta
-from dataclasses import dataclass, replace
 import json
 import os
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -9,7 +9,15 @@ import httpx
 from . import bb
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
-from .github import RateLimited, fetch_events, fetch_is_pull_request, fetch_task_events, fetch_task_pr, identity, normalize_delivery
+from .github import (
+    RateLimited,
+    fetch_events,
+    fetch_is_pull_request,
+    fetch_task_events,
+    fetch_task_pr,
+    identity,
+    normalize_delivery,
+)
 from .store import connect, save_event
 
 

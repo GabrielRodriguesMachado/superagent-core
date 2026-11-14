@@ -1,22 +1,21 @@
-from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
-from http.client import HTTPConnection
 import json
 import select
 import signal
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from http.client import HTTPConnection
 from threading import Event
 
 import pytest
-
 from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
+from test_pr_followup import PRFeed, actions_check, inline, review
+
 from superagent import cli, webhook
 from superagent.config import SuperagentError
 from superagent.ingest import Reconciliation, ingest
-from test_pr_followup import PRFeed, actions_check, inline, review
-
 
 SECRET = 'webhook-secret-private'
 REPOSITORY = {'full_name': 'owner/project'}

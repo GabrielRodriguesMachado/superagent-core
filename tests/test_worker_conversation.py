@@ -1,11 +1,11 @@
-from dataclasses import replace
 import json
+from dataclasses import replace
 
 import pytest
-
 from conftest import comment, issue, rows
-from superagent.dispatch import dispatch, recover
+
 from superagent.config import RouterConfig
+from superagent.dispatch import dispatch, recover
 
 
 def request(fake_bb):

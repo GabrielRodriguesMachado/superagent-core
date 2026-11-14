@@ -1,20 +1,20 @@
-from dataclasses import replace
-from datetime import datetime, timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
+from conftest import CYCLE, TOKEN, comment, issue, restore_v16_plans, rows
+from test_plans import interaction, worker
+from test_run import Cycles
 
-from conftest import restore_v16_plans, CYCLE, TOKEN, comment, issue, rows
 from superagent import cli, store, watchdog
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import sync
 from superagent.publication import enqueue
 from superagent.store import list_tasks
-from test_plans import interaction, worker
-from test_run import Cycles
 
 
 def at(minutes=0):
@@ -536,10 +536,11 @@ def test_at_pr_plan_interaction_is_not_a_reason(worker, config, database, fake_b
 
 
 def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb, run_cycle):
+    from test_router import MODEL, ask
+
+    from superagent.config import RouterConfig
     from superagent.plans import approve
     from superagent.route import route
-    from test_router import ask, MODEL
-    from superagent.config import RouterConfig
 
     fake_bb.configure(interactions=[interaction()])
     sync(database, clock=lambda: at())

@@ -1,16 +1,16 @@
-from datetime import timedelta
 import json
+from datetime import timedelta
 
 import httpx
 import pytest
-
 from conftest import CYCLE, rows
-from superagent.dispatch import dispatch, retry_effect
-from superagent.plans import sync
 from test_publication import pushes
 from test_router import router_config
 from test_watchdog import failed, warnings
 from test_worker_summary import route_summary, summary, turns, worker
+
+from superagent.dispatch import dispatch, retry_effect
+from superagent.plans import sync
 
 
 def test_pending_summary_does_not_create_watchdog_occurrence(worker, database, fake_bb, fake_github):

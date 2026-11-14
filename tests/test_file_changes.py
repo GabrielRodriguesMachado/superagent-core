@@ -2,12 +2,21 @@ import json
 import sqlite3
 
 import pytest
-
 from conftest import rows
+from test_plans import calls, interaction, plan, worker
+
 from superagent import cli
 from superagent.plans import approve, sync
-from superagent.store import SCHEMA_VERSION, connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5
-from test_plans import calls, interaction, plan, worker
+from superagent.store import (
+    MIGRATION_V2,
+    MIGRATION_V3,
+    MIGRATION_V4,
+    MIGRATION_V5,
+    SCHEMA_V1,
+    SCHEMA_VERSION,
+    connect,
+    list_tasks,
+)
 
 
 def file_change(identifier='file-1'):
@@ -118,8 +127,8 @@ def test_migration_v5_preserves_existing_data(tmp_path):
         db.execute("INSERT INTO plan_revisions VALUES ('task', 1, 'plan', 'Plano', 'accepted', 'Alice', 'now', '{}', NULL)")
     tables = ('conversations', 'triggers', 'tasks', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
-    for plan in before['plan_revisions']:
-        plan.update(turn_seq=None, approval_effect_id=None)
+    for revision in before['plan_revisions']:
+        revision.update(turn_seq=None, approval_effect_id=None)
     before['tasks'][0]['approval'] = 'before_code'
     before['tasks'][0]['last_evaluated_turn_seq'] = None
     before['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None)

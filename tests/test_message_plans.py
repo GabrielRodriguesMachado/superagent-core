@@ -1,21 +1,20 @@
-from dataclasses import replace
 import json
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 
 import pytest
-
-from superagent import bb, store
-from superagent.config import SuperagentError
-from superagent.dispatch import dispatch, retry_effect
-from superagent.plans import approve, sync
 from conftest import comment, issue, rows
 from test_plans import calls, interaction, worker
 from test_publication import effects, pushes
 from test_router import router_config
 from test_worker_summary import route_summary, summary
 
+from superagent import bb, store
+from superagent.config import SuperagentError
+from superagent.dispatch import dispatch, retry_effect
+from superagent.plans import approve, sync
 
 WARNING = 'Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.'
 AUTHORIZATION = ('Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. '

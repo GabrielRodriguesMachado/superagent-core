@@ -1,15 +1,14 @@
-from copy import deepcopy
-from datetime import datetime
 import json
-from pathlib import Path
 import subprocess
 import sys
+from copy import deepcopy
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
 from evals.triagem import run as evaluation
 from superagent.route import InvalidRouterOutput
-
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / 'evals/triagem/examples.jsonl'

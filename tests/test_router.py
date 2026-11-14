@@ -1,23 +1,22 @@
-from dataclasses import replace
-from datetime import timedelta, timezone
 import json
-from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
+from datetime import timedelta, timezone
+from pathlib import Path
 
 import httpx
 import pytest
-
 from conftest import BASELINE, CYCLE, comment, issue, rows
+from test_pr_followup import PR_URL, PRFeed
+from test_run import Cycles
+
 from superagent import cli, store
 from superagent.config import Config, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.route import InvalidRouterOutput, conversation_context, route, validate_decision
-from test_pr_followup import PRFeed, PR_URL
-from test_run import Cycles
-
 
 MODEL = 'anthropic:claude-haiku-5-5'
 URL = 'https://api.github.com/repos/owner/project/issues/7'
@@ -500,9 +499,9 @@ def test_v10_preserves_populated_v9(tmp_path):
 
 
 def test_concurrent_route_respects_daily_limit_and_receipt(pending, router_config, fake_github, run_cycle, monkeypatch):
+    import importlib
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
-    import importlib
     route_module = importlib.import_module('superagent.route')
     run_cycle([other_issue()], selected_config=router_config)
     router_config = replace(router_config, router=replace(router_config.router, daily_event_limit=1))

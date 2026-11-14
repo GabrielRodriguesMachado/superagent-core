@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import sqlite3
+from dataclasses import dataclass
 
 from .config import SuperagentError
 

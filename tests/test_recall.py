@@ -1,16 +1,15 @@
 import json
 import sqlite3
 
-from langchain_core.messages import AIMessage, ToolMessage
 import pytest
+from langchain_core.messages import AIMessage, ToolMessage
+from test_router import MODEL, decision, router_config
+from test_router_agent import ScriptedModel, output
 
 from superagent import router_agent
 from superagent.recall import RepositoryObjects
 from superagent.route import conversation_context
 from superagent.store import connect
-from test_router import MODEL, decision, router_config
-from test_router_agent import ScriptedModel, output
-
 
 MARKER = '\n[texto cortado pelo limite do router]'
 DATE = '2026-01-02T00:00:00+00:00'

@@ -1,9 +1,8 @@
-import sqlite3
 import json
+import sqlite3
 from pathlib import Path
 
 from .config import SuperagentError
-
 
 SCHEMA_VERSION = 28
 

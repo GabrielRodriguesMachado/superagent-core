@@ -1,20 +1,20 @@
-from dataclasses import replace
-from datetime import timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
+from conftest import CYCLE, TOKEN, comment, rows
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-
-from conftest import CYCLE, TOKEN, comment, rows
-from superagent import cli, router_agent, store
-from superagent.route import route
-from superagent.usage import AgentResult, usage
 from test_router import MODEL, URL, decision, other_issue, pending, router_config, router_file
 from test_router_agent import ScriptedModel, read_tools
 from test_usage import tokens, usage_data
 from test_worker_summary import worker
+
+from superagent import cli, router_agent, store
+from superagent.route import route
+from superagent.usage import AgentResult, usage
 
 
 @pytest.mark.parametrize('counts,expected', [

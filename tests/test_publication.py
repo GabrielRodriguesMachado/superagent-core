@@ -1,22 +1,21 @@
-from datetime import timedelta
 import json
 import signal
 import sqlite3
 import subprocess
 import sys
+from datetime import timedelta
 
 import httpx
 import pytest
+from conftest import CYCLE, TOKEN, comment, rows
+from fake_github import Crash
+from test_plans import interaction, worker
 
 from superagent import bb, cli
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.github import RateLimited
 from superagent.plans import approve, sync
-from superagent.store import SCHEMA_VERSION, connect, list_tasks, SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4
-from conftest import CYCLE, TOKEN, comment, rows
-from fake_github import Crash
-from test_plans import interaction, worker
-
+from superagent.store import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION, connect, list_tasks
 
 SHA = 'a' * 40
 
@@ -469,6 +468,7 @@ def test_comment_origin_waits_for_issue_title(database, config, run_cycle, fake_
 
 def test_delivery_preparation_failure_does_not_block_other_tasks(database, config, config_file, run_cycle, fake_bb, fake_github, capsys):
     from conftest import issue
+
     from superagent.dispatch import create_tasks
 
     run_cycle([issue(), issue(id=124, number=8, url='https://api.github.com/repos/owner/project/issues/8')])

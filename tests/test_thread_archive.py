@@ -1,14 +1,13 @@
-from datetime import UTC, datetime
 import sqlite3
+from datetime import UTC, datetime
 
 import pytest
-
 from conftest import issue, rows
+from test_plans import interaction
+
 from superagent import bb, store
 from superagent.dispatch import dispatch
 from superagent.plans import sync
-from test_plans import interaction
-
 
 NOW = datetime(2026, 11, 13, tzinfo=UTC)
 

@@ -1,6 +1,6 @@
+import re
 from datetime import datetime
 from html.parser import HTMLParser
-import re
 
 from markdown_it import MarkdownIt
 

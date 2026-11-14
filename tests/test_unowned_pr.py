@@ -1,11 +1,13 @@
-from dataclasses import replace
-from datetime import timedelta
 import importlib
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import timedelta
 
 import httpx
 import pytest
+from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
+from test_pr_followup import PR_URL, PRFeed, check, delivered, feed, inline, review
 
 from superagent import store
 from superagent.config import RouterConfig, SuperagentError
@@ -13,8 +15,6 @@ from superagent.dispatch import dispatch
 from superagent.github import normalize
 from superagent.ingest import ingest
 from superagent.route import route
-from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
-from test_pr_followup import PRFeed, PR_URL, check, delivered, feed, inline, review
 
 
 @pytest.fixture(params=['explicit', 'router'])

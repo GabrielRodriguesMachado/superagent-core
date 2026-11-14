@@ -1,18 +1,18 @@
-from dataclasses import replace
-from datetime import timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import timedelta
 
 import httpx
 import pytest
-
 from conftest import CYCLE, comment, issue, rows
+from test_dispatch import candidate, pending
+from test_plans import interaction, worker
+
 from superagent import cli
 from superagent.dispatch import create_tasks, dispatch
 from superagent.plans import sync
 from superagent.store import connect
-from test_dispatch import candidate, pending
-from test_plans import interaction, worker
 
 
 def test_spawn_uses_remote_default_branch(pending, config, fake_bb, fake_github):

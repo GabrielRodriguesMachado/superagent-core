@@ -1,18 +1,22 @@
 import json
 from threading import Lock
 
-from deepagents import (FilesystemMiddleware, GeneralPurposeSubagentProfile, HarnessProfile,
-                        create_deep_agent, register_harness_profile)
+from deepagents import (
+    FilesystemMiddleware,
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
 from deepagents.backends import StateBackend
-from langchain.chat_models import init_chat_model
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputError, ToolStrategy
+from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import message_chunk_to_message
 
 from .recall import EVENT_TEXT_LIMIT, limited
 from .route import InvalidRouterOutput
 from .usage import AgentResult, model_usage
-
 
 CALL_TIMEOUT = 30
 RECURSION_LIMIT = 20

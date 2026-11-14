@@ -1,17 +1,17 @@
-from dataclasses import replace
 import json
 import sqlite3
+from dataclasses import replace
 
 import pytest
+from conftest import CYCLE, comment, issue, rows
+from test_plans import calls, interaction, worker
+from test_pr_followup import PR_URL, PRFeed
+from test_publication import completed, effects
 
 from superagent import store
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
-from conftest import CYCLE, comment, issue, rows
-from test_plans import calls, interaction, worker
-from test_pr_followup import PRFeed, PR_URL
-from test_publication import completed, effects
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 import pytest
+from conftest import comment, issue
 
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch
-from conftest import comment, issue
 
 
 @pytest.mark.parametrize('approval', ['before_code', 'at_pr'])

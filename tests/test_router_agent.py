@@ -1,20 +1,20 @@
 import asyncio
-from datetime import timedelta
 import json
+from datetime import timedelta
 
+import pytest
+from conftest import CYCLE, issue, rows
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
-import pytest
+from test_router import MODEL, URL, ask, decision, other_issue, pending, router_config
 
-from conftest import CYCLE, issue, rows
 from superagent import router_agent
 from superagent.dispatch import dispatch
 from superagent.route import conversation_context, requeue, route
 from superagent.store import connect
-from test_router import MODEL, URL, ask, decision, other_issue, pending, router_config
 
 
 class ScriptedModel(BaseChatModel):

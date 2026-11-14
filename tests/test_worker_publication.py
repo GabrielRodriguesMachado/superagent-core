@@ -1,13 +1,13 @@
-from dataclasses import replace
 import json
+from dataclasses import replace
 
 import pytest
-
-from superagent.dispatch import dispatch
-from superagent.ingest import ingest
 from conftest import CYCLE, comment, issue, rows
 from test_pr_followup import PRFeed, inline
 from test_publication import completed, effects
+
+from superagent.dispatch import dispatch
+from superagent.ingest import ingest
 
 
 @pytest.mark.parametrize('opened_pr', [True, False])

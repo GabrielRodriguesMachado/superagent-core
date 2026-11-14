@@ -1,16 +1,15 @@
-from datetime import UTC, datetime
-from pathlib import Path
-import sqlite3
 import json
 import os
+import sqlite3
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
 
 from superagent.config import BBConfig, Config
 from superagent.ingest import ingest
-
 
 BASELINE = datetime(2026, 1, 1, tzinfo=UTC)
 CYCLE = datetime(2026, 1, 2, tzinfo=UTC)
@@ -139,6 +138,7 @@ permission_mode = "accept-edits"
 @pytest.fixture(autouse=True)
 def fake_github(fake_bb, tmp_path, monkeypatch):
     from fake_github import FakeGitHub
+
     from superagent.github import PublicationAPI
 
     fake = FakeGitHub(fake_bb, tmp_path / "state.sqlite3")
