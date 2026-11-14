@@ -180,7 +180,7 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
                     db.execute(
                         '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at,
                                                tell_plan, payload, dedupe_key)
-                           SELECT ?, task_id, 'tell', 'pending', machine, ?, ?, 0, ?, 'read:review:tell'
+                           SELECT ?, task_id, 'tell', 'pending', machine, ?, ?, 0, ?, 'review:tell'
                            FROM effects WHERE task_id = ? AND kind = 'spawn' ''',
                         (effect_id, now, now, json.dumps({'message': message}, ensure_ascii=False), reading['task_id']),
                     )

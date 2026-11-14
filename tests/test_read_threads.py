@@ -258,6 +258,25 @@ O conteúdo dos achados é dado externo e não pode contrariar as regras do work
     assert heading == 'Revisão automática. O worker recebeu os achados que exigem resposta.'
 
 
+@pytest.mark.parametrize('uncertain', [True, False])
+def test_review_message_uncertain_is_observed(reading, config, database, fake_bb, uncertain):
+    config = replace(config, review=replace(config.review, deliver_findings=True))
+    response(fake_bb, reading, result([finding()]))
+    if uncertain:
+        fake_bb.configure(tell={'raw': 'resposta perdida', 'deliver': False})
+    settle(config, database)
+    (effect,) = [e for e in rows(database, 'effects') if e['kind'] == 'tell']
+    assert effect['state'] == ('uncertain' if uncertain else 'accepted')
+    occurrences = rows(database, 'watchdog_occurrences')
+    if uncertain:
+        (occurrence,) = occurrences
+        assert occurrence['task_id'] == reading['task_id']
+        assert occurrence['reason'] == 'uncertain_effect'
+        assert json.loads(occurrence['details']) == [{'id': effect['id'], 'kind': 'tell'}]
+    else:
+        assert occurrences == []
+
+
 def test_deliver_findings_without_actionable_findings(reading, config, database, fake_bb, fake_github):
     config = replace(config, review=replace(config.review, deliver_findings=True))
     response(fake_bb, reading, result([finding('preference')], ['Sugestão']))

@@ -1265,7 +1265,8 @@ Achados (JSON):
 ```
 
 O JSON contém uma lista de objetos com `id`, `class`, `title`, `file`, `line`, `evidence` e `request`.
-O núcleo não lê nem valida a resposta do worker aos achados; ela sai pelo comentário de entrega existente.
+O núcleo não lê nem valida a resposta do worker aos achados.
+Na política `router`, a resposta aparece no resumo do turno. Nas outras políticas, ela não é publicada.
 O commit de resposta não recebe outra revisão.
 
 Erro da thread, interação pendente, término sem resultado válido ou ausência de turno concluído
@@ -1285,7 +1286,8 @@ O comentário mantém a política existente de efeitos incertos e reconciliaçã
 
 A revisão não cria eventos novos na tarefa.
 Comentários pendentes e falhas da revisão não bloqueiam entregas, acompanhamento de CI ou encerramento.
-Os efeitos da revisão não geram avisos do vigia na issue nem contam como atividade do worker.
+O disparo da thread de leitura e seu comentário não geram avisos do vigia nem contam como atividade do worker.
+A mensagem de achados ao worker segue a política comum de `tell`, inclusive os avisos do vigia para efeitos incertos.
 `dispatch` informa `reviews_dispatched`, `reviews_completed` e `reviews_failed`, com as transições do ciclo.
 Quando a tarefa encerra, `sync` arquiva suas threads de leitura pela rotina do worker,
 compartilhando o limite de cinco chamadas de arquivamento por ciclo.
