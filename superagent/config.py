@@ -19,6 +19,13 @@ class BBConfig:
 
 
 @dataclass(frozen=True)
+class ReviewConfig:
+    provider: str
+    model: str
+    reasoning_level: str | None = None
+
+
+@dataclass(frozen=True)
 class RouterConfig:
     model: str
     daily_event_limit: int
@@ -41,6 +48,7 @@ class Config:
     router: RouterConfig | None = None
     network_machines: frozenset[str] = frozenset()
     pr_stale_minutes: int | None = None
+    review: ReviewConfig | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -59,6 +67,7 @@ class Config:
             stale_minutes = watchdog["stale_minutes"]
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             router = data.get("router")
+            review = data.get("review")
             if policy == "router":
                 if (
                     not isinstance(router, dict)
@@ -94,6 +103,14 @@ class Config:
                 == (
                     {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                     | ({"router"} if policy == "router" else set())
+                    | ({"review"} if "review" in data else set())
+                )
+                and (
+                    review is None
+                    or isinstance(review, dict)
+                    and set(review) - {"reasoning_level"} == {"provider", "model"}
+                    and all(isinstance(value, str) and value.strip() for value in review.values())
+                    and ("reasoning_level" not in review or re.fullmatch(r"\S+", review["reasoning_level"]))
                 )
                 and set(watchdog) - {"pr_stale_minutes"} == {"stale_minutes"}
                 and type(stale_minutes) is int
@@ -132,9 +149,11 @@ class Config:
                     RouterConfig(**router) if router is not None else None,
                     frozenset(name for name, machine in machines.items() if machine.get("network", False)),
                     pr_stale_minutes,
+                    ReviewConfig(**review) if review is not None else None,
                 )
         except (OSError, ValueError, KeyError, TypeError):
             pass
         raise SuperagentError(
+            "Confira também review (provider, model e reasoning_level opcional). "
             "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
         )

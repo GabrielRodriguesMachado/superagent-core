@@ -1167,6 +1167,84 @@ O vigia nunca aprova comandos, executa `recover` ou `retry`, nem faz merge.
 Ele não cobre plano pendente, pedidos de alteração de arquivos, PR sem atividade, ausência genérica de progresso ou tarefas encerradas.
 O comentário do plano já pede aprovação. Não há e-mail, Slack, resumo diário ou recuperação automática.
 
+## Revisão automática em modo sombra
+
+A seção opcional `[review]` habilita uma revisão por tarefa, após o núcleo abrir seu PR:
+
+```toml
+[review]
+provider = "codex"
+model = "gpt-6.1"
+# reasoning_level = "high"
+```
+
+`provider` e `model` são obrigatórios. `reasoning_level` é opcional.
+As validações são as mesmas dos campos correspondentes de `[bb]`: textos não vazios,
+com `reasoning_level` sem espaços. Campos desconhecidos são recusados.
+Sem `[review]`, o núcleo não dispara revisões nem acrescenta chamadas ao BB ou ao GitHub.
+PRs abertos antes desta versão não recebem revisão. Entregas seguintes não repetem a revisão.
+
+Uma thread de leitura lê e responde; o núcleo nunca publica código a partir dela.
+O tipo implementado é `review`. A gravação e a coleta recebem o tipo como dado.
+A migração explícita para a versão 30 acrescenta `read_threads` e o efeito `read_spawn`, preservando os dados existentes.
+O banco registra tarefa, tipo, commit revisado, commit base, thread, estado e resultado validado ou causa da falha.
+
+O disparo usa o projeto e a máquina de `[bb]`, com worktree própria no commit entregue.
+O provedor, o modelo e o esforço vêm de `[review]`. A permissão é sempre `accept-edits`, sem modo de plano.
+As regras do revisor proíbem alterações, commits, publicações e execução de testes; permitem apenas consultas do git.
+O modo `accept-edits` não é uma proteção de filesystem somente para leitura.
+Mesmo que o revisor faça um commit, o núcleo não gera push, PR ou comentário de entrega dessa thread.
+O núcleo nunca aprova suas interações.
+
+O pedido mantém as regras fixas de revisão e acrescenta JSON com a issue, eventos de autores permitidos,
+número do PR e commits base e entregue. Aplica os limites de tamanho do pedido ao worker.
+O disparo tem registro anterior ao envio, chave de deduplicação e recibo com o identificador da thread.
+Se a resposta se perder, o núcleo procura o identificador do efeito no título, sem disparar outra thread.
+
+O primeiro turno deve retornar um único bloco `json`:
+
+````text
+```json
+{
+  "verdict": "approve",
+  "findings": [],
+  "suggestions": []
+}
+```
+````
+
+`verdict` aceita `approve` ou `changes`. `findings` aceita até seis objetos com os campos obrigatórios
+`id`, `class`, `title`, `file`, `line`, `evidence` e `request`.
+`line` exige inteiro maior que zero; os demais campos exigem texto não vazio.
+`class` aceita `bug`, `missing_test`, `unnecessary_code` ou `preference`.
+`suggestions` é uma lista de textos não vazios. Campos adicionais, ausentes ou inválidos invalidam o resultado inteiro.
+Ausência do bloco JSON ou múltiplos blocos também invalidam o resultado.
+O núcleo não confere coerência entre veredito e classes: publica ambos como recebidos.
+
+O comentário no PR usa efeitos com deduplicação e recibo. Ele apresenta, nesta ordem:
+aviso de modo sombra e de que o worker não recebeu os achados; modelo e commit; veredito;
+achados `bug`, `missing_test` e `unnecessary_code`; preferências; sugestões sob “Para a pessoa decidir”.
+Cada achado inclui título, arquivo e linha, evidência e pedido. Partes vazias são omitidas.
+Sem achados e sugestões, uma linha informa essa ausência.
+
+Erro da thread, interação pendente, término sem resultado válido ou ausência de turno concluído
+até `watchdog.stale_minutes` após o disparo encerram a revisão com falha, sem nova tentativa.
+O núcleo registra a causa, solicita a parada quando necessária e publica que a revisão não foi concluída.
+O comentário informa que o PR segue para revisão humana.
+Falhas de consulta ao BB ou ao GitHub preservam o estado da revisão; o ciclo seguinte consulta novamente.
+Isso inclui indisponibilidade, erro HTTP, limite de taxa e máquina desconectada.
+Antes do disparo, a revisão permanece pendente. Depois dele, o prazo considera o instante de conclusão do turno,
+mesmo quando uma falha de consulta adia a coleta. Um commit base malformado continua encerrando a revisão com falha.
+Um disparo sem recibo continua sujeito à reconciliação e ao prazo; `retry` não recria threads de leitura.
+O comentário mantém a política existente de efeitos incertos e reconciliação.
+
+A revisão não envia mensagens ao worker nem cria eventos novos na tarefa.
+Comentários pendentes e falhas da revisão não bloqueiam entregas, acompanhamento de CI ou encerramento.
+Os efeitos da revisão não geram avisos do vigia na issue nem contam como atividade do worker.
+`dispatch` informa `reviews_dispatched`, `reviews_completed` e `reviews_failed`, com as transições do ciclo.
+Quando a tarefa encerra, `sync` arquiva suas threads de leitura pela rotina do worker,
+compartilhando o limite de cinco chamadas de arquivamento por ciclo.
+
 ## Nova tentativa de efeito
 
 `retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito em `uncertain`.

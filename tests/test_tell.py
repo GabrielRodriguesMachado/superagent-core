@@ -83,7 +83,7 @@ def test_two_following_events_share_one_effect_and_are_consumed_once(following, 
     assert result["effects_by_kind"] == {
         "spawn": {"accepted": 1, "pending": 0, "uncertain": 0},
         "tell": {"accepted": 1, "pending": 0, "uncertain": 0},
-        **{kind: {"accepted": 0, "pending": 0, "uncertain": 0} for kind in ("comment", "push", "pr")},
+        **{kind: {"accepted": 0, "pending": 0, "uncertain": 0} for kind in ("comment", "push", "pr", "read_spawn")},
     }
     assert dispatch(config, database)["effects_accepted"] == 2
     assert rows(database, "effect_triggers") == links

@@ -278,7 +278,7 @@ def test_run_checks_backup_each_cycle_without_copying_each_cycle(config, databas
         assert result['schema_version'] == store.SCHEMA_VERSION
 
 
-@pytest.mark.parametrize('version', [28, 29])
+@pytest.mark.parametrize('version', [28, 29, 30])
 @pytest.mark.parametrize('with_webhook', [False, True])
 def test_startup_backup_precedes_migration_even_with_recent_copy(
     config, tmp_path, monkeypatch, capsys, version, with_webhook
@@ -294,7 +294,7 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
 
     def open_database(stage):
         paths = sorted(directory.iterdir())
-        assert len(paths) == (2 if version == 28 else 1)
+        assert len(paths) == (2 if version < store.SCHEMA_VERSION else 1)
         for path in paths:
             with closing(sqlite3.connect(path)) as db:
                 assert db.execute('PRAGMA user_version').fetchone()[0] == version
@@ -337,7 +337,7 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
     assert checked == (['webhook', 'ingest'] if with_webhook else ['ingest'])
     assert (directory / recent['file']).exists()
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert sum(line['step'] == 'backup' for line in logs) == (1 if version == 28 else 0)
+    assert sum(line['step'] == 'backup' for line in logs) == (1 if version < store.SCHEMA_VERSION else 0)
 
 
 @pytest.mark.parametrize('failure', ['permission', 'integrity'])

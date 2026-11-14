@@ -175,6 +175,7 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
         effects = db.execute(
             """
             SELECT rowid AS position, updated_at AS at FROM effects WHERE task_id = ?
+            AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'read:%')
             AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
         """,
             (task_id,),
@@ -202,7 +203,8 @@ def observe_uncertain(db, task_id, now):
         for row in db.execute(
             """
         SELECT id, kind FROM effects WHERE task_id = ? AND state = 'uncertain'
-        AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
+        AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'read:%')
+            AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
         ORDER BY rowid
     """,
             (task_id,),

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 
 SCHEMA_V1 = """
@@ -624,6 +624,51 @@ COMMIT;
 """
 
 
+MIGRATION_V30 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v30 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v30 SELECT * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v30 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE TABLE read_threads (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id),
+    type TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    commit_sha TEXT NOT NULL,
+    base_sha TEXT,
+    pr_number INTEGER NOT NULL,
+    thread_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'completed', 'failed')),
+    dispatched_at TEXT,
+    stop_pending INTEGER NOT NULL DEFAULT 0 CHECK (stop_pending IN (0, 1)),
+    result TEXT,
+    error TEXT,
+    thread_archived_at TEXT,
+    UNIQUE (task_id, type)
+);
+PRAGMA user_version = 30;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -734,6 +779,11 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 28
         if version == 28:
             db.executescript(MIGRATION_V29)
+            version = 29
+        if version == 29:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V30)
+            db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

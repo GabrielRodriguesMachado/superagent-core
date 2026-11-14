@@ -135,20 +135,24 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
                 "thread": {"status": status, "archivedAt": thread.get("archivedAt")},
                 "environment": None
                 if status == "error"
-                else {
-                    "id": "env_test",
-                    "branchName": state.get("branches", {}).get(args[2], "bb/worker"),
-                    "path": "/work/worker",
-                },
+                else state.get("environments", {}).get(
+                    args[2],
+                    {
+                        "id": "env_test",
+                        "branchName": state.get("branches", {}).get(args[2], "bb/worker"),
+                        "path": "/work/worker",
+                    },
+                ),
             }
         else:
             response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
     else:
+        assert args[3] in {"env_test"} | {e["id"] for e in state.get("environments", {}).values()}
         command = args[args.index("--") + 1 :]
-        assert args[:8] == ["terminal", "run", "--environment", "env_test", "--timeout", "120s", "--json", "--"]
+        assert args[:8] == ["terminal", "run", "--environment", args[3], "--timeout", "120s", "--json", "--"]
         if command == ["git", "rev-parse", "HEAD"]:
             behavior = state.get("head", {})
-            output = state.get("commit", "a" * 40)
+            output = state.get("commits", {}).get(args[3], state.get("commit", "a" * 40))
         elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
             behavior = state.get("count", {})
             output = str(state.get("commit_count", 1))
