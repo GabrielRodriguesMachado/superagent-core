@@ -200,7 +200,16 @@ def create_deliveries(db, api):
                                 "title": task["title"],
                                 "base": base,
                                 **(
-                                    {"review": asdict(replace(api.config.bb, **asdict(api.config.review)))}
+                                    {
+                                        "review": asdict(
+                                            replace(
+                                                api.config.bb,
+                                                provider=api.config.review.provider,
+                                                model=api.config.review.model,
+                                                reasoning_level=api.config.review.reasoning_level,
+                                            )
+                                        )
+                                    }
                                     if api.config.review is not None
                                     else {}
                                 ),
