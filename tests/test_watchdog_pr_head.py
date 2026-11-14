@@ -126,6 +126,31 @@ def test_accepted_push_with_uncertain_delivery_does_not_warn(
     )
 
 
+def test_return_to_older_accepted_push_warns(delivered, database, fake_bb, fake_github, update_feed):
+    fake_bb.configure(commit=UPDATED)
+    completed(fake_bb, seq=2)
+    assert send(delivered, database, 0)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+    pushes = [effect for effect in rows(database, 'effects') if effect['kind'] == 'push']
+    assert len(pushes) == 2
+    assert all(effect['state'] == 'accepted' for effect in pushes)
+    assert {json.loads(effect['payload'])['commit'] for effect in pushes} == {DELIVERED, UPDATED}
+    update_feed.states[12]['head']['sha'] = DELIVERED
+    assert poll(delivered, database, update_feed, seconds=1)['tasks_failed'] == []
+    before = len(fake_github.comments)
+    send(delivered, database, 1800)
+    assert notices(database) == []
+    assert len(fake_github.comments) == before
+    send(delivered, database, 1802)
+    (notice,) = notices(database)
+    assert notice['state'] == 'accepted'
+    (warning,) = fake_github.comments[before:]
+    assert 'Commit de outra origem' in warning['body']
+    assert f'Cabeça do PR: `{DELIVERED}`' in warning['body']
+    assert f'Último commit entregue: `{UPDATED}`' in warning['body']
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+
+
 @pytest.mark.parametrize('state', ['pending', 'inflight', 'uncertain'])
 def test_unaccepted_push_does_not_suppress_divergence(delivered, database, update_feed, state):
     update_feed.commits[UPDATED] = [DELIVERED]
