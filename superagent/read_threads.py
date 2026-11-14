@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from markdown_it import MarkdownIt
 
-from . import bb, publication
+from . import bb, publication, watchdog
 from .config import BBConfig, SuperagentError
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê: não altere arquivos, não faça commit e não publique nada.
@@ -221,7 +221,7 @@ def stop(db, reading):
         db.execute('UPDATE read_threads SET stop_pending = 0 WHERE effect_id = ?', (reading['effect_id'],))
 
 
-def dispatch(db, config, api, clock):
+def dispatch(db, config, api, clock, failures):
     from .dispatch import accept, record_failure
 
     counts = {'dispatched': 0, 'completed': 0, 'failed': 0}
@@ -291,7 +291,13 @@ def dispatch(db, config, api, clock):
                     counts['dispatched'] -= 1
             else:
                 accept(db, effect, thread_id)
-        except SuperagentError:
-            continue
+        except SuperagentError as failure:
+            failures.append(
+                {
+                    'task_id': reading['task_id'],
+                    'thread_id': reading['thread_id'],
+                    'error': watchdog.redact(str(failure)),
+                }
+            )
 
     return counts

@@ -1235,6 +1235,9 @@ O núcleo registra a causa, solicita a parada quando necessária e publica que a
 O comentário informa que o PR segue para revisão humana.
 Falhas de consulta ao BB ou ao GitHub preservam o estado da revisão; o ciclo seguinte consulta novamente.
 Isso inclui indisponibilidade, erro HTTP, limite de taxa e máquina desconectada.
+Essas falhas aparecem em `tasks_failed` no resultado de `dispatch`, com `task_id`, `thread_id` e `error`, sem valores de segredo.
+Antes do disparo, `thread_id` é `null`. Uma falha de consulta não incrementa os contadores `reviews_dispatched`,
+`reviews_completed` ou `reviews_failed`.
 Antes do disparo, a revisão permanece pendente. Depois dele, o prazo considera o instante de conclusão do turno,
 mesmo quando uma falha de consulta adia a coleta. Um commit base malformado continua encerrando a revisão com falha.
 Um disparo sem recibo continua sujeito à reconciliação e ao prazo; `retry` não recria threads de leitura.

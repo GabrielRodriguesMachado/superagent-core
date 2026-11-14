@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import CYCLE, comment, issue, rows
+from conftest import CYCLE, TOKEN, comment, issue, rows
 from fake_github import Crash
 
 from superagent import bb, store
@@ -182,6 +182,7 @@ def test_result_sections_and_inconsistent_verdict_are_published(
     response(fake_bb, reading, value)
     cycle = settle(config, database)
     assert cycle['reviews_completed'] == 1 and cycle['reviews_failed'] == 0
+    assert cycle['tasks_failed'] == []
     saved = rows(database, 'read_threads')[0]
     assert json.loads(saved['result']) == value and saved['state'] == 'completed'
     posts = fake_github.posts('/issues/12/comments')
@@ -253,6 +254,7 @@ def test_invalid_result_fails_without_retry(reading, config, database, fake_bb, 
     response(fake_bb, reading, text='```json\n' + json.dumps(value) + '\n```')
     cycle = settle(config, database)
     assert cycle['reviews_failed'] == 1 and cycle['reviews_completed'] == 0
+    assert cycle['tasks_failed'] == []
     saved = rows(database, 'read_threads')[0]
     assert saved['state'] == 'failed' and saved['result'] is None and 'inválido' in saved['error']
     posts = fake_github.posts('/issues/12/comments')
@@ -618,16 +620,26 @@ def test_overlapping_dispatch_claims_review_once(ready, config, database, fake_b
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
 
 
-@pytest.mark.parametrize('message', ['BB unavailable', 'Host is not connected'])
+@pytest.mark.parametrize(
+    ('message', 'expected'),
+    [
+        ('BB unavailable', 'BB unavailable'),
+        ('Host is not connected', 'Host is not connected'),
+        (f'Falha com {TOKEN}', 'Falha com [credencial omitida]'),
+    ],
+)
 @pytest.mark.parametrize('completed_minutes', [29, 31, None])
 def test_bb_query_failure_preserves_review_until_collection(
-    reading, config, database, fake_bb, fake_github, message, completed_minutes
+    reading, config, database, fake_bb, fake_github, message, expected, completed_minutes
 ):
     if completed_minutes is not None:
         response(fake_bb, reading, at=CYCLE + timedelta(minutes=completed_minutes))
     fake_bb.configure(thread_show={'response': {'ok': False, 'error': {'code': 'unavailable', 'message': message}}})
     cycle = dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=32))
-    assert cycle['reviews_failed'] == cycle['reviews_completed'] == 0
+    assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == cycle['reviews_completed'] == 0
+    assert cycle['tasks_failed'] == [
+        {'task_id': reading['task_id'], 'thread_id': reading['thread_id'], 'error': f'BB unavailable: {expected}'}
+    ]
     assert rows(database, 'read_threads') == [reading]
     assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
     assert fake_github.posts('/issues/12/comments') == []
@@ -635,6 +647,7 @@ def test_bb_query_failure_preserves_review_until_collection(
 
     fake_bb.configure(thread_show={})
     cycle = settle(config, database, at=CYCLE + timedelta(minutes=33))
+    assert cycle['tasks_failed'] == []
     saved = rows(database, 'read_threads')[0]
     posts = fake_github.posts('/issues/12/comments')
     assert len(posts) == 1
@@ -650,16 +663,24 @@ def test_bb_query_failure_preserves_review_until_collection(
     assert fake_bb.calls(['thread', 'tell']) == []
 
 
-@pytest.mark.parametrize('failure', [500, 429, 'network'])
-def test_github_query_failure_keeps_review_pending(ready, config, database, fake_bb, fake_github, failure):
+@pytest.mark.parametrize(
+    ('failure', 'expected'),
+    [
+        (500, 'GitHub HTTP 500: consulta não concluída.'),
+        (429, 'Limite da API do GitHub; próxima consulta adiada.'),
+        ('network', 'Falha de comunicação com o GitHub.'),
+    ],
+)
+def test_github_query_failure_keeps_review_pending(ready, config, database, fake_bb, fake_github, failure, expected):
     fake_github.failures['GET', '/pulls/12'] = (
         httpx.ConnectError('unavailable')
         if failure == 'network'
-        else httpx.Response(failure, headers={'retry-after': '120'})
+        else httpx.Response(failure, headers={'retry-after': '120'} if failure == 429 else {})
     )
     cycle = dispatch(config, database, clock=lambda: CYCLE)
-    assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == 0
+    assert cycle['reviews_dispatched'] == cycle['reviews_completed'] == cycle['reviews_failed'] == 0
     reading = rows(database, 'read_threads')[0]
+    assert cycle['tasks_failed'] == [{'task_id': reading['task_id'], 'thread_id': None, 'error': expected}]
     assert reading['state'] == 'pending' and reading['dispatched_at'] is None and reading['error'] is None
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert fake_github.posts('/issues/12/comments') == []
@@ -668,6 +689,7 @@ def test_github_query_failure_keeps_review_pending(ready, config, database, fake
     del fake_github.failures['GET', '/pulls/12']
     next_cycle = CYCLE + timedelta(minutes=60)
     cycle = dispatch(config, database, clock=lambda: next_cycle)
+    assert cycle['tasks_failed'] == []
     assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
     reading = rows(database, 'read_threads')[0]
     assert reading['state'] == 'running' and reading['dispatched_at'] == next_cycle.isoformat()
@@ -690,12 +712,18 @@ def test_machine_query_failure_keeps_review_pending(ready, config, database, fak
     assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == 0
     reading = rows(database, 'read_threads')[0]
     assert reading['state'] == 'pending' and reading['dispatched_at'] is None and reading['error'] is None
+    assert cycle['tasks_failed'] == (
+        []
+        if failure == 'offline'
+        else [{'task_id': reading['task_id'], 'thread_id': None, 'error': f'BB unavailable: {failure}'}]
+    )
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert fake_github.posts('/issues/12/comments') == []
     assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
 
     fake_bb.configure(machines=machines)
     cycle = dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=60))
+    assert cycle['tasks_failed'] == []
     assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
     assert rows(database, 'read_threads')[0]['state'] == 'running'
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
