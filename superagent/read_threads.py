@@ -250,7 +250,9 @@ def dispatch(db, config, api, clock):
             base = pr.get('base') if isinstance(pr, dict) else None
             base = base.get('sha') if isinstance(base, dict) else None
             if not isinstance(base, str) or not re.fullmatch('[0-9a-f]{40}', base):
-                raise SuperagentError('Commit base do PR inválido.')
+                if finish(db, reading, error='Commit base do PR inválido.'):
+                    counts['failed'] += 1
+                continue
             request = prompt(db, reading, config, base)
             with db:
                 claimed = db.execute(
@@ -290,7 +292,6 @@ def dispatch(db, config, api, clock):
             else:
                 accept(db, effect, thread_id)
         except SuperagentError:
-            if finish(db, reading, error='Falha na consulta ao BB ou ao GitHub durante a revisão.'):
-                counts['failed'] += 1
+            continue
 
     return counts

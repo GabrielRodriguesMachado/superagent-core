@@ -1231,7 +1231,10 @@ Erro da thread, interação pendente, término sem resultado válido ou ausênci
 até `watchdog.stale_minutes` após o disparo encerram a revisão com falha, sem nova tentativa.
 O núcleo registra a causa, solicita a parada quando necessária e publica que a revisão não foi concluída.
 O comentário informa que o PR segue para revisão humana.
-Falhas de consulta ao BB ou ao GitHub durante a revisão também são registradas sem repetir a revisão.
+Falhas de consulta ao BB ou ao GitHub preservam o estado da revisão; o ciclo seguinte consulta novamente.
+Isso inclui indisponibilidade, erro HTTP, limite de taxa e máquina desconectada.
+Antes do disparo, a revisão permanece pendente. Depois dele, o prazo considera o instante de conclusão do turno,
+mesmo quando uma falha de consulta adia a coleta. Um commit base malformado continua encerrando a revisão com falha.
 Um disparo sem recibo continua sujeito à reconciliação e ao prazo; `retry` não recria threads de leitura.
 O comentário mantém a política existente de efeitos incertos e reconciliação.
 

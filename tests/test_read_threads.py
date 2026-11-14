@@ -616,3 +616,86 @@ def test_overlapping_dispatch_claims_review_once(ready, config, database, fake_b
     assert cycle['reviews_dispatched'] == 1
     assert [c['reviews_dispatched'] for c in nested] == [0]
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+
+
+@pytest.mark.parametrize('message', ['BB unavailable', 'Host is not connected'])
+@pytest.mark.parametrize('completed_minutes', [29, 31, None])
+def test_bb_query_failure_preserves_review_until_collection(
+    reading, config, database, fake_bb, fake_github, message, completed_minutes
+):
+    if completed_minutes is not None:
+        response(fake_bb, reading, at=CYCLE + timedelta(minutes=completed_minutes))
+    fake_bb.configure(thread_show={'response': {'ok': False, 'error': {'code': 'unavailable', 'message': message}}})
+    cycle = dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=32))
+    assert cycle['reviews_failed'] == cycle['reviews_completed'] == 0
+    assert rows(database, 'read_threads') == [reading]
+    assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
+    assert fake_github.posts('/issues/12/comments') == []
+    assert fake_bb.calls(['thread', 'stop']) == []
+
+    fake_bb.configure(thread_show={})
+    cycle = settle(config, database, at=CYCLE + timedelta(minutes=33))
+    saved = rows(database, 'read_threads')[0]
+    posts = fake_github.posts('/issues/12/comments')
+    assert len(posts) == 1
+    if completed_minutes == 29:
+        assert cycle['reviews_completed'] == 1 and cycle['reviews_failed'] == 0
+        assert saved['state'] == 'completed' and json.loads(saved['result']) == result()
+        assert 'Veredito: approve' in posts[0]['body']['body']
+    else:
+        assert cycle['reviews_failed'] == 1 and cycle['reviews_completed'] == 0
+        assert saved['state'] == 'failed' and saved['error'] == 'Prazo da revisão vencido.'
+        assert 'não foi concluída' in posts[0]['body']['body']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    assert fake_bb.calls(['thread', 'tell']) == []
+
+
+@pytest.mark.parametrize('failure', [500, 429, 'network'])
+def test_github_query_failure_keeps_review_pending(ready, config, database, fake_bb, fake_github, failure):
+    fake_github.failures['GET', '/pulls/12'] = (
+        httpx.ConnectError('unavailable')
+        if failure == 'network'
+        else httpx.Response(failure, headers={'retry-after': '120'})
+    )
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == 0
+    reading = rows(database, 'read_threads')[0]
+    assert reading['state'] == 'pending' and reading['dispatched_at'] is None and reading['error'] is None
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    assert fake_github.posts('/issues/12/comments') == []
+    assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
+
+    del fake_github.failures['GET', '/pulls/12']
+    next_cycle = CYCLE + timedelta(minutes=60)
+    cycle = dispatch(config, database, clock=lambda: next_cycle)
+    assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
+    reading = rows(database, 'read_threads')[0]
+    assert reading['state'] == 'running' and reading['dispatched_at'] == next_cycle.isoformat()
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    assert len([c for c in fake_github.calls if c['method'] == 'GET' and c['suffix'] == '/pulls/12']) == 2
+
+
+@pytest.mark.parametrize('failure', ['BB unavailable', 'Host is not connected', 'offline'])
+def test_machine_query_failure_keeps_review_pending(ready, config, database, fake_bb, fake_github, failure):
+    machines = fake_bb.state()['machines']
+    fake_bb.configure(
+        machines=[]
+        if failure == 'offline'
+        else {
+            'ok': False,
+            'error': {'code': 'unavailable', 'message': failure},
+        }
+    )
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == 0
+    reading = rows(database, 'read_threads')[0]
+    assert reading['state'] == 'pending' and reading['dispatched_at'] is None and reading['error'] is None
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    assert fake_github.posts('/issues/12/comments') == []
+    assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
+
+    fake_bb.configure(machines=machines)
+    cycle = dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=60))
+    assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
+    assert rows(database, 'read_threads')[0]['state'] == 'running'
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
