@@ -8,7 +8,7 @@ from .config import Config, SuperagentError
 from .fast_path import visible_text
 from .github import WORKER_EVENT_LIMIT, PublicationAPI
 from .store import connect
-from .task_search import search_tasks
+from .task_search import search_tasks, task_documents
 from .worker_summary import bounded_text
 
 
@@ -321,24 +321,11 @@ def worker_request(db, task_id, config):
 
 
 def related_tasks(db, task_id, repository, text):
-    documents = []
-    for row in db.execute(
-        """SELECT conversations.number, tasks.pr_number, tasks.closed_reason,
-        COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
-                  ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
-        origin.body AS request,
-        (SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
-         WHERE worker_summaries.task_id = tasks.id AND summary IS NOT NULL AND effects.state = 'accepted'
-         ORDER BY turn_seq DESC LIMIT 1) AS summary
-        FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
-        JOIN triggers AS origin ON tasks.trigger_id = origin.identity
-        WHERE tasks.closed_at IS NOT NULL AND tasks.id != ? AND lower(conversations.repository) = ?
-        ORDER BY tasks.rowid""",
-        (task_id, repository.casefold()),
-    ):
-        document = dict(row)
-        document['request'] = visible_text(document['request'])
-        documents.append(document)
+    documents = [
+        document
+        for document in task_documents(db, repository)
+        if document['state'] == 'closed' and document['id'] != f'task:{task_id}'
+    ]
     return [
         {
             'number': document['number'],
