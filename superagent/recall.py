@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .fast_path import visible_text
+from .task_search import search_tasks
 
 EVENT_TEXT_LIMIT = 8000
 
@@ -18,6 +19,31 @@ class RepositoryObjects:
         self.database = Path(database)
         self.repository = config.repository.casefold()
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
+
+    def search_tasks(self, query):
+        with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            documents = []
+            for row in db.execute(
+                """SELECT 'task:' || tasks.id AS id, conversations.number, tasks.pr_number,
+                CASE WHEN tasks.closed_at IS NULL THEN 'open' ELSE 'closed' END AS state,
+                CASE WHEN tasks.closed_at IS NOT NULL THEN tasks.closed_reason END AS closed_reason,
+                COALESCE((SELECT title FROM triggers
+                          WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
+                          ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+                origin.body AS request,
+                (SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
+                 WHERE worker_summaries.task_id = tasks.id AND summary IS NOT NULL AND effects.state = 'accepted'
+                 ORDER BY turn_seq DESC LIMIT 1) AS summary
+                FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
+                JOIN triggers AS origin ON tasks.trigger_id = origin.identity
+                WHERE lower(conversations.repository) = ? ORDER BY tasks.rowid""",
+                (self.repository,),
+            ):
+                document = dict(row)
+                document['request'] = visible_text(document['request'])
+                documents.append(document)
+        return search_tasks(documents, query, 5)
 
     def get(self, id):
         match = re.fullmatch(r'(conversation):([1-9][0-9]*)|(task):([^:\s]+)|(event):([a-z_]+):([0-9]+)', id)

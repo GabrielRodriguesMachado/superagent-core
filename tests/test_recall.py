@@ -254,6 +254,174 @@ def recall_calls(*ids):
     )
 
 
+def search_calls(*queries):
+    return AIMessage(
+        content='',
+        tool_calls=[
+            {'name': 'search_tasks', 'args': {'query': query}, 'id': f'search-{i}'} for i, query in enumerate(queries)
+        ],
+    )
+
+
+def test_search_live_repository_and_recall_without_writes(
+    objects, database, router_config, monkeypatch, fake_bb, fake_github
+):
+    db = connect(database)
+    url = db.execute('SELECT url FROM conversations WHERE number = 47').fetchone()[0]
+    context = conversation_context(db, url, router_config)
+    context['pending_event_ids'] = []
+    db.close()
+    with sqlite3.connect(database) as db:
+        for repository, task_id in [('OWNER/PROJECT', 'continua'), ('owner/other', 'estrangeira')]:
+            url = add_conversation(db, 60, repository=repository)
+            event = add_event(db, url, 600, kind='issue', title='Percentil', body='Faça percentil.')
+            db.execute(
+                'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
+                (task_id, url, event, DATE),
+            )
+        before = list(db.iterdump())
+    before_bb, before_github = fake_bb.calls(), list(fake_github.calls)
+    original_connect = sqlite3.connect
+    connections = []
+
+    def track_connect(path, **kwargs):
+        connections.append((path, kwargs))
+        return original_connect(path, **kwargs)
+
+    monkeypatch.setattr(sqlite3, 'connect', track_connect)
+    model = ScriptedModel(responses=[search_calls('percentil'), recall_calls('task:percentil'), output()])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    assert router_agent.decide(MODEL, context).value == decision()
+    replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
+    assert sorted(replies[0], key=lambda task: task['number']) == [
+        {
+            'id': 'task:percentil',
+            'number': 47,
+            'title': 'Percentil',
+            'state': 'closed',
+            'closed_reason': 'closed',
+            'pr_number': 49,
+        },
+        {
+            'id': 'task:continua',
+            'number': 60,
+            'title': 'Percentil',
+            'state': 'open',
+            'closed_reason': None,
+            'pr_number': None,
+        },
+    ]
+    assert replies[1]['id'] == next(task['id'] for task in replies[0] if task['number'] == 47)
+    assert replies[1]['request'] == 'Faça percentil.'
+    assert connections == [
+        (database.resolve().as_uri() + '?mode=ro', {'uri': True}),
+        (':memory:', {}),
+        (database.resolve().as_uri() + '?mode=ro', {'uri': True}),
+    ]
+    with original_connect(database) as db:
+        assert list(db.iterdump()) == before
+    assert fake_bb.calls() == before_bb and fake_github.calls == before_github
+
+
+@pytest.mark.parametrize('length', [8000, 8001])
+def test_search_five_results_and_title_limit(objects, database, monkeypatch, length):
+    with sqlite3.connect(database) as db:
+        for number in range(100, 106):
+            url = add_conversation(db, number)
+            event = add_event(db, url, number, kind='issue', title='t' * length, body='Calendário')
+            db.execute(
+                'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
+                (str(number), url, event, DATE),
+            )
+    context = {'conversation': {'number': 47}, 'pending_event_ids': [], 'objects': objects}
+    model = ScriptedModel(responses=[search_calls('calendário', 'inexistente'), output()])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    router_agent.decide(MODEL, context)
+    replies = [
+        json.loads(m.content) if isinstance(m.content, str) else m.content
+        for m in model.received[-1]
+        if isinstance(m, ToolMessage)
+    ]
+    assert {task['id'] for task in replies[0]} == {f'task:{number}' for number in range(100, 105)}
+    title = 't' * 8000 if length == 8000 else 't' * (8000 - len(MARKER)) + MARKER
+    assert all(task['title'] == title for task in replies[0])
+    assert replies[1] == []
+
+
+def test_search_uses_title_visible_request_and_latest_published_summary(objects, database):
+    with sqlite3.connect(database) as db:
+        url = db.execute('SELECT url FROM conversations WHERE number = 47').fetchone()[0]
+        add_event(db, url, 470, kind='issue', title='Calendário', body='Versão posterior')
+        db.execute(
+            "UPDATE triggers SET body = 'Autorização <!-- oculto -->' WHERE identity = "
+            "(SELECT trigger_id FROM tasks WHERE id = 'percentil')"
+        )
+        for seq, state, summary in [(1, 'accepted', 'Antigo'), (2, 'accepted', 'Recente'), (3, 'pending', 'Pendente')]:
+            db.execute(
+                '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+                VALUES (?, 'percentil', 'comment', ?, 'dev-mac', ?, ?)''',
+                (str(seq), state, DATE, DATE),
+            )
+            db.execute(
+                '''INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary)
+                VALUES ('percentil', ?, ?, 'done', ?)''',
+                (seq, str(seq), summary),
+            )
+    for query in ('calendario', 'autorizacao', 'recente'):
+        assert [task['id'] for task in objects.search_tasks(query)] == ['task:percentil']
+    for query in ('percentil', 'posterior', 'oculto', 'antigo', 'pendente', 'inexistente', ''):
+        assert objects.search_tasks(query) == []
+
+
+def test_search_limit_is_per_decision_and_independent_of_recall(objects, monkeypatch):
+    from unittest.mock import Mock
+
+    query = Mock(wraps=objects)
+    context = {'conversation': {'number': 47}, 'pending_event_ids': [], 'objects': query}
+    for _ in range(2):
+        query.reset_mock()
+        model = ScriptedModel(
+            responses=[
+                search_calls('percentil'),
+                search_calls('percentil'),
+                search_calls('percentil'),
+                recall_calls(*['task:percentil'] * 6),
+                recall_calls('task:percentil'),
+                output(),
+            ]
+        )
+        monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+        assert router_agent.decide(MODEL, context).value == decision()
+        replies = [
+            json.loads(m.content) if isinstance(m.content, str) else m.content
+            for m in model.received[-1]
+            if isinstance(m, ToolMessage)
+        ]
+        assert replies[0] == replies[1] and replies[1][0]['id'] == 'task:percentil'
+        assert replies[2] == {'error': 'search_limit'}
+        assert all(reply['id'] == 'task:percentil' for reply in replies[3:9])
+        assert replies[9] == {'error': 'recall_limit'}
+        assert query.search_tasks.call_count == 2 and query.get.call_count == 6
+
+
+def test_search_parallel_empty_calls_consume_limit(objects, monkeypatch):
+    from unittest.mock import Mock
+
+    query = Mock(wraps=objects)
+    context = {'conversation': {'number': 47}, 'pending_event_ids': [], 'objects': query}
+    model = ScriptedModel(responses=[search_calls(*['inexistente'] * 10), output()])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    router_agent.decide(MODEL, context)
+    replies = [
+        json.loads(m.content) if isinstance(m.content, str) else m.content
+        for m in model.received[-1]
+        if isinstance(m, ToolMessage)
+    ]
+    assert replies.count([]) == 2
+    assert replies.count({'error': 'search_limit'}) == 8
+    assert query.search_tasks.call_count == 2
+
+
 def test_real_agent_reads_live_database_without_writes(
     objects, database, router_config, monkeypatch, fake_bb, fake_github
 ):

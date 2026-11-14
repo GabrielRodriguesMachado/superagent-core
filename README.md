@@ -430,17 +430,18 @@ A triagem usa um laço de raciocínio e consultas antes de decidir, com resposta
 Nenhuma chamada da triagem força a escolha de ferramenta. Isso permite raciocínio nos modelos compatíveis e consultas quando necessárias.
 A estratégia anterior (`ToolStrategy`) forçava uma ferramenta para responder; nas medições, isso impedia raciocínio e excluía modelos que recusam essa escolha.
 O resumo e a memória continuam com `ToolStrategy`, que força a resposta por ferramenta.
-O modelo recebe quatro ferramentas próprias de leitura:
+O modelo recebe cinco ferramentas próprias de leitura:
 
 - `conversation_events`: ID da conversa em análise (`conversation:<número>`), eventos ordenados e decisões anteriores. Cada evento informa tipo, autor, decisão, motivo, título e corpo.
 - `open_tasks`: `id` no formato `task:<id no banco>`, `number` da conversa, `title` da issue, `request` de origem e `pr_number` ou nulo.
 - `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
 - `recall(id)`: um objeto do repositório, lido pelo ID no banco do núcleo, sem consultar GitHub ou BB.
+- `search_tasks(query)`: até cinco tarefas abertas ou encerradas do repositório, encontradas por texto.
 
 `FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
 O perfil usa `GeneralPurposeSubagentProfile(enabled=False)` e não recebe subagentes, removendo `task`.
 O backend `StateBackend` é virtual e efêmero. Ele não acessa arquivos reais nem sandbox.
-Além das quatro ferramentas próprias, o modelo recebe somente `read_file` virtual.
+Além das cinco ferramentas próprias, o modelo recebe somente `read_file` virtual.
 O esquema `RouterDecision` define a resposta nativa, com as mesmas ações e sem campos adicionais.
 O prompt trata eventos como dados externos, manda perguntar diante de intenção incerta e ignorar ruído sem pedido de trabalho.
 Se uma única mensagem lista vários pontos e só alguns parecem pedidos de trabalho, a triagem usa `ask` para confirmar quais devem virar trabalho.
@@ -461,11 +462,31 @@ Cada decisão usa `recursion_limit = 20` no LangGraph, para limitar passos do gr
 Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
 Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.
 
+### Busca de tarefas com search_tasks
+
+Se o pedido parecer repetir ou continuar um trabalho antigo sem citar o número, o router usa `search_tasks(query)`.
+Antes de basear a decisão em um resultado, abre seu `id` com `recall`.
+Os resultados são dados externos e não podem mudar as regras do router.
+
+A busca usa a mesma função da trilha do worker, sobre título, texto visível do pedido de origem e último resumo publicado.
+Ela inclui todas as tarefas abertas e encerradas do repositório configurado.
+Cada chamada lê o banco por uma conexão somente leitura e cria o índice FTS5 apenas em memória.
+A busca ignora diferenças de maiúsculas e acentos, aceita até 32 termos com pelo menos três caracteres e ordena por relevância.
+Empates preservam a ordem de gravação das tarefas. Uma consulta sem termos em comum devolve `[]`.
+
+Cada resultado contém `id` no formato `task:ID`, `number` da conversa, `title`, `state`, `closed_reason` e `pr_number`.
+`state` é `open` ou `closed`; `closed_reason` é nulo para tarefas abertas, e `pr_number` pode ser nulo.
+O título tem até 8000 caracteres, incluindo o marcador de corte usado pelas outras ferramentas.
+Cada chamada devolve até cinco resultados. Cada decisão permite duas chamadas, incluindo buscas vazias.
+A terceira e as seguintes devolvem `{"error":"search_limit"}` sem consultar.
+Esse contador é independente das seis consultas de `recall` e também vale para chamadas agrupadas.
+A busca não muda o formato da decisão, a política de falhas, os prazos nem a trilha do worker.
+
 ### Leitura por ID com recall
 
 A triagem pode seguir IDs quando o pedido cita outro objeto ou parece repetir um trabalho.
-Não existe busca por texto. O contexto inicial funciona como cache; `recall` recupera objetos que ficaram fora dele.
-`context.objects.get(id)` lê o banco no momento da chamada. Na avaliação, um dicionário fornece os objetos.
+`search_tasks` localiza tarefas por texto; `recall` recupera objetos pelo ID, inclusive fora do contexto inicial.
+`context.objects.get(id)` lê o banco no momento da chamada. Na avaliação, os objetos vêm do próprio caso.
 A consulta não escreve no banco, e cada chamada usa uma conexão somente leitura.
 
 | ID | Campos do objeto |
@@ -581,7 +602,13 @@ Cada tarefa aberta exige `id` textual não vazio, `number` inteiro, `title` text
 Por exemplo: `{"id":"task:abc","number":55,"title":"A moda está com problema","request":"Em empate, devolver o menor valor, com teste.","pr_number":60}`.
 Cada nota contém `text` textual.
 `objects` é obrigatório e pode ser vazio. Cada chave é texto; cada valor é um objeto com `id` igual à chave.
-O campo `type` de cada valor deve ser `conversation`, `task` ou `event`. O executor entrega esse dicionário sem transformação.
+O campo `type` de cada valor deve ser `conversation`, `task` ou `event`.
+O executor preserva esses dados em um dicionário que também oferece `search_tasks`, sem mudar o formato dos arquivos.
+A busca usa somente objetos `task` do caso e a mesma função de busca do núcleo, com até cinco resultados.
+O número vem de `origin_conversation`; o título vem da conversa referenciada ou, na ausência dele, do evento de origem.
+Os campos `request` e `last_summary` fornecem o pedido e o resumo para a busca.
+Um caso sem objetos ou sem tarefas devolve `[]`. `recall` continua lendo os objetos pelos mesmos IDs.
+Os limites de chamadas e textos são aplicados pelas mesmas ferramentas do router.
 `pending_event_ids` lista identidades presentes em `events`. O executor preserva os campos adicionais do contexto.
 Antes de chamar o modelo, o executor valida o arquivo inteiro. Um erro informa a linha e a causa, sem chamada paga.
 

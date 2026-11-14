@@ -500,3 +500,106 @@ def test_object_dictionary_reaches_triage_unchanged(tmp_path, kind):
     assert rows[0]['correct']
     assert calls[0][1]['objects'] == item['context']['objects']
     assert calls[0][1]['objects'].get('object:1')['text'] == 'Dado preservado'
+
+
+@pytest.mark.parametrize('with_objects', [True, False])
+def test_search_and_recall_through_evaluation(tmp_path, monkeypatch, with_objects):
+    from langchain_core.messages import AIMessage, ToolMessage
+    from test_router_agent import ScriptedModel, output
+
+    from superagent import router_agent
+
+    item = case(acceptable=['start_task'])
+    task = {
+        'id': 'task:example',
+        'type': 'task',
+        'state': 'closed',
+        'closed_reason': 'merged',
+        'pr_number': 10,
+        'origin_conversation': 'conversation:9',
+        'origin_event': 'event:issue:90',
+        'request': 'Acrescentar calendário',
+        'last_summary': None,
+    }
+    item['context']['objects'] = (
+        {
+            'task:example': task,
+            'conversation:9': {'id': 'conversation:9', 'type': 'conversation', 'number': 9, 'title': 'Agenda'},
+            'event:issue:90': {'id': 'event:issue:90', 'type': 'event', 'title': 'Calendário'},
+            'event:issue:91': {'id': 'event:issue:91', 'type': 'event', 'title': 'Calendário sem tarefa'},
+        }
+        if with_objects
+        else {}
+    )
+    responses = [
+        AIMessage(
+            content='',
+            tool_calls=[
+                {'name': 'search_tasks', 'args': {'query': 'calendario'}, 'id': 'search'},
+            ],
+        )
+    ]
+    if with_objects:
+        responses.append(
+            AIMessage(
+                content='',
+                tool_calls=[
+                    {'name': 'recall', 'args': {'id': 'task:example'}, 'id': 'read'},
+                ],
+            )
+        )
+    model = ScriptedModel(responses=[*responses, output()])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    source = save_cases(tmp_path, [item])
+    evaluation.run(source, MODEL, 1, tmp_path / 'output')
+    replies = {
+        m.name: json.loads(m.content) if isinstance(m.content, str) else m.content
+        for m in model.received[-1]
+        if isinstance(m, ToolMessage)
+    }
+    assert replies['search_tasks'] == (
+        [
+            {
+                'id': 'task:example',
+                'number': 9,
+                'title': 'Agenda',
+                'state': 'closed',
+                'closed_reason': 'merged',
+                'pr_number': 10,
+            }
+        ]
+        if with_objects
+        else []
+    )
+    if with_objects:
+        assert replies['recall'] == task
+        assert replies['recall']['id'] == replies['search_tasks'][0]['id']
+    result = json.loads((tmp_path / 'output/results.jsonl').read_text())
+    assert result['correct'] and result['result'] == 'start_task'
+
+
+@pytest.mark.parametrize('query', ['calendario', 'autorizacao', 'resumo'])
+def test_case_search_sources_limit_and_unrelated_objects(query):
+    objects = evaluation.CaseObjects(
+        {
+            'event:issue:1': {'id': 'event:issue:1', 'type': 'event', 'title': 'Calendário'},
+        }
+    )
+    for number in range(1, 7):
+        objects[f'task:{number}'] = {
+            'id': f'task:{number}',
+            'type': 'task',
+            'state': 'open',
+            'closed_reason': None,
+            'pr_number': None,
+            'origin_conversation': f'conversation:{number}',
+            'origin_event': 'event:issue:1',
+            'request': 'Autorização',
+            'last_summary': 'Resumo',
+        }
+    found = objects.search_tasks(query)
+    assert {task['id'] for task in found} == {f'task:{number}' for number in range(1, 6)}
+    assert {task['number'] for task in found} == set(range(1, 6))
+    assert all(task['state'] == 'open' and task['closed_reason'] is None for task in found)
+    assert objects.search_tasks('inexistente') == []
+    assert evaluation.CaseObjects({'event:issue:1': objects['event:issue:1']}).search_tasks(query) == []
