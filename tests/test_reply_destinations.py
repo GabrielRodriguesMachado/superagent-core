@@ -302,3 +302,70 @@ def test_other_task_marker_cannot_redirect_response(reply_task, database, run_cy
     publish(reply_task, database)
     assert len(fake_github.posts('/issues/7/comments')) == 2
     assert fake_github.posts('/issues/8/comments') == []
+
+
+@pytest.mark.parametrize('approval_mode', ['at_pr', 'message', 'interaction'])
+@pytest.mark.parametrize('last_status', ['completed', 'interrupted'])
+def test_explicit_delivery_preserves_all_completed_turn_destinations(
+    config, database, run_cycle, fake_bb, fake_github, feed, approval_mode, last_status
+):
+    config = replace(config, approval='at_pr' if approval_mode == 'at_pr' else 'before_code')
+    run_cycle([issue()], selected_config=config)
+    dispatch(config, database)
+    if approval_mode != 'at_pr':
+        if approval_mode == 'message':
+            finish(fake_bb, 'Plano inicial')
+        else:
+            fake_bb.configure(interactions=[interaction()])
+        sync(database)
+        dispatch(config, database)
+        approve(config, database, rows(database, 'tasks')[0]['id'], 1, 'alice')
+        dispatch(config, database)
+    finish(fake_bb, 'Entrega inicial')
+    publish(config, database)
+    assert rows(database, 'tasks')[0]['pr_number'] == 12
+
+    first = followup(config, database, feed, 'issue')
+    if approval_mode != 'at_pr':
+        if approval_mode == 'message':
+            finish(fake_bb, 'Plano revisado', request_effect=first['id'])
+        else:
+            fake_bb.configure(interactions=[interaction('plan-2')])
+        sync(database)
+        dispatch(config, database)
+        approve(config, database, rows(database, 'tasks')[0]['id'], 2, 'alice')
+        dispatch(config, database)
+        if approval_mode == 'message':
+            first = effects(database, 'tell')[-1]
+
+    fake_bb.configure(thread_status='active', tell={'delivery': 'queued'})
+    second = followup(config, database, feed, 'pr')
+    assert second['state'] == 'accepted' and second['tell_plan'] == 0
+    (queued,) = fake_bb.state()['queues']['thr_test_1']
+    assert second['id'] in queued['content'][0]['text']
+    finish(fake_bb, 'Resposta ao pedido da issue', request_effect=first['id'])
+    logs = fake_bb.state()['logs']
+    events = logs['thr_test_1']
+    events.append({'seq': events[-1]['seq'] + 1, 'type': 'client/turn/requested', 'data': {'input': queued['content']}})
+    fake_bb.configure(logs=logs, queues={'thr_test_1': []})
+    last_seq = finish(fake_bb, 'Resposta ao pedido do PR', status=last_status)
+    fake_bb.configure(thread_status='idle', commit='b' * 40)
+    before = len(fake_github.comments)
+    push_count = len(pushes(fake_bb))
+    previous_seq = rows(database, 'tasks')[0]['last_evaluated_turn_seq']
+
+    assert dispatch(config, database)['tasks_failed'] == []
+    replies = fake_github.comments[before:]
+    expected = {7, 12} if last_status == 'completed' else set()
+    assert {int(item['issue_url'].rsplit('/', 1)[1]) for item in replies} == expected
+    assert len(replies) == len(expected)
+    assert len(pushes(fake_bb)) == push_count + int(last_status == 'completed')
+    assert len(fake_github.posts('/pulls')) == 1
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == (
+        last_seq if last_status == 'completed' else previous_seq
+    )
+    saved = rows(database, 'effects')
+    assert dispatch(config, database)['tasks_failed'] == []
+    assert rows(database, 'effects') == saved
+    assert len(fake_github.comments) == before + len(expected)
+    assert len(pushes(fake_bb)) == push_count + int(last_status == 'completed')

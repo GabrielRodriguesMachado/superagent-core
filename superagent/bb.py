@@ -250,11 +250,14 @@ def thread_environment(thread_id: str, *, require_idle=True):
     return env
 
 
-def last_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):
-    completed = (None, None, None)
-    for seq, status, final, effect_id in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
-        completed = (seq, final, effect_id) if status == "completed" else (None, None, None)
-    return completed
+def completed_turn_requests(thread_id: str, after: int | None, *, initial_effect_id=None):
+    completed = None
+    request_effect_ids = []
+    for seq, status, _, effect_id in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
+        completed = seq if status == "completed" else None
+        if status == "completed":
+            request_effect_ids.append(effect_id)
+    return completed, request_effect_ids
 
 
 def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):

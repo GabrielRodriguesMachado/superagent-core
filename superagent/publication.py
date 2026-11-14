@@ -141,6 +141,7 @@ def create_deliveries(db, api):
                     )
                 }
                 selected = None
+                request_effect_ids = []
                 # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
                 for seq, status, text, effect_id in bb.turn_results(
                     task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
@@ -156,6 +157,7 @@ def create_deliveries(db, api):
                         continue
                     if selected is None or not router:
                         selected = seq, text, effect_id
+                        request_effect_ids.append(effect_id)
                 if selected is None:
                     continue
                 turn_seq, final_text, request_effect_id = selected
@@ -165,8 +167,9 @@ def create_deliveries(db, api):
                 )
                 if turn_seq is None:
                     continue
+                request_effect_ids = [request_effect_id]
             elif not first_revision_delivery:
-                turn_seq, final_text, request_effect_id = bb.last_completed_turn(
+                turn_seq, request_effect_ids = bb.completed_turn_requests(
                     task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
                 )
                 if turn_seq is None:
@@ -175,7 +178,7 @@ def create_deliveries(db, api):
             if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
             if first_revision_delivery and not message_plans:
-                turn_seq, final_text, request_effect_id = bb.last_completed_turn(
+                turn_seq, request_effect_ids = bb.completed_turn_requests(
                     task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
                 )
                 if turn_seq is None:
@@ -292,7 +295,13 @@ def create_deliveries(db, api):
                     task["id"],
                     comment_key,
                     comment_payload,
-                    comment_numbers(db, task["id"], request_effect_id),
+                    sorted(
+                        {
+                            number
+                            for effect_id in request_effect_ids
+                            for number in comment_numbers(db, task["id"], effect_id)
+                        }
+                    ),
                     dependency,
                     share_summary=router,
                 )

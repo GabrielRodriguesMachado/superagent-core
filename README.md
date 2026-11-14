@@ -1410,6 +1410,9 @@ O marcador `superagent-effect` identifica esse pedido; um tell posterior não mu
 Um pedido na issue recebe resposta nela, mesmo após abrir o PR.
 Comentários, revisões e comentários de linha do PR recebem resposta na conversa do PR, sem criar respostas em threads de linhas.
 Se um lote reunir issue e PR, o núcleo publica a resposta uma vez em cada conversa, sem dividir a execução do worker.
+Fora do `router`, uma entrega pode reunir vários turnos concluídos desde `last_evaluated_turn_seq`.
+Nesse caso, o núcleo publica uma vez em cada conversa dos pedidos desses turnos, sem repetir push ou PR.
+O último turno precisa estar concluído com sucesso; planos pendentes continuam bloqueando a entrega.
 Na política `router`, essas publicações compartilham um único resumo e aguardam sua conclusão.
 O tell de aprovação de um plano por mensagem conserva os destinos registrados nos comentários desse plano.
 Sem origem identificável, o núcleo mantém a conversa original da tarefa como destino.
