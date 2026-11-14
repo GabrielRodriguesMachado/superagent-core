@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import bb, publication, watchdog
+from . import bb, publication, read_threads, watchdog
 from .config import Config, SuperagentError
 from .fast_path import visible_text
 from .github import WORKER_EVENT_LIMIT, PublicationAPI
@@ -137,7 +137,7 @@ def accept(db, effect, receipt):
             WHERE id = ? AND state IN ('inflight', 'uncertain')
         """,
             (
-                receipt if effect["kind"] == "spawn" else json.dumps(receipt),
+                receipt if effect["kind"] in ("spawn", "read_spawn") else json.dumps(receipt),
                 datetime.now(UTC).isoformat(),
                 effect["id"],
             ),
@@ -150,8 +150,16 @@ def accept(db, effect, receipt):
             )
         if changed and effect["kind"] == "spawn":
             db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
+        if changed and effect["kind"] == "read_spawn":
+            db.execute(
+                "UPDATE read_threads SET thread_id = ?, stop_pending = (state = 'failed') WHERE effect_id = ?",
+                (receipt, effect["id"]),
+            )
         if changed and effect["kind"] == "pr":
             db.execute("UPDATE tasks SET pr_number = ? WHERE id = ?", (receipt["number"], effect["task_id"]))
+            payload = json.loads(effect["payload"])
+            if "review" in payload:
+                read_threads.reserve(db, effect["task_id"], "review", payload, receipt["number"])
         if changed and effect["kind"] == "comment":
             payload = json.loads(effect["payload"])
             if "commit" in payload:
@@ -177,11 +185,15 @@ def record_failure(db, effect, state: str, error: str):
             )
 
 
-def reconcile(db, project: str, api):
-    effects = db.execute("""
+def reconcile(db, project: str, api, *, readings=False):
+    effects = db.execute(
+        """
         SELECT effects.*, tasks.thread_id FROM effects JOIN tasks ON tasks.id = effects.task_id
-        WHERE state IN ('inflight', 'uncertain') ORDER BY effects.rowid
-    """).fetchall()
+        WHERE state IN ('inflight', 'uncertain')
+        AND COALESCE(dedupe_key LIKE 'read:%', 0) = ? ORDER BY effects.rowid
+    """,
+        (readings,),
+    ).fetchall()
     for effect in effects:
         try:
             receipt = find_receipt(project, effect, api)
@@ -292,7 +304,7 @@ WORKER_REQUEST_LIMIT = 64000
 WORKER_CUT = "\n[texto cortado pelo limite do worker]"
 
 
-def worker_request(db, task_id, config):
+def worker_request(db, task_id, config, *, through_latest=False):
     origin = db.execute(
         """SELECT triggers.*, triggers.rowid AS position FROM tasks
                            JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?""",
@@ -302,9 +314,9 @@ def worker_request(db, task_id, config):
     events = []
     for row in db.execute(
         """SELECT * FROM triggers WHERE conversation_url = ?
-                             AND (created_at < ? OR (created_at = ? AND rowid <= ?))
+                             AND (? OR created_at < ? OR (created_at = ? AND rowid <= ?))
                              ORDER BY created_at, rowid""",
-        (origin["conversation_url"], origin["created_at"], origin["created_at"], origin["position"]),
+        (origin["conversation_url"], through_latest, origin["created_at"], origin["created_at"], origin["position"]),
     ):
         if row["author"].casefold() not in allowed:
             continue
@@ -406,7 +418,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             FROM effects JOIN tasks ON tasks.id = effects.task_id
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id
-            WHERE effects.state = 'pending' ORDER BY effects.kind = 'spawn', effects.created_at, effects.rowid
+            WHERE effects.state = 'pending' AND effects.kind != 'read_spawn' ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
         """).fetchall()
         if pending:
             connected = None
@@ -509,11 +521,13 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     record_failure(db, effect, state, str(failure))
                 else:
                     accept(db, effect, thread_id)
+        reconcile(db, config.bb.project, api, readings=True)
+        reviews = read_threads.dispatch(db, config, api, clock)
         # O envio pode ter acabado de tornar um efeito incerto.
         watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
         counts = dict(db.execute("SELECT state, COUNT(*) FROM effects GROUP BY state"))
         by_kind = {}
-        for kind in ("spawn", "tell", *publication.KINDS):
+        for kind in ("spawn", "tell", *publication.KINDS, "read_spawn"):
             states = dict(db.execute("SELECT state, COUNT(*) FROM effects WHERE kind = ? GROUP BY state", (kind,)))
             by_kind[kind] = {
                 "accepted": states.get("accepted", 0),
@@ -521,6 +535,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 "uncertain": states.get("uncertain", 0) + states.get("inflight", 0),
             }
         return {
+            **{f"reviews_{key}": value for key, value in reviews.items()},
             "tasks_created": created,
             "tasks_failed": failures,
             "effects_by_kind": by_kind,
@@ -560,6 +575,8 @@ def retry_effect(
         ).fetchone()
         if effect is None or effect["state"] != "uncertain":
             raise SuperagentError("Nova tentativa exige um efeito em uncertain.")
+        if effect["kind"] == "read_spawn":
+            raise SuperagentError("Thread de leitura não aceita nova tentativa.")
         try:
             receipt = find_receipt(
                 config.bb.project, effect, PublicationAPI(db, config, transport=transport, clock=clock)

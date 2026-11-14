@@ -400,6 +400,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('DROP TABLE read_threads')
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 19')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -650,6 +651,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute("DROP TABLE router_failures")
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('DROP TABLE read_threads')
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]

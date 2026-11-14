@@ -47,6 +47,16 @@ def apply_events(db, config, events, baseline, started_at):
         if event.kind == "issue" and event.closed_at is not None and event.repository.casefold() == repository:
             close_conversation(db, event, started_at)
     for event in events:
+        if (
+            event.author.casefold() == config.agent_login.casefold()
+            and db.execute(
+                """SELECT 1 FROM effects WHERE kind = 'comment' AND dedupe_key LIKE 'read:%'
+               AND substr(?, -length('<!-- superagent-effect: ' || id || ' -->'))
+                   = '<!-- superagent-effect: ' || id || ' -->'""",
+                (event.body,),
+            ).fetchone()
+        ):
+            continue
         owner = db.execute(
             """SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
                               WHERE lower(repository) = ? AND pr_number = ?""",
