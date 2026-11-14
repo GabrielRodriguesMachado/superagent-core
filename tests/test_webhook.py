@@ -233,7 +233,7 @@ def test_comment_uses_delivery_conversation_type(config, database, is_pr, policy
 
 
 @pytest.mark.parametrize('kind,action,payload', [
-    ('ping', None, {}), ('check_run', 'created', {}), ('pull_request', 'opened', {}),
+    ('ping', None, {}), ('check_run', 'created', {}), ('pull_request', 'opened', {'pull_request': {'number': 12}}),
     ('issue_comment', 'deleted', {}), ('pull_request_review', 'dismissed', {}),
     ('pull_request_review_comment', 'deleted', {}),
     ('pull_request_review', 'submitted', {'review': review(body=''), 'pull_request': {'issue_url': 'unused'}}),
@@ -642,6 +642,11 @@ def test_ci_without_matching_task_is_processed_without_reads(config, database, k
     ('push', {'ref': 'refs/heads/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, {'task-7', 'task-8'}),
     ('push', {'ref': 'refs/heads/feature', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
     ('push', {'ref': 'refs/tags/main', 'repository': {**REPOSITORY, 'default_branch': 'main'}}, set()),
+    ('pull_request', {'action': 'opened', 'pull_request': {'number': 12}}, {'task-7'}),
+    ('pull_request', {'action': 'opened', 'pull_request': {'number': 99}}, set()),
+    ('pull_request', {'action': 'opened', 'pull_request': {'number': 15}}, set()),
+    ('pull_request', {'action': 'opened', 'pull_request': {'number': 16}}, set()),
+    ('pull_request', {'action': 'edited', 'pull_request': {'number': 12}}, set()),
     ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 12}}, {'task-7'}),
     ('pull_request', {'action': 'reopened', 'pull_request': {'number': 13}}, {'task-8'}),
     ('pull_request', {'action': 'synchronize', 'pull_request': {'number': 99}}, set()),
@@ -668,6 +673,25 @@ def test_conflict_deliveries_mark_only_open_repository_prs(config, database, kin
     assert ('/pulls/12' in feed.paths()) == ('task-7' in marked)
     assert ('/pulls/13' in feed.paths()) == ('task-8' in marked)
     assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+
+
+def test_opened_before_pr_number_is_saved_waits_for_reconciliation(config, database):
+    task(database, pr_number=None)
+    enqueue(database, 'pull_request', action='opened', pull_request={'number': 12})
+    feed = PRFeed()
+    schedule = Reconciliation(600, CYCLE)
+    result = poll(config, database, feed, schedule)
+    assert result['deliveries_processed'] == 1 and result['tasks_read'] == 0
+    assert feed.calls == []
+    assert rows(database, 'tasks')[0]['pr_read_pending'] == 0
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET pr_number = 12 WHERE id = 'task-7'")
+    feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
+    assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))['tasks_read'] == 0
+    assert feed.calls == []
+    result = poll(config, database, feed, schedule, CYCLE + timedelta(seconds=600))
+    assert result['reconciled'] is True and result['tasks_read'] == 1
+    assert '/pulls/12' in feed.paths()
 
 
 @pytest.mark.parametrize('mergeable', [True, False])

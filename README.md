@@ -146,7 +146,7 @@ Um identificador já gravado recebe 202 sem nova linha, inclusive após o proces
   A associação não depende de `pull_requests`, que pode estar vazio. Sem tarefa correspondente, a entrega termina sem efeito.
 - No modo webhook, `push` para `refs/heads/<repository.default_branch>` marca todas as tarefas abertas com PR daquele repositório.
   Push para outra branch ou tag não marca tarefas.
-- No modo webhook, `pull_request`, com ação `synchronize` ou `reopened`, marca somente a tarefa aberta dona desse PR.
+- No modo webhook, `pull_request`, com ação `opened`, `synchronize` ou `reopened`, marca somente a tarefa aberta dona desse PR.
 - Outros tipos e ações: concluem a entrega sem evento. A abertura de PR continua vindo da conferência pela lista de issues.
 
 O mesmo objeto recebido por webhook e pela API mantém uma única identidade de Trigger.
