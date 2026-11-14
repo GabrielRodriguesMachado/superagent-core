@@ -59,14 +59,12 @@ def run(
     reconciliation = Reconciliation(reconcile_interval) if webhook_port is not None else None
     server = None
     thread = None
-    retry_backup = False
 
     def stop(signum, frame):
         stopped.set()
         wake.set()
 
     def backup_step(*, before_migration=False):
-        nonlocal retry_backup
         if backup_dir is None:
             return
         try:
@@ -76,15 +74,12 @@ def run(
                 backup_interval,
                 backup_keep,
                 before_migration=before_migration,
-                force=retry_backup,
                 clock=clock,
             )
-            retry_backup = False
             if result is None:
                 return
             outcome = {"result": result}
         except (SuperagentError, OSError, sqlite3.Error) as error:
-            retry_backup = True
             outcome = {"error": str(error)}
         print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
 

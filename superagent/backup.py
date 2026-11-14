@@ -11,9 +11,7 @@ from .store import SCHEMA_VERSION
 BACKUP_NAME = re.compile(r"state-(\d{8}T\d{6}Z)-v\d+\.sqlite3")
 
 
-def backup(
-    database, directory, interval, keep, *, before_migration=False, force=False, clock=lambda: datetime.now(UTC)
-):
+def backup(database, directory, interval, keep, *, before_migration=False, clock=lambda: datetime.now(UTC)):
     temporary = None
     try:
         if not database.exists():
@@ -32,7 +30,7 @@ def backup(
         copies.sort(reverse=True)
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as source:
             version = source.execute("PRAGMA user_version").fetchone()[0]
-            if not force and not (before_migration and version < SCHEMA_VERSION):
+            if not (before_migration and version < SCHEMA_VERSION):
                 if copies and (now - copies[0][0]).total_seconds() < interval:
                     return None
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".backup-", suffix=".tmp", delete=False) as file:

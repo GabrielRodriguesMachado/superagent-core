@@ -146,7 +146,8 @@ Somente arquivos com esse padrão e instante válido entram na rotação; outros
 
 Uma cópia concluída gera uma linha JSON da etapa `backup`, com `result.file`, `result.size` em bytes e `result.schema_version`.
 Uma falha gera uma linha dessa etapa com `error`, remove o temporário e permite que as outras etapas continuem.
-A volta seguinte tenta novamente. A política de falhas das outras etapas permanece igual.
+A volta seguinte verifica novamente a necessidade de cópia pela regra do intervalo.
+A política de falhas das outras etapas permanece igual.
 Uma falha da cópia anterior à migração também não bloqueia a abertura do banco.
 
 Para restaurar: pare o núcleo, copie o arquivo escolhido sobre o caminho informado em `--database` e inicie o núcleo.
