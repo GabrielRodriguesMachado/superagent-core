@@ -12,6 +12,31 @@ from superagent.config import Config, SuperagentError
 from superagent.ingest import ingest
 
 
+@pytest.mark.parametrize("commit, expected", [("abc123", "abc123"), (None, None), ("", None)])
+def test_cli_version(commit, expected, monkeypatch, capsys, tmp_path):
+    if commit is None:
+        monkeypatch.delenv("SUPERAGENT_COMMIT", raising=False)
+    else:
+        monkeypatch.setenv("SUPERAGENT_COMMIT", commit)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("version tentou carregar configuração, abrir banco ou acessar a rede")
+
+    monkeypatch.setattr(Config, "load", forbidden)
+    monkeypatch.setattr(sqlite3, "connect", forbidden)
+    monkeypatch.setattr(httpx.Client, "send", forbidden)
+    directory = tmp_path / "empty"
+    directory.mkdir()
+    monkeypatch.chdir(directory)
+
+    assert cli.main(["version"]) == 0
+    output = capsys.readouterr()
+    assert not output.err
+    assert len(output.out.splitlines()) == 1
+    assert json.loads(output.out) == {"commit": expected}
+    assert not list(directory.iterdir())
+
+
 def test_config_and_entrypoint(config_file, config, tmp_path):
     assert Config.load(config_file) == config
     result = subprocess.run(

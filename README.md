@@ -74,6 +74,19 @@ As execuções seguintes exigem o token e consultam desde o cursor menos 60 segu
 O cursor recebe o instante de início do ciclo, após a obtenção da trava inicial do banco.
 Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 
+## Commit em execução
+
+O comando `version` informa o commit fornecido pela variável de ambiente `SUPERAGENT_COMMIT`:
+
+```sh
+SUPERAGENT_COMMIT=abc123 .venv/bin/python -m superagent.cli version
+```
+
+A saída contém uma única linha JSON: `{"commit": "abc123"}`.
+Sem a variável, ou com ela vazia, a saída é `{"commit": null}`.
+O comando não exige `--config` nem `--database`, não abre banco e não faz chamadas de rede.
+Ele lê somente a variável; não consulta o git. O ambiente de execução deve fornecer o valor do commit implantado.
+
 ## Laço contínuo
 
 Execute o núcleo continuamente com intervalo de 60 segundos:
