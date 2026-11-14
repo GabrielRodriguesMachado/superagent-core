@@ -74,6 +74,19 @@ As execuções seguintes exigem o token e consultam desde o cursor menos 60 segu
 O cursor recebe o instante de início do ciclo, após a obtenção da trava inicial do banco.
 Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 
+## Commit em execução
+
+O comando `version` informa o commit fornecido pela variável de ambiente `SUPERAGENT_COMMIT`:
+
+```sh
+SUPERAGENT_COMMIT=abc123 .venv/bin/python -m superagent.cli version
+```
+
+A saída contém uma única linha JSON: `{"commit": "abc123"}`.
+Sem a variável, ou com ela vazia, a saída é `{"commit": null}`.
+O comando não exige `--config` nem `--database`, não abre banco e não faz chamadas de rede.
+Ele lê somente a variável; não consulta o git. O ambiente de execução deve fornecer o valor do commit implantado.
+
 ## Laço contínuo
 
 Execute o núcleo continuamente com intervalo de 60 segundos:
@@ -1372,7 +1385,13 @@ A implantação da VPS, com o daemon de máquina do BB e o núcleo no mesmo cont
 
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
+Os jobs `pytest` e `ruff` usam a variável do repositório `CI_RUNNER` para escolher o executor.
+Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.
+Defina `CI_RUNNER` como `superagent-ci` para usar a etiqueta do executor próprio.
+Apagar a variável devolve o CI às máquinas do GitHub, sem alterar o workflow.
+A ação oficial `astral-sh/setup-uv` instala uv 0.12.19, que fornece Python 3.12 sem depender do Python do sistema.
 O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.
+Esse workflow continua em `ubuntu-latest`, independentemente de `CI_RUNNER`.
 Ele constrói `app-core`, `app` e `tests`, verifica `--help` nas duas imagens de aplicação e executa a suíte completa na imagem `tests`.
 A suíte roda sem rede, com `/tmp` em memória e permissão de execução (`--tmpfs /tmp:exec`).
 O workflow não publica imagens e não integra os checks obrigatórios da `main`, pois não roda em todos os pull requests.
