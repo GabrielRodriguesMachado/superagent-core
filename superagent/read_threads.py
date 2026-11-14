@@ -251,7 +251,7 @@ def dispatch(db, config, api, clock, failures):
             base = pr.get('base') if isinstance(pr, dict) else None
             base = base.get('ref') if isinstance(base, dict) else None
             if not isinstance(base, str) or not re.fullmatch('[A-Za-z0-9._/-]+', base):
-                if finish(db, reading, error='Commit base do PR inválido.'):
+                if finish(db, reading, error='Referência base do PR inválida.'):
                     counts['failed'] += 1
                 continue
             base = f'origin/{base}'

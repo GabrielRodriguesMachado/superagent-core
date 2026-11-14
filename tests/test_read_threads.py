@@ -607,7 +607,7 @@ def test_bad_base_does_not_block_worker_delivery(ready, config, database, fake_b
     posts = fake_github.posts('/issues/12/comments')
     assert len(posts) == 1
     assert (
-        'A revisão automática não foi concluída: Commit base do PR inválido.\n\n'
+        'A revisão automática não foi concluída: Referência base do PR inválida.\n\n'
         'O PR segue para a revisão de uma pessoa.'
     ) in posts[0]['body']['body']
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
