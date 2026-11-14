@@ -39,6 +39,7 @@ def test_commands_without_router_sdk(config_file, tmp_path, sdk_process, policy)
         ('deepagents', 'langchain', 'langchain_core', 'langchain_anthropic'),
         '''
 import httpx
+import signal
 from threading import Event
 from superagent import cli
 
@@ -50,7 +51,7 @@ def respond(self, request):
 
 httpx.HTTPTransport.handle_request = respond
 stopped = Event()
-stopped.wait = lambda interval: stopped.set()
+stopped.wait = lambda interval: signal.raise_signal(signal.SIGTERM)
 cli.Event = lambda: stopped
 config_args = ['--config', sys.argv[1], '--database', sys.argv[2]]
 assert cli.main(['run', *config_args, '--interval', '1']) == 0
