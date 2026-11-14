@@ -25,6 +25,14 @@ def enqueue(db, task_id, kind, key, payload, depends_on=None):
 
 
 def comment_numbers(db, task_id, request_effect_id):
+    review = db.execute(
+        """SELECT tasks.pr_number FROM effects JOIN tasks ON tasks.id = effects.task_id
+           WHERE effects.id = ? AND effects.task_id = ?
+           AND effects.kind = 'tell' AND effects.dedupe_key = 'review:tell'""",
+        (request_effect_id, task_id),
+    ).fetchone()
+    if review is not None:
+        return [review["pr_number"]]
     numbers = [
         row[0]
         for row in db.execute(

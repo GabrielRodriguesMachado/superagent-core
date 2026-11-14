@@ -1293,6 +1293,7 @@ Achados (JSON):
 O JSON contém uma lista de objetos com `id`, `class`, `title`, `file`, `line`, `evidence` e `request`.
 O núcleo não lê nem valida a resposta do worker aos achados.
 Na política `router`, a resposta aparece no resumo do turno. Nas outras políticas, ela não é publicada.
+O comentário de resposta ao efeito `review:tell` usa o PR da tarefa, onde o núcleo publicou a revisão automática.
 O commit de resposta não recebe outra revisão.
 
 Erro da thread, interação pendente, término sem resultado válido ou ausência de turno concluído
