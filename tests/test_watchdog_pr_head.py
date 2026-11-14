@@ -7,6 +7,7 @@ import pytest
 from conftest import CYCLE, rows
 from test_branch_update import DELIVERED, UPDATED, poll
 from test_pr_followup import add_second_task
+from test_publication import completed
 
 from superagent import store, watchdog
 from superagent.dispatch import dispatch
@@ -80,6 +81,120 @@ def test_adoption_within_deadline_closes_before_later_api_read(
     assert notices(database) == []
 
 
+@pytest.mark.parametrize('existing_occurrence', [False, True])
+def test_accepted_push_with_uncertain_delivery_does_not_warn(
+    delivered, database, fake_bb, fake_github, update_feed, existing_occurrence
+):
+    update_feed.commits[UPDATED] = [DELIVERED]
+    if existing_occurrence:
+        poll(delivered, database, update_feed)
+        (occurrence,) = rows(database, 'watchdog_occurrences')
+        assert occurrence['closed_at'] is None
+    fake_bb.configure(commit=UPDATED)
+    completed(fake_bb, seq=2)
+    fake_github.failures[('POST', '/issues/7/comments')] = httpx.ReadTimeout('lost')
+    assert send(delivered, database, 1)['tasks_failed'] == []
+    del fake_github.failures[('POST', '/issues/7/comments')]
+    (push,) = [
+        effect
+        for effect in rows(database, 'effects')
+        if effect['kind'] == 'push' and json.loads(effect['payload'])['commit'] == UPDATED
+    ]
+    assert push['state'] == 'accepted'
+    assert json.loads(push['receipt']) == {'commit': UPDATED}
+    (delivery,) = [effect for effect in rows(database, 'effects') if effect['state'] == 'uncertain']
+    assert delivery['kind'] == 'comment' and delivery['receipt'] is None
+    assert json.loads(delivery['payload'])['commit'] == UPDATED
+    before = len(fake_github.comments)
+    for seconds in (2, 1802):
+        assert poll(delivered, database, update_feed, seconds=seconds)['tasks_failed'] == []
+        assert send(delivered, database, seconds)['tasks_failed'] == []
+        assert rows(database, 'tasks')[0]['last_delivered_commit'] == DELIVERED
+        assert notices(database) == []
+        divergence = [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'pr_head_diverged']
+        if existing_occurrence:
+            (closed,) = divergence
+            assert closed['id'] == occurrence['id'] and closed['closed_at'] == at(2).isoformat()
+        else:
+            assert divergence == []
+    (warning,) = fake_github.comments[before:]
+    assert 'A tarefa tem efeito incerto' in warning['body']
+    assert delivery['id'] in warning['body']
+    assert 'Commit de outra origem' not in warning['body']
+    assert (
+        next(effect for effect in rows(database, 'effects') if effect['id'] == delivery['id'])['state'] == 'uncertain'
+    )
+
+
+def test_return_to_older_accepted_push_warns(delivered, database, fake_bb, fake_github, update_feed):
+    fake_bb.configure(commit=UPDATED)
+    completed(fake_bb, seq=2)
+    assert send(delivered, database, 0)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+    pushes = [effect for effect in rows(database, 'effects') if effect['kind'] == 'push']
+    assert len(pushes) == 2
+    assert all(effect['state'] == 'accepted' for effect in pushes)
+    assert {json.loads(effect['payload'])['commit'] for effect in pushes} == {DELIVERED, UPDATED}
+    update_feed.states[12]['head']['sha'] = DELIVERED
+    assert poll(delivered, database, update_feed, seconds=1)['tasks_failed'] == []
+    before = len(fake_github.comments)
+    send(delivered, database, 1800)
+    assert notices(database) == []
+    assert len(fake_github.comments) == before
+    send(delivered, database, 1802)
+    (notice,) = notices(database)
+    assert notice['state'] == 'accepted'
+    (warning,) = fake_github.comments[before:]
+    assert 'Commit de outra origem' in warning['body']
+    assert f'Cabeça do PR: `{DELIVERED}`' in warning['body']
+    assert f'Último commit entregue: `{UPDATED}`' in warning['body']
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+
+
+@pytest.mark.parametrize('state', ['pending', 'inflight', 'uncertain'])
+def test_unaccepted_push_does_not_suppress_divergence(delivered, database, update_feed, state):
+    update_feed.commits[UPDATED] = [DELIVERED]
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE effects SET state = ?, payload = ?, receipt = NULL WHERE kind = 'push'",
+            (state, json.dumps({'commit': UPDATED})),
+        )
+    assert poll(delivered, database, update_feed)['tasks_failed'] == []
+    db = store.connect(database)
+    try:
+        watchdog.evaluate(db, 30, at(1801))
+    finally:
+        db.close()
+    (notice,) = notices(database)
+    assert 'Commit de outra origem' in json.loads(notice['payload'])['body']
+
+
+def test_accepted_push_from_another_task_does_not_suppress_notice(
+    delivered, database, run_cycle, fake_bb, fake_github, update_feed
+):
+    fake_bb.configure(commit=UPDATED)
+    first, second = add_second_task(delivered, database, run_cycle, fake_bb)
+    assert first['last_delivered_commit'] == DELIVERED
+    assert second['last_delivered_commit'] == UPDATED
+    assert any(
+        effect['task_id'] == second['id']
+        and effect['kind'] == 'push'
+        and effect['state'] == 'accepted'
+        and json.loads(effect['payload'])['commit'] == UPDATED
+        for effect in rows(database, 'effects')
+    )
+    update_feed.commits[UPDATED] = [DELIVERED]
+    update_feed.states[13] = update_feed.states[12]
+    assert poll(delivered, database, update_feed)['tasks_failed'] == []
+    before = len(fake_github.comments)
+    send(delivered, database, 1801)
+    (notice,) = notices(database)
+    assert notice['task_id'] == first['id'] and notice['state'] == 'accepted'
+    (warning,) = fake_github.comments[before:]
+    assert warning['issue_url'].endswith('/issues/7')
+    assert 'Commit de outra origem' in warning['body']
+
+
 def test_new_head_restarts_deadline(delivered, database, update_feed):
     update_feed.commits[UPDATED] = [DELIVERED]
     poll(delivered, database, update_feed)
@@ -135,12 +250,10 @@ def test_task_closure_prevents_queued_notice(delivered, database, fake_github, u
         update_feed.states[12].update(state='closed', merged=close_reason == 'merged')
         poll(delivered, database, update_feed, seconds=1802)
     assert rows(database, 'tasks')[0]['closed_reason'] == close_reason
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] is None
     send(delivered, database, 1803)
     assert len(fake_github.comments) == before
-    assert (
-        rows(database, 'watchdog_occurrences')[0]['closed_at']
-        == at(1803 if close_reason == 'issue_closed' else 1802).isoformat()
-    )
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(1803).isoformat()
 
 
 @pytest.mark.parametrize('endpoint', ['/pulls/12', f'/commits/{UPDATED}', '/pulls/12/reviews'])

@@ -1101,6 +1101,8 @@ Para efeitos incertos, cada ocorrência fecha quando nenhum efeito do seu grupo 
 O encerramento da tarefa impede novas ocorrências e avisos, inclusive avisos pendentes; o próximo despacho fecha as ocorrências abertas.
 
 O motivo `pr_head_diverged` acompanha a cabeça do PR quando ela difere do último commit entregue pela tarefa.
+Se a cabeça corresponder ao commit do efeito `push` aceito mais recente da própria tarefa, o vigia não abre nem mantém essa ocorrência e não publica o aviso.
+Isso inclui o intervalo em que o push foi aceito, mas o comentário da entrega ainda não tem recibo; o aviso de efeito incerto permanece independente.
 A ingestão reutiliza a leitura e a classificação existentes do PR, sem alterar os critérios de adoção.
 O aviso distingue atualização do GitHub à espera de adoção de commit de outra origem e cita os dois commits.
 O prazo começa na primeira observação persistida daquela cabeça divergente.
