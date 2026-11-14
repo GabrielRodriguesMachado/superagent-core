@@ -734,6 +734,7 @@ A migração de versão 25 para 26 acrescenta `tasks.pr_read_pending`, inicialme
 A migração de versão 26 para 27 acrescenta `webhook_deliveries.error`, inicialmente nulo, preservando registros, ordem e vínculos existentes.
 A migração de versão 27 para 28 acrescenta `tasks.thread_archived_at`, inicialmente nulo, preservando registros, ordem e vínculos existentes.
 Tarefas já encerradas ficam elegíveis ao arquivamento da thread pelo próximo `sync`.
+A migração de versão 28 para 29 reconstrói `watchdog_occurrences` para aceitar `pr_head_diverged`, preservando registros, vínculos e o índice dos motivos existentes.
 Versões desconhecidas são recusadas.
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.
@@ -1021,6 +1022,17 @@ Uma falha de consulta não confirma o desaparecimento e mantém a ocorrência an
 Se o motivo voltar após o encerramento, uma ocorrência nova começa com outro prazo, inclusive quando a anterior já gerou aviso.
 Para efeitos incertos, cada ocorrência fecha quando nenhum efeito do seu grupo permanece em `uncertain`.
 O encerramento da tarefa impede novas ocorrências e avisos, inclusive avisos pendentes; o próximo despacho fecha as ocorrências abertas.
+
+O motivo `pr_head_diverged` acompanha a cabeça do PR quando ela difere do último commit entregue pela tarefa.
+A ingestão reutiliza a leitura e a classificação existentes do PR, sem alterar os critérios de adoção.
+O aviso distingue atualização do GitHub à espera de adoção de commit de outra origem e cita os dois commits.
+O prazo começa na primeira observação persistida daquela cabeça divergente.
+Quando a divergência ultrapassa `stale_minutes`, o vigia reserva um efeito `comment` para a issue de origem pelo fluxo existente.
+Cada tarefa recebe no máximo um aviso por commit da cabeça, inclusive após reinícios ou quando um commit já avisado reaparece.
+Se a cabeça mudar, a ocorrência anterior fecha e começa outro prazo.
+Se a cabeça corresponder ao commit entregue, inclusive após adoção, ou a tarefa encerrar, a ocorrência fecha.
+Uma falha de consulta mantém a observação anterior; uma adoção concluída fecha a ocorrência mesmo se uma consulta posterior falhar.
+O motivo não altera o acompanhamento de CI, o tratamento de conflitos nem as tentativas de adoção.
 
 O vigia também acompanha dois motivos de espera por uma pessoa:
 

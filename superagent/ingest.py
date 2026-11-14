@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bb
+from . import bb, watchdog
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
 from .github import (
@@ -289,6 +289,9 @@ def ingest(
                 for task in tasks:
                     try:
                         pr, updated_head = fetch_task_pr(client, config.repository, task, clock)
+                        with db:
+                            db.execute("BEGIN IMMEDIATE")
+                            watchdog.observe_pr_head(db, task, pr, updated_head, clock())
                         adoption_pending = False
                         if updated_head:
                             adoption_pending = not advance_worktree(task, updated_head)
@@ -301,6 +304,7 @@ def ingest(
                                         "UPDATE tasks SET last_delivered_commit = ? WHERE id = ?",
                                         (updated_head, task["id"]),
                                     )
+                                    watchdog.observe(db, task["id"], "pr_head_diverged", None, clock())
                             if not adoption_pending:
                                 task = dict(task, last_delivered_commit=updated_head)
                         ci_id = identity(
