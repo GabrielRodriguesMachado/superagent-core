@@ -1,9 +1,8 @@
-from datetime import UTC
 import json
 import os
+from datetime import UTC
 
 from .usage import InvalidAgentOutput, agent_result
-
 
 FINAL_TEXT_LIMIT = 16000
 CONVERSATION_TEXT_LIMIT = 8000

@@ -4,7 +4,6 @@ import subprocess
 
 from .config import BBConfig, SuperagentError
 
-
 CALL_TIMEOUT = 30
 
 

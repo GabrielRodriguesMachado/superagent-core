@@ -1,16 +1,16 @@
-from dataclasses import replace
 import json
 import signal
 import sqlite3
 import subprocess
+from dataclasses import replace
 
 import pytest
+from conftest import comment, issue, rows
 
 from superagent import bb, cli
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import create_tasks, dispatch, recover, retry_effect
-from superagent.store import SCHEMA_VERSION, MIGRATION_V2, SCHEMA_V1, connect, list_triggers
-from conftest import comment, issue, rows
+from superagent.store import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION, connect, list_triggers
 
 
 def summary_totals(result):

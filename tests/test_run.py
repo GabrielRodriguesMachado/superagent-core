@@ -1,18 +1,18 @@
-from datetime import UTC, datetime
 import json
 import selectors
 import signal
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 
 import httpx
 import pytest
-
 from conftest import CYCLE, TOKEN, issue, rows
+from test_publication import completed, pushes
+
 from superagent import cli
 from superagent.ingest import ingest
-from test_publication import completed, pushes
 
 
 class Cycles:

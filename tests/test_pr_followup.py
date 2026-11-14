@@ -1,22 +1,20 @@
-from dataclasses import replace
-from datetime import datetime, timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
-
-from superagent import cli
-from superagent.config import Config, SuperagentError
-from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.ingest import ingest
-from superagent.plans import approve, sync
-from superagent import store
 from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
 from test_autonomy import next_completed
 from test_plans import interaction
 from test_publication import completed, effects, pushes
 
+from superagent import cli, store
+from superagent.config import Config, SuperagentError
+from superagent.dispatch import create_tells, dispatch, retry_effect
+from superagent.ingest import ingest
+from superagent.plans import approve, sync
 
 PR_URL = 'https://api.github.com/repos/owner/project/issues/12'
 

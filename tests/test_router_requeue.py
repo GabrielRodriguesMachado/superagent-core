@@ -1,24 +1,23 @@
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
-from datetime import timedelta
 import importlib
 import json
 import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import timedelta
 from threading import Event
 
 import httpx
 import pytest
-
 from conftest import CYCLE, TOKEN, comment, rows
 from fake_github import Crash
+from test_router import URL, ask, decision, other_issue, pending, router_config, router_file
+
 from superagent import cli, store
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch
 from superagent.route import InvalidRouterOutput, requeue, route
-from test_router import URL, ask, decision, other_issue, pending, router_config, router_file
-
 
 NOTICE = 'Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @robot.'
 

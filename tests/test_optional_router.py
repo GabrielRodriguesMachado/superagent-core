@@ -3,7 +3,6 @@ import subprocess
 import sys
 
 import pytest
-
 from test_router import router_file
 
 

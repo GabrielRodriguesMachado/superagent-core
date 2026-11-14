@@ -1,14 +1,18 @@
 import asyncio
 import builtins
-from dataclasses import replace
-from datetime import timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import timedelta
 
-from langchain_core.messages import AIMessage, ToolMessage
 import pytest
+from conftest import CYCLE, comment, issue, restore_v16_plans, rows
+from langchain_core.messages import AIMessage, ToolMessage
+from test_pr_followup import PRFeed, inline, pr_comment, review
+from test_router import MODEL, decision, other_issue, router_config, router_file
+from test_router_agent import ScriptedModel, output
+from test_worker_summary import turns, worker
 
-from conftest import restore_v16_plans, CYCLE, comment, issue, rows
 from superagent import cli, router_agent, store
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch, recover
@@ -16,10 +20,8 @@ from superagent.ingest import ingest
 from superagent.memory import InvalidMemoryOutput, forget, list_notes
 from superagent.route import conversation_context, route
 from superagent.worker_summary import daily_calls
-from test_pr_followup import PRFeed, pr_comment, inline, review
-from test_router import MODEL, decision, router_config, router_file, other_issue
-from test_router_agent import ScriptedModel, output
-from test_worker_summary import turns, worker
+
+CYCLE_ISO = CYCLE.isoformat()
 
 
 def memory_route(config, database, remember=lambda *_: [], **kwargs):
@@ -27,7 +29,7 @@ def memory_route(config, database, remember=lambda *_: [], **kwargs):
                  clock=lambda: CYCLE, **kwargs)
 
 
-def close(database, task_id=None, reason='merged', when=CYCLE.isoformat()):
+def close(database, task_id=None, reason='merged', when=CYCLE_ISO):
     with sqlite3.connect(database) as db:
         db.execute('UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = COALESCE(?, id)', (when, reason, task_id))
 

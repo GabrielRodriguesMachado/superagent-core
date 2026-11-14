@@ -1,17 +1,17 @@
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
-import sqlite3
 from threading import Event
 
 import httpx
 import pytest
+from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
 
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.store import SCHEMA_VERSION, list_triggers
-from conftest import BASELINE, CYCLE, TOKEN, comment, issue, rows
 
 
 def test_new_issue_is_candidate_and_request_contract(run_cycle, database):

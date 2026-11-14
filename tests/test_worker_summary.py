@@ -1,21 +1,21 @@
 import asyncio
 import builtins
-from dataclasses import replace
-from datetime import timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import timedelta
 
-from langchain_core.messages import AIMessage
 import pytest
-
-from conftest import restore_v16_plans, CYCLE, comment, issue, rows
+from conftest import CYCLE, comment, issue, restore_v16_plans, rows
 from fake_github import Crash
-from superagent import cli, router_agent, store
-from superagent.dispatch import dispatch
-from superagent.route import route
+from langchain_core.messages import AIMessage
 from test_publication import SHA, effects, pushes
 from test_router import MODEL, decision, router_config, router_file
 from test_router_agent import ScriptedModel
+
+from superagent import cli, router_agent, store
+from superagent.dispatch import dispatch
+from superagent.route import route
 
 
 def turns(fake_bb, *texts):
@@ -164,7 +164,7 @@ def test_invalid_output_has_specific_cause(worker, database, fake_bb, fake_githu
     dispatch(worker, database)
     calls = []
     for _ in range(2):
-        result = route_summary(worker, database, lambda *_: calls.append(1) or value)
+        route_summary(worker, database, lambda *_: calls.append(1) or value)
         dispatch(worker, database)
     assert calls == [1]
     assert error in rows(database, 'worker_summaries')[0]['error']
@@ -421,8 +421,9 @@ def test_sdk_invalid_summary_is_reported_by_route(worker, database, fake_bb, fak
 
 
 def test_before_code_delivers_new_commits_and_summaries_per_turn(router_config, database, run_cycle, fake_bb, fake_github):
-    from superagent.plans import approve, sync
     from test_plans import interaction
+
+    from superagent.plans import approve, sync
 
     run_cycle([issue()], selected_config=router_config)
     dispatch(router_config, database)

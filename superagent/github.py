@@ -1,16 +1,15 @@
+import json
+import os
+import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
-import json
-import os
-import re
 from urllib.parse import quote, urlsplit
 
 import httpx
 
 from .config import SuperagentError
-
 
 WORKER_EVENT_LIMIT = 10000
 CI_LOG_LIMIT = 3000

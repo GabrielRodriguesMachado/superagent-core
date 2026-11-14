@@ -1,18 +1,17 @@
-from datetime import timedelta
 import json
 import sqlite3
 import subprocess
+from datetime import timedelta
 
 import httpx
 import pytest
-
-from superagent import bb
-from superagent.dispatch import dispatch
-from superagent.ingest import Reconciliation, ingest
 from conftest import CYCLE, rows
 from test_pr_followup import PRFeed, actions_check, add_second_task, delivered, review
 from test_publication import completed
 
+from superagent import bb
+from superagent.dispatch import dispatch
+from superagent.ingest import Reconciliation, ingest
 
 DELIVERED = 'a' * 40
 UPDATED = 'b' * 40

@@ -1,22 +1,28 @@
-from dataclasses import replace
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-
 from conftest import comment, issue, rows
+from test_file_changes import file_change
+from test_plans import calls, interaction
+from test_publication import completed, effects, pushes
+
 from superagent import cli
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.plans import sync
 from superagent.store import (
+    MIGRATION_V2,
+    MIGRATION_V3,
+    MIGRATION_V4,
+    MIGRATION_V5,
+    MIGRATION_V6,
+    SCHEMA_V1,
     SCHEMA_VERSION,
-    SCHEMA_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, connect,
+    connect,
 )
-from test_file_changes import file_change
-from test_plans import calls, interaction
-from test_publication import completed, effects, pushes
 
 
 @pytest.mark.parametrize('approval', ['before_code', 'at_pr'])

@@ -1,14 +1,13 @@
 import argparse
-from datetime import UTC, datetime
 import json
-from pathlib import Path
 import re
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 from time import perf_counter
 
 from superagent.route import InvalidRouterOutput, validate_decision
 from superagent.usage import agent_result
-
 
 ACTIONS = ('start_task', 'ask', 'ignore')
 

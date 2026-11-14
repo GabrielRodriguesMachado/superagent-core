@@ -1,10 +1,9 @@
-from contextlib import closing
-from pathlib import Path
 import re
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 
 from .fast_path import visible_text
-
 
 EVENT_TEXT_LIMIT = 8000
 

@@ -1,11 +1,11 @@
-from datetime import UTC, datetime
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import bb, watchdog
 from .config import Config, SuperagentError
-from .store import connect
 from .publication import enqueue, plan_comment
+from .store import connect
 
 
 def record_approval(db, plan, state: str, *, receipt=None, error=None):

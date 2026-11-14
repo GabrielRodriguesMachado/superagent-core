@@ -1,12 +1,11 @@
-from datetime import UTC, datetime
 import json
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from . import bb
 from .config import SuperagentError
 from .github import RateLimited
-from .worker_summary import bounded_text, FINAL_TEXT_LIMIT
-
+from .worker_summary import FINAL_TEXT_LIMIT, bounded_text
 
 KINDS = ("comment", "push", "pr")
 

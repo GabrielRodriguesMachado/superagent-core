@@ -1,17 +1,17 @@
-from datetime import datetime
 import json
 import signal
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime
 
 import pytest
+from conftest import issue, rows
 
 from superagent import bb, cli
 from superagent.dispatch import dispatch
 from superagent.plans import approve, sync
-from superagent.store import SCHEMA_V1, MIGRATION_V2, list_plans
-from conftest import issue, rows
+from superagent.store import MIGRATION_V2, SCHEMA_V1, list_plans
 
 
 def interaction(identifier="plan-1", *, kind="plan", text="Implementar o pedido", **changes):

@@ -1,22 +1,22 @@
-from dataclasses import replace
-from datetime import datetime, timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
-
 from conftest import comment, issue, rows
+from test_pr_followup import PRFeed
+from test_router import router_config
+from test_watchdog import failed
+from test_worker_summary import turns
+
 from superagent import cli, router_agent, store
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import sync
 from superagent.route import route
-from test_pr_followup import PRFeed
-from test_router import router_config
-from test_worker_summary import turns
-from test_watchdog import failed
 
 
 @pytest.fixture

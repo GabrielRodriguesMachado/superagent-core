@@ -1,22 +1,21 @@
-from dataclasses import replace
-from datetime import timedelta, timezone
 import json
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
+from datetime import timedelta, timezone
 
 import httpx
 import pytest
-
 from conftest import CYCLE, TOKEN, comment, rows
 from fake_github import Crash
-from superagent import store
-from superagent.route import route
-from superagent.worker_summary import daily_calls
 from test_router import URL, decision, other_issue, pending, router_config, router_file
 from test_usage import usage_data
 from test_worker_summary import worker
 
+from superagent import store
+from superagent.route import route
+from superagent.worker_summary import daily_calls
 
 NOTICE = ('A triagem deste pedido falhou 3 vezes seguidas. '
           'O Superagent continua tentando com intervalo crescente de até 60 minutos. '

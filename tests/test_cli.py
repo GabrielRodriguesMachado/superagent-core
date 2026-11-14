@@ -5,11 +5,11 @@ import sys
 
 import httpx
 import pytest
+from conftest import BASELINE, CYCLE, TOKEN, issue
 
 from superagent import cli
 from superagent.config import Config, SuperagentError
 from superagent.ingest import ingest
-from conftest import BASELINE, CYCLE, TOKEN, issue
 
 
 def test_config_and_entrypoint(config_file, config, tmp_path):

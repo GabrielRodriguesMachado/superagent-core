@@ -1,19 +1,18 @@
-from datetime import UTC, datetime, timedelta
 import fcntl
 import json
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 from .config import Config, SuperagentError
 from .fast_path import visible_text
 from .github import PublicationAPI, RateLimited
-from .store import connect
+from .memory import repository_notes, route_memory
 from .recall import RepositoryObjects
+from .store import connect
 from .usage import InvalidAgentOutput, agent_result
 from .worker_summary import daily_calls, route_summaries
-from .memory import repository_notes, route_memory
-
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
@@ -111,8 +110,8 @@ def requeue(config: Config, database: Path, number: int, requester: str, *, cloc
 
 def require_router_dependencies():
     try:
-        import deepagents
-        import langchain_anthropic
+        import deepagents  # noqa: F401 - Verifica se o SDK do router está instalado.
+        import langchain_anthropic  # noqa: F401 - Verifica se o SDK do router está instalado.
     except ModuleNotFoundError as error:
         if error.name not in ("deepagents", "langchain_anthropic"):
             raise

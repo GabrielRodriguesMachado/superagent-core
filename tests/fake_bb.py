@@ -1,11 +1,10 @@
 import json
 import os
-from pathlib import Path
 import signal
 import sqlite3
 import sys
 import time
-
+from pathlib import Path
 
 state_path = Path(os.environ["FAKE_BB_STATE"])
 state = json.loads(state_path.read_text())
