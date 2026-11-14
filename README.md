@@ -1369,7 +1369,7 @@ docker image prune --all --force --filter 'label=io.superagent.project=superagen
 ## Imagens e testes
 
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
-O workflow `.github/workflows/ci.yml` roda em cada pull request e push para `main`.
+O workflow `.github/workflows/ci.yml` roda somente em pull requests.
 
 ```sh
 uv run --frozen --all-groups python -m pytest -q
