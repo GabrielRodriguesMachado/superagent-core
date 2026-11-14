@@ -13,27 +13,13 @@ from test_pr_followup import PR_URL, PRFeed
 from test_run import Cycles
 
 from superagent import cli, store
-from superagent.config import Config, RouterConfig, SuperagentError
+from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.route import InvalidRouterOutput, conversation_context, route, validate_decision
 
 MODEL = 'anthropic:claude-haiku-5-5'
 URL = 'https://api.github.com/repos/owner/project/issues/7'
-
-
-@pytest.fixture
-def router_config(config):
-    return replace(config, policy='router', router=RouterConfig(MODEL, 100, 10, 0.10, 0.50))
-
-
-@pytest.fixture
-def router_file(config_file):
-    config_file.write_text(
-        config_file.read_text().replace('"explicit"', '"router"')
-        + '\n[router]\nmodel = "anthropic:claude-haiku-5-5"\ndaily_event_limit = 100\ncycle_event_limit = 10\ninput_price_per_mtok = 0.10\noutput_price_per_mtok = 0.50\n'
-    )
-    return config_file
 
 
 def decision(action='start_task', **changes):
@@ -44,12 +30,6 @@ def other_issue(number=8, **changes):
     return issue(
         id=number, number=number, url=URL.rsplit('/', 1)[0] + f'/{number}', body='Corrija o cálculo.', **changes
     )
-
-
-@pytest.fixture
-def pending(router_config, database, run_cycle):
-    run_cycle([issue(body='Corrija o cálculo.')], selected_config=router_config)
-    return database
 
 
 def test_open_tasks_origin_visibility_scope_and_order(router_config, database, run_cycle):

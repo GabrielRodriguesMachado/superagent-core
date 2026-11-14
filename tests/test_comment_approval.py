@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import CYCLE, comment, issue, rows
-from test_plans import calls, interaction, worker
+from test_plans import calls, interaction
 from test_pr_followup import PR_URL, PRFeed
 from test_publication import completed, effects
 

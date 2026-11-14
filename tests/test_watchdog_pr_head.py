@@ -5,8 +5,8 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import CYCLE, rows
-from test_branch_update import DELIVERED, UPDATED, poll, update_feed
-from test_pr_followup import add_second_task, delivered
+from test_branch_update import DELIVERED, UPDATED, poll
+from test_pr_followup import add_second_task
 
 from superagent import store, watchdog
 from superagent.dispatch import dispatch

@@ -8,7 +8,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from test_message_plans import finish
-from test_plans import interaction, worker
+from test_plans import interaction
 from test_publication import completed
 from test_watchdog import at, failed, warnings
 

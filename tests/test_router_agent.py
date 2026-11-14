@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
-from test_router import MODEL, URL, ask, decision, other_issue, pending, router_config
+from test_router import MODEL, URL, ask, decision, other_issue
 
 from superagent import router_agent
 from superagent.dispatch import dispatch

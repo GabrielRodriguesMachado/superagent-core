@@ -6,8 +6,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import CYCLE, comment, issue, rows
-from test_dispatch import candidate, pending
-from test_plans import interaction, worker
+from test_plans import interaction
 
 from superagent import cli
 from superagent.dispatch import create_tasks, dispatch
@@ -15,53 +14,53 @@ from superagent.plans import sync
 from superagent.store import connect
 
 
-def test_spawn_uses_remote_default_branch(pending, config, fake_bb, fake_github):
+def test_spawn_uses_remote_default_branch(pending_task, config, fake_bb, fake_github):
     fake_github.failures['GET', ''] = httpx.Response(200, json={'default_branch': 'release/current'})
-    assert dispatch(config, pending)['effects_accepted'] == 1
+    assert dispatch(config, pending_task)['effects_accepted'] == 1
     (call,) = fake_bb.calls(['thread', 'spawn'])
     assert call['args'][call['args'].index('--base-branch') + 1] == 'origin/release/current'
-    (effect,) = rows(pending, 'effects')
+    (effect,) = rows(pending_task, 'effects')
     assert fake_github.calls[0]['states'][effect['id']] == 'pending'
     assert call['effects'][effect['id']] == 'inflight'
 
 
-def test_default_branch_failure_keeps_pending_then_spawns_once(pending, config, fake_bb, fake_github):
+def test_default_branch_failure_keeps_pending_then_spawns_once(pending_task, config, fake_bb, fake_github):
     fake_github.failures['GET', ''] = httpx.Response(500)
-    assert dispatch(config, pending)['effects_pending'] == 1
+    assert dispatch(config, pending_task)['effects_pending'] == 1
     assert fake_bb.calls(['thread', 'spawn']) == []
-    (effect,) = rows(pending, 'effects')
+    (effect,) = rows(pending_task, 'effects')
     assert effect['state'] == 'pending'
     assert 'HTTP 500' in effect['error']
     assert effect['receipt'] is None
-    assert rows(pending, 'tasks')[0]['thread_id'] is None
+    assert rows(pending_task, 'tasks')[0]['thread_id'] is None
     fake_github.failures.clear()
-    assert dispatch(config, pending)['effects_accepted'] == 1
+    assert dispatch(config, pending_task)['effects_accepted'] == 1
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
-    assert rows(pending, 'effects')[0]['error'] is None
+    assert rows(pending_task, 'effects')[0]['error'] is None
 
 
-def test_default_branch_rate_limit_preserves_deadline(pending, config, fake_bb, fake_github):
+def test_default_branch_rate_limit_preserves_deadline(pending_task, config, fake_bb, fake_github):
     fake_github.failures['GET', ''] = httpx.Response(429, headers={'retry-after': '120'})
-    assert dispatch(config, pending, clock=lambda: CYCLE)['effects_pending'] == 1
+    assert dispatch(config, pending_task, clock=lambda: CYCLE)['effects_pending'] == 1
     assert fake_bb.calls(['thread', 'spawn']) == []
-    (effect,) = rows(pending, 'effects')
+    (effect,) = rows(pending_task, 'effects')
     assert effect['state'] == 'pending'
     assert 'Limite da API' in effect['error']
     until = CYCLE + timedelta(seconds=120)
-    assert rows(pending, 'source_state')[0]['next_poll_at'] == until.isoformat()
+    assert rows(pending_task, 'source_state')[0]['next_poll_at'] == until.isoformat()
     before = len(fake_github.calls)
     fake_github.failures.clear()
-    assert dispatch(config, pending, clock=lambda: until - timedelta(seconds=1))['effects_pending'] == 1
+    assert dispatch(config, pending_task, clock=lambda: until - timedelta(seconds=1))['effects_pending'] == 1
     assert len(fake_github.calls) == before
     assert fake_bb.calls(['thread', 'spawn']) == []
-    assert dispatch(config, pending, clock=lambda: until)['effects_accepted'] == 1
+    assert dispatch(config, pending_task, clock=lambda: until)['effects_accepted'] == 1
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
 
 
 @pytest.mark.parametrize('status', [200, 500])
-def test_default_branch_read_once_for_two_machines(pending, config, run_cycle, fake_bb, fake_github, status):
+def test_default_branch_read_once_for_two_machines(pending_task, config, run_cycle, fake_bb, fake_github, status):
     run_cycle([issue(id=456, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
-    db = connect(pending)
+    db = connect(pending_task)
     try:
         assert create_tasks(db, 'dev-linux', config.approval) == 1
     finally:
@@ -70,7 +69,7 @@ def test_default_branch_read_once_for_two_machines(pending, config, run_cycle, f
     fake_bb.configure(machines=[{'name': name, 'status': 'connected'} for name in config.machines])
     fake_github.calls.clear()
     fake_github.failures['GET', ''] = httpx.Response(status, json={'default_branch': 'develop'})
-    result = dispatch(config, pending)
+    result = dispatch(config, pending_task)
     assert len([call for call in fake_github.calls if call['suffix'] == '']) == 1
     spawns = fake_bb.calls(['thread', 'spawn'])
     if status == 200:
@@ -80,7 +79,7 @@ def test_default_branch_read_once_for_two_machines(pending, config, run_cycle, f
     else:
         assert spawns == []
         assert result['effects_pending'] == 2
-        assert all('HTTP 500' in effect['error'] for effect in rows(pending, 'effects'))
+        assert all('HTTP 500' in effect['error'] for effect in rows(pending_task, 'effects'))
 
 
 def test_no_default_branch_read_without_pending_spawn(worker, database, config, fake_github):
@@ -89,9 +88,9 @@ def test_no_default_branch_read_without_pending_spawn(worker, database, config, 
     assert fake_github.calls == []
 
 
-def test_no_default_branch_read_for_disconnected_spawn(pending, config, fake_bb, fake_github):
+def test_no_default_branch_read_for_disconnected_spawn(pending_task, config, fake_bb, fake_github):
     fake_bb.configure(machines=[])
-    dispatch(config, pending)
+    dispatch(config, pending_task)
     assert fake_github.calls == []
     assert fake_bb.calls(['thread', 'spawn']) == []
 

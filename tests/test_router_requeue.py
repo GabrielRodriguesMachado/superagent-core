@@ -12,7 +12,7 @@ import httpx
 import pytest
 from conftest import CYCLE, TOKEN, comment, rows
 from fake_github import Crash
-from test_router import URL, ask, decision, other_issue, pending, router_config, router_file
+from test_router import URL, ask, decision, other_issue
 
 from superagent import cli, store
 from superagent.config import SuperagentError

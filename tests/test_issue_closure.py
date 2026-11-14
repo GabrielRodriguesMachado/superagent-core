@@ -7,7 +7,6 @@ import httpx
 import pytest
 from conftest import comment, issue, rows
 from test_pr_followup import PRFeed
-from test_router import router_config
 from test_watchdog import failed
 from test_worker_summary import turns
 

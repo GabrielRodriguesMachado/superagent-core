@@ -6,9 +6,8 @@ from dataclasses import replace
 
 import pytest
 from conftest import comment, issue, rows
-from test_plans import calls, interaction, worker
+from test_plans import calls, interaction
 from test_publication import effects, pushes
-from test_router import router_config
 from test_worker_summary import route_summary, summary
 
 from superagent import bb, store
