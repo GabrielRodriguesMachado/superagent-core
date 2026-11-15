@@ -104,6 +104,8 @@ Depois da conclusão ou falha, `sync` arquiva a thread pelo caminho existente, i
 `memory_index` lê a versão mais recente de cada `slug` em `subject_versions`, sem páginas removidas.
 O router pode abrir os assuntos pertinentes com `recall` e seguir seus IDs de tarefas para consultar as fichas.
 O índice conta todas as issues da página; a leitura localiza cada ficha pelo repositório e número da referência.
+Em `recall` com `subject:<slug>`, `records` lista somente fichas de repositórios configurados.
+O filtro não altera `issues` da página.
 Cada item do índice inclui `repositories`: os repositórios citados em `issues`, em ordem alfabética e sem repetição.
 O campo aparece em `/memory/index`, em `memory_index` dos pedidos ao worker e ao revisor e na ferramenta `memory_index` do router.
 Uma página sem issues tem `repositories: []`.
@@ -130,7 +132,8 @@ A leitura direta de ficha de um repositório fora do grupo retorna 404.
 
 - `/memory/index`: páginas atuais com `slug`, `title`, `description`, `repositories` e `records`, a quantidade de issues da página.
 - `/memory/subjects/<slug>`: página com `slug`, `title`, `description`, `state`, `issues` e `records`.
-  Aqui, `records` lista `repository`, `issue` e `title` das issues da página que têm ficha.
+  Aqui, `records` lista `repository`, `issue` e `title` das issues da página que têm ficha em repositórios configurados.
+  O campo `issues` permanece completo, incluindo referências a repositórios fora da configuração.
 - `/memory/records/<dono>/<repositório>/<issue>`: conteúdo da ficha, com `repository`, `issue`, `title` e `pr_number`.
 - `/memory/search?q=<texto>`: até cinco tarefas, pela mesma busca por palavras de `search_tasks`.
   Cada resultado contém `repository`, `issue`, `title`, `state`, `closed_reason` e `pr_number`.
