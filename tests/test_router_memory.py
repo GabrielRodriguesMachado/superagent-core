@@ -176,7 +176,9 @@ def test_memoria_index_command(memory_receiver, monkeypatch):
 
 
 @pytest.mark.parametrize('enabled', [True, False])
-def test_memory_read_instruction_in_spawn_and_recover(config, database, run_cycle, fake_bb, monkeypatch, enabled):
+def test_memory_read_instruction_in_spawn_and_recover(
+    config, database, memory_subject, run_cycle, fake_bb, monkeypatch, enabled
+):
     if enabled:
         monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', secrets.token_hex())
     else:
@@ -189,6 +191,11 @@ def test_memory_read_instruction_in_spawn_and_recover(config, database, run_cycl
     recovery = recover(config, database, task['id'], 'alice')
     for prompt in (spawn['stdin'], json.loads(recovery['payload'])['message']):
         assert (MEMORY_READ_INSTRUCTION in prompt) == enabled
+        data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
+        if enabled:
+            assert data['memory_index'] == [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações'}]
+        else:
+            assert 'memory_index' not in data
 
 
 def test_memory_tools_read_current_repository_without_writes(
@@ -306,8 +313,8 @@ def test_other_actions_do_not_store_memory(pending, router_config, action):
     assert rows(pending, 'tasks') == []
 
 
-@pytest.mark.parametrize('overflow', ['none', 'related', 'memory', 'events'])
-def test_prompt_cuts_related_then_memory_then_events(overflow):
+@pytest.mark.parametrize('overflow', ['none', 'memory_index', 'related', 'memory', 'events'])
+def test_prompt_cuts_index_then_related_then_memory_then_events(overflow):
     effect = {'approval': 'before_code', 'repository': 'owner/project', 'number': 7}
     events = [
         {'kind': 'issue', 'title': '', 'body': '', 'origin': False},
@@ -316,18 +323,27 @@ def test_prompt_cuts_related_then_memory_then_events(overflow):
     ]
     memory = [{'subject': 'calculo', 'title': 'Cálculo', 'state': 's' * 1000}]
     related = [{'number': 47, 'title': 'Histórico', 'summary': 'r' * 500}]
+    index = [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações'}]
     base = len(worker_prompt(effect, 'auto', events, False, []))
     with_memory = len(worker_prompt(effect, 'auto', events, False, [], memory))
-    target = {'none': base, 'related': with_memory, 'memory': base, 'events': base - 1}[overflow]
+    with_related = len(worker_prompt(effect, 'auto', events, False, related, memory))
+    target = {
+        'none': base,
+        'memory_index': with_related,
+        'related': with_memory,
+        'memory': base,
+        'events': base - 1,
+    }[overflow]
     if overflow != 'none':
         events[0]['body'] = 'x' * (63944 - target)
-    prompt = worker_prompt(effect, 'auto', events, False, related, memory)
+    prompt = worker_prompt(effect, 'auto', events, False, related, memory, index)
     data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
     assert len(prompt) <= 63944
-    assert ('related' in data) == (overflow == 'none')
-    assert ('O campo related' in prompt) == (overflow == 'none')
-    assert ('memory' in data) == (overflow in ('none', 'related'))
-    assert (MEMORY_RULE in prompt) == (overflow in ('none', 'related'))
+    assert ('memory_index' in data) == (overflow == 'none')
+    assert ('related' in data) == (overflow in ('none', 'memory_index'))
+    assert ('O campo related' in prompt) == (overflow in ('none', 'memory_index'))
+    assert ('memory' in data) == (overflow in ('none', 'memory_index', 'related'))
+    assert (MEMORY_RULE in prompt) == (overflow in ('none', 'memory_index', 'related'))
     assert data['events'] == ([events[0], events[2]] if overflow == 'events' else events)
     assert data['omitted_events'] == int(overflow == 'events')
 
