@@ -320,7 +320,7 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                     error = 'Prazo da revisão vencido.'
                 else:
                     try:
-                        result = notes.validate(json_result(final)) if kind == 'notes' else validate(final)
+                        result = notes.validate(json_result(final), reading) if kind == 'notes' else validate(final)
                     except (ValueError, RecursionError):
                         error = 'Resultado da revisão inválido.'
                 break
@@ -381,7 +381,12 @@ def dispatch(db, config, api, clock, failures):
                 continue
             if kind == 'notes':
                 base = 'origin/' + api.default_branch()
-                request = notes.prompt(reading)
+                try:
+                    request = notes.prompt(db, reading)
+                except SuperagentError as failure:
+                    if finish(db, reading, error=str(failure)):
+                        totals['failed'] += 1
+                    continue
                 head = base
                 title = f"Notes · {reading['effect_id']}"
             else:

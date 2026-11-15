@@ -1345,7 +1345,7 @@ compartilhando o limite de cinco chamadas de arquivamento por ciclo.
 ## Rodadas de notas
 
 As notas antigas podem deixar de corresponder ao código após novas entregas.
-A seção opcional `[notes]` habilita uma thread que confere as notas contra o repositório e propõe correções ou remoções:
+A seção opcional `[notes]` habilita uma thread que confere notas, escreve fichas de tarefas mescladas e consolida páginas de assunto:
 
 ```toml
 [notes]
@@ -1362,11 +1362,15 @@ A thread usa `accept-edits`, sem plano. Esse modo não impõe proteção de file
 O pedido proíbe alterar arquivos versionados, fazer commit e publicar; arquivos temporários ficam somente na pasta de trabalho.
 O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
 
-Em `dispatch`, uma rodada exige pelo menos uma nota, o intervalo de tarefas mescladas e nenhuma rodada pendente ou em andamento no repositório.
-Contam somente tarefas encerradas com `closed_reason = 'merged'` após a criação da última rodada.
-Na primeira rodada, contam todas as tarefas mescladas. Rodadas com falha também reiniciam a contagem.
-O marco é a criação, não a conclusão: tarefas mescladas durante uma rodada contam para a próxima.
-Não há comando novo, disparo por relógio nem nova tentativa automática de uma rodada com falha.
+Em `dispatch`, uma rodada exige as três condições:
+
+- Nenhuma rodada do repositório está pendente ou em andamento.
+- O número de tarefas encerradas com `closed_reason = 'merged'` e sem ficha alcança `every_merged_tasks`.
+- A última rodada gravou pelo menos uma ficha, nunca houve rodada, ou alguma tarefa foi mesclada depois da criação da última rodada.
+
+A existência de notas não é necessária. Tarefas sem ficha continuam elegíveis, inclusive quando uma rodada concluída não escreveu todas as fichas.
+Se a última rodada não gravou ficha, outra rodada exige um merge posterior à criação dela, além do mínimo de tarefas sem ficha.
+Não há comando novo nem disparo por relógio.
 
 A reserva grava a rodada e seu efeito `read_spawn` na mesma transação, antes do envio.
 O envio e a reconciliação de recibos usam o caminho das revisões de PR, sem duplicar a thread quando o recibo se perde.
@@ -1375,21 +1379,50 @@ O prazo `watchdog.stale_minutes` começa no disparo.
 
 O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo.
 `notes` contém `id`, `text` e `from_issue`, o número da issue da tarefa de origem.
-`merged_tasks` contém `issue`, `title` e `pr` das tarefas consideradas na criação da rodada.
+`subjects` contém todas as páginas atuais do repositório, sem `evidence`.
+`tasks` substitui `merged_tasks`: contém até dez tarefas mescladas sem ficha, da mais antiga para a mais nova.
+Cada tarefa contém `issue`, `title`, `pr`, `request` e `summary`.
+`request` usa o texto visível do pedido de origem, limitado a 1.000 caracteres.
+`summary` usa a seleção de `task_summary`, limitada a 300 caracteres; sem resumo disponível, contém texto vazio.
 Esses dados ficam registrados na reserva, inclusive enquanto a máquina está desconectada.
-O pedido respeita o limite de 64.000 caracteres: tarefas mais antigas saem primeiro de `merged_tasks`.
-`omitted_tasks` informa quantas saíram. As notas não são cortadas para incluir tarefas.
+O pedido respeita o limite de 64.000 caracteres: as tarefas mais novas saem primeiro e continuam elegíveis para outra rodada.
+O núcleo registra o conjunto efetivamente enviado e aceita fichas somente dessas tarefas.
+Notas e páginas não são cortadas. Se o pedido exceder o limite mesmo sem tarefas, a rodada encerra com falha.
 
-A resposta final do primeiro turno deve conter um único bloco `json`, com `{"operations": [...]}`.
+A resposta final do primeiro turno deve conter um único bloco `json`, com exatamente `operations`, `records`, `subjects` e `removed_subjects`.
 A lista aceita de zero a cinco operações, sem repetir IDs.
 Cada operação exige `id`, `action`, `evidence` e `reason`, todos textos não vazios.
 `action` aceita `fix` ou `remove`; somente `fix` exige e aceita também `text`, não vazio.
 O worker deve propor operações somente com prova no repositório; notas verdadeiras permanecem, mesmo quando a redação pode melhorar.
-Ele não escreve notas nem acessa o banco: apenas propõe operações. O núcleo valida o formato e aplica o resultado.
+O worker não escreve notas novas nem acessa o banco. O núcleo valida e grava as operações, fichas e páginas propostas.
+
+`records` aceita no máximo uma ficha por tarefa de `tasks`.
+Cada ficha contém `issue`, `request`, `cause`, `change`, `files` e `review`.
+Os quatro textos têm até 500 caracteres; `request` e `change` não podem ser vazios.
+`cause` descreve a causa de um defeito, e `review` descreve os apontamentos corrigidos; ambos podem ser vazios.
+`files` aceita até dez caminhos não vazios. O pedido orienta conferir o PR no histórico do git antes de escrever.
+
+`subjects` aceita até dez páginas completas, sem repetir `slug`.
+Cada página contém `slug`, `title`, `description`, `state`, `issues` e `evidence`.
+O `slug` contém somente letras minúsculas ASCII, números e hífen.
+`title`, `description`, `state` e `evidence` são textos não vazios; os três primeiros têm limites de 80, 200 e 1.000 caracteres.
+`issues` é uma lista de inteiros. `removed_subjects` é uma lista de slugs.
+Depois da aplicação, o repositório pode ter até trinta páginas atuais.
+O pedido orienta vincular cada ficha a um assunto, reutilizar páginas existentes e reunir assuntos duplicados.
+O núcleo não exige que as issues citadas nas páginas tenham ficha.
+
+A migração V33 cria `task_records` e `subject_versions`, preservando os dados existentes.
+Rodadas de notas pendentes ou em andamento no formato anterior encerram com falha na migração, sem aplicar o resultado.
+Se já houver thread, ela segue a rotina de parada e arquivamento. O pedido original permanece registrado.
+`task_records` guarda uma ficha por tarefa, em JSON, com a referência à rodada.
+`subject_versions` guarda cada versão completa em JSON, com repositório, slug e rodada.
+Cada alteração insere uma linha; a última linha de cada slug no repositório define a página atual.
+Uma remoção insere uma linha com `data = NULL`. As versões anteriores permanecem no banco, sem tabela adicional de histórico.
+Uma página ausente da resposta permanece como está. Router e worker implementador ainda não leem fichas nem páginas.
 
 Erro da thread, interação pendente, resultado inválido ou prazo vencido encerram a rodada com falha.
-Nesses casos, nenhuma nota muda, e a thread segue a rotina existente de parada.
-Com resultado válido, o núcleo aplica as operações e registra a conclusão em uma transação:
+Nesses casos, nenhuma nota, ficha ou página muda, e a thread segue a rotina existente de parada.
+Com resultado válido, o núcleo aplica notas, fichas, versões e remoções de páginas na mesma transação que registra a conclusão:
 
 - `remove` apaga a nota de `repository_notes` e guarda seu texto antigo em `note_deletions`.
 - `fix` guarda a mesma exclusão e cria uma substituição com novo ID, a mesma tarefa de origem e a data atual.
