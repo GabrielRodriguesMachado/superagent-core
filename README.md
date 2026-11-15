@@ -687,7 +687,8 @@ A saída é um JSON em uma linha: `cases` conta todos os casos; `hits`, os casos
 
 ## Memória entre tarefas
 
-Com `policy = "router"`, o passo `route` extrai notas depois da triagem e dos resumos.
+Com `policy = "router"` e sem `[notes]`, o passo `route` extrai notas depois da triagem e dos resumos.
+Com `[notes]`, `route_memory` retorna sem processar tarefas: não há chamada de memória final nem nota nova por esse caminho.
 Cada tarefa encerrada como `merged`, `closed` ou `issue_closed` passa por essa extração uma vez, inclusive tarefas anteriores à migração.
 O núcleo processa as tarefas pelo encerramento mais antigo; em empate, usa a ordem de criação no banco.
 O agente usa o modelo de `[router]`, configurado como `anthropic:claude-haiku-5-5`.
@@ -728,6 +729,7 @@ A comparação do núcleo usa o texto armazenado, sem espaços nas pontas e sem 
 A auditoria registra notas aceitas, descartes e cortes com seus motivos. O texto auditado também respeita o limite e remove a credencial.
 
 Só a triagem consulta as notas, pela ferramenta de leitura `repository_notes`, que devolve apenas os textos.
+Sem notas, a ferramenta devolve lista vazia.
 As notas são contexto, não regras. Elas não mudam a lista fechada de ações, máquina ou aprovação.
 O router continua sem responder perguntas de status. O worker, `spawn`, `recover` e o resumo não recebem notas.
 Com outra política, não há chamada de memória nem importação do SDK por esse caminho.
@@ -1374,7 +1376,8 @@ compartilhando o limite de cinco chamadas de arquivamento por ciclo.
 ## Rodadas de notas
 
 As notas antigas podem deixar de corresponder ao código após novas entregas.
-A seção opcional `[notes]` habilita uma thread que confere notas, escreve fichas de tarefas mescladas e consolida páginas de assunto:
+A seção opcional `[notes]` habilita uma thread que leva fatos úteis das notas antigas para páginas de assunto.
+Essa thread também escreve fichas de tarefas mescladas:
 
 ```toml
 [notes]
@@ -1394,11 +1397,13 @@ O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
 Em `dispatch`, uma rodada exige as três condições:
 
 - Nenhuma rodada do repositório está pendente ou em andamento.
-- O número de tarefas encerradas com `closed_reason = 'merged'` e sem ficha alcança `every_merged_tasks`.
-- A última rodada gravou pelo menos uma ficha, nunca houve rodada, ou alguma tarefa foi mesclada depois da criação da última rodada.
+- Há pelo menos `every_merged_tasks` tarefas encerradas com `closed_reason = 'merged'` e sem ficha, ou existe alguma nota no repositório.
+- Nunca houve rodada, ou a última gravou ficha ou aplicou operação de nota, ou houve merge posterior à criação da última rodada.
 
 A existência de notas não é necessária. Tarefas sem ficha continuam elegíveis, inclusive quando uma rodada concluída não escreveu todas as fichas.
-Se a última rodada não gravou ficha, outra rodada exige um merge posterior à criação dela, além do mínimo de tarefas sem ficha.
+Notas permitem uma rodada mesmo sem tarefas sem ficha.
+Se a última rodada não gravou ficha nem aplicou operação de nota, outra rodada exige um merge posterior à criação dela.
+Operações descartadas não contam como progresso; as demais condições de disparo continuam obrigatórias.
 Não há comando novo nem disparo por relógio.
 
 A reserva grava a rodada e seu efeito `read_spawn` na mesma transação, antes do envio.
@@ -1419,10 +1424,15 @@ O núcleo registra o conjunto efetivamente enviado e aceita fichas somente dessa
 Notas e páginas não são cortadas. Se o pedido exceder o limite mesmo sem tarefas, a rodada encerra com falha.
 
 A resposta final do primeiro turno deve conter um único bloco `json`, com exatamente `operations`, `records`, `subjects` e `removed_subjects`.
-A lista aceita de zero a cinco operações, sem repetir IDs.
+A lista aceita de zero a quarenta operações, sem repetir IDs.
 Cada operação exige `id`, `action`, `evidence` e `reason`, todos textos não vazios.
 `action` aceita `fix` ou `remove`; somente `fix` exige e aceita também `text`, não vazio.
-O worker deve propor operações somente com prova no repositório; notas verdadeiras permanecem, mesmo quando a redação pode melhorar.
+O pedido orienta o worker a incorporar fatos verdadeiros e úteis no `state` da página correspondente, quando ainda não estiverem lá.
+O worker devolve a página em `subjects` e uma operação `remove` para a nota, com o slug da página em `evidence`.
+Para notas falsas ou sem fatos do repositório ou expectativas dos autores, devolve `remove` com o motivo em `reason`.
+Notas que não couberem nas páginas desta rodada ficam para a seguinte.
+A validação continua aceitando `fix`; o pedido orienta usar somente `remove`.
+O núcleo não confere se o fato entrou na página; essa conferência cabe ao worker de notas.
 O worker não escreve notas novas nem acessa o banco. O núcleo valida e grava as operações, fichas e páginas propostas.
 
 `records` aceita no máximo uma ficha por tarefa de `tasks`.
