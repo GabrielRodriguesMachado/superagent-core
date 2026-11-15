@@ -195,26 +195,42 @@ def test_ineligible_round_makes_no_calls(ready, config, database, fake_bb, fake_
     assert fake_bb.calls() == fake_github.calls == []
 
 
-@pytest.mark.parametrize('failed', [False, True])
+@pytest.mark.parametrize('outcome', ['failed', 'empty', 'recorded'])
 @pytest.mark.parametrize('merge_after_creation', [False, True])
-def test_next_round_uses_missing_records_and_previous_state(
-    reading, history, config, database, fake_bb, failed, merge_after_creation
+def test_next_round_requires_records_or_new_merge(
+    ready, history, config, database, fake_bb, outcome, merge_after_creation
 ):
+    history(4)
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    reading = rows(database, 'read_threads')[0]
     if merge_after_creation:
-        history(4, at=CYCLE + timedelta(minutes=1))
-    complete(fake_bb, reading, text='Inválido' if failed else None, at=CYCLE + timedelta(minutes=2))
+        history(5, at=CYCLE + timedelta(minutes=1))
+    complete(
+        fake_bb,
+        reading,
+        text='Inválido' if outcome == 'failed' else None,
+        records=[record()] if outcome == 'recorded' else [],
+        at=CYCLE + timedelta(minutes=2),
+    )
     assert (
         dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=3))[
-            'notes_failed' if failed else 'notes_completed'
+            'notes_failed' if outcome == 'failed' else 'notes_completed'
         ]
         == 1
     )
-    expected = int(not failed or merge_after_creation)
-    assert dispatch(config, database, clock=lambda: CYCLE + timedelta(days=1))['notes_dispatched'] == expected
+    expected = int(outcome == 'recorded' or merge_after_creation)
+    next_cycle = CYCLE + timedelta(days=1)
+    assert dispatch(config, database, clock=lambda: next_cycle)['notes_dispatched'] == expected
     assert len(rows(database, 'read_threads')) == 1 + expected
     if expected:
         data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'][len(notes.RULES) :])
-        assert [task['issue'] for task in data['tasks']] == list(range(1, 5 if merge_after_creation else 4))
+        assert [task['issue'] for task in data['tasks']] == list(
+            range(2 if outcome == 'recorded' else 1, 6 if merge_after_creation else 5)
+        )
+        complete(fake_bb, rows(database, 'read_threads')[-1], at=next_cycle)
+        assert dispatch(config, database, clock=lambda: next_cycle)['notes_completed'] == 1
+        assert dispatch(config, database, clock=lambda: next_cycle)['notes_dispatched'] == 0
+        assert len(rows(database, 'read_threads')) == 2
 
 
 def test_round_without_notes(ready, config, database, fake_bb):
@@ -591,7 +607,7 @@ def test_pending_round_is_dispatched_only_for_its_repository(ready, config, data
 @pytest.fixture
 def subject_history(ready, config, database):
     with store.connect(database) as db:
-        notes.reserve(db, config, CYCLE - timedelta(seconds=1))
+        notes.reserve(db, config, CYCLE - timedelta(minutes=2))
         effect_id = db.execute('SELECT effect_id FROM read_threads').fetchone()[0]
         db.execute("UPDATE read_threads SET state = 'completed'")
 

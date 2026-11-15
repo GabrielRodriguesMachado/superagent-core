@@ -1366,10 +1366,10 @@ Em `dispatch`, uma rodada exige as três condições:
 
 - Nenhuma rodada do repositório está pendente ou em andamento.
 - O número de tarefas encerradas com `closed_reason = 'merged'` e sem ficha alcança `every_merged_tasks`.
-- A última rodada concluiu, nunca houve rodada, ou alguma tarefa foi mesclada depois da criação da última rodada.
+- A última rodada gravou pelo menos uma ficha, nunca houve rodada, ou alguma tarefa foi mesclada depois da criação da última rodada.
 
 A existência de notas não é necessária. Tarefas sem ficha continuam elegíveis, inclusive quando uma rodada concluída não escreveu todas as fichas.
-Depois de uma falha, outra rodada exige um merge posterior à criação da rodada anterior, além do mínimo de tarefas sem ficha.
+Se a última rodada não gravou ficha, outra rodada exige um merge posterior à criação dela, além do mínimo de tarefas sem ficha.
 Não há comando novo nem disparo por relógio.
 
 A reserva grava a rodada e seu efeito `read_spawn` na mesma transação, antes do envio.

@@ -54,14 +54,15 @@ def reserve(db, config, now):
         ).fetchone():
             return
         previous = db.execute(
-            """SELECT read_threads.state, effects.created_at FROM read_threads
+            """SELECT EXISTS (SELECT 1 FROM task_records WHERE effect_id = read_threads.effect_id) AS has_records,
+                      effects.created_at FROM read_threads
                JOIN effects ON effects.id = read_threads.effect_id
                WHERE type = 'notes' AND repository = ? ORDER BY read_threads.rowid DESC LIMIT 1""",
             (repository,),
         ).fetchone()
         if (
             previous
-            and previous['state'] != 'completed'
+            and not previous['has_records']
             and not db.execute(
                 """SELECT 1 FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                WHERE lower(conversations.repository) = ? AND tasks.closed_reason = 'merged'
