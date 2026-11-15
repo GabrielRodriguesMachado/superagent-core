@@ -119,20 +119,23 @@ def memory_receiver(memory_data, monkeypatch, request):
                     'title': 'Cálculo',
                     'description': 'Descrição',
                     'records': 4,
-                    'repositories': ['other/project', 'owner/project'],
+                    'repository': 'owner/project',
                 }
             ],
         ),
         (
             '/memory/subjects/calculo',
-            {
-                'slug': 'calculo',
-                'title': 'Cálculo',
-                'description': 'Descrição',
-                'state': 'Estado atual',
-                'issues': ['owner/project#47', 'owner/project#48', 'owner/project#49', 'other/project#999'],
-                'records': [{'repository': 'owner/project', 'issue': 47, 'title': 'Histórico'}],
-            },
+            [
+                {
+                    'repository': 'owner/project',
+                    'slug': 'calculo',
+                    'title': 'Cálculo',
+                    'description': 'Descrição',
+                    'state': 'Estado atual',
+                    'issues': ['owner/project#47', 'owner/project#48', 'owner/project#49', 'other/project#999'],
+                    'records': [{'repository': 'owner/project', 'issue': 47, 'title': 'Histórico'}],
+                }
+            ],
         ),
         (
             '/memory/records/owner/project/47',
@@ -193,7 +196,7 @@ def test_subject_records_only_from_configured_repositories(memory_data, router_c
             connection.request('GET', '/memory/subjects/calculo', headers={'Authorization': 'Bearer ' + token})
             response = connection.getresponse()
             assert response.status == 200
-            page = json.loads(response.read())
+            (page,) = json.loads(response.read())
     finally:
         server.shutdown()
         thread.join()
@@ -205,7 +208,8 @@ def test_subject_records_only_from_configured_repositories(memory_data, router_c
         expected_api.append({'repository': 'acme/api', 'issue': 12, 'title': 'Histórico'})
         expected_recall.append({'id': 'task:12', 'number': 12, 'title': 'Histórico'})
     assert page['records'] == expected_api
-    assert recalled['records'] == expected_recall
+    (part,) = recalled['parts']
+    assert part['records'] == expected_recall
     assert page['issues'] == issues
 
 
@@ -225,7 +229,7 @@ def test_memoria_index_command(memory_receiver, monkeypatch):
             'title': 'Cálculo',
             'description': 'Descrição',
             'records': 4,
-            'repositories': ['other/project', 'owner/project'],
+            'repository': 'owner/project',
         }
     ]
 
@@ -249,7 +253,7 @@ def test_memory_read_instruction_in_spawn_and_recover(
         data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
         if enabled:
             assert data['memory_index'] == [
-                {'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repositories': ['acme/api', 'zeta/repo']}
+                {'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repository': 'owner/project'}
             ]
         else:
             assert 'memory_index' not in data
@@ -279,15 +283,21 @@ def test_memory_tools_read_current_repository_without_writes(
             'title': 'Cálculo',
             'description': 'Descrição',
             'records': 4,
-            'repositories': ['other/project', 'owner/project'],
+            'repository': 'owner/project',
         }
     ]
     assert replies[1] == {
         'id': 'subject:calculo',
-        'title': 'Cálculo',
-        'state': 'Estado atual',
-        'records': [{'id': 'task:47', 'number': 47, 'title': 'Histórico'}],
+        'parts': [
+            {
+                'repository': 'owner/project',
+                'title': 'Cálculo',
+                'state': 'Estado atual',
+                'records': [{'id': 'task:47', 'number': 47, 'title': 'Histórico'}],
+            }
+        ],
     }
+    assert replies[2]['repository'] == 'owner/project'
     assert replies[2]['record'] == RECORD
     assert replies[3]['record'] is None
     assert replies[4:] == [{'id': id, 'error': 'not_found'} for id in ids[3:]]
@@ -297,10 +307,11 @@ def test_memory_tools_read_current_repository_without_writes(
     with closing(store.connect(memory_data)) as db:
         assert memory_document(db, ('other/project',), 'task:49') == RECORD | {
             'issue': 49,
+            'repository': 'other/project',
             'title': 'Histórico',
             'pr_number': 90,
         }
-        assert memory_document(db, ('other/project',), 'subject:calculo')['state'] == 'Outro repositório'
+        assert memory_document(db, ('other/project',), 'subject:calculo')['parts'][0]['state'] == 'Outro repositório'
 
 
 @pytest.mark.parametrize(
@@ -332,8 +343,11 @@ def test_selected_memory_survives_route_and_reaches_spawn_and_recover(
         expected = {'url': 'https://github.com/owner/project/issues/7', 'title': 'Pedido', 'body': 'Corrija o pedido.'}
         if selection:
             expected['memory'] = [
-                {'subject': 'calculo', 'title': 'Cálculo', 'state': 'Estado atual'},
-                RECORD | {'title': 'Histórico', 'pr_number': 90},
+                {
+                    'subject': 'calculo',
+                    'parts': [{'repository': 'owner/project', 'title': 'Cálculo', 'state': 'Estado atual'}],
+                },
+                RECORD | {'repository': 'owner/project', 'title': 'Histórico', 'pr_number': 90},
             ]
         assert data == expected
         assert (MEMORY_RULE in prompt) == bool(selection)
@@ -386,9 +400,14 @@ def test_prompt_cuts_index_then_related_then_memory_then_events(overflow):
         {'kind': 'comment', 'title': '', 'body': 'x' * 100, 'origin': False},
         {'kind': 'comment', 'title': '', 'body': 'Pedido', 'origin': True},
     ]
-    memory = [{'subject': 'calculo', 'title': 'Cálculo', 'state': 's' * 1000}]
+    memory = [
+        {
+            'subject': 'calculo',
+            'parts': [{'repository': 'owner/project', 'title': 'Cálculo', 'state': 's' * 1000}],
+        }
+    ]
     related = [{'number': 47, 'title': 'Histórico', 'summary': 'r' * 500}]
-    index = [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repositories': ['acme/api', 'zeta/repo']}]
+    index = [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repository': 'owner/project'}]
     base = len(worker_prompt(effect, 'auto', events, False, []))
     with_memory = len(worker_prompt(effect, 'auto', events, False, [], memory))
     with_related = len(worker_prompt(effect, 'auto', events, False, related, memory))

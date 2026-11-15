@@ -20,26 +20,22 @@ MEMORY_READ_RULE = (
 
 def current_subjects(db, repositories):
     return [
-        json.loads(row['data'])
+        json.loads(row['data']) | {'repository': row['repository']}
         for row in db.execute(
-            '''SELECT data FROM subject_versions WHERE rowid IN (
+            '''SELECT repository, data FROM subject_versions WHERE rowid IN (
                 SELECT MAX(rowid) FROM subject_versions
-                WHERE repository IN (SELECT value FROM json_each(?)) GROUP BY slug
+                WHERE repository IN (SELECT value FROM json_each(?)) GROUP BY repository, slug
             ) AND data IS NOT NULL ORDER BY rowid''',
             (json.dumps(repositories),),
         )
     ]
 
 
-def subject_repositories(page):
-    return sorted({issue.split('#')[0] for issue in page['issues']})
-
-
 def worker_memory_index(db, repositories):
     if not os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         return []
     return [
-        {key: page[key] for key in ('slug', 'title', 'description')} | {'repositories': subject_repositories(page)}
+        {key: page[key] for key in ('slug', 'repository', 'title', 'description')}
         for page in current_subjects(db, repositories)
     ]
 
@@ -47,11 +43,15 @@ def worker_memory_index(db, repositories):
 def memory_document(db, repositories, id):
     kind, _, key = id.partition(':')
     if kind == 'subject':
-        page = next((page for page in current_subjects(db, repositories) if page['slug'] == key), None)
-        return {'subject': key, 'title': page['title'], 'state': page['state']} if page else None
+        parts = [
+            {field: page[field] for field in ('repository', 'title', 'state')}
+            for page in current_subjects(db, repositories)
+            if page['slug'] == key
+        ]
+        return {'subject': key, 'parts': parts} if parts else None
     if kind == 'task':
         row = db.execute(
-            '''SELECT task_records.data, conversations.number, tasks.pr_number,
+            '''SELECT task_records.data, conversations.repository, conversations.number, tasks.pr_number,
                       COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
                                 AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
                FROM task_records JOIN tasks ON tasks.id = task_records.task_id
@@ -62,6 +62,7 @@ def memory_document(db, repositories, id):
         ).fetchone()
         if row:
             return json.loads(row['data']) | {
+                'repository': row['repository'].casefold(),
                 'issue': row['number'],
                 'title': row['title'],
                 'pr_number': row['pr_number'],
@@ -77,9 +78,7 @@ def issue_record(db, repository, number):
         (repository.casefold(), number),
     ).fetchone()
     if row:
-        return memory_document(db, (repository.casefold(),), 'task:' + row['id']) | {
-            'repository': repository.casefold()
-        }
+        return memory_document(db, (repository.casefold(),), 'task:' + row['id'])
     return None
 
 
@@ -104,7 +103,7 @@ class RepositoryObjects:
                     'title': page['title'],
                     'description': page['description'],
                     'records': len(page['issues']),
-                    'repositories': subject_repositories(page),
+                    'repository': page['repository'],
                 }
                 for page in current_subjects(db, self.repositories)
             ]
@@ -129,28 +128,28 @@ class RepositoryObjects:
             if match[3]:
                 return self._task(db, id, match[4])
             if match[8]:
-                page = next(
-                    (page for page in current_subjects(db, self.repositories) if page['slug'] == match[9]), None
-                )
-                if page is None:
-                    return None
-                records = [
-                    dict(row)
-                    for row in db.execute(
-                        '''SELECT 'task:' || tasks.id AS id, conversations.number,
-                                  COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
-                                            AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
-                           FROM tasks JOIN task_records ON task_records.task_id = tasks.id
-                           JOIN conversations ON conversations.url = tasks.conversation_url
-                           JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-                           WHERE lower(conversations.repository) || '#' || conversations.number
-                             IN (SELECT value FROM json_each(?))
-                             AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
-                           ORDER BY tasks.rowid''',
-                        (json.dumps(page['issues']), json.dumps(self.repositories)),
-                    )
-                ]
-                return {'id': id, 'title': page['title'], 'state': page['state'], 'records': records}
+                parts = []
+                for page in current_subjects(db, self.repositories):
+                    if page['slug'] != match[9]:
+                        continue
+                    records = [
+                        dict(row)
+                        for row in db.execute(
+                            '''SELECT 'task:' || tasks.id AS id, conversations.number,
+                                      COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
+                                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
+                               FROM tasks JOIN task_records ON task_records.task_id = tasks.id
+                               JOIN conversations ON conversations.url = tasks.conversation_url
+                               JOIN triggers AS origin ON origin.identity = tasks.trigger_id
+                               WHERE lower(conversations.repository) || '#' || conversations.number
+                                 IN (SELECT value FROM json_each(?))
+                                 AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
+                               ORDER BY tasks.rowid''',
+                            (json.dumps(page['issues']), json.dumps(self.repositories)),
+                        )
+                    ]
+                    parts.append({key: page[key] for key in ('repository', 'title', 'state')} | {'records': records})
+                return {'id': id, 'parts': parts} if parts else None
             return self._event(db, id, match[6], match[7])
 
     def _conversation(self, db, id, number):
@@ -230,6 +229,7 @@ class RepositoryObjects:
         return {
             'id': id,
             'type': 'task',
+            'repository': task['repository'].casefold(),
             'state': 'closed' if task['closed_at'] else 'open',
             'closed_reason': task['closed_reason'] if task['closed_at'] else None,
             'created_at': task['created_at'],

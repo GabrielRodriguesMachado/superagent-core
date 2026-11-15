@@ -71,8 +71,8 @@ O modelo recebe seis ferramentas próprias de leitura:
 - `conversation_events`: ID da conversa em análise (`conversation:<número>`), eventos ordenados e decisões anteriores. Cada evento informa tipo, autor, decisão, motivo, título e corpo.
 - `open_tasks`: `id` no formato `task:<id no banco>`, `number` da conversa, `title` da issue, `request` de origem e `pr_number` ou nulo.
 - `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
-- `memory_index`: páginas de assunto atuais do grupo, com `id` (`subject:<slug>`), `title`, `description`, `records` (quantidade de issues) e `repositories`.
-  O campo `repositories` lista os repositórios das `issues` da página, em ordem alfabética e sem repetição.
+- `memory_index`: um item por parte atual de assunto do grupo, com `id` (`subject:<slug>`), `repository`, `title`, `description` e `records`.
+  `repository` identifica quem gravou a parte, mesmo sem issues; `records` conta as issues da parte.
 - `recall(id)`: um objeto lido pelo ID no banco do núcleo, sem consultar GitHub ou BB.
   Assuntos e tarefas usam o grupo; conversas e eventos usam o repositório do passo.
 - `search_tasks(query)`: até cinco tarefas abertas ou encerradas do repositório, encontradas por texto.
@@ -130,8 +130,8 @@ A consulta não escreve no banco, e cada chamada usa uma conexão somente leitur
 | ID | Campos do objeto |
 | --- | --- |
 | `conversation:<número>` | `id`, `type`, `number`, `kind`, `title`, `task`, `events`, `omitted_events`, `decisions`. |
-| `task:<id no banco>` | `id`, `type`, `state`, `closed_reason`, `created_at`, `closed_at`, `origin_conversation`, `origin_event`, `request`, `pr_number`, `pr_conversation`, `last_summary`, `record`. |
-| `subject:<slug>` | `id`, `title`, `state`, `records` (lista de `id`, `number` e `title` das tarefas com ficha). |
+| `task:<id no banco>` | `id`, `repository`, `type`, `state`, `closed_reason`, `created_at`, `closed_at`, `origin_conversation`, `origin_event`, `request`, `pr_number`, `pr_conversation`, `last_summary`, `record`. |
+| `subject:<slug>` | `id` e `parts`; cada parte contém `repository`, `title`, `state` e `records` (lista de `id`, `number` e `title` das tarefas com ficha). |
 | `event:<kind>:<external_id>` | `id`, `type`, `kind`, `author`, `created_at`, `conversation`, `title`, `text`. |
 
 `type` é `conversation`, `task` ou `event`. Uma referência `#47` corresponde a `conversation:47`, seja issue ou PR.
@@ -146,7 +146,9 @@ Cada registro contém `id`, `kind`, `author`, `created_at` e `text`, com até 30
 `decisions` contém `action`, `reason`, `question` e `created_at`, em ordem de gravação.
 `reason` e `question` têm até 300 caracteres; valores nulos permanecem nulos.
 
-A tarefa informa `record` com a ficha de `task_records`, ou nulo quando não existe ficha.
+O assunto reúne as partes atuais dos repositórios configurados; remover uma parte não remove as demais.
+Cada parte lista somente fichas dos repositórios configurados, sem alterar suas referências em `issues`.
+A tarefa informa seu `repository` e `record` com a ficha de `task_records`, ou nulo quando não existe ficha.
 A tarefa informa `state` como `open` ou `closed`. Na tarefa aberta, `closed_reason` e `closed_at` são nulos.
 `request` contém até 300 caracteres do texto visível do evento de origem, inclusive quando a origem é um comentário.
 Se a tarefa pertence ao repositório do passo, `origin_conversation` e `origin_event` permitem seguir a origem.

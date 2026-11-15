@@ -689,7 +689,8 @@ def test_api_writes_records_versions_and_removals(reading, database, memory_api)
     status, saved = memory_api('GET', '/memory/records/owner/project/1', token=read_token)
     assert status == 200 and saved['change'] == updated['change'] and saved['issue'] == 1
     assert memory_api('GET', '/memory/subjects/ci', token=read_token)[0] == 404
-    status, page = memory_api('GET', '/memory/subjects/deploy', token=read_token)
+    status, parts = memory_api('GET', '/memory/subjects/deploy', token=read_token)
+    (page,) = parts
     assert status == 200 and page['issues'] == ['owner/project#999']
 
 
