@@ -1,0 +1,88 @@
+# Banco e cópias
+
+## Para que serve
+
+O estado do núcleo fica em um arquivo SQLite: eventos, tarefas, efeitos com recibos, decisões e memória.
+O laço pode fazer cópias agendadas desse arquivo.
+
+## Como funciona hoje
+
+### Tabelas
+
+SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`,
+`router_decisions`, `router_failures`, `router_decision_events`, `router_requeues`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`,
+`repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records` e `subject_versions`.
+
+- `effects`: um índice único parcial mantém um único `spawn` por tarefa.
+  Os efeitos `comment`, `push` e `pr` guardam conteúdo, chave de deduplicação e dependência.
+  Os efeitos `tell` guardam `tell_plan`, com a decisão persistida de exigir plano.
+- `effect_triggers` vincula cada Trigger a um único efeito, incluindo o Trigger que originou cada tarefa.
+- `tasks` guarda `pr_number` e `last_delivered_commit`.
+  Cada tarefa nova grava o `approval` da configuração. Alterações posteriores da configuração não mudam esse valor.
+  Enquanto a tarefa está aberta, `closed_at` e `closed_reason` são nulos.
+- `triggers` guarda os tipos de evento do PR, `task_id`, `path` e `line`.
+- `plan_revisions`: a revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interaction_id` nulo.
+  `approval_effect_id` vincula a revisão ao efeito `tell` de aprovação.
+- `router_decisions.publication_required`: perguntas e decisões inválidas gravam esse campo como 1; o recibo confirma a publicação.
+- `router_failures` guarda `publication_required`, `receipt` e `publication_error`.
+- `watchdog_occurrences`: cada ocorrência guarda tarefa, motivo, início UTC, encerramento, detalhes e efeito de aviso.
+  Um índice parcial permite somente uma ocorrência aberta por tarefa e motivo.
+  O motivo `uncertain_effect` é a exceção: ele aceita várias ocorrências abertas por tarefa.
+- `worker_summaries` guarda tarefa, turno, efeito de comentário e resposta final limitada.
+  Também guarda estado, modelo, instante da chamada, resumo ou erro. A chave primária é `(task_id, turn_seq)`.
+  Essa persistência permite aguardar o `route` e impede repetir a chamada do mesmo turno após reiniciar o processo.
+
+### Versão do esquema
+
+Ao abrir o banco para escrita, o núcleo aplica as migrações explícitas de `superagent/store.py`, em ordem, até `SCHEMA_VERSION`.
+As migrações preservam os registros e os vínculos existentes.
+Versões desconhecidas são recusadas.
+
+### Cópias agendadas
+
+Para habilitar cópias locais, informe a pasta de destino ao `run`:
+
+```sh
+.venv/bin/python -m superagent.cli run --config config.toml --database superagent.sqlite3 \
+  --interval 60 --backup-dir backups --backup-interval 86400 --backup-keep 7
+```
+
+O núcleo verifica as cópias na partida e no início de cada volta do laço.
+Ele copia quando não há cópia ou quando a mais nova atinge o intervalo, calculado pelo instante no nome.
+Assim, vários ciclos dentro do intervalo não geram várias cópias.
+Na partida, um banco com versão anterior a `SCHEMA_VERSION` recebe uma cópia mesmo quando há outra recente.
+Essa tentativa ocorre antes de qualquer abertura que possa migrar, inclusive a abertura do receptor de webhook.
+Se o banco ainda não existir, a verificação não cria cópia nem gera erro.
+
+A API de backup do SQLite lê uma conexão somente leitura e grava um temporário na pasta de destino.
+Após `PRAGMA integrity_check` retornar `ok`, o núcleo renomeia o temporário de forma atômica.
+O nome inclui o instante UTC e a versão copiada: `state-20261115T030000Z-v29.sqlite3`.
+Após concluir uma cópia, o núcleo mantém as N mais novas e apaga as anteriores.
+Somente arquivos com esse padrão e instante válido entram na rotação; outros arquivos permanecem intactos.
+
+Uma cópia concluída gera uma linha JSON da etapa `backup`, com `result.file`, `result.size` em bytes e `result.schema_version`.
+
+### Restauração
+
+Para restaurar: pare o núcleo, copie o arquivo escolhido sobre o caminho informado em `--database` e inicie o núcleo.
+
+## Configuração
+
+`--backup-dir DIR` habilita as cópias e cria a pasta quando necessário.
+`--backup-interval SEGUNDOS` aceita inteiro positivo e tem padrão 86400.
+`--backup-keep N` aceita inteiro positivo e tem padrão 7.
+Sem `--backup-dir`, o núcleo não faz cópias; informar intervalo ou retenção sem essa opção causa erro de argumentos.
+
+## Falhas e limites
+
+Uma falha gera uma linha dessa etapa com `error`, remove o temporário e permite que as outras etapas continuem.
+A volta seguinte verifica novamente a necessidade de cópia pela regra do intervalo.
+A política de falhas das outras etapas permanece igual.
+Uma falha da cópia anterior à migração também não bloqueia a abertura do banco.
+
+## Onde está no código
+
+- `superagent/store.py`: esquema, migrações, `SCHEMA_VERSION` e abertura do banco.
+- `superagent/backup.py`: cópia, conferência de integridade e rotação.
+- `superagent/cli.py`: opções de cópia do comando `run`.
+- `tests/test_backup.py`: testes das cópias.

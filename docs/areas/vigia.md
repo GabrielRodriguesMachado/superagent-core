@@ -1,0 +1,129 @@
+# Vigia de tarefas paradas
+
+## Para que serve
+
+O vigia avisa na issue de origem quando uma tarefa aberta precisa de intervenção humana.
+Ele vale para todas as políticas, inclusive `ignore`, e não usa modelo.
+
+## Como funciona hoje
+
+### Avisos de bloqueio
+
+O núcleo mantém os três avisos de bloqueio, separadamente por tarefa:
+
+- `thread_error`: a thread do worker está em `error`.
+- `pending_command`: existe pedido de aprovação de comando pendente na thread.
+- `uncertain_effect`: existe efeito da tarefa em `uncertain`, exceto efeitos de aviso do próprio vigia.
+
+Para esses três motivos, o prazo começa na primeira observação pelo núcleo, em UTC, e persiste entre execuções.
+Quando o motivo dura `stale_minutes` ou mais, o núcleo reserva um único efeito `comment` por ocorrência.
+Dois motivos simultâneos geram avisos separados. Vários comandos pendentes compartilham uma ocorrência; mudanças nessa lista não geram outro aviso enquanto ela permanecer aberta.
+Efeitos incertos novos, observados juntos, compartilham uma ocorrência e seu prazo.
+Efeitos observados depois recebem outra ocorrência, sem herdar o prazo nem depender da resolução dos efeitos anteriores.
+Cada aviso cita os efeitos do grupo ainda incertos na preparação e seus comandos `retry`.
+Um efeito já avisado não recebe outro aviso enquanto continuar incerto.
+
+Quando uma consulta confirma que o motivo desapareceu, a ocorrência fecha.
+Uma falha de consulta não confirma o desaparecimento e mantém a ocorrência anterior.
+Se o motivo voltar após o encerramento, uma ocorrência nova começa com outro prazo, inclusive quando a anterior já gerou aviso.
+Para efeitos incertos, cada ocorrência fecha quando nenhum efeito do seu grupo permanece em `uncertain`.
+O encerramento da tarefa impede novas ocorrências e avisos, inclusive avisos pendentes; o próximo despacho fecha as ocorrências abertas.
+
+### Cabeça do PR diferente do commit entregue
+
+O motivo `pr_head_diverged` acompanha a cabeça do PR quando ela difere do último commit entregue pela tarefa.
+Se a cabeça corresponder ao commit do efeito `push` aceito mais recente da própria tarefa, o vigia não abre nem mantém essa ocorrência e não publica o aviso.
+Isso inclui o intervalo em que o push foi aceito, mas o comentário da entrega ainda não tem recibo; o aviso de efeito incerto permanece independente.
+A ingestão reutiliza a leitura e a classificação existentes do PR, sem alterar os critérios de adoção.
+O aviso distingue atualização do GitHub à espera de adoção de commit de outra origem e cita os dois commits.
+O prazo começa na primeira observação persistida daquela cabeça divergente.
+Quando a divergência dura `stale_minutes` ou mais, o vigia reserva um efeito `comment` para a issue de origem pelo fluxo existente.
+Cada tarefa recebe no máximo um aviso por commit da cabeça, inclusive após reinícios ou quando um commit já avisado reaparece.
+Se a cabeça mudar, a ocorrência anterior fecha e começa outro prazo.
+Se a cabeça corresponder ao commit entregue, inclusive após adoção, ou a tarefa encerrar, a ocorrência fecha.
+Uma falha de consulta mantém a observação anterior; uma adoção concluída fecha a ocorrência mesmo se uma consulta posterior falhar.
+O motivo não altera o acompanhamento de CI, o tratamento de conflitos nem as tentativas de adoção.
+
+### Lembretes de espera por uma pessoa
+
+O vigia também acompanha dois motivos de espera por uma pessoa:
+
+- `pending_plan`: a revisão mais recente de uma tarefa `before_code` tem comentário publicado, sem aprovação pedida.
+  O prazo de `stale_minutes` começa quando o efeito desse comentário recebe confirmação de publicação.
+  O lembrete sai uma vez por revisão e cita seu número.
+  Ele orienta aprovar com um comentário contendo somente `/aprovar`, ou comentar para pedir revisão.
+  Uma revisão nova encerra a ocorrência anterior e reinicia o prazo quando seu comentário é publicado.
+  Uma aprovação pedida encerra a ocorrência, mesmo enquanto sua entrega ao worker estiver pendente ou incerta.
+  A regra vale para planos por interação e por mensagem.
+- `stale_pr`: a tarefa tem PR aberto e não registra atividade por `pr_stale_minutes`.
+  A chave opcional aceita somente inteiro maior que zero. Sem ela, o lembrete de PR fica desligado.
+  O prazo considera os eventos da issue e do PR, além da criação ou atualização dos efeitos da tarefa.
+  Avisos do vigia e sua reingestão como comentários do agente não contam como atividade.
+  Eventos editados com data antiga reiniciam o prazo na observação quando essa data não avança o início da ocorrência.
+  O lembrete cita o número do PR e orienta revisar, comentar nele ou fazer o merge.
+  Cada período de inatividade gera um lembrete. Atividade nova encerra a ocorrência e inicia outro prazo.
+  O estado do PR usa o encerramento registrado pela ingestão, sem consulta adicional do vigia ao GitHub.
+
+Os dois lembretes usam ocorrências persistidas e efeitos `comment` com recibo, como os três avisos existentes.
+Um lembrete já enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar; tarefas encerradas continuam sem envio.
+Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
+
+### Onde o vigia roda
+
+O `sync` aproveita o estado, o log de erro e os comandos que já consulta no BB.
+Somente para threads em erro, ele acrescenta uma consulta de interações para detectar comandos pendentes simultâneos.
+O `dispatch` observa efeitos incertos no banco, confere o prazo das ocorrências e envia os comentários pelo fluxo existente.
+Ele observa novamente após o envio para registrar efeitos que acabaram de ficar incertos.
+Essas avaliações não consultam BB, GitHub ou modelo. Somente a publicação e a reconciliação do aviso usam GitHub.
+Assim, cada ciclo de `run` executa o vigia; os comandos avulsos `sync` e `dispatch` mantêm o mesmo fluxo, sem comando novo.
+O `sync` registra observações, mas não publica. Execute o `dispatch` para preparar e enviar avisos, como os outros comentários.
+O comando `tasks` mostra `stalled_reasons`, com `reason` e `first_seen_at`, usando somente leitura do banco.
+
+### Textos dos avisos
+
+Os textos dos avisos informam a situação, o início observado e a ação humana.
+Todos os motivos mostram o início em `DD/MM/AAAA às HH:MM UTC`, convertido para UTC, sem alterar o valor gravado no banco:
+
+- Thread em erro: “A thread está em erro desde 13/11/2026 às 02:31 UTC”, com a causa registrada em bloco de código.
+  Se nenhum turno começou, o texto orienta corrigir a causa e executar `recover TASK_ID --requester LOGIN --config CONFIG --database BANCO`.
+  Nos demais casos, orienta enviar uma mensagem à thread no BB.
+  Se a leitura do log falhar, o aviso informa que a causa está indisponível e não sugere `recover`.
+- Comando pendente: “A tarefa aguarda aprovação de comando desde 13/11/2026 às 02:31 UTC”, seguido do comando em bloco de código.
+  O texto orienta aprovar ou negar no BB. Acima de 2000 caracteres, o comando termina com `[comando cortado pelo limite do vigia]`.
+  O bloco usa delimitadores maiores que os delimitadores presentes no comando; seu conteúdo permanece dado externo.
+- Efeito incerto: “A tarefa tem efeito incerto desde 13/11/2026 às 02:31 UTC”, com tipo e `retry EFFECT_ID --requester LOGIN --config CONFIG --database BANCO`.
+  O texto pede conferir o resultado antes de solicitar a nova tentativa.
+
+Substitua `LOGIN`, `CONFIG` e `BANCO` pelos valores da instalação ao executar os comandos sugeridos.
+O vigia omite valores exatos das credenciais conhecidas do ambiente e credenciais embutidas em URLs antes de preparar o aviso.
+Ele não altera argumentos apenas pelo nome da opção.
+Cada comentário termina com `<!-- superagent-effect: ID -->` e usa recibo, reconciliação e limite da API comuns.
+Se a resposta da publicação se perder, o próximo despacho adota o comentário pelo marcador, sem republicar.
+
+## Configuração
+
+A tabela `[watchdog]` é obrigatória, sem valor padrão:
+
+```toml
+[watchdog]
+stale_minutes = 30
+# Opcional; sem esta chave, o lembrete de PR fica desligado.
+# pr_stale_minutes = 1440
+```
+
+`stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.
+
+## Falhas e limites
+
+Se não houver recibo, o efeito continua incerto e exige `retry` humano; não há repetição automática.
+Um aviso incerto não gera outro aviso e não bloqueia a entrega do worker.
+
+O vigia nunca aprova comandos, executa `recover` ou `retry`, nem faz merge.
+Ele não cobre pedidos de alteração de arquivos, ausência genérica de progresso ou tarefas encerradas.
+Não há e-mail, Slack, resumo diário ou recuperação automática.
+
+## Onde está no código
+
+- `superagent/watchdog.py`: observações, ocorrências, prazos e textos dos avisos.
+- `superagent/plans.py` e `superagent/dispatch.py`: chamadas do vigia em `sync` e `dispatch`.
+- `tests/test_watchdog.py`, `tests/test_watchdog_pr_head.py`, `tests/test_watchdog_reminders.py` e `tests/test_summary_watchdog.py`: testes da área.

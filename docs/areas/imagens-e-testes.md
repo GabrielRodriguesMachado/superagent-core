@@ -1,0 +1,89 @@
+# Imagens e testes
+
+## Para que serve
+
+Esta área descreve como o repositório é testado, no CI e na máquina de quem altera, e as imagens Docker que ele constrói.
+
+## Como funciona hoje
+
+### CI
+
+O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
+O workflow `.github/workflows/ci.yml` roda somente em pull requests.
+Os jobs `pytest` e `ruff` usam a variável do repositório `CI_RUNNER` para escolher o executor.
+Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.
+Defina `CI_RUNNER` como `superagent-ci` para usar a etiqueta do executor próprio.
+Apagar a variável devolve o CI às máquinas do GitHub, sem alterar o workflow.
+A ação oficial `astral-sh/setup-uv` instala uv 0.12.19, que fornece Python 3.12 sem depender do Python do sistema.
+O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.
+Esse workflow continua em `ubuntu-latest`, independentemente de `CI_RUNNER`.
+Ele constrói `app-core`, `app` e `tests`, verifica `--help` nas duas imagens de aplicação e executa a suíte completa na imagem `tests`.
+A suíte roda sem rede, com `/tmp` em memória e permissão de execução (`--tmpfs /tmp:exec`).
+O workflow não publica imagens e não integra os checks obrigatórios da `main`, pois não roda em todos os pull requests.
+
+### Comandos locais
+
+```sh
+uv run --frozen --all-groups python -m pytest -q
+uv run --frozen --all-groups ruff check .
+uv run --frozen --all-groups ruff format .
+docker build --target tests -t superagent-core-tests .
+docker run --rm --network none --tmpfs /tmp:exec superagent-core-tests
+docker build --target app -t superagent-core-app .
+docker build --target app-core -t superagent-core-app-core .
+docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
+  dispatch --config /data/config.toml --database /data/superagent.sqlite3
+```
+
+O alvo padrão `tests` e o CI instalam todos os grupos e executam a suíte completa com Python 3.12 e o lock de dependências.
+A suíte roda em paralelo por padrão no CI, no comando acima e na imagem `tests`.
+A opção `addopts = "-n auto"` em `pyproject.toml` centraliza essa configuração.
+Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -q -n 0`.
+
+### Regras da suíte
+
+Cada teste deve ser independente, com pasta, banco, porta e variáveis de ambiente próprios, sem depender da ordem de execução.
+Um teste que falha só de vez em quando é um defeito e deve ser corrigido assim que aparecer.
+Não é aceito repetir a execução até passar, marcar o teste para ser ignorado nem aumentar o tempo de espera sem identificar a causa.
+Quem encontrar a falha deve registrar o teste, a mensagem e a causa na correção.
+
+A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
+O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
+Os testes de queda encerram o despacho após criar a thread ou entregar a mensagem simulada e verificam a recuperação do recibo.
+
+### Imagens
+
+O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.49.0`.
+Ele mantém as dependências do grupo `router` e suporta todas as políticas.
+O alvo `app-core` contém os mesmos executáveis, mas não instala o grupo `router`; use as políticas `explicit`, `candidate` ou `ignore`.
+Nos dois alvos, `uv` e `npm` ficam nos estágios de construção; as imagens finais recebem os artefatos instalados, sem essas ferramentas.
+O alvo `tests` mantém o `uv` e todos os grupos de dependências.
+`BB_DATA_DIR` aponta para `/var/lib/superagent/bb`; `BB_SERVER_URL` deve ser fornecido na execução.
+O banco deve ficar em um volume persistente. `ingest`, `sync` e `dispatch` executam somente um ciclo.
+Para manter o laço ativo e reiniciar após uma falha inesperada:
+
+```sh
+docker run -d --name superagent-core --restart unless-stopped \
+  -e BB_SERVER_URL -e SUPERAGENT_GITHUB_TOKEN -v "$PWD:/data" superagent-core-app \
+  run --config /data/config.toml --database /data/superagent.sqlite3 --interval 60
+```
+
+Configure o prazo de parada do ambiente para permitir que o passo em andamento termine.
+
+## Configuração
+
+A variável do repositório `CI_RUNNER` escolhe o executor dos jobs `pytest` e `ruff`.
+A implantação da VPS está em [deploy/vps/](../../deploy/vps/). As regras para agentes estão em [AGENTS.md](../../AGENTS.md).
+
+## Falhas e limites
+
+- O workflow `docker.yml` não integra os checks obrigatórios da `main`.
+- O alvo `app-core` não suporta a política `router`.
+- Uma exceção inesperada encerra o laço; o ambiente deve reiniciar o contêiner.
+
+## Onde está no código
+
+- `.github/workflows/ci.yml` e `.github/workflows/docker.yml`: workflows.
+- `Dockerfile`: alvos `app-core`, `app` e `tests`.
+- `pyproject.toml`: opções da suíte e do Ruff.
+- `tests/conftest.py`, `tests/fake_bb.py` e `tests/fake_github.py`: fixtures e simuladores.
