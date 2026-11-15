@@ -578,3 +578,73 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
     (effect,) = rows(path, "effects")
     assert effect["retry_requested_by"] is effect["retry_requested_at"] is None
     assert rows(path, "plan_revisions") == []
+
+
+def test_dispatch_isolates_repository_effects(repository_issues, multi_config, database, fake_bb, fake_github):
+    from superagent.dispatch import create_tasks
+    from superagent.publication import enqueue
+
+    first = multi_config.for_repository('owner/project')
+    second = multi_config.for_repository('acme/other')
+    with connect(database) as db:
+        for config in (first, second):
+            assert create_tasks(db, config) == 1
+        tasks = db.execute('SELECT * FROM tasks ORDER BY rowid').fetchall()
+        for task in tasks:
+            enqueue(db, task['id'], 'comment', 'pending-comment', {'number': 5, 'body': 'Resposta'})
+        inflight = enqueue(db, tasks[1]['id'], 'comment', 'lost-comment', {'number': 5, 'body': 'Incerto'})
+        db.execute("UPDATE effects SET state = 'inflight' WHERE id = ?", (inflight,))
+    other_effects = [row for row in rows(database, 'effects') if row['task_id'] == tasks[1]['id']]
+    result = dispatch(first, database)
+    assert result['effects_accepted'] == 2
+    assert result['effects_pending'] == result['effects_uncertain'] == 0
+    assert result['effects_by_kind']['spawn']['accepted'] == result['effects_by_kind']['comment']['accepted'] == 1
+    assert result['tasks_failed'] == []
+    assert [row for row in rows(database, 'effects') if row['task_id'] == tasks[1]['id']] == other_effects
+    assert rows(database, 'tasks')[1] == dict(tasks[1])
+    assert {call['repository'] for call in fake_github.calls} == {'owner/project'}
+    assert [item['issue_url'] for item in fake_github.comments] == [
+        'https://api.github.com/repos/owner/project/issues/5'
+    ]
+    spawns = fake_bb.calls(['thread', 'spawn'])
+    assert len(spawns) == 1
+    assert spawns[0]['args'][spawns[0]['args'].index('--project') + 1] == 'proj_test'
+    assert fake_bb.calls(['thread', 'list']) == []
+    fake_github.calls.clear()
+    result = dispatch(second, database)
+    assert result['effects_accepted'] == 2 and result['effects_uncertain'] == 1
+    assert result['tasks_failed'] == []
+    assert {call['repository'] for call in fake_github.calls} == {'acme/other'}
+    assert fake_github.comments[-1]['issue_url'] == 'https://api.github.com/repos/acme/other/issues/5'
+    spawns = fake_bb.calls(['thread', 'spawn'])
+    assert len(spawns) == 2
+    assert spawns[1]['args'][spawns[1]['args'].index('--project') + 1] == 'proj_other'
+    saved = [row for row in rows(database, 'effects') if row['task_id'] == tasks[1]['id']]
+    assert [row['state'] for row in saved if row['id'] != inflight] == ['accepted', 'accepted']
+    assert next(row for row in saved if row['id'] == inflight)['state'] == 'uncertain'
+
+
+def test_retry_selects_effect_repository(
+    repository_issues, multi_config, config_file, database, fake_bb, fake_github, capsys
+):
+    from superagent.dispatch import create_tasks
+    from superagent.publication import enqueue
+
+    with connect(database) as db:
+        assert create_tasks(db, multi_config.for_repository('acme/other')) == 1
+        task = db.execute('SELECT * FROM tasks').fetchone()
+        spawn = db.execute("SELECT id FROM effects WHERE kind = 'spawn'").fetchone()[0]
+        comment_effect = enqueue(db, task['id'], 'comment', 'retry-comment', {'number': 5, 'body': 'Resposta'})
+        db.execute("UPDATE effects SET state = 'uncertain'")
+    for effect in (spawn, comment_effect):
+        assert (
+            cli.main(
+                ['retry', effect, '--requester', 'alice', '--config', str(config_file), '--database', str(database)]
+            )
+            == 0
+        )
+        assert json.loads(capsys.readouterr().out)['state'] == 'pending'
+    (listing,) = fake_bb.calls(['thread', 'list'])
+    assert listing['args'][listing['args'].index('--project') + 1] == 'proj_other'
+    assert {call['repository'] for call in fake_github.calls} == {'acme/other'}
+    assert [call['suffix'] for call in fake_github.calls] == ['/issues/5/comments']

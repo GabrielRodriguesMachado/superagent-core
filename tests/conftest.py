@@ -199,6 +199,25 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def multi_config(config_file):
+    config_file.write_text(config_file.read_text() + '\n[repositories."acme/other"]\nproject = "proj_other"\n')
+    return Config.load(config_file)
+
+
+@pytest.fixture
+def repository_issues(multi_config, database, fake_github):
+    for index, (repository, _) in enumerate(multi_config.repository_projects):
+        config = multi_config.for_repository(repository)
+        ingest(config, database, clock=lambda: BASELINE, transport=fake_github.transport)
+        fake_github.issues[repository] = [
+            issue(id=100 + index, number=5, url=f'https://api.github.com/repos/{repository}/issues/5')
+        ]
+        ingest(config, database, clock=lambda: CYCLE, transport=fake_github.transport)
+    fake_github.calls.clear()
+    return database
+
+
+@pytest.fixture
 def dispatch_command(config_file, database):
     script = '''
 import sys
@@ -249,7 +268,7 @@ def candidate(database, run_cycle, monkeypatch):
 def pending_task(candidate, config):
     db = connect(candidate)
     try:
-        assert create_tasks(db, config.bb.machine, config.approval) == 1
+        assert create_tasks(db, config) == 1
     finally:
         db.close()
     return candidate

@@ -128,7 +128,7 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
     run_cycle(issues)
     db = connect(database)
     try:
-        create_tasks(db, config.bb.machine, config.approval)
+        create_tasks(db, config)
     finally:
         db.close()
     active, stopped, closed = rows(database, 'tasks')
@@ -184,10 +184,10 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
     assert output.err == ''
     assert output.out == (
         'Em andamento\n'
-        '#7 — Título atualizado — aberta há 2h 15min; sem parada registrada; PR sem atividade há 1h 0min\n'
+        'owner/project #7 — Título atualizado — aberta há 2h 15min; sem parada registrada; PR sem atividade há 1h 0min\n'
         '  https://github.com/owner/project/issues/7\n\n'
         'Paradas ou aguardando\n'
-        '#8 — Pedido 8 — plano aguardando aprovação há 45min; thread em erro há 2h 15min\n'
+        'owner/project #8 — Pedido 8 — plano aguardando aprovação há 45min; thread em erro há 2h 15min\n'
         '  https://github.com/owner/project/issues/8\n'
     )
     for options in ([], ['--format', 'json']):
@@ -211,6 +211,7 @@ def test_tasks_text_stops_for_each_reason(reason, label):
     task = {
         'id': 'task-1',
         'number': 7,
+        'repository': 'owner/project',
         'title': 'Pedido',
         'closed_at': None,
         'created_at': CYCLE.isoformat(),
@@ -219,11 +220,11 @@ def test_tasks_text_stops_for_each_reason(reason, label):
     }
     assert cli.format_tasks([task], CYCLE) == (
         'Em andamento\nNenhuma tarefa.\n\nParadas ou aguardando\n'
-        f'#7 — Pedido — {label} há 45min\n  https://github.com/owner/project/issues/7'
+        f'owner/project #7 — Pedido — {label} há 45min\n  https://github.com/owner/project/issues/7'
     )
     task['stalled_reasons'] = []
     assert cli.format_tasks([task], CYCLE) == (
-        'Em andamento\n#7 — Pedido — aberta há 0min; sem parada registrada\n'
+        'Em andamento\nowner/project #7 — Pedido — aberta há 0min; sem parada registrada\n'
         '  https://github.com/owner/project/issues/7\n\nParadas ou aguardando\nNenhuma tarefa.'
     )
 
@@ -243,13 +244,14 @@ def test_tasks_text_elapsed(since, elapsed):
     task = {
         'id': 'task-1',
         'number': 7,
+        'repository': 'owner/project',
         'title': 'Pedido',
         'closed_at': None,
         'created_at': since,
         'conversation_url': 'https://github.com/owner/project/issues/7',
         'stalled_reasons': [],
     }
-    assert f'#7 — Pedido — aberta há {elapsed}; sem parada registrada' in cli.format_tasks([task], CYCLE)
+    assert f'owner/project #7 — Pedido — aberta há {elapsed}; sem parada registrada' in cli.format_tasks([task], CYCLE)
 
 
 @pytest.mark.parametrize('title', ['Título da issue\ncom quebra', None])
@@ -257,7 +259,7 @@ def test_cli_tasks_text_issue_title_for_comment_task(title, database, config, ru
     run_cycle([issue(title=title, body='Sem menção ao agente')] if title is not None else [], [comment()])
     db = connect(database)
     try:
-        create_tasks(db, config.bb.machine, config.approval)
+        create_tasks(db, config)
     finally:
         db.close()
     (task,) = rows(database, 'tasks')
@@ -266,7 +268,7 @@ def test_cli_tasks_text_issue_title_for_comment_task(title, database, config, ru
     assert cli.main(['tasks', '--database', str(database), '--format', 'text']) == 0
     output = capsys.readouterr()
     expected_title = 'Título da issue com quebra' if title is not None else 'Título não registrado'
-    assert f'#7 — {expected_title} — aberta há ' in output.out
+    assert f'owner/project #7 — {expected_title} — aberta há ' in output.out
     assert task['id'] not in output.out
     assert not output.err
 
@@ -397,3 +399,64 @@ def test_ci_fix_attempts_required_positive_integer(config_file, capsys, tmp_path
     assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 1
     assert 'ci_fix_attempts' in capsys.readouterr().err
     assert not database.exists()
+
+
+def test_repository_configuration_preserves_file_order(multi_config, config_file):
+    config_file.write_text(config_file.read_text() + '\n[repositories."aaa/third"]\nproject = "proj_third"\n')
+    config = Config.load(config_file)
+    assert config.repository_projects == (
+        ('owner/project', 'proj_test'),
+        ('acme/other', 'proj_other'),
+        ('aaa/third', 'proj_third'),
+    )
+
+
+@pytest.mark.parametrize(
+    'table',
+    [
+        '[repositories."acme/other"]',
+        '[repositories."acme/other"]\nproject = "proj_other"\nunknown = true',
+        '[repositories."OWNER/PROJECT"]\nproject = "proj_other"',
+        '[repositories."acme/other"]\nproject = "proj_other"\n[repositories."ACME/OTHER"]\nproject = "duplicate"',
+    ],
+)
+def test_repository_configuration_rejects_invalid_entries(config_file, table):
+    config_file.write_text(config_file.read_text() + '\n' + table)
+    with pytest.raises(SuperagentError):
+        Config.load(config_file)
+
+
+def test_requeue_requires_repository_and_selects_its_conversation(
+    repository_issues,
+    config_file,
+    database,
+    capsys,
+    fake_bb,
+    fake_github,
+):
+    config_file.write_text(
+        config_file.read_text().replace('policy = "explicit"', 'policy = "router"')
+        + '''
+[router]
+model = "anthropic:claude-haiku-5-5"
+daily_event_limit = 10
+cycle_event_limit = 10
+input_price_per_mtok = 0
+output_price_per_mtok = 0
+'''
+    )
+    with connect(database) as db:
+        db.execute("UPDATE triggers SET decision = 'ignored', reason = 'router_ignore'")
+    original = rows(database, 'triggers')
+    args = ['requeue', '5', '--requester', 'alice', '--config', str(config_file), '--database', str(database)]
+    assert cli.main(args) == 1
+    assert '--repository' in capsys.readouterr().err
+    assert rows(database, 'triggers') == original
+    assert cli.main([*args, '--repository', 'ACME/OTHER']) == 0
+    capsys.readouterr()
+    first, second = rows(database, 'triggers')
+    assert first == original[0]
+    assert second['conversation_url'] == 'https://api.github.com/repos/acme/other/issues/5'
+    assert second['decision'] == 'router_pending'
+    assert rows(database, 'router_requeues')[0]['conversation_url'] == second['conversation_url']
+    assert fake_bb.calls() == fake_github.calls == []

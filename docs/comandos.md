@@ -27,6 +27,21 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 `approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
 
+## Seleção do repositório
+
+`ingest`, `route`, `dispatch`, `usage`, `requeue` e `forget` aceitam `--repository NOME`.
+Com vários repositórios configurados, a opção é obrigatória.
+O nome deve corresponder a um repositório configurado, sem diferenciar maiúsculas.
+Com um único repositório, omitir a opção seleciona esse repositório.
+
+```sh
+uv run python -m superagent.cli requeue 5 --repository acme/outro --requester alice --config config.toml --database superagent.sqlite3
+```
+
+`run` percorre todos os repositórios. `tasks` mostra o repositório de cada tarefa em JSON e texto.
+`retry` seleciona automaticamente a configuração do repositório do efeito, inclusive o projeto BB e o endereço GitHub.
+`recover` seleciona a configuração do repositório da tarefa. Ambos exigem que o repositório esteja configurado.
+
 ## retry
 
 `retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito em `uncertain`.

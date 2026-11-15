@@ -521,7 +521,7 @@ def test_healthy_cycle_only_reads_message_plan_log(worker, config, database, fak
     after_bb, after_gh = calls()
     actual = (after_bb[len(before_bb) :], after_gh[len(before_gh) :])
     monkeypatch.setattr(watchdog, 'observe', lambda *args: None)
-    monkeypatch.setattr(watchdog, 'evaluate', lambda *args: None)
+    monkeypatch.setattr(watchdog, 'evaluate', lambda *args, **kwargs: None)
     cycle(config, database, 31)
     plain_bb, plain_gh = calls()
     assert actual == (plain_bb[len(after_bb) :], plain_gh[len(after_gh) :])

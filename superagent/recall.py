@@ -88,7 +88,7 @@ def limited(text, limit):
 class RepositoryObjects:
     def __init__(self, database, config):
         self.database = Path(database)
-        self.repository = config.repository.casefold()
+        self.repository = config.memory_repository.casefold()
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
 
     def memory_index(self):

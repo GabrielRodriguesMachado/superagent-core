@@ -161,7 +161,7 @@ def test_each_readiness_condition_blocks(ready, database, config, fake_bb, fake_
     else:
         run_cycle(comments=[comment(body='Ajuste o plano')])
         db = connect(database)
-        create_tells(db, config.ci_fix_attempts)
+        create_tells(db, config.ci_fix_attempts, config.repository)
         with db:
             db.execute("UPDATE effects SET state = ? WHERE kind = 'tell'", (condition.removeprefix('tell_'),))
         db.close()
@@ -480,7 +480,7 @@ def test_preparation_rechecks_local_readiness_after_external_reads(
             else:
                 run_cycle(comments=[comment(body='Novo requisito')])
                 db = connect(database)
-                create_tells(db, config.ci_fix_attempts)
+                create_tells(db, config.ci_fix_attempts, config.repository)
                 db.close()
         return response
 
@@ -541,7 +541,7 @@ def test_delivery_preparation_failure_does_not_block_other_tasks(
     )
     run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
     db = connect(database)
-    assert create_tasks(db, config.bb.machine, config.approval) == 1
+    assert create_tasks(db, config) == 1
     db.close()
     third = rows(database, 'tasks')[-1]
     (third_effect,) = [effect for effect in rows(database, 'effects') if effect['task_id'] == third['id']]

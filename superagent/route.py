@@ -83,7 +83,7 @@ def conversation_context(db, conversation_url, config):
         "events": events,
         "decisions": decisions,
         "open_tasks": tasks,
-        "notes": repository_notes(db, repository),
+        "notes": repository_notes(db, config.memory_repository.casefold()),
         "objects": RepositoryObjects(db.execute("PRAGMA database_list").fetchone()[2], config),
     }
     requeue_request = db.execute(

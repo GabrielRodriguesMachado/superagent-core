@@ -162,7 +162,7 @@ def test_unaccepted_push_does_not_suppress_divergence(delivered, database, updat
     assert poll(delivered, database, update_feed)['tasks_failed'] == []
     db = store.connect(database)
     try:
-        watchdog.evaluate(db, 30, at(1801))
+        watchdog.evaluate(db, 30, at(1801), repository=delivered.repository)
     finally:
         db.close()
     (notice,) = notices(database)
@@ -239,7 +239,7 @@ def test_task_closure_prevents_queued_notice(delivered, database, fake_github, u
     before = len(fake_github.comments)
     db = store.connect(database)
     try:
-        watchdog.evaluate(db, 30, at(1801))
+        watchdog.evaluate(db, 30, at(1801), repository=delivered.repository)
         assert notices(database)[0]['state'] == 'pending'
         if close_reason == 'issue_closed':
             with db:

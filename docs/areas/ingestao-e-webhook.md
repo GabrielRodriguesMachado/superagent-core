@@ -8,6 +8,9 @@ Com o receptor, as entregas de webhook são a fonte principal, e a consulta das 
 
 ## Como funciona hoje
 
+Cada repositório mantém sua referência inicial, cursor e prazo de consulta.
+Com vários repositórios configurados, o comando individual `ingest` exige `--repository NOME`.
+
 ### Políticas
 
 - `ignore`: termina com sucesso antes de abrir o banco ou preparar a consulta. Não exige token nem altera arquivos.
@@ -61,7 +64,9 @@ Ele aceita `POST /github`. Outro caminho recebe 404; outro método nesse caminho
 O corpo tem limite de 5 MB (5.000.000 bytes); acima disso, recebe 413.
 O receptor exige `Content-Length`; tamanho inválido, cabeçalhos de identificação ausentes ou transferência chunked recebem 400.
 Antes de interpretar o conteúdo, confere `X-Hub-Signature-256` por HMAC SHA-256 e comparação em tempo constante.
-Assinatura ausente ou inválida recebe 401. JSON inválido ou `repository.full_name` diferente do repositório configurado recebe 422.
+Assinatura ausente ou inválida recebe 401.
+JSON inválido ou `repository.full_name` ausente dos repositórios configurados recebe 422.
+A comparação ignora maiúsculas. Cada entrega aceita é gravada com seu próprio repositório normalizado em minúsculas.
 Essas rejeições não gravam entregas. O segredo não entra no banco, nos logs nem nas mensagens de erro.
 
 Uma entrega válida grava `X-GitHub-Delivery`, `X-GitHub-Event`, conteúdo e instante de recebimento em `webhook_deliveries`.

@@ -7,6 +7,9 @@ Cada escrita é um efeito com registro antes do envio, recibo e conferência.
 
 ## Como funciona hoje
 
+O despacho prepara e publica somente entregas do repositório selecionado.
+As chamadas ao GitHub usam o endereço desse repositório, mesmo quando outros compartilham o banco.
+
 ### Quando uma entrega acontece
 
 Em `before_code`, a entrega exige que a revisão mais recente tenha aprovação `accepted`.

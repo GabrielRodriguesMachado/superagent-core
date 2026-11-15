@@ -66,7 +66,7 @@ def format_tasks(tasks, now):
         url = task["conversation_url"].replace("https://api.github.com/repos/", "https://github.com/", 1)
         title = " ".join((task["title"] or "").split()) or "Título não registrado"
         groups["Paradas ou aguardando" if stopped else "Em andamento"].append(
-            f"#{task['number']} — {title} — {'; '.join(details)}\n  {url}"
+            f"{task['repository']} #{task['number']} — {title} — {'; '.join(details)}\n  {url}"
         )
     return "\n\n".join(f"{heading}\n" + "\n".join(lines or ["Nenhuma tarefa."]) for heading, lines in groups.items())
 
@@ -90,7 +90,10 @@ def run(
         raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
     stopped = False
     wake = Event()
-    reconciliation = Reconciliation(reconcile_interval) if webhook_port is not None else None
+    configs = [config.for_repository(name) for name, _ in config.repository_projects]
+    reconciliations = (
+        {item.repository: Reconciliation(reconcile_interval) for item in configs} if webhook_port is not None else {}
+    )
     server = None
     thread = None
 
@@ -122,25 +125,35 @@ def run(
         backup_step(before_migration=True)
         if webhook_port is not None:
             try:
-                server = WebhookServer(webhook_port, database, config.repository, secret, wake)
+                server = WebhookServer(
+                    webhook_port,
+                    database,
+                    config.memory_repository,
+                    secret,
+                    wake,
+                    repositories=[item.repository for item in configs],
+                )
                 thread = server.start()
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
         while not stopped:
             backup_step()
-            if reconciliation is not None:
+            if reconciliations:
                 wake.clear()
             for step, function, args in (
-                ("ingest", ingest, (config, database)),
-                *((("route", route, (config, database)),) if config.policy == "router" else ()),
+                *(("ingest", ingest, (item, database)) for item in configs),
+                *((("route", route, (item, database)) for item in configs) if config.policy == "router" else ()),
                 ("sync", sync, (database,)),
-                ("dispatch", dispatch, (config, database)),
+                *(("dispatch", dispatch, (item, database)) for item in configs),
             ):
                 if stopped:
                     break
+                repository = {} if step == "sync" else {"repository": args[0].repository}
                 try:
                     kwargs = (
-                        {"reconciliation": reconciliation} if step == "ingest" and reconciliation is not None else {}
+                        {"reconciliation": reconciliations[args[0].repository]}
+                        if step == "ingest" and reconciliations
+                        else {}
                     )
                     outcome = {"result": function(*args, **kwargs)}
                 except SuperagentError as error:
@@ -148,7 +161,10 @@ def run(
                     if hasattr(error, "ingest_result"):
                         outcome["result"] = error.ingest_result
                 print(
-                    json.dumps({"time": datetime.now(UTC).isoformat(), "step": step, **outcome}, ensure_ascii=False),
+                    json.dumps(
+                        {"time": datetime.now(UTC).isoformat(), "step": step, **repository, **outcome},
+                        ensure_ascii=False,
+                    ),
                     flush=True,
                 )
             deadline = monotonic() + interval
@@ -240,6 +256,8 @@ def main(argv=None) -> int:
     forget_parser.add_argument("--requester", required=True)
     forget_parser.add_argument("--config", required=True, type=Path)
     forget_parser.add_argument("--database", required=True, type=Path)
+    for command_parser in (ingest_parser, route_parser, dispatch_parser, usage_parser, requeue_parser, forget_parser):
+        command_parser.add_argument("--repository", help="Repositório configurado; obrigatório quando houver vários")
     args = parser.parse_args(argv)
     if args.command == "version":
         print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
@@ -265,16 +283,18 @@ def main(argv=None) -> int:
             print(str(error), file=sys.stderr)
             return 1
     try:
+        if hasattr(args, "repository"):
+            config = Config.load(args.config).for_repository(args.repository)
         if args.command == "ingest":
-            result = ingest(Config.load(args.config), args.database)
+            result = ingest(config, args.database)
         elif args.command == "route":
-            result = route(Config.load(args.config), args.database)
+            result = route(config, args.database)
         elif args.command == "usage":
-            result = usage(Config.load(args.config), args.database)
+            result = usage(config, args.database)
         elif args.command == "requeue":
-            result = requeue(Config.load(args.config), args.database, args.number, args.requester)
+            result = requeue(config, args.database, args.number, args.requester)
         elif args.command == "dispatch":
-            result = dispatch(Config.load(args.config), args.database)
+            result = dispatch(config, args.database)
         elif args.command == "sync":
             result = sync(args.database)
         elif args.command == "plans":
@@ -290,7 +310,7 @@ def main(argv=None) -> int:
         elif args.command == "notes":
             result = list_notes(args.database)
         elif args.command == "forget":
-            result = forget(Config.load(args.config), args.database, args.note, args.requester)
+            result = forget(config, args.database, args.note, args.requester)
         elif args.command == "tasks":
             result = list_tasks(args.database, include_issue=args.format == "text")
             if args.format == "text":

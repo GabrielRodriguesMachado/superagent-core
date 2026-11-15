@@ -7,6 +7,11 @@ e manda os efeitos pendentes, sempre com registro antes do envio e recibo depois
 
 ## Como funciona hoje
 
+Cada despacho trata somente o repositório selecionado, usando seu endereço do GitHub e seu projeto do BB.
+Esse filtro vale para tarefas, mensagens, recibos, entregas, vigia, threads de leitura e contadores.
+Efeitos de outros repositórios não são enviados, conferidos nem alterados, inclusive os efeitos `inflight`.
+Com vários repositórios configurados, o comando individual exige `--repository NOME`.
+
 ### O ciclo
 
 Cada execução de `dispatch` realiza um ciclo:
@@ -123,7 +128,7 @@ Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o mot
 
 ### Consulta das tarefas
 
-`tasks` lista as tarefas, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number`, `last_delivered_commit`, `closed_at`, `closed_reason` e `thread_archived_at`.
+`tasks` lista as tarefas, seu `repository`, seu `approval`, o estado do efeito `spawn`, a máquina, o erro, o id da thread, `pending_command`, `pending_file_changes`, `pr_number`, `last_delivered_commit`, `closed_at`, `closed_reason` e `thread_archived_at`.
 `effects TASK_ID` lista todos os efeitos da tarefa em JSON, sem migrar o banco nem chamar o BB.
 Um Trigger ignorado nunca cria tarefa ou efeito e não é reavaliado.
 
@@ -132,7 +137,7 @@ uv run python -m superagent.cli tasks --database superagent.sqlite3 --format tex
 ```
 
 O formato padrão continua sendo JSON; `--format json` também o seleciona explicitamente.
-O formato `text` lista somente tarefas abertas, com número, título e endereço da issue de origem, sem o identificador interno da tarefa.
+O formato `text` lista somente tarefas abertas, com repositório, número, título e endereço da issue de origem, sem o identificador interno da tarefa.
 Ele usa o título mais recente registrado no banco. Sem título disponível, mostra `Título não registrado`.
 Ele separa as tarefas em dois grupos:
 
@@ -157,7 +162,7 @@ O total incerto também inclui efeitos `inflight` ainda sem recibo.
 
 ## Configuração
 
-A máquina, o provedor e o modelo do worker vêm de `[bb]`. O modo de permissão e a rede vêm de `[machines.<nome>]`.
+O projeto do BB vem da entrada do repositório selecionado. A máquina, o provedor e o modelo do worker vêm de `[bb]`. O modo de permissão e a rede vêm de `[machines.<nome>]`.
 O modo de aprovação vem de `approval`. Essas chaves estão descritas em [configuração](../configuracao.md).
 
 ## Falhas e limites

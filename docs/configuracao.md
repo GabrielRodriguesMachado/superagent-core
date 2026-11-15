@@ -7,20 +7,39 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 
 | Chave | Obrigatória | Efeito | Detalhes |
 | --- | --- | --- | --- |
-| `repository` | sim | Repositório acompanhado, no formato `dono/nome`. | [Ingestão](areas/ingestao-e-webhook.md) |
+| `repository` | sim | Primeiro repositório acompanhado, no formato `dono/nome`. | [Ingestão](areas/ingestao-e-webhook.md) |
 | `agent_login` | sim | Conta do agente no GitHub. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `allowed_authors` | sim | Logins que podem pedir trabalho, aprovar planos e usar os comandos com `--requester` ou `--approver`. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `approval` | sim | `before_code` ou `at_pr`. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
 | `[github].policy` | sim | `ignore`, `explicit`, `candidate` ou `router`. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
 | `[watchdog]` | sim | Prazos dos avisos do vigia. | [Vigia](areas/vigia.md#configuração) |
-| `[bb]` | sim | Projeto, máquina, provedor e modelo do worker. | Abaixo |
+| `[bb]` | sim | Projeto do primeiro repositório; máquina, provedor e modelo compartilhados. | Abaixo |
+| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB. | Abaixo |
 | `[machines.<nome>]` | sim | Modo de permissão e rede de cada máquina. | Abaixo |
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
 | `[review]` | não | Liga a revisão automática. | [Revisão automática](areas/revisao-automatica.md#configuração) |
 | `[notes]` | não | Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, liga as rodadas de notas da memória. | [Memória](areas/memoria.md#configuração) |
 
 Uma configuração inválida é recusada com uma mensagem que lista as chaves a conferir.
+
+### Repositórios
+
+`repository` e `[bb].project` definem o primeiro repositório e seu projeto do BB.
+A tabela opcional acrescenta repositórios:
+
+```toml
+[repositories."acme/outro"]
+project = "proj_abc"
+```
+
+Cada entrada exige somente `project`, com texto não vazio.
+Chaves desconhecidas, projeto ausente ou vazio e repositórios repetidos são recusados.
+A comparação de repositórios ignora maiúsculas e inclui o valor de `repository`.
+A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.
+Autores, aprovação, política, máquinas, vigia, router, revisão e notas valem para todos os repositórios.
+Cada repositório mantém sua referência inicial, seus limites do router e suas rodadas de notas.
+A API, o índice e as ferramentas de memória do router usam o repositório principal.
 
 ### approval
 

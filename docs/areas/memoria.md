@@ -8,6 +8,10 @@ Só a rodada de notas escreve as fichas e as páginas de assunto. O router, o wo
 
 ## Como funciona hoje
 
+A API, o índice e as ferramentas de memória do router usam o repositório principal definido por `repository`.
+As rodadas de notas são reservadas e despachadas por repositório, no projeto BB correspondente.
+O comando `forget` exige `--repository NOME` quando há vários repositórios configurados.
+
 ### Rodadas de notas
 
 A seção opcional `[notes]` habilita uma thread que grava fichas de tarefas mescladas e páginas de assunto pela API de memória.

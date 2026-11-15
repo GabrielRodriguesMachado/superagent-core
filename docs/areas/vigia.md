@@ -7,6 +7,8 @@ Ele vale para todas as políticas, inclusive `ignore`, e não usa modelo.
 
 ## Como funciona hoje
 
+Durante o despacho, o vigia avalia e enfileira avisos somente para tarefas do repositório selecionado.
+
 ### Avisos de bloqueio
 
 O núcleo mantém os três avisos de bloqueio, separadamente por tarefa:
