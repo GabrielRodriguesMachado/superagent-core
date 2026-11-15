@@ -1,11 +1,17 @@
 import hashlib
 import hmac
 import json
+import os
+import re
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Thread
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from .recall import current_subjects, issue_record, search_tasks, task_documents
 from .store import connect
 
 BODY_LIMIT = 5_000_000
@@ -16,6 +22,7 @@ class WebhookServer(HTTPServer):
         self.database = database
         self.repository = repository.casefold()
         self.secret = secret.encode()
+        self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
         self.wake = wake
         db = connect(database)
         db.close()
@@ -44,6 +51,61 @@ class WebhookHandler(BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         # BaseHTTPRequestHandler despacha métodos desconhecidos por este caminho.
         self.respond((404 if self.path != "/github" else 405) if code == 501 else code)
+
+    def respond_json(self, status, data=None):
+        body = json.dumps(
+            data if data is not None else {'error': self.responses[status][0]}, ensure_ascii=False
+        ).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.path.startswith('/memory/'):
+            self.respond(405 if self.path == '/github' else 404)
+            return
+        url = urlsplit(self.path)
+        path = unquote(url.path)
+        subject = re.fullmatch(r'/memory/subjects/([a-z0-9-]+)', path)
+        record = re.fullmatch(r'/memory/records/([^/]+)/([^/]+)/([1-9][0-9]*)', path)
+        if not self.server.memory_token or not (path in ('/memory/index', '/memory/search') or subject or record):
+            self.respond_json(404)
+            return
+        if not hmac.compare_digest(
+            self.headers.get('Authorization', '').encode(), ('Bearer ' + self.server.memory_token).encode()
+        ):
+            self.respond_json(401)
+            return
+        repository = self.server.repository
+        with closing(sqlite3.connect(Path(self.server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            if path == '/memory/index':
+                data = [
+                    {key: page[key] for key in ('slug', 'title', 'description')} | {'records': len(page['issues'])}
+                    for page in current_subjects(db, repository)
+                ]
+            elif subject:
+                page = next((page for page in current_subjects(db, repository) if page['slug'] == subject[1]), None)
+                data = None
+                if page:
+                    data = {key: page[key] for key in ('slug', 'title', 'description', 'state', 'issues')}
+                    data['records'] = [
+                        {key: item[key] for key in ('repository', 'issue', 'title')}
+                        for number in page['issues']
+                        if (item := issue_record(db, repository, number)) is not None
+                    ]
+            elif record:
+                data = issue_record(db, record[1] + '/' + record[2], record[3])
+            else:
+                query = parse_qs(url.query).get('q', [''])[0]
+                data = [
+                    {key: item[key] for key in ('title', 'state', 'closed_reason', 'pr_number')}
+                    | {'repository': repository, 'issue': item['number']}
+                    for item in search_tasks(task_documents(db, repository), query, 5)
+                ]
+        self.respond_json(404 if data is None else 200, data)
 
     def do_POST(self):
         if self.path != "/github":

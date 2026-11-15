@@ -1,11 +1,16 @@
 import json
+import secrets
 import sqlite3
+import subprocess
 from contextlib import closing
 from dataclasses import replace
+from http.client import HTTPConnection
+from pathlib import Path
+from threading import Event
 
 import pytest
 from conftest import rows
-from helpers import MODEL, URL, decision, issue
+from helpers import MEMORY_READ_INSTRUCTION, MODEL, URL, decision, issue
 from langchain_core.messages import AIMessage, ToolMessage
 from test_router_agent import ScriptedModel, output
 
@@ -13,6 +18,7 @@ from superagent import router_agent, store
 from superagent.dispatch import dispatch, recover, worker_prompt
 from superagent.recall import RepositoryObjects, memory_document
 from superagent.route import InvalidRouterOutput, route, validate_decision
+from superagent.webhook import WebhookServer
 
 MEMORY_RULE = (
     'O campo memory traz páginas de assunto e fichas da memória do repositório, escolhidas pela triagem; '
@@ -80,6 +86,109 @@ def memory_data(database):
                 (repository, slug, 'notes', json.dumps(data) if data else None),
             )
     return database
+
+
+@pytest.fixture
+def memory_receiver(memory_data, monkeypatch, request):
+    mode = getattr(request, 'param', 'enabled')
+    token = secrets.token_hex()
+    if mode == 'disabled':
+        monkeypatch.delenv('SUPERAGENT_MEMORY_READ_TOKEN', raising=False)
+    else:
+        monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', token)
+    server = WebhookServer(0, memory_data, 'owner/project', secrets.token_hex(), Event())
+    thread = server.start()
+    try:
+        yield server.server_port, token, mode
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+@pytest.mark.parametrize('memory_receiver', ['enabled', 'missing', 'wrong', 'disabled'], indirect=True)
+@pytest.mark.parametrize(
+    'path,expected',
+    [
+        ('/memory/index', [{'slug': 'calculo', 'title': 'Cálculo', 'description': 'Descrição', 'records': 4}]),
+        (
+            '/memory/subjects/calculo',
+            {
+                'slug': 'calculo',
+                'title': 'Cálculo',
+                'description': 'Descrição',
+                'state': 'Estado atual',
+                'issues': [47, 48, 49, 999],
+                'records': [{'repository': 'owner/project', 'issue': 47, 'title': 'Histórico'}],
+            },
+        ),
+        (
+            '/memory/records/owner/project/47',
+            RECORD | {'repository': 'owner/project', 'title': 'Histórico', 'pr_number': 90},
+        ),
+        (
+            '/memory/search?q=Antigo',
+            [
+                {
+                    'repository': 'owner/project',
+                    'issue': number,
+                    'title': 'Histórico',
+                    'state': 'closed',
+                    'closed_reason': 'merged',
+                    'pr_number': 90,
+                }
+                for number in (47, 48)
+            ],
+        ),
+    ],
+)
+def test_memory_read_routes(memory_receiver, path, expected):
+    port, token, mode = memory_receiver
+    headers = (
+        {} if mode == 'missing' else {'Authorization': 'Bearer ' + (token + '-wrong' if mode == 'wrong' else token)}
+    )
+    connection = HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        connection.request('GET', path, headers=headers)
+        response = connection.getresponse()
+        assert response.status == (404 if mode == 'disabled' else 401 if mode in ('missing', 'wrong') else 200)
+        assert response.getheader('Content-Type') == 'application/json; charset=utf-8'
+        data = json.loads(response.read())
+        if mode == 'enabled':
+            assert data == expected
+    finally:
+        connection.close()
+
+
+def test_memoria_index_command(memory_receiver, monkeypatch):
+    port, _, _ = memory_receiver
+    monkeypatch.setenv('SUPERAGENT_MEMORY_URL', f'http://127.0.0.1:{port}')
+    result = subprocess.run(
+        [str(Path(__file__).resolve().parents[1] / 'deploy/worker/memoria'), 'index'],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [
+        {'slug': 'calculo', 'title': 'Cálculo', 'description': 'Descrição', 'records': 4}
+    ]
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_memory_read_instruction_in_spawn_and_recover(config, database, run_cycle, fake_bb, monkeypatch, enabled):
+    if enabled:
+        monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', secrets.token_hex())
+    else:
+        monkeypatch.delenv('SUPERAGENT_MEMORY_READ_TOKEN', raising=False)
+    run_cycle([issue()])
+    dispatch(config, database)
+    (task,) = rows(database, 'tasks')
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    fake_bb.configure(thread_status='error')
+    recovery = recover(config, database, task['id'], 'alice')
+    for prompt in (spawn['stdin'], json.loads(recovery['payload'])['message']):
+        assert (MEMORY_READ_INSTRUCTION in prompt) == enabled
 
 
 def test_memory_tools_read_current_repository_without_writes(
