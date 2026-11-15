@@ -95,6 +95,67 @@ def subject(**changes):
     }
 
 
+@pytest.mark.parametrize('count_b', [5, 6])
+def test_group_threshold_selects_one_round_and_home(history, config, database, fake_bb, fake_github, count_b):
+    config = replace(
+        config,
+        notes=replace(config.notes, every_merged_tasks=10),
+        repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')),
+    )
+    for repository, count in [('owner/project', 4), ('acme/other', count_b)]:
+        for number in reversed(range(1, count + 1)):
+            history(number, repository=repository, at=CYCLE - timedelta(minutes=10 - number))
+    assert dispatch(config.for_repository('owner/project'), database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert rows(database, 'read_threads') == []
+    expected = int(count_b == 6)
+    assert dispatch(config.for_repository('acme/other'), database, clock=lambda: CYCLE)['notes_dispatched'] == expected
+    assert dispatch(config.for_repository('owner/project'), database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert len(rows(database, 'read_threads')) == len(fake_bb.calls(['thread', 'spawn'])) == expected
+    if not expected:
+        return
+    (reading,) = rows(database, 'read_threads')
+    assert reading['repository'] == 'acme/other'
+    (sent,) = fake_bb.calls(['thread', 'spawn'])
+    assert sent['args'][sent['args'].index('--project') + 1] == 'proj_other'
+    assert {call['repository'] for call in fake_github.calls} == {'acme/other'}
+    data = json.loads(sent['stdin'][len(notes.RULES) :])
+    assert set(data) == {'home', 'tasks', 'write_token'}
+    assert data['home'] == 'acme/other'
+    assert [(task['repository'], task['issue']) for task in data['tasks']] == [
+        ('owner/project', 1),
+        ('acme/other', 1),
+        ('owner/project', 2),
+        ('acme/other', 2),
+        ('owner/project', 3),
+        ('acme/other', 3),
+        ('owner/project', 4),
+        ('acme/other', 4),
+        ('acme/other', 5),
+        ('acme/other', 6),
+    ]
+    assert all(set(task) == {'repository', 'issue', 'title', 'pr', 'request', 'summary'} for task in data['tasks'])
+
+
+def test_pending_group_round_blocks_another_repository(history, config, database, fake_bb):
+    config = replace(config, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    for number in range(1, 4):
+        history(number, repository='acme/other')
+    with store.connect(database) as db:
+        notes.reserve(db, config.for_repository('acme/other'), CYCLE)
+    (reading,) = rows(database, 'read_threads')
+    assert reading['state'] == 'pending' and reading['repository'] == 'acme/other'
+    for number in range(1, 5):
+        history(number, at=CYCLE + timedelta(minutes=1))
+    assert (
+        dispatch(config.for_repository('owner/project'), database, clock=lambda: CYCLE + timedelta(minutes=2))[
+            'notes_dispatched'
+        ]
+        == 0
+    )
+    assert rows(database, 'read_threads') == [reading]
+    assert fake_bb.calls(['thread', 'spawn']) == []
+
+
 @pytest.mark.parametrize('merged_count', [0, 2, 3])
 @pytest.mark.parametrize('has_note', [False, True])
 def test_round_requires_threshold_even_with_notes(ready, config, database, fake_bb, merged_count, has_note):
@@ -140,10 +201,18 @@ def test_running_round_and_request(ready, history, config, database, fake_bb, fa
     assert reading['effect_id'] in sent['args'][sent['args'].index('--title') + 1]
     data = json.loads(sent['stdin'][len(notes.RULES) :])
     assert data['tasks'] == [
-        {'issue': i, 'title': f'Tarefa {i}', 'pr': i + 100, 'request': 'Pedido', 'summary': ''} for i in range(1, 4)
+        {
+            'repository': 'owner/project',
+            'issue': i,
+            'title': f'Tarefa {i}',
+            'pr': i + 100,
+            'request': 'Pedido',
+            'summary': '',
+        }
+        for i in range(1, 4)
     ]
-    assert set(data) == {'repository', 'tasks', 'write_token'}
-    assert data['repository'] == 'owner/project'
+    assert set(data) == {'home', 'tasks', 'write_token'}
+    assert data['home'] == 'owner/project'
     assert reading['write_token_hash'] == hashlib.sha256(data['write_token'].encode()).hexdigest()
     with store.connect(database) as db:
         assert data['write_token'] not in '\n'.join(db.iterdump())
@@ -187,7 +256,7 @@ def test_round_without_notes(ready, config, database, fake_bb):
 def test_first_turn_failure_policy(reading, config, database, fake_bb, memory_api, mode):
     before = rows(database, 'repository_notes')
     assert memory_api('PUT', '/memory/records/owner/project/1', record())[0] == 200
-    assert memory_api('PUT', '/memory/subjects/ci', subject())[0] == 200
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject())[0] == 200
     written = {table: rows(database, table) for table in ('task_records', 'subject_versions')}
     if mode == 'error':
         fake_bb.configure(thread_status='error')
@@ -630,7 +699,7 @@ def test_next_round_requires_record_or_new_merge(
     if recorded:
         assert memory_api('PUT', '/memory/records/owner/project/1', record())[0] == 200
     if outcome == 'subject_only':
-        assert memory_api('PUT', '/memory/subjects/ci', subject())[0] == 200
+        assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject())[0] == 200
     failed = outcome in ('failed', 'failed_after_record')
     complete(fake_bb, reading, status='error' if failed else 'completed', at=CYCLE + timedelta(minutes=2))
     assert (
@@ -669,9 +738,9 @@ def test_api_writes_records_versions_and_removals(reading, database, memory_api)
         }
     ]
     for page in (subject(), subject(state='Executa lint também.')):
-        assert memory_api('PUT', '/memory/subjects/ci', page) == (200, {'ok': True})
-    assert memory_api('PUT', '/memory/subjects/deploy', subject(issues=['owner/project#999']))[0] == 200
-    assert memory_api('DELETE', '/memory/subjects/ci') == (200, {'ok': True})
+        assert memory_api('PUT', '/memory/subjects/owner/project/ci', page) == (200, {'ok': True})
+    assert memory_api('PUT', '/memory/subjects/owner/project/deploy', subject(issues=['owner/project#999']))[0] == 200
+    assert memory_api('DELETE', '/memory/subjects/owner/project/ci') == (200, {'ok': True})
     versions = rows(database, 'subject_versions')
     assert [json.loads(row['data']) if row['data'] else None for row in versions] == [
         subject() | {'slug': 'ci'},
@@ -698,8 +767,8 @@ def test_api_writes_records_versions_and_removals(reading, database, memory_api)
     'method,path,data',
     [
         ('PUT', '/memory/records/owner/project/1', record()),
-        ('PUT', '/memory/subjects/ci', subject()),
-        ('DELETE', '/memory/subjects/ci', None),
+        ('PUT', '/memory/subjects/owner/project/ci', subject()),
+        ('DELETE', '/memory/subjects/owner/project/ci', None),
     ],
 )
 @pytest.mark.parametrize(
@@ -749,7 +818,7 @@ def test_record_text_limits(reading, database, memory_api, key, length):
 @pytest.mark.parametrize('key,limit', [('title', 80), ('description', 200), ('state', 1000)])
 @pytest.mark.parametrize('extra', [0, 1])
 def test_subject_text_limits(reading, database, memory_api, key, limit, extra):
-    status, _ = memory_api('PUT', '/memory/subjects/ci', subject(**{key: 'á' * (limit + extra)}))
+    status, _ = memory_api('PUT', '/memory/subjects/owner/project/ci', subject(**{key: 'á' * (limit + extra)}))
     assert status == (422 if extra else 200)
     assert len(rows(database, 'subject_versions')) == int(not extra)
 
@@ -792,9 +861,9 @@ def test_invalid_record_preserves_previous_write(reading, database, memory_api, 
     ],
 )
 def test_invalid_subject_preserves_previous_write(reading, database, memory_api, data):
-    assert memory_api('PUT', '/memory/subjects/ci', subject())[0] == 200
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject())[0] == 200
     before = rows(database, 'subject_versions')
-    status, error = memory_api('PUT', '/memory/subjects/ci', data)
+    status, error = memory_api('PUT', '/memory/subjects/owner/project/ci', data)
     assert status == 422 and error == {'error': 'Formato de página inválido.'}
     assert rows(database, 'subject_versions') == before
 
@@ -802,19 +871,19 @@ def test_invalid_subject_preserves_previous_write(reading, database, memory_api,
 @pytest.mark.parametrize('slug', ['CI', 'á', 'ci_job', 'ci\n'])
 @pytest.mark.parametrize('method', ['PUT', 'DELETE'])
 def test_invalid_slug(reading, database, memory_api, slug, method):
-    assert memory_api(method, '/memory/subjects/' + quote(slug), subject())[0] == 422
+    assert memory_api(method, '/memory/subjects/owner/project/' + quote(slug), subject())[0] == 422
     assert rows(database, 'subject_versions') == []
 
 
 @pytest.mark.parametrize('raw', [b'{', b'\xff', b''])
 def test_invalid_json(reading, database, memory_api, raw):
-    assert memory_api('PUT', '/memory/subjects/ci', raw=raw) == (422, {'error': 'Corpo JSON inválido.'})
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', raw=raw) == (422, {'error': 'Corpo JSON inválido.'})
     assert rows(database, 'subject_versions') == []
 
 
 def test_subject_31_is_accepted(reading, database, memory_api):
     for i in range(31):
-        assert memory_api('PUT', f'/memory/subjects/area-{i}', subject()) == (200, {'ok': True})
+        assert memory_api('PUT', f'/memory/subjects/owner/project/area-{i}', subject()) == (200, {'ok': True})
     with store.connect(database) as db:
         assert len(current_subjects(db, ('owner/project',))) == 31
 
@@ -857,7 +926,7 @@ def test_redispatch_rotates_token_only_after_claim(ready, config, database, fake
         reading = rows(database, 'read_threads')[0]
         assert reading['state'] == 'running'
         assert reading['write_token_hash'] == hashlib.sha256(token.encode()).hexdigest()
-        assert memory_api('PUT', '/memory/subjects/ci', subject(), token=token)[0] == 200
+        assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=token)[0] == 200
         assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
         assert rows(database, 'read_threads')[0]['write_token_hash'] == reading['write_token_hash']
         observed.append(token)
@@ -867,11 +936,11 @@ def test_redispatch_rotates_token_only_after_claim(ready, config, database, fake
 
     monkeypatch.setattr(bb, 'spawn', spawn)
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
-    assert memory_api('PUT', '/memory/subjects/ci', subject(), token=observed[0])[0] == 403
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=observed[0])[0] == 403
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
     assert len(observed) == 2 and observed[0] != observed[1]
-    assert memory_api('PUT', '/memory/subjects/ci', subject(), token=observed[0])[0] == 403
-    assert memory_api('PUT', '/memory/subjects/ci', subject(), token=observed[1])[0] == 200
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=observed[0])[0] == 403
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=observed[1])[0] == 200
     with store.connect(database) as db:
         dump = '\n'.join(db.iterdump())
         assert all(token not in dump for token in observed)
@@ -900,7 +969,7 @@ def test_request_too_large_without_tasks(ready, config, database, fake_bb, monke
         notes.reserve(db, config, CYCLE)
     token = secrets.token_urlsafe(32)
     monkeypatch.setattr('superagent.read_threads.secrets.token_urlsafe', lambda _: token)
-    data = {'repository': 'owner/project', 'tasks': [], 'write_token': token}
+    data = {'home': 'owner/project', 'tasks': [], 'write_token': token}
     size = len(notes.RULES + '\n' + json.dumps(data, ensure_ascii=False))
     monkeypatch.setattr(dispatch_module, 'WORKER_REQUEST_LIMIT', size if fits_without_tasks else size - 1)
     result = dispatch(config, database, clock=lambda: CYCLE)
@@ -910,7 +979,7 @@ def test_request_too_large_without_tasks(ready, config, database, fake_bb, monke
         request = fake_bb.calls(['thread', 'spawn'])[0]['stdin']
         assert len(request) == size and json.loads(request[len(notes.RULES) :]) == data
         assert json.loads(rows(database, 'read_threads')[0]['request_data']) == {
-            'repository': 'owner/project',
+            'home': 'owner/project',
             'tasks': [],
         }
     else:
@@ -924,8 +993,8 @@ def test_request_too_large_without_tasks(ready, config, database, fake_bb, monke
     'command,data',
     [
         (['put-record', 'owner/project', '1'], record()),
-        (['put-subject', 'ci'], subject()),
-        (['remove-subject', 'ci'], None),
+        (['put-subject', 'owner/project', 'ci'], subject()),
+        (['remove-subject', 'owner/project', 'ci'], None),
     ],
 )
 @pytest.mark.parametrize('mode', ['valid', 'invalid', 'missing'])
@@ -940,7 +1009,7 @@ def test_memoria_write_commands(reading, database, fake_bb, memory_api, monkeypa
         monkeypatch.delenv('MEMORIA_WRITE_TOKEN', raising=False)
     if mode == 'invalid':
         if command[0] == 'remove-subject':
-            command = ['remove-subject', 'CI']
+            command = ['remove-subject', 'owner/project', 'CI']
         else:
             data = {}
     workdir = tmp_path / 'work'
@@ -1045,19 +1114,19 @@ def test_overlapping_claim_keeps_sent_credential(ready, config, database, fake_b
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert len(tokens) == 2 and tokens[0] != tokens[1]
     assert rows(database, 'read_threads')[0]['write_token_hash'] == hashlib.sha256(tokens[1].encode()).hexdigest()
-    assert memory_api('PUT', '/memory/subjects/ci', subject(), token=tokens[0])[0] == 403
-    assert memory_api('PUT', '/memory/subjects/ci', subject(), token=tokens[1])[0] == 200
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=tokens[0])[0] == 403
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=tokens[1])[0] == 200
 
 
 @pytest.mark.parametrize(
     'table,path,data',
     [
         ('task_records', '/memory/records/owner/project/1', record()),
-        ('subject_versions', '/memory/subjects/ci', subject()),
+        ('subject_versions', '/memory/subjects/owner/project/ci', subject()),
     ],
 )
 def test_failed_write_rolls_back_request(reading, database, memory_api, table, path, data):
-    assert memory_api('PUT', '/memory/subjects/previous', subject())[0] == 200
+    assert memory_api('PUT', '/memory/subjects/owner/project/previous', subject())[0] == 200
     before = {name: rows(database, name) for name in ('task_records', 'subject_versions')}
     with store.connect(database) as db:
         db.execute(f"""CREATE TRIGGER fail_write AFTER INSERT ON {table}
@@ -1085,4 +1154,4 @@ def test_prompt_excludes_existing_pages_and_legacy_snapshot(ready, config, datab
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
     sent = fake_bb.calls(['thread', 'spawn'])[0]['stdin']
     assert 'Texto privado da página.' not in sent and 'Nota privada.' not in sent
-    assert set(json.loads(sent[len(notes.RULES) :])) == {'repository', 'tasks', 'write_token'}
+    assert set(json.loads(sent[len(notes.RULES) :])) == {'home', 'tasks', 'write_token'}

@@ -11,7 +11,7 @@ Só a rodada de notas escreve as fichas e as páginas de assunto. O router, o wo
 
 Todos os repositórios configurados formam um grupo com uma única memória.
 A API, o índice e as consultas de assuntos e tarefas do router usam esse grupo.
-As rodadas de notas são reservadas e despachadas por repositório, no projeto BB correspondente.
+O grupo tem uma única rodada de notas pendente ou em andamento, reservada e despachada pelo repositório responsável.
 O comando `forget` exige `--repository NOME` quando há vários repositórios configurados.
 
 ### Rodadas de notas
@@ -19,7 +19,8 @@ O comando `forget` exige `--repository NOME` quando há vários repositórios co
 A seção opcional `[notes]` habilita uma thread que grava fichas de tarefas mescladas e páginas de assunto pela API de memória.
 A thread consulta o índice, as páginas e as fichas com o comando `memoria`.
 
-O provedor, o modelo e o esforço vêm dessa seção; o projeto e a máquina vêm de `[bb]`.
+O provedor, o modelo e o esforço vêm dessa seção; a máquina vem de `[bb]`.
+O projeto BB é o configurado para o repositório responsável pela rodada.
 A worktree parte de `origin/<branch padrão>`, pelo mesmo mecanismo usado no disparo do worker.
 A thread usa a permissão de `machines` para a máquina do disparo, sem plano. Essa permissão não impõe proteção de filesystem somente para leitura.
 O pedido proíbe alterar arquivos versionados, fazer commit e publicar; arquivos temporários ficam somente na pasta de trabalho.
@@ -27,9 +28,14 @@ O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
 
 Com a API habilitada, uma rodada exige as três condições:
 
-- Nenhuma rodada do repositório está pendente ou em andamento.
-- Há pelo menos `every_merged_tasks` tarefas encerradas com `closed_reason = 'merged'` e sem ficha.
-- Nunca houve rodada, ou a última gravou pelo menos uma ficha, ou houve merge posterior à criação da última rodada.
+- Nenhuma rodada de qualquer repositório configurado está pendente ou em andamento.
+- A soma das tarefas encerradas com `closed_reason = 'merged'` e sem ficha no grupo alcança `every_merged_tasks`.
+- Nunca houve rodada no grupo, ou a última gravou pelo menos uma ficha, ou houve merge posterior à criação da última rodada.
+
+`every_merged_tasks` é uma única chave em `[notes]`, compartilhada pelo grupo.
+O lote reúne até dez tarefas dos repositórios configurados, das mais antigas para as mais novas.
+O repositório com mais tarefas no lote é o responsável pela rodada; no empate, vale a ordem da configuração.
+Somente o passe desse repositório reserva e despacha a rodada, no projeto BB correspondente.
 
 Notas existentes e operações históricas sobre notas não disparam rodadas nem contam como progresso.
 Tarefas sem ficha continuam elegíveis, inclusive quando uma rodada concluída não escreveu todas as fichas.
@@ -41,10 +47,11 @@ O envio e a reconciliação de recibos usam o caminho das revisões de PR, sem d
 Uma máquina desconectada mantém a rodada pendente. Falhas de consulta preservam o estado, conforme a política das threads de leitura.
 O prazo `watchdog.stale_minutes` começa no disparo.
 
-O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo, com `repository`, `write_token` e `tasks`.
+O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo, com `home`, `write_token` e `tasks`.
+`home` identifica o repositório responsável pela rodada e pela worktree inicial.
 Páginas e notas não entram no pedido.
 `tasks` contém até dez tarefas mescladas sem ficha, da mais antiga para a mais nova.
-Cada tarefa contém `issue`, `title`, `pr`, `request` e `summary`.
+Cada tarefa contém `repository`, `issue`, `title`, `pr`, `request` e `summary`.
 `request` usa o texto visível do pedido de origem, limitado a 1.000 caracteres.
 `summary` usa a seleção de `task_summary`, limitada a 300 caracteres; sem resumo disponível, contém texto vazio.
 As tarefas ficam registradas na reserva, inclusive enquanto a máquina está desconectada.
@@ -76,17 +83,25 @@ O núcleo não exige que as issues citadas nas páginas tenham ficha.
 Não há limite de páginas atuais nem de escritas por rodada.
 O pedido orienta ler o índice primeiro, consultar a página antes de alterá-la, vincular cada ficha a um assunto e reunir assuntos duplicados.
 
-O pedido orienta a rodada a conferir somente o código do próprio repositório e a não reescrever o estado de páginas de outros.
-Para áreas homônimas em repositórios diferentes, orienta criar páginas distintas e citar o repositório no título e na descrição.
-Segundo essa orientação, a rodada só pode acrescentar conteúdo numa página de outro repositório quando a tarefa mudou o mesmo componente.
-Nesse caso, deve preservar o texto e as issues existentes e acrescentar somente a parte do próprio repositório.
+O pedido orienta a rodada a conferir o código de cada repositório das tarefas.
+Para ler outro repositório, o agente deve cloná-lo dentro da pasta de trabalho, usando a credencial do clone inicial.
+Ele não deve usar outros clones da máquina.
+Cada ficha entra em pelo menos um assunto, na parte do repositório da tarefa.
+Áreas equivalentes usam o mesmo slug, com uma parte por repositório.
+O agente só pode gravar ou remover partes de repositórios com tarefa na rodada.
+O assunto `servicos` descreve o que cada serviço faz, expõe e chama de outros serviços.
+O agente confere essa parte para cada repositório da rodada e a cria quando ausente.
+Se uma tarefa mudar o mapa, o agente atualiza a parte e inclui sua ficha em `issues`.
+Essa lista contém somente fichas que mudaram o mapa e pode ficar vazia.
+Se uma tarefa mudar uma interface entre serviços, o agente mantém também o assunto da interface.
+Cada parte descreve somente o serviço correspondente, entre os repositórios com tarefa na rodada.
 
-A memória atende um grupo de repositórios, mas cada rodada trata somente das tarefas do repositório indicado em `repository`.
+A memória e a rodada atendem o grupo de repositórios configurados.
 Cada assunto, identificado pelo slug, tem uma parte por repositório.
 As partes atuais do grupo pertencem somente aos repositórios configurados.
 
 `subject_versions` guarda cada versão completa em JSON, com repositório, slug e rodada.
-Cada alteração insere uma linha com o repositório da rodada.
+Cada alteração insere uma linha com o repositório indicado na URL de escrita.
 A última linha de cada par repositório e slug define sua parte atual.
 Uma remoção insere uma linha com `data = NULL` e remove somente a parte daquele repositório, sem recuperar versões anteriores.
 As partes dos outros repositórios permanecem disponíveis.
@@ -173,12 +188,16 @@ Os prompts não recebem a credencial. A configuração do núcleo precisa manter
 As rodadas de notas usam uma credencial própria nas rotas de escrita, no mesmo servidor:
 
 - `PUT /memory/records/<dono>/<repositório>/<issue>` recebe `request`, `cause`, `change`, `files` e `review`.
-- `PUT /memory/subjects/<slug>` recebe `title`, `description`, `state`, `issues` e `evidence`.
-- `DELETE /memory/subjects/<slug>` registra a remoção da página.
+- `PUT /memory/subjects/<dono>/<repositório>/<slug>` recebe `title`, `description`, `state`, `issues` e `evidence`.
+- `DELETE /memory/subjects/<dono>/<repositório>/<slug>` registra a remoção da parte daquele repositório.
 
 Essas rotas exigem `Authorization: Bearer <credencial da rodada>` e uma rodada em andamento em qualquer repositório do grupo.
 Credencial ausente, incorreta, de leitura, de rodada fora do grupo ou de rodada que não está em andamento retorna 403.
-Uma ficha precisa pertencer ao repositório e às tarefas enviadas naquela rodada. Outra gravação substitui a ficha anterior.
+Uma ficha precisa corresponder ao par repositório e issue de uma tarefa enviada naquela rodada.
+Outra gravação substitui a ficha anterior.
+As escritas de assuntos exigem pelo menos uma tarefa daquele repositório no conjunto enviado.
+Uma ficha fora da rodada ou uma parte de repositório sem tarefa na rodada retorna 422, sem escrita.
+As rotas de escrita de assuntos sem repositório na URL retornam 404; a leitura continua em `/memory/subjects/<slug>`.
 Cada gravação de página acrescenta uma versão; a remoção acrescenta uma versão com `data = NULL`.
 Uma escrita aceita retorna 200 com `{"ok": true}`.
 Dados recusados retornam 422 com `{"error": "<motivo>"}`, sem gravar nada naquela requisição.
@@ -189,8 +208,8 @@ Os comandos de escrita usam `MEMORIA_WRITE_TOKEN`, fornecida no pedido da rodada
 
 ```sh
 memoria put-record dono/repositorio 158 < ficha.json
-memoria put-subject memoria-do-repositorio < pagina.json
-memoria remove-subject assunto-antigo
+memoria put-subject dono/repositorio memoria-do-repositorio < pagina.json
+memoria remove-subject dono/repositorio assunto-antigo
 ```
 
 ### Notas soltas, sem `[notes]`

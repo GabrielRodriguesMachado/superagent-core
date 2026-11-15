@@ -53,7 +53,7 @@ def group_memory(database, multi_config, monkeypatch):
                 (
                     effect_id,
                     repository,
-                    json.dumps({'tasks': [{'issue': 1}]}),
+                    json.dumps({'tasks': [{'repository': repository, 'issue': 1}]}),
                     hashlib.sha256(tokens[repository].encode()).hexdigest(),
                 ),
             )
@@ -62,7 +62,7 @@ def group_memory(database, multi_config, monkeypatch):
             ('outside/project', 'external', 'notes-2', json.dumps(PAGE | {'slug': 'external'})),
         )
         db.execute('INSERT INTO task_records VALUES (?, ?, ?)', ('history-2', 'notes-2', json.dumps(RECORD)))
-    server = WebhookServer(0, database, multi_config.repository_names, secrets.token_urlsafe(), Event())
+    server = WebhookServer(0, database, (*multi_config.repository_names, 'acme/idle'), secrets.token_urlsafe(), Event())
     thread = server.start()
 
     def request(method, path, data=None, *, repository=None):
@@ -87,7 +87,7 @@ def group_memory(database, multi_config, monkeypatch):
 
 def test_group_index_reaches_api_router_and_worker(group_memory, multi_config, repository_issues, database, fake_bb):
     for repository, slug in (('owner/project', 'ci-a'), ('acme/other', 'ci-b')):
-        assert group_memory('PUT', '/memory/subjects/' + slug, PAGE, repository=repository)[0] == 200
+        assert group_memory('PUT', f'/memory/subjects/{repository}/' + slug, PAGE, repository=repository)[0] == 200
     status, index = group_memory('GET', '/memory/index')
     assert status == 200
     assert {(page['slug'], page['repository']) for page in index} == {
@@ -115,26 +115,55 @@ def test_group_index_reaches_api_router_and_worker(group_memory, multi_config, r
     assert len(request['memory_index']) == 2
 
 
-def test_group_round_writes_only_its_records(group_memory, database):
-    assert group_memory('PUT', '/memory/records/acme/other/1', RECORD, repository='acme/other')[0] == 200
-    assert group_memory('PUT', '/memory/subjects/ci', PAGE, repository='acme/other')[0] == 200
-    records = rows(database, 'task_records')
-    saved = next(record for record in records if record['task_id'] == 'history-1')
-    assert saved['effect_id'] == 'notes-1'
-    assert json.loads(saved['data']) == RECORD | {'issue': 1}
-    page = next(page for page in rows(database, 'subject_versions') if page['slug'] == 'ci')
-    assert page['repository'] == 'acme/other'
-    assert page['effect_id'] == 'notes-1'
-    assert json.loads(page['data']) == PAGE | {'slug': 'ci'}
-    assert group_memory('PUT', '/memory/records/owner/project/1', RECORD, repository='acme/other')[0] == 422
-    assert rows(database, 'task_records') == records
-    assert not any(record['task_id'] == 'history-0' for record in records)
+def test_group_round_writes_only_its_records_and_repository_parts(group_memory, database):
+    before = {table: rows(database, table) for table in ('task_records', 'subject_versions')}
+    assert group_memory('PUT', '/memory/records/acme/other/1', RECORD, repository='owner/project')[0] == 422
+    for table, expected in before.items():
+        assert rows(database, table) == expected
+    with connect(database) as db:
+        db.execute(
+            'UPDATE read_threads SET request_data = ? WHERE effect_id = ?',
+            (
+                json.dumps(
+                    {
+                        'tasks': [
+                            {'repository': 'owner/project', 'issue': 1},
+                            {'repository': 'acme/other', 'issue': 1},
+                        ]
+                    }
+                ),
+                'notes-0',
+            ),
+        )
+    for repository, task_id in [('owner/project', 'history-0'), ('acme/other', 'history-1')]:
+        assert group_memory('PUT', f'/memory/records/{repository}/1', RECORD, repository='owner/project')[0] == 200
+        assert group_memory('PUT', f'/memory/subjects/{repository}/ci', PAGE, repository='owner/project')[0] == 200
+        saved = next(record for record in rows(database, 'task_records') if record['task_id'] == task_id)
+        assert saved['effect_id'] == 'notes-0'
+        assert json.loads(saved['data']) == RECORD | {'issue': 1}
+        page = next(page for page in rows(database, 'subject_versions') if page['repository'] == repository)
+        assert page['effect_id'] == 'notes-0'
+        assert json.loads(page['data']) == PAGE | {'slug': 'ci'}
+    before = {table: rows(database, table) for table in ('task_records', 'subject_versions')}
+    for method, path, data, expected_status in [
+        ('PUT', '/memory/records/owner/project/2', RECORD, 422),
+        ('PUT', '/memory/subjects/acme/idle/ci', PAGE, 422),
+        ('DELETE', '/memory/subjects/acme/idle/ci', None, 422),
+        ('PUT', '/memory/subjects/ci', PAGE, 404),
+        ('DELETE', '/memory/subjects/ci', None, 404),
+    ]:
+        assert group_memory(method, path, data, repository='owner/project')[0] == expected_status
+        for table, expected in before.items():
+            assert rows(database, table) == expected
+    assert group_memory('DELETE', '/memory/subjects/acme/other/ci', repository='owner/project')[0] == 200
+    status, parts = group_memory('GET', '/memory/subjects/ci')
+    assert status == 200 and [part['repository'] for part in parts] == ['owner/project']
 
 
 def test_group_slug_keeps_each_repository_part(group_memory, database, multi_config):
-    assert group_memory('PUT', '/memory/subjects/ci', PAGE, repository='owner/project')[0] == 200
+    assert group_memory('PUT', '/memory/subjects/owner/project/ci', PAGE, repository='owner/project')[0] == 200
     updated = PAGE | {'title': 'CI de B', 'description': 'Verificações de B', 'state': 'Executa testes e lint.'}
-    assert group_memory('PUT', '/memory/subjects/ci', updated, repository='acme/other')[0] == 200
+    assert group_memory('PUT', '/memory/subjects/acme/other/ci', updated, repository='acme/other')[0] == 200
     status, index = group_memory('GET', '/memory/index')
     assert status == 200
     assert len(index) == 2
@@ -204,7 +233,7 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
         'owner/project': {'repository': 'owner/project', 'title': 'CI', 'state': 'Executa testes.'},
         'acme/other': {'repository': 'acme/other', 'title': 'CI de B', 'state': 'Executa testes e lint.'},
     }
-    assert group_memory('DELETE', '/memory/subjects/ci', repository='acme/other')[0] == 200
+    assert group_memory('DELETE', '/memory/subjects/acme/other/ci', repository='acme/other')[0] == 200
     assert group_memory('GET', '/memory/subjects/ci') == (200, [part_a])
     assert group_memory('GET', '/memory/index') == (
         200,
