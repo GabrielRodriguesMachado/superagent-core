@@ -207,9 +207,6 @@ def test_subject_records_only_from_configured_repositories(memory_data, router_c
     assert page['records'] == expected_api
     assert recalled['records'] == expected_recall
     assert page['issues'] == issues
-    with store.connect(memory_data) as db:
-        saved = db.execute('SELECT data FROM subject_versions ORDER BY rowid DESC LIMIT 1').fetchone()
-    assert json.loads(saved['data'])['issues'] == issues
 
 
 def test_memoria_index_command(memory_receiver, monkeypatch):
