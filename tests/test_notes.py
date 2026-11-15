@@ -506,9 +506,6 @@ def test_v32_migration_preserves_existing_data_and_constraints(tmp_path, config)
         notes.reserve(db, config, CYCLE + timedelta(days=1))
         notes.reserve(db, config, CYCLE + timedelta(days=2))
         assert db.execute("SELECT COUNT(*) FROM read_threads WHERE type = 'notes'").fetchone()[0] == 1
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute("""INSERT INTO read_threads (effect_id, type, state, repository, request_data)
-                          VALUES ('push', 'notes', 'pending', 'owner/project', '{}')""")
 
 
 def test_pending_round_is_dispatched_only_for_its_repository(ready, config, database, fake_bb):

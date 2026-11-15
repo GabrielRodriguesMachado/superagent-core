@@ -11,13 +11,13 @@ from .worker_summary import FINAL_TEXT_LIMIT, bounded_text
 KINDS = ("comment", "push", "pr")
 
 
-def review_payload(config):
+def read_payload(config, section):
     return asdict(
         replace(
             config.bb,
-            provider=config.review.provider,
-            model=config.review.model,
-            reasoning_level=config.review.reasoning_level,
+            provider=section.provider,
+            model=section.model,
+            reasoning_level=section.reasoning_level,
         )
     )
 
@@ -282,7 +282,11 @@ def create_deliveries(db, api):
                                 **payload,
                                 "title": task["title"],
                                 "base": base,
-                                **({"review": review_payload(api.config)} if api.config.review is not None else {}),
+                                **(
+                                    {"review": read_payload(api.config, api.config.review)}
+                                    if api.config.review is not None
+                                    else {}
+                                ),
                                 "body": (
                                     f"Closes #{task['number']}\n\n"
                                     + (

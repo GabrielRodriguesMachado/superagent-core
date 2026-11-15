@@ -133,7 +133,7 @@ def request_review(db, config, event, task):
             'review',
             {
                 'commit': task['last_delivered_commit'],
-                'review': publication.review_payload(config),
+                'review': publication.read_payload(config, config.review),
             },
             event.number,
             requester=event.author,

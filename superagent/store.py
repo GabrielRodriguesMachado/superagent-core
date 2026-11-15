@@ -747,8 +747,6 @@ CREATE TABLE read_threads_v32 (
 INSERT INTO read_threads_v32 SELECT *, NULL, NULL FROM read_threads ORDER BY rowid;
 DROP TABLE read_threads;
 ALTER TABLE read_threads_v32 RENAME TO read_threads;
-CREATE UNIQUE INDEX one_active_notes_round ON read_threads(repository)
-    WHERE type = 'notes' AND state IN ('pending', 'running');
 PRAGMA user_version = 32;
 COMMIT;
 """

@@ -1,8 +1,8 @@
 import json
-from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from . import publication
 from .config import SuperagentError
 from .memory import NOTE_LIMIT
 
@@ -67,14 +67,7 @@ def reserve(db, config, now):
         if len(tasks) < config.notes.every_merged_tasks:
             return
         effect_id = str(uuid4())
-        settings = asdict(
-            replace(
-                config.bb,
-                provider=config.notes.provider,
-                model=config.notes.model,
-                reasoning_level=config.notes.reasoning_level,
-            )
-        )
+        settings = publication.read_payload(config, config.notes)
         db.execute(
             '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at, payload, dedupe_key)
                VALUES (?, 'read_spawn', 'pending', ?, ?, ?, ?, ?)''',
