@@ -212,7 +212,7 @@ class RepositoryObjects:
 
     def _task(self, db, id, task_id):
         task = db.execute(
-            '''SELECT tasks.*, conversations.number, origin.kind, origin.external_id, origin.body,
+            '''SELECT tasks.*, conversations.repository, conversations.number, origin.kind, origin.external_id, origin.body,
             EXISTS(SELECT 1 FROM conversations AS pr
                    WHERE lower(pr.repository) = lower(conversations.repository) AND pr.number = tasks.pr_number) AS known_pr
             FROM tasks JOIN conversations ON tasks.conversation_url = url
@@ -222,6 +222,7 @@ class RepositoryObjects:
         ).fetchone()
         if task is None:
             return None
+        same_repository = task['repository'].casefold() == self.repository
         summary = task_summary(db, task_id)
         record = db.execute('SELECT data FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
         return {
@@ -231,11 +232,11 @@ class RepositoryObjects:
             'closed_reason': task['closed_reason'] if task['closed_at'] else None,
             'created_at': task['created_at'],
             'closed_at': task['closed_at'],
-            'origin_conversation': f"conversation:{task['number']}",
-            'origin_event': f"event:{task['kind']}:{task['external_id']}",
+            'origin_conversation': f"conversation:{task['number']}" if same_repository else None,
+            'origin_event': f"event:{task['kind']}:{task['external_id']}" if same_repository else None,
             'request': limited(visible_text(task['body']).strip(), 300),
             'pr_number': task['pr_number'],
-            'pr_conversation': f"conversation:{task['pr_number']}" if task['known_pr'] else None,
+            'pr_conversation': f"conversation:{task['pr_number']}" if same_repository and task['known_pr'] else None,
             'last_summary': limited(summary, 500) if summary is not None else None,
             'record': json.loads(record['data']) if record else None,
         }

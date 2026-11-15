@@ -136,12 +136,37 @@ def test_group_slug_uses_latest_round_version(group_memory):
 
 
 def test_recall_accepts_tasks_only_from_group(group_memory, database, multi_config):
+    with connect(database) as db:
+        for repository in ('owner/project', 'acme/other'):
+            db.execute(
+                'INSERT INTO conversations VALUES (?, ?, 12, 1)',
+                (f'https://api.github.com/repos/{repository}/issues/12', repository),
+            )
+        db.execute("UPDATE tasks SET pr_number = 12 WHERE id IN ('history-0', 'history-1')")
+        db.execute("UPDATE triggers SET external_id = 1 WHERE identity = 'history-1'")
+        db.execute("UPDATE triggers SET body = 'Pedido de A.' WHERE identity = 'history-0'")
     objects = RepositoryObjects(database, multi_config.for_repository('owner/project'))
     task = objects.get('task:history-1')
     assert task['id'] == 'task:history-1'
     assert task['type'] == 'task'
     assert task['request'] == 'Corrigir CI.'
+    assert task['pr_number'] == 12
+    assert task['origin_conversation'] is None
+    assert task['origin_event'] is None
+    assert task['pr_conversation'] is None
+    assert objects.get('conversation:1')['task'] == 'task:history-0'
+    assert objects.get('event:issue:1')['text'] == 'Pedido de A.'
+    assert objects.get('conversation:12')['task'] == 'task:history-0'
     assert objects.get('task:history-2') is None
+    local = RepositoryObjects(database, multi_config.for_repository('acme/other'))
+    task = local.get('task:history-1')
+    assert task['origin_conversation'] == 'conversation:1'
+    assert task['origin_event'] == 'event:issue:1'
+    assert task['pr_conversation'] == 'conversation:12'
+    assert task['pr_number'] == 12
+    assert local.get(task['origin_conversation'])['task'] == task['id']
+    assert local.get(task['origin_event'])['text'] == task['request']
+    assert local.get(task['pr_conversation'])['task'] == task['id']
 
 
 def test_record_outside_group_returns_404(group_memory, database):

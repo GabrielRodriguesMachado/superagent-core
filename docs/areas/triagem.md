@@ -149,9 +149,11 @@ Cada registro contém `id`, `kind`, `author`, `created_at` e `text`, com até 30
 A tarefa informa `record` com a ficha de `task_records`, ou nulo quando não existe ficha.
 A tarefa informa `state` como `open` ou `closed`. Na tarefa aberta, `closed_reason` e `closed_at` são nulos.
 `request` contém até 300 caracteres do texto visível do evento de origem, inclusive quando a origem é um comentário.
-`origin_conversation` e `origin_event` permitem seguir a origem.
-`pr_conversation` aponta para `conversation:<pr>` somente quando o núcleo conhece essa conversa no repositório da tarefa; caso contrário, fica nulo.
-`pr_number` permanece informado nos dois casos. Isso evita seguir um ID indisponível e receber `not_found`.
+Se a tarefa pertence ao repositório do passo, `origin_conversation` e `origin_event` permitem seguir a origem.
+Nesse caso, `pr_conversation` aponta para `conversation:<pr>` quando o núcleo conhece essa conversa no mesmo repositório; caso contrário, fica nulo.
+Se a tarefa pertence a outro repositório do grupo, `origin_conversation`, `origin_event` e `pr_conversation` são nulos.
+Isso impede que os links resolvam para objetos do repositório do passo que tenham os mesmos IDs.
+`pr_number` permanece informado nos dois casos.
 `last_summary` contém até 500 caracteres do resumo com publicação confirmada cujo efeito de comentário depende do efeito `pr` da tarefa.
 Sem esse resumo, contém o último resumo não nulo com publicação confirmada, pela sequência do turno; sem resumo aceito, contém nulo.
 
