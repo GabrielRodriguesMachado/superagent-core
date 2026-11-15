@@ -330,7 +330,15 @@ def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
         assert schema['properties']['summary'] == {'type': 'string', 'minLength': 1}
     system = model.received[0][0].content
     assert 'dados externos' in system
-    assert 'Resuma somente o que a resposta do worker diz' in system
+    assert (
+        'Resuma somente o que a resposta do worker diz: ações e conclusões.\n'
+        'Se o worker não alterou arquivos e disse o motivo, inclua esse motivo. '
+        'Nos outros casos, não escreva nada sobre alterar ou não alterar arquivos.\n'
+        'Copie nomes de comando, chave, arquivo e variável exatamente como estão na resposta. '
+        'Não deduza um nome que a resposta não escreve.\n'
+        'Escreva em terceira pessoa, com o worker como sujeito.\n'
+    ) in system
+    assert 'ações, conclusões e motivos para não alterar arquivos' not in system
     assert 'Não diga se o turno gerou entrega nem cite o número do PR' in system
     assert 'delivery' not in system
     assert 'Não afirme nem negue push, pull request ou publicação' in system
