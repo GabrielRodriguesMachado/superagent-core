@@ -1,7 +1,7 @@
 import math
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -59,6 +59,25 @@ class Config:
     pr_stale_minutes: int | None = None
     review: ReviewConfig | None = None
     notes: NotesConfig | None = None
+    repositories: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def repository_projects(self):
+        return self.repositories or ((self.repository, self.bb.project),)
+
+    @property
+    def memory_repository(self):
+        return self.repository_projects[0][0]
+
+    def for_repository(self, repository=None):
+        if repository is None:
+            if len(self.repository_projects) != 1:
+                raise SuperagentError("Informe --repository quando houver mais de um repositório configurado.")
+            repository = self.repository
+        for name, project in self.repository_projects:
+            if name.casefold() == repository.casefold():
+                return replace(self, repository=name, bb=replace(self.bb, project=project))
+        raise SuperagentError("Repositório não configurado.")
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -79,6 +98,7 @@ class Config:
             router = data.get("router")
             review = data.get("review")
             notes = data.get("notes")
+            repositories = data.get("repositories", {})
             if policy == "router":
                 if (
                     not isinstance(router, dict)
@@ -105,6 +125,16 @@ class Config:
             valid = (
                 isinstance(repository, str)
                 and re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository)
+                and isinstance(repositories, dict)
+                and all(
+                    re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
+                    and isinstance(settings, dict)
+                    and set(settings) == {"project"}
+                    and isinstance(settings["project"], str)
+                    and settings["project"].strip()
+                    for name, settings in repositories.items()
+                )
+                and len({name.casefold() for name in (repository, *repositories)}) == len(repositories) + 1
                 and isinstance(login, str)
                 and re.fullmatch(r"[A-Za-z0-9-]+", login)
                 and isinstance(authors, list)
@@ -116,6 +146,7 @@ class Config:
                     | ({"router"} if policy == "router" else set())
                     | ({"review"} if "review" in data else set())
                     | ({"notes"} if "notes" in data else set())
+                    | ({"repositories"} if "repositories" in data else set())
                 )
                 and (
                     notes is None
@@ -181,10 +212,17 @@ class Config:
                     pr_stale_minutes,
                     ReviewConfig(**review) if review is not None else None,
                     NotesConfig(**notes) if notes is not None else None,
+                    (
+                        (repository, bb["project"]),
+                        *((name, settings["project"]) for name, settings in repositories.items()),
+                    )
+                    if repositories
+                    else (),
                 )
         except (OSError, ValueError, KeyError, TypeError):
             pass
         raise SuperagentError(
+            "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
             "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
             "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
             "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."

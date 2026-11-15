@@ -571,7 +571,7 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
     feed.comments = [pr_comment()]
     poll()
     db = store.connect(database)
-    create_tells(db, delivered.ci_fix_attempts)
+    create_tells(db, delivered.ci_fix_attempts, delivered.repository)
     db.close()
     (pending,) = effects(database, 'tell')
     assert pending['state'] == 'pending'
@@ -1210,7 +1210,7 @@ def test_ci_reserves_unconfirmed_attempt(delivered, database, fake_bb, feed, pol
     config = replace(delivered, ci_fix_attempts=1)
     collect_ci_across_delivery(config, database, fake_bb, feed)
     db = store.connect(database)
-    create_tells(db, config.ci_fix_attempts)
+    create_tells(db, config.ci_fix_attempts, config.repository)
     db.close()
     if state == 'uncertain':
         fake_bb.configure(tell={'deliver': False, 'raw': 'recibo perdido'})
@@ -1419,7 +1419,7 @@ def test_conflict_reserves_unconfirmed_attempt(delivered, database, poll, feed, 
     feed.states[12] = conflicting_pr()
     assert poll()['inserted'] == 1
     with store.connect(database) as db:
-        create_tells(db, config.ci_fix_attempts)
+        create_tells(db, config.ci_fix_attempts, config.repository)
     if state == 'uncertain':
         fake_bb.configure(tell={'deliver': False, 'raw': 'recibo perdido'})
         dispatch(config, database)

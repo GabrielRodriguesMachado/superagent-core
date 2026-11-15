@@ -13,30 +13,32 @@ from .task_search import related_query, search_tasks, task_documents
 from .worker_summary import bounded_text
 
 
-def create_tasks(db, machine: str, approval: str) -> int:
+def create_tasks(db, config: Config) -> int:
     count = 0
     with db:
         db.execute("BEGIN IMMEDIATE")
-        candidates = db.execute("""
-            SELECT * FROM triggers
-            WHERE decision = 'candidate' AND task_id IS NULL AND NOT EXISTS (
+        candidates = db.execute(
+            """
+            SELECT triggers.* FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
+            WHERE lower(conversations.repository) = ? AND decision = 'candidate' AND task_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM tasks WHERE tasks.conversation_url = triggers.conversation_url
-            ) ORDER BY created_at, rowid
-        """).fetchall()
+            ) ORDER BY created_at, triggers.rowid
+        """,
+            (config.repository.casefold(),),
+        ).fetchall()
         for trigger in candidates:
             task_id = str(uuid4())
             now = datetime.now(UTC).isoformat()
             decision = db.execute(
-                '''SELECT router_decisions.memory, conversations.repository FROM router_decisions
+                '''SELECT router_decisions.memory FROM router_decisions
                    JOIN router_decision_events ON decision_id = router_decisions.id
-                   JOIN conversations ON conversations.url = router_decisions.conversation_url
                    WHERE trigger_id = ? AND action = 'start_task' ''',
                 (trigger['identity'],),
             ).fetchone()
             memory = []
             if decision:
                 for id in json.loads(decision['memory']):
-                    if memory_document(db, decision['repository'], id) is not None:
+                    if memory_document(db, config.memory_repository, id) is not None:
                         memory.append(id)
                         if len(memory) == 5:
                             break
@@ -46,7 +48,7 @@ def create_tasks(db, machine: str, approval: str) -> int:
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(conversation_url) DO NOTHING
             """,
-                (task_id, trigger["conversation_url"], trigger["identity"], now, approval, json.dumps(memory)),
+                (task_id, trigger["conversation_url"], trigger["identity"], now, config.approval, json.dumps(memory)),
             ).rowcount
             if inserted:
                 effect_id = str(uuid4())
@@ -55,20 +57,25 @@ def create_tasks(db, machine: str, approval: str) -> int:
                     INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
                     VALUES (?, ?, 'spawn', 'pending', ?, ?, ?)
                 """,
-                    (effect_id, task_id, machine, now, now),
+                    (effect_id, task_id, config.bb.machine, now, now),
                 )
                 db.execute("INSERT INTO effect_triggers VALUES (?, ?)", (trigger["identity"], effect_id))
                 count += 1
     return count
 
 
-def create_tells(db, ci_fix_attempts: int):
+def create_tells(db, ci_fix_attempts: int, repository: str):
     with db:
         db.execute("BEGIN IMMEDIATE")
-        tasks = db.execute("""
+        tasks = db.execute(
+            """
             SELECT tasks.*, effects.machine FROM tasks JOIN effects ON effects.task_id = tasks.id
-            WHERE tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL AND effects.kind = 'spawn' ORDER BY tasks.rowid
-        """).fetchall()
+            JOIN conversations ON conversations.url = tasks.conversation_url
+            WHERE lower(conversations.repository) = ?
+            AND tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL AND effects.kind = 'spawn' ORDER BY tasks.rowid
+        """,
+            (repository.casefold(),),
+        ).fetchall()
         for task in tasks:
             triggers = db.execute(
                 """
@@ -205,10 +212,13 @@ def reconcile(db, project: str, api, *, readings=False):
     effects = db.execute(
         """
         SELECT effects.*, tasks.thread_id FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
-        WHERE state IN ('inflight', 'uncertain')
+        LEFT JOIN conversations ON conversations.url = tasks.conversation_url
+        LEFT JOIN read_threads ON read_threads.effect_id = effects.id
+        WHERE effects.state IN ('inflight', 'uncertain')
+        AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
         AND COALESCE(dedupe_key LIKE 'read:%', 0) = ? ORDER BY effects.rowid
     """,
-        (readings,),
+        (api.config.repository.casefold(), readings),
     ).fetchall()
     for effect in effects:
         try:
@@ -366,11 +376,9 @@ def related_tasks(db, task_id, repository, text):
     ]
 
 
-def worker_memory(db, task):
+def worker_memory(db, task, repository):
     return [
-        document
-        for id in json.loads(task['memory'])
-        if (document := memory_document(db, task['repository'], id)) is not None
+        document for id in json.loads(task['memory']) if (document := memory_document(db, repository, id)) is not None
     ]
 
 
@@ -459,18 +467,21 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
     db = connect(database)
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
-        created = create_tasks(db, config.bb.machine, config.approval)
+        created = create_tasks(db, config)
         reconcile(db, config.bb.project, api)
-        watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
-        create_tells(db, config.ci_fix_attempts)
+        watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
+        create_tells(db, config.ci_fix_attempts, config.repository)
         failures = publication.create_deliveries(db, api)
-        pending = db.execute("""
+        pending = db.execute(
+            """
             SELECT effects.*, tasks.thread_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, triggers.title, triggers.body
             FROM effects JOIN tasks ON tasks.id = effects.task_id
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id
-            WHERE effects.state = 'pending' AND effects.kind != 'read_spawn' ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
-        """).fetchall()
+            WHERE lower(conversations.repository) = ? AND effects.state = 'pending' AND effects.kind != 'read_spawn' ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
+        """,
+            (config.repository.casefold(),),
+        ).fetchall()
         if pending:
             connected = None
             base_branch = None
@@ -563,8 +574,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                                 effect["repository"],
                                 related_query(effect["title"], effect["body"]),
                             ),
-                            worker_memory(db, effect),
-                            worker_memory_index(db, effect['repository']),
+                            worker_memory(db, effect, config.memory_repository),
+                            worker_memory_index(db, config.memory_repository),
                         ),
                         base_branch=base_branch,
                         permission_mode=permission_mode,
@@ -579,11 +590,24 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         notes.reserve(db, config, clock())
         readings = read_threads.dispatch(db, config, api, clock, failures)
         # O envio pode ter acabado de tornar um efeito incerto.
-        watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
-        counts = dict(db.execute("SELECT state, COUNT(*) FROM effects GROUP BY state"))
+        watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
+        totals = db.execute(
+            """
+            SELECT effects.kind, effects.state, COUNT(*) FROM effects
+            LEFT JOIN tasks ON tasks.id = effects.task_id
+            LEFT JOIN conversations ON conversations.url = tasks.conversation_url
+            LEFT JOIN read_threads ON read_threads.effect_id = effects.id
+            WHERE lower(COALESCE(conversations.repository, read_threads.repository)) = ?
+            GROUP BY effects.kind, effects.state
+        """,
+            (config.repository.casefold(),),
+        ).fetchall()
+        counts = {}
+        for _, state, count in totals:
+            counts[state] = counts.get(state, 0) + count
         by_kind = {}
         for kind in ("spawn", "tell", *publication.KINDS, "read_spawn"):
-            states = dict(db.execute("SELECT state, COUNT(*) FROM effects WHERE kind = ? GROUP BY state", (kind,)))
+            states = {state: count for effect_kind, state, count in totals if effect_kind == kind}
             by_kind[kind] = {
                 "accepted": states.get("accepted", 0),
                 "pending": states.get("pending", 0),
@@ -624,7 +648,8 @@ def retry_effect(
     try:
         effect = db.execute(
             """
-            SELECT effects.*, tasks.thread_id FROM effects JOIN tasks ON tasks.id = effects.task_id
+            SELECT effects.*, tasks.thread_id, conversations.repository FROM effects JOIN tasks ON tasks.id = effects.task_id
+            JOIN conversations ON conversations.url = tasks.conversation_url
             WHERE effects.id = ?
         """,
             (effect_id,),
@@ -633,6 +658,7 @@ def retry_effect(
             raise SuperagentError("Nova tentativa exige um efeito em uncertain.")
         if effect["kind"] == "read_spawn":
             raise SuperagentError("Thread de leitura não aceita nova tentativa.")
+        config = config.for_repository(effect["repository"])
         try:
             receipt = find_receipt(
                 config.bb.project, effect, PublicationAPI(db, config, transport=transport, clock=clock)
@@ -684,6 +710,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
         ).fetchone()
         if task is None:
             raise SuperagentError("Tarefa inexistente.")
+        config = config.for_repository(task["repository"])
         if task["closed_at"] is not None:
             raise SuperagentError("Tarefa encerrada não aceita recuperação.")
         if task["thread_id"] is None:
@@ -701,8 +728,8 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
             worker_request(db, task_id, config),
             task["machine"] in config.network_machines,
             related_tasks(db, task_id, task["repository"], related_query(task["title"], task["body"])),
-            worker_memory(db, task),
-            worker_memory_index(db, task['repository']),
+            worker_memory(db, task, config.memory_repository),
+            worker_memory_index(db, config.memory_repository),
         )
         now = datetime.now(UTC).isoformat()
         with db:

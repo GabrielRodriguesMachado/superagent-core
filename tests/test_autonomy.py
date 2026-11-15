@@ -299,7 +299,7 @@ def test_at_pr_each_readiness_condition(autonomous, database, run_cycle, fake_bb
     else:
         run_cycle(comments=[comment(body='Ajuste o pedido')])
         db = connect(database)
-        create_tells(db, autonomous.ci_fix_attempts)
+        create_tells(db, autonomous.ci_fix_attempts, autonomous.repository)
         with db:
             db.execute("UPDATE effects SET state = ? WHERE kind = 'tell'", (condition.removeprefix('tell_'),))
         db.close()

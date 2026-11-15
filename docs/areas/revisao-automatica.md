@@ -10,7 +10,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
 1. **Disparo.** Com a seção `[review]` configurada, o núcleo dispara uma revisão quando abre o PR da tarefa.
    As entregas seguintes não repetem a revisão sozinhas.
-2. **Thread de leitura.** A revisão roda em uma thread própria do BB, no projeto e na máquina de `[bb]`,
+2. **Thread de leitura.** A revisão roda em uma thread própria do BB, no projeto do repositório da tarefa e na máquina de `[bb]`,
    com pasta de trabalho própria (worktree) no commit entregue, sem modo de plano.
    O provedor, o modelo e o esforço vêm de `[review]`. A permissão é a de `machines` para a máquina do disparo.
 3. **Pedido.** O revisor recebe as regras fixas e um JSON com a issue, os eventos de autores permitidos,

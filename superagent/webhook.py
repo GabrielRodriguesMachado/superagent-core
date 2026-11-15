@@ -19,9 +19,10 @@ BODY_LIMIT = 5_000_000
 
 
 class WebhookServer(HTTPServer):
-    def __init__(self, port, database, repository, secret, wake):
+    def __init__(self, port, database, repository, secret, wake, *, repositories=()):
         self.database = database
         self.repository = repository.casefold()
+        self.repositories = {name.casefold() for name in repositories} | {self.repository}
         self.secret = secret.encode()
         self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
         self.wake = wake
@@ -194,7 +195,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             content = body.decode("utf-8")
             payload = json.loads(content)
             repository = payload["repository"]["full_name"]
-            if not isinstance(repository, str) or repository.casefold() != self.server.repository:
+            if not isinstance(repository, str) or repository.casefold() not in self.server.repositories:
                 self.respond(422)
                 return
         except (ValueError, KeyError, TypeError, RecursionError):
@@ -213,7 +214,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                         """INSERT INTO webhook_deliveries
                                   (delivery_id, event_type, repository, payload, received_at)
                                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(delivery_id) DO NOTHING""",
-                        (delivery_id, event_type, self.server.repository, content, datetime.now(UTC).isoformat()),
+                        (delivery_id, event_type, repository.casefold(), content, datetime.now(UTC).isoformat()),
                     )
             finally:
                 db.close()

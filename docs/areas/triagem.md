@@ -8,6 +8,12 @@ O núcleo valida a escolha e executa em código: o modelo não escolhe máquina,
 
 ## Como funciona hoje
 
+`route` e `requeue` exigem `--repository NOME` quando há vários repositórios configurados.
+Cada execução trata somente as conversas do repositório selecionado.
+Os limites diário e do ciclo são contados separadamente por repositório.
+`memory_index` e `recall` com `subject:<slug>` consultam o repositório principal definido por `repository`.
+`recall` com `conversation:`, `task:` ou `event:`, `search_tasks` e as notas soltas do contexto usam o repositório selecionado para o passo.
+
 ### Eventos pendentes e o ciclo
 
 Um evento `issue` ou `comment` admitido, sem menção e sem tarefa na conversa, recebe decisão `router_pending` e motivo nulo.

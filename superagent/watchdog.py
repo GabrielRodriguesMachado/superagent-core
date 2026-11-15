@@ -241,16 +241,21 @@ def observe_uncertain(db, task_id, now):
         )
 
 
-def evaluate(db, stale_minutes, now, pr_stale_minutes=None):
+def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             """UPDATE watchdog_occurrences SET closed_at = ? WHERE closed_at IS NULL
-                      AND task_id IN (SELECT id FROM tasks WHERE closed_at IS NOT NULL)""",
-            (now.isoformat(),),
+                      AND task_id IN (SELECT tasks.id FROM tasks JOIN conversations ON conversation_url = url
+                                      WHERE closed_at IS NOT NULL AND lower(repository) = ?)""",
+            (now.isoformat(), repository.casefold()),
         )
-        tasks = db.execute("""SELECT tasks.id, tasks.thread_id, conversations.number FROM tasks
-                              JOIN conversations ON conversation_url = url WHERE closed_at IS NULL""").fetchall()
+        tasks = db.execute(
+            """SELECT tasks.id, tasks.thread_id, conversations.number FROM tasks
+                              JOIN conversations ON conversation_url = url
+                              WHERE closed_at IS NULL AND lower(repository) = ?""",
+            (repository.casefold(),),
+        ).fetchall()
         for task in tasks:
             observe_uncertain(db, task["id"], now)
             observe_reminders(db, task["id"], now, pr_stale_minutes)

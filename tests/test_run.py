@@ -60,7 +60,12 @@ def test_two_cycles(config_file, database, monkeypatch, capsys):
     output = capsys.readouterr().out
     lines = [json.loads(line) for line in output.splitlines()]
     assert lines == [
-        {'time': CYCLE.isoformat(), 'step': step, 'result': {'step_result': step}}
+        {
+            'time': CYCLE.isoformat(),
+            'step': step,
+            'result': {'step_result': step},
+            **({'repository': 'owner/project'} if step != 'sync' else {}),
+        }
         for step in ('ingest', 'sync', 'dispatch') * 2
     ]
     assert [call[0] for call in calls] == ['ingest', 'sync', 'dispatch'] * 2
@@ -241,7 +246,7 @@ class WaitingEvent(cli.Event):
 
 closed = []
 class Receiver:
-    def __init__(self, *args):
+    def __init__(self, *args, **kwargs):
         pass
     def start(self):
         return self
@@ -404,7 +409,7 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
         return {}
 
     class Receiver:
-        def __init__(self, *args):
+        def __init__(self, *args, **kwargs):
             open_database('webhook')
 
         def start(self):
@@ -504,3 +509,64 @@ def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [line['step'] for line in logs] == ['ingest', 'sync', 'dispatch']
     assert all('error' not in line for line in logs)
+
+
+def test_run_steps_and_reconciliation_per_repository(multi_config, database, monkeypatch, capsys):
+    from dataclasses import replace
+
+    from superagent.config import RouterConfig
+
+    config = replace(multi_config, policy='router', router=RouterConfig('test:model', 10, 10, 0, 0))
+    monkeypatch.setattr(cli, 'require_router_dependencies', lambda: None)
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-secret')
+
+    class Wake(Cycles):
+        def clear(self):
+            pass
+
+    monkeypatch.setattr(cli, 'Event', lambda: Wake(2))
+    calls = []
+    reconciliations = {}
+
+    def ingest_step(config, path, *, reconciliation):
+        assert path == database
+        calls.append(('ingest', config.repository, config.bb.project))
+        if config.repository in reconciliations:
+            assert reconciliation is reconciliations[config.repository]
+            assert reconciliation.last_started == CYCLE
+        else:
+            assert reconciliation.last_started is None
+            reconciliations[config.repository] = reconciliation
+            reconciliation.last_started = CYCLE
+        return {}
+
+    monkeypatch.setattr(cli, 'ingest', ingest_step)
+    for step in ('route', 'dispatch'):
+
+        def execute(config, path, step=step):
+            assert path == database
+            calls.append((step, config.repository, config.bb.project))
+            return {}
+
+        monkeypatch.setattr(cli, step, execute)
+
+    def sync_step(path):
+        assert path == database
+        calls.append(('sync', None, None))
+        return {}
+
+    monkeypatch.setattr(cli, 'sync', sync_step)
+    assert cli.run(config, database, 60, webhook_port=0, reconcile_interval=600) == 0
+    expected = [
+        ('ingest', 'owner/project', 'proj_test'),
+        ('ingest', 'acme/other', 'proj_other'),
+        ('route', 'owner/project', 'proj_test'),
+        ('route', 'acme/other', 'proj_other'),
+        ('sync', None, None),
+        ('dispatch', 'owner/project', 'proj_test'),
+        ('dispatch', 'acme/other', 'proj_other'),
+    ] * 2
+    assert calls == expected
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [(line['step'], line.get('repository')) for line in lines] == [(step, repo) for step, repo, _ in expected]
+    assert reconciliations['owner/project'] is not reconciliations['acme/other']

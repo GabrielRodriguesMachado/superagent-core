@@ -123,7 +123,8 @@ def plan_comment(db, plan, *, request_effect_id=None, changed_before_approval=Fa
 
 
 def create_deliveries(db, api):
-    tasks = db.execute("""
+    tasks = db.execute(
+        """
         SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number,
                EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                        AND dedupe_key = 'delivery:' || plan.revision) AS revision_delivered,
@@ -132,13 +133,15 @@ def create_deliveries(db, api):
         FROM tasks LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
             AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
         JOIN conversations ON conversations.url = tasks.conversation_url
-        WHERE tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL
+        WHERE lower(conversations.repository) = ? AND tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                         AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%' AND state != 'accepted')
         ORDER BY tasks.rowid
-    """).fetchall()
+    """,
+        (api.config.repository.casefold(),),
+    ).fetchall()
     failures = []
     router = api.config.policy == "router"
     for task in tasks:

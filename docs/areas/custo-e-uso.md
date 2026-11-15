@@ -30,6 +30,8 @@ O resultado do passo `route` não inclui tokens.
 
 ### Comando usage
 
+Com vários repositórios configurados, `usage` exige `--repository NOME` e mostra somente o uso desse repositório.
+
 ```sh
 .venv/bin/python -m superagent.cli usage --config config.toml --database superagent.sqlite3
 ```

@@ -502,8 +502,8 @@ def test_delivery_wakes_run_without_lost_signal(config, database, monkeypatch, d
     server_holder = []
     original_server = cli.WebhookServer
 
-    def server(*args):
-        result = original_server(*args)
+    def server(*args, **kwargs):
+        result = original_server(*args, **kwargs)
         server_holder.append(result)
         return result
 
@@ -1000,3 +1000,30 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
                 ]
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute('UPDATE tasks SET pr_read_pending = 2')
+
+
+def test_webhook_accepts_each_configured_repository(multi_config, database):
+    server = webhook.WebhookServer(
+        0,
+        database,
+        multi_config.repository,
+        SECRET,
+        Event(),
+        repositories=[name for name, _ in multi_config.repository_projects],
+    )
+    thread = server.start()
+    try:
+        for repository in ('owner/project', 'ACME/OTHER', 'third/repository'):
+            content = body(repository={'full_name': repository})
+            assert request(server.server_port, content, signed_headers(content, delivery=repository)) == (
+                422 if repository == 'third/repository' else 202
+            )
+        saved = rows(database, 'webhook_deliveries')
+        assert [(item['delivery_id'], item['repository']) for item in saved] == [
+            ('owner/project', 'owner/project'),
+            ('ACME/OTHER', 'acme/other'),
+        ]
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

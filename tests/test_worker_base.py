@@ -62,7 +62,7 @@ def test_default_branch_read_once_for_two_machines(pending_task, config, run_cyc
     run_cycle([issue(id=456, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
     db = connect(pending_task)
     try:
-        assert create_tasks(db, 'dev-linux', config.approval) == 1
+        assert create_tasks(db, replace(config, bb=replace(config.bb, machine='dev-linux'))) == 1
     finally:
         db.close()
     config = replace(config, machines={**config.machines, 'dev-linux': 'full'})

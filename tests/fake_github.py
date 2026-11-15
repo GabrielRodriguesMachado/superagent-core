@@ -16,12 +16,16 @@ class FakeGitHub:
         self.prs = []
         self.calls = []
         self.failures = {}
+        self.issues = {}
         self.crash_after = None
         self.transport = httpx.MockTransport(self.respond)
 
     def respond(self, request):
         path = request.url.path
-        suffix = path.removeprefix('/repos/owner/project')
+        _, resource, owner, name, *rest = path.split('/')
+        assert resource == 'repos'
+        repository = f'{owner}/{name}'
+        suffix = '/' + '/'.join(rest) if rest else ''
         body = json.loads(request.content) if request.content else None
         with sqlite3.connect(self.database, timeout=0.1) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -30,6 +34,7 @@ class FakeGitHub:
         self.calls.append(
             {
                 'method': request.method,
+                'repository': repository,
                 'suffix': suffix,
                 'body': body,
                 'params': dict(request.url.params),
@@ -44,6 +49,10 @@ class FakeGitHub:
         if request.method == 'GET':
             if not suffix:
                 data = {'default_branch': 'main'}
+            elif suffix == '/issues':
+                data = self.issues.get(repository, [])
+            elif suffix in ('/issues/comments', '/pulls/comments'):
+                data = []
             elif suffix.startswith('/branches/'):
                 commit = self.bb.state().get('remote_commit')
                 return httpx.Response(200, json={'commit': {'sha': commit}}) if commit else httpx.Response(404)
@@ -55,7 +64,9 @@ class FakeGitHub:
                 data = {'total_count': 0, 'check_runs': []}
             elif suffix == '/pulls':
                 assert set(request.url.params) == {'head', 'state'} and request.url.params['state'] == 'all'
-                data = [pr for pr in self.prs if request.url.params['head'] == 'owner:' + pr.get('head', 'bb/worker')]
+                data = [
+                    pr for pr in self.prs if request.url.params['head'] == owner + ':' + pr.get('head', 'bb/worker')
+                ]
             elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
                 page = int(request.url.params.get('page', '1'))
                 issue_url = str(request.url.copy_with(query=None)).removesuffix('/comments')
@@ -63,7 +74,7 @@ class FakeGitHub:
                 data = comments[(page - 1) * 100 : page * 100]
                 headers = (
                     {
-                        'Link': f'<https://api.github.com/repos/owner/project{suffix}?per_page=100&page={page + 1}>; rel="next"'
+                        'Link': f'<https://api.github.com/repos/{repository}{suffix}?per_page=100&page={page + 1}>; rel="next"'
                     }
                     if len(comments) > page * 100
                     else {}
@@ -73,7 +84,7 @@ class FakeGitHub:
                 from helpers import issue
 
                 number = int(suffix.split('/')[2])
-                data = issue(number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')
+                data = issue(number=number, url=f'https://api.github.com/repos/{repository}/issues/{number}')
             else:
                 raise AssertionError(str(request.url))
             return httpx.Response(200, json=data)
@@ -82,13 +93,13 @@ class FakeGitHub:
             data = {
                 'number': 12 + len(self.prs),
                 'head': body['head'],
-                'html_url': f'https://github.com/owner/project/pull/{12 + len(self.prs)}',
+                'html_url': f'https://github.com/{repository}/pull/{12 + len(self.prs)}',
             }
             self.prs.append(data)
         elif suffix.startswith('/issues/') and suffix.endswith('/comments'):
             data = {
                 'id': len(self.comments) + 1,
-                'html_url': f'https://github.com/owner/project{suffix.removesuffix("/comments")}#issuecomment-{len(self.comments) + 1}',
+                'html_url': f'https://github.com/{repository}{suffix.removesuffix("/comments")}#issuecomment-{len(self.comments) + 1}',
                 'issue_url': str(request.url).removesuffix('/comments'),
                 'body': body['body'],
                 'user': {'login': 'robot'},

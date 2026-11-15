@@ -183,7 +183,7 @@ def prompt(db, reading, config, base):
             data['previous']['findings'] = json.loads(reading['previous_result'])['findings']
     if reading['focus']:
         data['focus'] = reading['focus']
-    if index := worker_memory_index(db, config.repository):
+    if index := worker_memory_index(db, config.memory_repository):
         data['memory_index'] = index
         if len(rules + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
             del data['memory_index']
@@ -356,11 +356,13 @@ def dispatch(db, config, api, clock, failures):
                             FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
                             LEFT JOIN read_threads AS previous ON previous.effect_id = read_threads.previous_id
                             LEFT JOIN tasks ON tasks.id = read_threads.task_id
+                            LEFT JOIN conversations ON conversations.url = tasks.conversation_url
                             WHERE tasks.closed_at IS NULL
-                              AND (read_threads.type != 'notes' OR (? AND read_threads.repository = ?))
+                              AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
+                              AND (read_threads.type != 'notes' OR ?)
                               AND (read_threads.state IN ('pending', 'running') OR read_threads.stop_pending = 1)
                             ORDER BY read_threads.rowid''',
-        (config.notes is not None, config.repository.casefold()),
+        (config.repository.casefold(), config.notes is not None),
     ).fetchall()
     for reading in readings:
         kind = reading['type']

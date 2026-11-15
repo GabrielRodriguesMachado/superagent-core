@@ -122,7 +122,7 @@ def test_tell_and_consumption_roll_back_together(following, database, config):
     db = connect(database)
     try:
         with pytest.raises(sqlite3.IntegrityError):
-            create_tells(db, config.ci_fix_attempts)
+            create_tells(db, config.ci_fix_attempts, config.repository)
     finally:
         db.close()
     assert tells(database) == []

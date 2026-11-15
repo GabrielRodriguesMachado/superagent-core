@@ -33,6 +33,22 @@ def add_event(db, url, external_id, *, body='Pedido', title='', kind='comment', 
     return identity
 
 
+def test_recall_conversation_uses_pass_repository(database, multi_config):
+    with connect(database) as db:
+        first = add_conversation(db, 5, repository='owner/project')
+        second = add_conversation(db, 5, repository='acme/other')
+        add_event(db, first, 100, kind='issue', title='Pedido de A', body='Contexto de A')
+        add_event(db, second, 101, kind='issue', title='Pedido de B', body='Contexto de B')
+    for repository, title, text in (
+        ('acme/other', 'Pedido de B', 'Contexto de B'),
+        ('owner/project', 'Pedido de A', 'Contexto de A'),
+    ):
+        objects = RepositoryObjects(database, multi_config.for_repository(repository))
+        conversation = objects.get('conversation:5')
+        assert conversation['title'] == title
+        assert [event['text'] for event in conversation['events']] == [text]
+
+
 @pytest.fixture
 def objects(database, router_config):
     db = connect(database)

@@ -1014,8 +1014,9 @@ def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
             dict(row)
             for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
-                   effects.machine, effects.receipt, effects.error
+                   effects.machine, effects.receipt, effects.error, conversations.repository
             FROM tasks JOIN effects ON effects.task_id = tasks.id AND effects.kind = 'spawn'
+            JOIN conversations ON conversations.url = tasks.conversation_url
             ORDER BY tasks.created_at, tasks.rowid
         """)
         ]

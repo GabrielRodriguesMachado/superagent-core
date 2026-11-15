@@ -14,17 +14,21 @@ Execute o núcleo continuamente com intervalo de 60 segundos:
 .venv/bin/python -m superagent.cli run --config config.toml --database superagent.sqlite3 --interval 60
 ```
 
-O comando lê a configuração uma vez e executa `ingest`, `sync` e `dispatch`, nessa ordem, no mesmo processo.
-Com `policy = "router"`, executa `route` entre `ingest` e `sync`, com o mesmo formato de linha JSON.
+O comando lê a configuração uma vez e percorre os repositórios na ordem do TOML, com o principal primeiro.
+Cada ciclo executa todos os `ingest`, todos os `route` quando `policy = "router"`, um `sync` e todos os `dispatch`.
+Cada `ingest`, `route` e `dispatch` recebe o repositório e o projeto BB correspondentes.
+`sync` executa uma vez por ciclo, sobre o banco inteiro.
+No modo webhook, cada repositório mantém sua própria contagem do intervalo de conferência das listas.
 Após o último passo, espera o intervalo informado antes do próximo ciclo.
 Os comandos individuais continuam disponíveis e podem executar junto do laço, com as transações existentes.
 
 ### Saída de cada passo
 
-Após cada passo, stdout recebe uma linha JSON com `time` em ISO 8601 UTC, `step` e `result`:
+Após cada passo, stdout recebe uma linha JSON com `time` em ISO 8601 UTC, `step` e `result`.
+As linhas de `ingest`, `route` e `dispatch` também contêm `repository`, inclusive em caso de erro:
 
 ```json
-{"time":"2026-01-02T00:00:00+00:00","step":"ingest","result":{"status":"ignored","message":"Fonte GitHub ignorada pela política."}}
+{"time":"2026-01-02T00:00:00+00:00","step":"ingest","repository":"acme/outro","result":{"status":"ignored","message":"Fonte GitHub ignorada pela política."}}
 ```
 
 Se o passo lançar `SuperagentError`, a linha contém `error`.
