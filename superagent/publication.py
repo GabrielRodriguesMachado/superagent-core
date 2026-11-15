@@ -24,24 +24,81 @@ def enqueue(db, task_id, kind, key, payload, depends_on=None):
     return effect_id
 
 
-def plan_comment(db, plan, *, changed_before_approval=False):
-    number = db.execute(
-        """SELECT conversations.number FROM tasks JOIN conversations ON conversation_url = url
+def comment_numbers(db, task_id, request_effect_id):
+    review = db.execute(
+        """SELECT tasks.pr_number FROM effects JOIN tasks ON tasks.id = effects.task_id
+           WHERE effects.id = ? AND effects.task_id = ?
+           AND effects.kind = 'tell' AND effects.dedupe_key = 'review:tell'""",
+        (request_effect_id, task_id),
+    ).fetchone()
+    if review is not None:
+        return [review["pr_number"]]
+    numbers = [
+        row[0]
+        for row in db.execute(
+            """SELECT DISTINCT conversations.number FROM effect_triggers
+               JOIN triggers ON triggers.identity = trigger_id
+               JOIN conversations ON conversations.url = triggers.conversation_url
+               JOIN effects ON effects.id = effect_id
+               WHERE effect_id = ? AND effects.task_id = ? AND effects.kind IN ('spawn', 'tell')
+               ORDER BY conversations.number""",
+            (request_effect_id, task_id),
+        )
+    ]
+    if numbers:
+        return numbers
+    numbers = [
+        json.loads(row[0])["number"]
+        for row in db.execute(
+            """SELECT effects.payload FROM plan_revisions JOIN effects
+               ON effects.task_id = plan_revisions.task_id
+               AND (effects.dedupe_key = 'plan:' || revision
+                    OR effects.dedupe_key GLOB 'plan:' || revision || ':destination:*')
+               WHERE plan_revisions.task_id = ? AND approval_effect_id = ? ORDER BY effects.rowid""",
+            (task_id, request_effect_id),
+        )
+    ]
+    if numbers:
+        return numbers
+    return [
+        db.execute(
+            """SELECT conversations.number FROM tasks JOIN conversations ON conversation_url = url
                            WHERE tasks.id = ?""",
-        (plan["task_id"],),
-    ).fetchone()[0]
+            (task_id,),
+        ).fetchone()[0]
+    ]
+
+
+def enqueue_comments(db, task_id, key, payload, numbers, depends_on=None, *, share_summary=False):
+    first = None
+    for number in numbers:
+        target_payload = {**payload, "number": number}
+        if first is not None and share_summary:
+            target_payload["summary_effect_id"] = first
+        effect_id = enqueue(
+            db,
+            task_id,
+            "comment",
+            key if first is None else f"{key}:destination:{number}",
+            target_payload,
+            depends_on,
+        )
+        if first is None:
+            first = effect_id
+    return first
+
+
+def plan_comment(db, plan, *, request_effect_id=None, changed_before_approval=False):
     warning = (
         "Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.\n"
         if changed_before_approval
         else ""
     )
-    enqueue(
+    enqueue_comments(
         db,
         plan["task_id"],
-        "comment",
         f"plan:{plan['revision']}",
         {
-            "number": number,
             "body": (
                 f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}"
                 "A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. "
@@ -49,6 +106,7 @@ def plan_comment(db, plan, *, changed_before_approval=False):
                 "Qualquer outro comentário é tratado como pedido de revisão do plano."
             ),
         },
+        comment_numbers(db, plan["task_id"], request_effect_id),
     )
 
 
@@ -73,6 +131,11 @@ def create_deliveries(db, api):
     router = api.config.policy == "router"
     for task in tasks:
         try:
+            initial_effect_id = (
+                db.execute("SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()[0]
+                if task["last_evaluated_turn_seq"] is None
+                else None
+            )
             first_revision_delivery = (
                 not router and task["approval"] == "before_code" and not task["revision_delivered"]
             )
@@ -86,8 +149,11 @@ def create_deliveries(db, api):
                     )
                 }
                 selected = None
+                request_effect_ids = []
                 # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
-                for seq, status, text, effect_id in bb.turn_results(task["thread_id"], task["last_evaluated_turn_seq"]):
+                for seq, status, text, effect_id in bb.turn_results(
+                    task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
+                ):
                     if status != "completed":
                         if not router:
                             selected = None
@@ -99,24 +165,30 @@ def create_deliveries(db, api):
                         continue
                     if selected is None or not router:
                         selected = seq, text, effect_id
+                        request_effect_ids.append(effect_id)
                 if selected is None:
                     continue
                 turn_seq, final_text, request_effect_id = selected
             elif router:
                 turn_seq, final_text, request_effect_id = bb.next_completed_turn(
-                    task["thread_id"], task["last_evaluated_turn_seq"]
+                    task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
                 )
                 if turn_seq is None:
                     continue
+                request_effect_ids = [request_effect_id]
             elif not first_revision_delivery:
-                turn_seq = bb.completed_turn_seq(task["thread_id"], task["last_evaluated_turn_seq"])
+                turn_seq, request_effect_ids = bb.completed_turn_requests(
+                    task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
+                )
                 if turn_seq is None:
                     continue
             env = bb.thread_environment(task["thread_id"])
             if env is None or bb.pending_interactions(task["thread_id"]):
                 continue
             if first_revision_delivery and not message_plans:
-                turn_seq = bb.completed_turn_seq(task["thread_id"], task["last_evaluated_turn_seq"])
+                turn_seq, request_effect_ids = bb.completed_turn_requests(
+                    task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
+                )
                 if turn_seq is None:
                     continue
             commit = bb.head_commit(env["id"])
@@ -180,7 +252,6 @@ def create_deliveries(db, api):
                 dependency = None
                 if no_change or delivered:
                     comment_payload = {
-                        "number": task["number"],
                         "body": (
                             f"A execução da revisão {task['revision']} terminou sem alteração."
                             if task["approval"] == "before_code"
@@ -226,14 +297,22 @@ def create_deliveries(db, api):
                         )
                     comment_payload = payload
                 if router:
-                    comment_payload["request_effect_id"] = (
-                        db.execute(
-                            "SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)
-                        ).fetchone()[0]
-                        if task["last_evaluated_turn_seq"] is None
-                        else request_effect_id
-                    )
-                comment_id = enqueue(db, task["id"], "comment", comment_key, comment_payload, dependency)
+                    comment_payload["request_effect_id"] = request_effect_id
+                comment_id = enqueue_comments(
+                    db,
+                    task["id"],
+                    comment_key,
+                    comment_payload,
+                    sorted(
+                        {
+                            number
+                            for effect_id in request_effect_ids
+                            for number in comment_numbers(db, task["id"], effect_id)
+                        }
+                    ),
+                    dependency,
+                    share_summary=router,
+                )
                 if router:
                     db.execute(
                         """INSERT INTO worker_summaries (task_id, turn_seq, effect_id, final_text, state)
@@ -294,7 +373,10 @@ def send(db, api, effect):
         label = f"Entrega da revisão {payload['revision']}" if payload["revision"] is not None else "Entrega"
         body = f"{label}: https://github.com/{api.config.repository}/pull/{pr}\n\nCommit: {payload['commit']}"
     if api.config.policy == "router":
-        summary = db.execute("SELECT summary FROM worker_summaries WHERE effect_id = ?", (effect["id"],)).fetchone()
+        summary = db.execute(
+            "SELECT summary FROM worker_summaries WHERE effect_id = ?",
+            (payload.get("summary_effect_id", effect["id"]),),
+        ).fetchone()
         if summary is not None and summary["summary"]:
             body = body + "\n\n" + summary["summary"] if "commit" in payload else summary["summary"]
     item, _ = api.request(

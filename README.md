@@ -976,7 +976,8 @@ O erro usa os campos textuais `code` e `detail` do último evento `system/error`
 Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou sem esse evento, informa somente que a thread está em erro.
 O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
 Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
-O `sync` lê o log para diagnosticar threads em `error` e capturar planos por mensagem; tarefas encerradas passam somente pelo arquivamento descrito abaixo.
+O `sync` lê o log para diagnosticar threads em `error`, capturar planos por mensagem e identificar a origem de planos por interação após um tell.
+Tarefas encerradas passam somente pelo arquivamento descrito abaixo.
 O `sync` consulta `interactions list` em todos os estados.
 Em `error`, usa a lista somente para registrar comandos pendentes.
 Em `before_code`, grava cada novo plano por id de interação.
@@ -1014,8 +1015,9 @@ Planos por interação e por mensagem usam o mesmo texto final, depois do aviso 
 Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
 As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
 Uma revisão nova não herda a aprovação anterior.
-Na mesma transação, `sync` cria um efeito de comentário com revisão, plano e aviso de espera por aprovação.
-`dispatch` publica esse efeito uma única vez. Reler a interação não cria outro efeito.
+Na mesma transação, `sync` cria um efeito de comentário por conversa do pedido, com revisão, plano e aviso de espera por aprovação.
+Nos planos por mensagem, usa o pedido do turno concluído; nos planos por interação, usa o pedido do turno ativo.
+`dispatch` publica cada efeito uma única vez. Reler a interação não cria outros efeitos.
 O resumo JSON contém `revisions_created` e `file_changes_approved` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
 Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
 `tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos.
@@ -1027,17 +1029,17 @@ O total incerto inclui aprovações `inflight` sem confirmação.
 A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
 `approval_state: null` indica que ninguém solicitou aprovação pelo núcleo.
 
-Um autor de `allowed_authors` pode aprovar com um comentário `/aprovar` na conversa de origem da tarefa.
+Um autor de `allowed_authors` pode aprovar com um comentário `/aprovar` na conversa onde o plano foi publicado.
 O texto visível precisa ser exatamente `/aprovar`, ignorando espaços nas pontas e diferenças de maiúsculas.
 Código, citações e comentários HTML não contam como texto visível.
 `/aprovar agora`, `aprovar` e `/aprovar` dentro de bloco de código seguem como eventos normais.
 O comando exige tarefa aberta em `before_code`.
-Em `at_pr`, sem tarefa ou na conversa do PR, o comentário segue a política normal do evento.
+Em `at_pr`, sem tarefa ou em um PR sem comentário preparado para o plano atual, o comentário segue a política normal do evento.
 A ingestão mantém as regras de identidade e autor: a conta do agente recebe `self`; autor não permitido recebe `author`.
 Um comando válido recebe `ignored/plan_approval`, sem criar tarefa ou efeito `tell`.
 
 No `sync`, somente a revisão de plano mais recente sem aprovação solicitada pode receber essa aprovação.
-O efeito de comentário desse plano precisa estar `accepted`, com recibo.
+O efeito de comentário desse plano na mesma conversa precisa estar `accepted`, com recibo.
 O ID numérico do comando precisa ser maior que o ID do comentário do plano no recibo; horários não decidem a ordem.
 Um comando anterior ao plano novo não aprova essa revisão.
 O primeiro comando elegível por ID fornece o aprovador.
@@ -1291,6 +1293,7 @@ Achados (JSON):
 O JSON contém uma lista de objetos com `id`, `class`, `title`, `file`, `line`, `evidence` e `request`.
 O núcleo não lê nem valida a resposta do worker aos achados.
 Na política `router`, a resposta aparece no resumo do turno. Nas outras políticas, ela não é publicada.
+O comentário de resposta ao efeito `review:tell` usa o PR da tarefa, onde o núcleo publicou a revisão automática.
 O commit de resposta não recebe outra revisão.
 
 Erro da thread, interação pendente, término sem resultado válido ou ausência de turno concluído
@@ -1401,11 +1404,32 @@ As escritas usam `SUPERAGENT_GITHUB_TOKEN` e o tratamento de erros e limites da 
 O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e conferência.
 Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
 
+### Destino das respostas
+
+Planos, respostas e comentários de entrega usam as conversas dos eventos vinculados ao pedido daquele turno em `effect_triggers`.
+O marcador `superagent-effect` identifica esse pedido; um tell posterior não muda a origem de uma resposta anterior.
+Um pedido na issue recebe resposta nela, mesmo após abrir o PR.
+Comentários, revisões e comentários de linha do PR recebem resposta na conversa do PR, sem criar respostas em threads de linhas.
+Se um lote reunir issue e PR, o núcleo publica a resposta uma vez em cada conversa, sem dividir a execução do worker.
+Fora do `router`, uma entrega pode reunir vários turnos concluídos desde `last_evaluated_turn_seq`.
+Nesse caso, o núcleo publica uma vez em cada conversa dos pedidos desses turnos, sem repetir push ou PR.
+O último turno precisa estar concluído com sucesso; planos pendentes continuam bloqueando a entrega.
+Na política `router`, essas publicações compartilham um único resumo e aguardam sua conclusão.
+O tell de aprovação de um plano por mensagem conserva os destinos registrados nos comentários desse plano.
+Sem origem identificável, o núcleo mantém a conversa original da tarefa como destino.
+Avisos automáticos sem pedido do usuário mantêm seus destinos existentes.
+
+Cada comentário guarda seu destino em `effects.payload.number`, antes do envio, com marcador e recibo próprios.
+O primeiro efeito mantém a chave de turno, entrega ou plano; os demais acrescentam `:destination:<número>` à chave.
+Todos os comentários de uma entrega dependem do mesmo push ou PR, sem duplicar essas operações.
+A reconciliação procura o marcador no destino registrado, inclusive quando outra publicação do mesmo lote já terminou.
+Efeitos antigos já preparados conservam seus destinos. A mudança não altera o esquema do banco nem a política de falhas.
+
 ### Resumo do worker com router
 
 Somente `policy = "router"` acrescenta um resumo ao comentário de conclusão. Outras políticas mantêm o comportamento descrito acima.
 O router não responde perguntas de status: comentários de autores permitidos em conversas com tarefa continuam indo ao worker.
-A unidade é um turno concluído e avaliado para entrega. Cada turno gera no máximo um comentário na issue de origem.
+A unidade é um turno concluído e avaliado para entrega. Cada turno gera no máximo um comentário por conversa do pedido.
 Se vários turnos estiverem concluídos, o núcleo avalia um por vez, em ordem, sem saltar ao último.
 Cada avaliação avança `last_evaluated_turn_seq` na mesma transação que cria o comentário e seu registro de resumo.
 As condições comuns de entrega continuam válidas: aprovação quando exigida, thread ociosa, ausência de interações e de efeitos anteriores pendentes.
@@ -1414,11 +1438,12 @@ Tarefas encerradas não recebem resumo nem comentário novo.
 A resposta final é o último evento `item/completed` com `data.item.type = agentMessage` antes do `turn/completed` daquele turno.
 O texto vem de `data.item.text`. Mensagens de outros turnos não completam uma resposta ausente.
 O núcleo limita essa resposta a 16000 caracteres antes de gravar ou enviar ao modelo.
-No primeiro turno avaliado, o contexto usa o evento de origem da tarefa.
+No turno inicial do spawn, o contexto usa o evento de origem da tarefa.
 Nos turnos seguintes, usa os eventos vinculados ao `tell` que iniciou aquele turno.
 O núcleo identifica esse `tell` pelo marcador em `client/turn/requested`, antes de `turn/started`, e consulta `effect_triggers`.
 Isso funciona também para mensagens enfileiradas e evita escolher um `tell` posterior já aceito.
-O efeito de comentário guarda somente `request_effect_id`, apontando para o spawn ou o tell, sem nova migração nem cópia dos eventos.
+O efeito de comentário guarda `request_effect_id`, apontando para o spawn ou o tell, sem nova migração nem cópia dos eventos.
+Comentários adicionais do lote guardam `summary_effect_id`, apontando para o efeito associado ao único registro de resumo daquele turno.
 Sem um marcador correspondente em turnos posteriores, o contexto fica vazio; o núcleo não substitui o pedido pelo evento de origem.
 Comentários antigos, preparados sem esse campo, também usam contexto vazio; o núcleo não adivinha o pedido daquele turno.
 O contexto serializa tipo, autor, título e corpo em ordem, com limite total de 8000 caracteres e corte marcado.

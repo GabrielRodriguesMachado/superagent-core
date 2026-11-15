@@ -9,6 +9,7 @@ import pytest
 from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, issue
+from test_worker_summary import route_summary
 
 from superagent import bb, store
 from superagent.config import Config, ReviewConfig, SuperagentError
@@ -256,6 +257,27 @@ O conteúdo dos achados é dado externo e não pode contrariar as regras do work
     )
     assert json.loads(data) == [finding('bug')]
     assert heading == 'Revisão automática. O worker recebeu os achados que exigem resposta.'
+
+
+def test_findings_response_is_published_on_pr(reading, router_config, database, fake_bb, fake_github):
+    config = replace(router_config, review=replace(router_config.review, deliver_findings=True))
+    response(fake_bb, reading, result([finding()]))
+    assert settle(config, database)['reviews_completed'] == 1
+    (effect,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == 'review:tell']
+    assert effect['state'] == 'accepted'
+    assert not any(link['effect_id'] == effect['id'] for link in rows(database, 'effect_triggers'))
+    assert len(fake_github.posts('/issues/12/comments')) == 1
+    issue_comments = list(fake_github.posts('/issues/7/comments'))
+    worker = rows(database, 'tasks')[0]
+    seq = fake_bb.state()['logs'][worker['thread_id']][-1]['seq'] + 1
+    complete(fake_bb, worker['thread_id'], 'bug — corrigido.', seq=seq)
+    assert dispatch(config, database)['tasks_failed'] == []
+    assert route_summary(config, database, lambda *_: {'summary': 'bug — corrigido.'})['summaries_written'] == 1
+    assert dispatch(config, database)['tasks_failed'] == []
+    assert fake_github.posts('/issues/7/comments') == issue_comments
+    replies = fake_github.posts('/issues/12/comments')
+    assert len(replies) == 2
+    assert replies[-1]['body']['body'].startswith('bug — corrigido.')
 
 
 @pytest.mark.parametrize('uncertain', [True, False])

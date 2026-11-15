@@ -90,10 +90,22 @@ def apply_events(db, config, events, baseline, started_at):
             decision, reason = decide(event, config, baseline, has_task=task is not None)
         if (
             decision == "candidate"
-            and event.kind == "comment"
+            and event.kind in ("comment", "pr_comment")
             and task is not None
             and task["approval"] == "before_code"
             and visible_text(event.body).strip().casefold() == "/aprovar"
+            and (
+                event.kind == "comment"
+                or db.execute(
+                    """SELECT 1 FROM plan_revisions JOIN effects ON effects.task_id = plan_revisions.task_id
+                       AND (effects.dedupe_key = 'plan:' || revision
+                            OR effects.dedupe_key GLOB 'plan:' || revision || ':destination:*')
+                       WHERE plan_revisions.task_id = ?
+                       AND revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?)
+                       AND json_extract(effects.payload, '$.number') = ?""",
+                    (task["id"], task["id"], event.number),
+                ).fetchone()
+            )
         ):
             decision, reason = "ignored", "plan_approval"
         count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)

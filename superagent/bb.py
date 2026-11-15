@@ -250,12 +250,14 @@ def thread_environment(thread_id: str, *, require_idle=True):
     return env
 
 
-def completed_turn_seq(thread_id: str, after: int | None) -> int | None:
+def completed_turn_requests(thread_id: str, after: int | None, *, initial_effect_id=None):
     completed = None
-    for event in log_events(thread_id, after or 0):
-        if event["type"] == "turn/completed":
-            completed = event["seq"] if event["data"].get("status") == "completed" else None
-    return completed
+    request_effect_ids = []
+    for seq, status, _, effect_id in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
+        completed = seq if status == "completed" else None
+        if status == "completed":
+            request_effect_ids.append(effect_id)
+    return completed, request_effect_ids
 
 
 def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):
@@ -265,8 +267,9 @@ def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=
     return None, None, None
 
 
-def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None):
+def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, include_active=False):
     final = request_effect_id = None
+    active = False
     # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
     next_request = initial_effect_id
     for event in log_events(thread_id, after or 0):
@@ -278,6 +281,7 @@ def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None):
                     if line.startswith("superagent-effect: "):
                         next_request = line.removeprefix("superagent-effect: ")
         elif event["type"] == "turn/started":
+            active = True
             final = None
             request_effect_id, next_request = next_request, None
             initial_effect_id = None
@@ -286,8 +290,11 @@ def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None):
             if item.get("type") == "agentMessage":
                 final = item.get("text")
         elif event["type"] == "turn/completed":
+            active = False
             yield event["seq"], event["data"].get("status"), final, request_effect_id
             final = request_effect_id = None
+    if include_active and active:
+        yield None, None, final, request_effect_id
 
 
 def terminal(environment: str, command: list[str]) -> str:
