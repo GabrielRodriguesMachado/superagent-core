@@ -85,6 +85,27 @@ def database(tmp_path, config):
 
 
 @pytest.fixture
+def memory_subject(database):
+    page = {
+        'slug': 'ci',
+        'title': 'CI',
+        'description': 'Verificações',
+        'state': 'Executa testes.',
+        'issues': [],
+        'evidence': 'tests/',
+    }
+    with connect(database) as db:
+        db.execute("""INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+                      VALUES ('notes', 'read_spawn', 'accepted', 'dev-mac', 'now', 'now')""")
+        db.execute("""INSERT INTO read_threads (effect_id, type, state, repository, request_data)
+                      VALUES ('notes', 'notes', 'completed', 'owner/project', '{}')""")
+        db.execute(
+            'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+            ('owner/project', 'ci', 'notes', json.dumps(page)),
+        )
+
+
+@pytest.fixture
 def run_cycle(config, database, fake_github):
     def run(issues=(), comments=(), *, now=CYCLE, selected_config=None, handler=None):
         requests = []

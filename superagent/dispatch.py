@@ -7,7 +7,7 @@ from uuid import uuid4
 from . import bb, notes, publication, read_threads, watchdog
 from .config import Config, SuperagentError
 from .github import WORKER_EVENT_LIMIT, PublicationAPI
-from .recall import MEMORY_READ_RULE, memory_document
+from .recall import MEMORY_READ_RULE, memory_document, worker_memory_index
 from .store import connect
 from .task_search import related_query, search_tasks, task_documents
 from .worker_summary import bounded_text
@@ -374,7 +374,7 @@ def worker_memory(db, task):
     ]
 
 
-def worker_prompt(effect, permission_mode: str, events, network: bool, related, memory=()) -> str:
+def worker_prompt(effect, permission_mode: str, events, network: bool, related, memory=(), memory_index=()) -> str:
     approval_instruction = (
         "Apresente um plano antes de alterar qualquer arquivo.\n"
         "Depois da aprovação do plano, implemente o plano e faça commit na branch atual.\n" + PLAN_AUTHORIZATION
@@ -425,12 +425,20 @@ def worker_prompt(effect, permission_mode: str, events, network: bool, related, 
         request['memory'] = memory
     if related:
         request['related'] = related
+    if memory_index:
+        request['memory_index'] = memory_index
         if (
             len(rules + related_rule + memory_rule + data_header + json.dumps(request, ensure_ascii=False))
             > prompt_limit
         ):
-            del request['related']
-            related_rule = ""
+            del request['memory_index']
+    if (
+        related
+        and len(rules + related_rule + memory_rule + data_header + json.dumps(request, ensure_ascii=False))
+        > prompt_limit
+    ):
+        del request['related']
+        related_rule = ""
     if (
         memory
         and len(rules + related_rule + memory_rule + data_header + json.dumps(request, ensure_ascii=False))
@@ -556,6 +564,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                                 related_query(effect["title"], effect["body"]),
                             ),
                             worker_memory(db, effect),
+                            worker_memory_index(db, effect['repository']),
                         ),
                         base_branch=base_branch,
                         permission_mode=permission_mode,
@@ -693,6 +702,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
             task["machine"] in config.network_machines,
             related_tasks(db, task_id, task["repository"], related_query(task["title"], task["body"])),
             worker_memory(db, task),
+            worker_memory_index(db, task['repository']),
         )
         now = datetime.now(UTC).isoformat()
         with db:

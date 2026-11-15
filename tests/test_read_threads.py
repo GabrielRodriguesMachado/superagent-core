@@ -88,7 +88,7 @@ def settle(config, database, *, at=CYCLE):
 
 
 @pytest.mark.parametrize('enabled', [True, False])
-def test_memory_read_instruction_in_review(ready, config, database, fake_bb, monkeypatch, enabled):
+def test_memory_read_instruction_in_review(ready, config, database, memory_subject, fake_bb, monkeypatch, enabled):
     if enabled:
         monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', secrets.token_hex())
     else:
@@ -96,6 +96,11 @@ def test_memory_read_instruction_in_review(ready, config, database, fake_bb, mon
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
     prompt = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
     assert (MEMORY_READ_INSTRUCTION in prompt) == enabled
+    data = json.loads(prompt.split('Dados (JSON):\n')[1])
+    if enabled:
+        assert data['memory_index'] == [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações'}]
+    else:
+        assert 'memory_index' not in data
     assert (
         'Não execute testes nem outros comandos além de consultas do git e do comando memoria.' in prompt
     ) == enabled

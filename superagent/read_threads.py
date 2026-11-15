@@ -10,7 +10,7 @@ from markdown_it import MarkdownIt
 
 from . import bb, notes, publication, watchdog
 from .config import BBConfig, SuperagentError
-from .recall import MEMORY_READ_RULE
+from .recall import MEMORY_READ_RULE, worker_memory_index
 from .worker_summary import bounded_text
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
@@ -183,6 +183,10 @@ def prompt(db, reading, config, base):
             data['previous']['findings'] = json.loads(reading['previous_result'])['findings']
     if reading['focus']:
         data['focus'] = reading['focus']
+    if index := worker_memory_index(db, config.repository):
+        data['memory_index'] = index
+        if len(rules + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
+            del data['memory_index']
     while len(rules + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
         oldest = next(e for e in data['issue']['events'] if not e['origin'] and e is not issue)
         data['issue']['events'].remove(oldest)

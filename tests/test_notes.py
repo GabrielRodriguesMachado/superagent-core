@@ -811,26 +811,11 @@ def test_invalid_json(reading, database, memory_api, raw):
     assert rows(database, 'subject_versions') == []
 
 
-def test_subject_limit_uses_current_repository_and_versions(reading, database, memory_api):
+def test_subject_31_is_accepted(reading, database, memory_api):
+    for i in range(31):
+        assert memory_api('PUT', f'/memory/subjects/area-{i}', subject()) == (200, {'ok': True})
     with store.connect(database) as db:
-        db.execute(
-            'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
-            ('other/project', 'foreign', reading['effect_id'], json.dumps(subject() | {'slug': 'foreign'})),
-        )
-    for i in range(30):
-        assert memory_api('PUT', f'/memory/subjects/area-{i}', subject())[0] == 200
-    for i in range(11):
-        assert memory_api('PUT', '/memory/subjects/area-1', subject(state=f'Versão {i}'))[0] == 200
-    before = rows(database, 'subject_versions')
-    assert memory_api('PUT', '/memory/subjects/new', subject()) == (422, {'error': 'Limite de páginas excedido.'})
-    assert rows(database, 'subject_versions') == before
-    assert memory_api('DELETE', '/memory/subjects/area-0')[0] == 200
-    assert memory_api('PUT', '/memory/subjects/new', subject())[0] == 200
-    with store.connect(database) as db:
-        pages = current_subjects(db, 'owner/project')
-        assert len(pages) == 30
-        assert 'area-0' not in {page['slug'] for page in pages}
-        assert len(current_subjects(db, 'other/project')) == 1
+        assert len(current_subjects(db, 'owner/project')) == 31
 
 
 @pytest.mark.parametrize('files', [[], ['file'] * 10])
