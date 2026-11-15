@@ -1,8 +1,9 @@
-# Referência antiga, em transição
+# superagent-core
 
-> Este arquivo guarda o texto do README anterior à reorganização da documentação.
+> **Referência antiga, em transição.** Este arquivo guarda o texto do README anterior à reorganização da documentação.
 > Cada seção sai daqui quando a área ganha o próprio arquivo em `docs/areas/`.
-> Quando o arquivo ficar vazio, ele é apagado. Não acrescente texto novo aqui.
+> Atualize aqui só as seções das áreas que ainda não têm arquivo próprio. Uma área nova ganha um arquivo em `docs/areas/`.
+> Quando o arquivo ficar vazio, ele é apagado.
 
 O núcleo recebe issues, comentários, revisões de PR e falhas de CI do GitHub. Ele registra Triggers e decide quais são candidatos.
 O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
@@ -691,7 +692,7 @@ Ele chama `router_agent.decide` e `route.validate_decision`, sem modelo juiz, ba
 A rodada paga não integra o pytest nem o CI. Os testes do executor usam uma função de triagem simulada.
 
 O conjunto real fica em `evals/triagem/cases.jsonl`; o coordenador escreve os casos e o usuário os revisa.
-Esse arquivo é separado dos três exemplos sintéticos em [examples.jsonl](evals/triagem/examples.jsonl), usados pelos testes.
+Esse arquivo é separado dos três exemplos sintéticos em [examples.jsonl](../evals/triagem/examples.jsonl), usados pelos testes.
 Cada linha contém um objeto JSON em UTF-8 com estes campos:
 
 | Campo | Conteúdo |
@@ -1728,10 +1729,10 @@ docker image prune --all --force --filter 'label=io.superagent.project=superagen
 
 ## Imagens e testes
 
-A implantação da VPS, com o daemon de máquina do BB e o núcleo no mesmo contêiner, está documentada em [deploy/vps/](deploy/vps/).
+A implantação da VPS, com o daemon de máquina do BB e o núcleo no mesmo contêiner, está documentada em [deploy/vps/](../deploy/vps/).
 
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
-As regras deste repositório para agentes estão em [AGENTS.md](AGENTS.md).
+As regras deste repositório para agentes estão em [AGENTS.md](../AGENTS.md).
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
 Os jobs `pytest` e `ruff` usam a variável do repositório `CI_RUNNER` para escolher o executor.
 Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.

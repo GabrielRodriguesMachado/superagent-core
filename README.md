@@ -28,7 +28,7 @@ flowchart LR
    e uma pessoa aprova com um comentário `/aprovar`.
 4. O worker implementa e faz commit. O núcleo publica a branch, abre o PR e comenta o que foi feito.
 5. O núcleo acompanha o CI e pode pedir uma revisão automática do PR.
-6. Uma pessoa revisa e faz o merge, e a tarefa encerra. Em rodadas periódicas, um agente atualiza a memória do repositório.
+6. Uma pessoa revisa e faz o merge, e a tarefa encerra. Com a seção `[notes]` configurada, um agente atualiza a memória do repositório a cada grupo de tarefas mescladas.
 
 ## Primeiro uso
 
@@ -42,7 +42,10 @@ uv run python -m superagent.cli run --config config.toml --database superagent.s
 
 Antes de rodar, ajuste o `config.toml`: o repositório, a conta do agente, os autores permitidos,
 o modo de aprovação, a política do GitHub, o projeto e a máquina do BB.
-O comando `run` executa o ciclo completo a cada 60 segundos: ler eventos, triar, sincronizar e despachar.
+Defina no ambiente a variável `SUPERAGENT_GITHUB_TOKEN`, com o token da conta do agente.
+As outras chaves e variáveis estão em [docs/referencia-antiga.md](docs/referencia-antiga.md).
+
+O comando `run` executa o ciclo completo (ler eventos, triar, sincronizar e despachar) e espera 60 segundos entre um ciclo e o seguinte.
 
 Para instalar em um servidor, veja [deploy/vps/README.md](deploy/vps/README.md).
 

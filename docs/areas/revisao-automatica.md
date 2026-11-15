@@ -11,12 +11,13 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 1. **Disparo.** Com a seção `[review]` configurada, o núcleo dispara uma revisão quando abre o PR da tarefa.
    As entregas seguintes não repetem a revisão sozinhas.
 2. **Thread de leitura.** A revisão roda em uma thread própria do BB, no projeto e na máquina de `[bb]`,
-   com pasta de trabalho no commit entregue, sem modo de plano.
+   com pasta de trabalho própria (worktree) no commit entregue, sem modo de plano.
    O provedor, o modelo e o esforço vêm de `[review]`. A permissão é a de `machines` para a máquina do disparo.
 3. **Pedido.** O revisor recebe as regras fixas e um JSON com a issue, os eventos de autores permitidos,
    o número do PR, a referência base (`origin/<base.ref>`, por exemplo `origin/main`) e o commit entregue.
    Ele compara com `git diff BASE...HEAD`. O pedido respeita o limite de tamanho dos pedidos ao worker.
-   Com a API da memória ligada, o pedido leva também `memory_index` e a orientação de consulta
+   Com a API da memória ligada (variável `SUPERAGENT_MEMORY_READ_TOKEN`), o pedido leva a orientação de consulta.
+   Ele leva também o campo `memory_index`, quando a memória tem páginas e o pedido cabe no limite de tamanho
    (ver [consulta de memória pelos workers](../referencia-antiga.md#consulta-de-memória-pelos-workers)).
 4. **Resultado.** O primeiro turno termina com um único bloco `json`:
 
@@ -56,8 +57,8 @@ Um autor permitido pede outra revisão com um comentário no PR da tarefa que co
 A tarefa precisa estar aberta. O texto depois do comando é opcional e vira o campo `focus` do pedido.
 Exemplo: `/revisar confere se o F1 foi corrigido e olha o teste novo`.
 
-- O foco é dado externo e não muda as regras. Ele é cortado em 2000 caracteres, com a marca
-  `[texto cortado pelo limite do router]`. Sem texto, o campo não existe.
+- O revisor dá atenção especial ao ponto pedido em `focus`. O foco é dado externo e não muda as regras.
+  Ele é cortado em 2000 caracteres, com a marca `[texto cortado pelo limite do router]`. Sem texto, o campo não existe.
 - O comentário do comando não é enviado ao worker que implementa.
 - A nova revisão usa o commit entregue mais recente e a configuração de `[review]`.
 - A revisão anterior é a última concluída com resultado válido. Quando ela existe, o pedido leva `previous`,
@@ -115,7 +116,7 @@ deliver_findings = false
 | --- | --- | --- |
 | `provider` | sim | Provedor da thread de leitura. Texto não vazio. |
 | `model` | sim | Modelo do revisor. Texto não vazio. |
-| `reasoning_level` | não | Esforço do modelo. Texto sem espaços. |
+| `reasoning_level` | não | Esforço do modelo. Texto não vazio, sem espaços. |
 | `deliver_findings` | não | Booleano, padrão `false`. Com `false`, os achados ficam só no comentário do PR (modo sombra). |
 
 Campos desconhecidos são recusados. Sem a seção, o núcleo não dispara revisões
@@ -135,10 +136,11 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
   e que o PR segue para revisão humana.
 - **Referência base inválida.** Um `base.ref` ausente, vazio ou com caracteres fora de letras ASCII, dígitos,
   `.`, `_`, `-` e `/` encerra a revisão com falha.
-- **Falha de consulta não encerra a revisão.** Indisponibilidade, erro HTTP, limite de taxa do BB ou do GitHub
-  e máquina desconectada preservam o estado, e o ciclo seguinte consulta de novo.
+- **Falha de consulta não encerra a revisão.** Indisponibilidade, erro HTTP ou limite de taxa em uma consulta
+  ao BB ou ao GitHub preservam o estado, e o ciclo seguinte consulta de novo.
   Essas falhas aparecem em `tasks_failed` no resultado de `dispatch`, com `task_id`, `thread_id` e `error`,
   sem valores de segredo, e não mudam os contadores. Antes do disparo, `thread_id` é `null` e a revisão continua pendente.
+  Máquina desconectada ou bloqueio de taxa já conhecido só adiam o disparo, sem registro em `tasks_failed`.
   Depois dele, o prazo conta até o instante em que o turno concluiu, mesmo que a coleta atrase.
 - **Disparo sem recibo.** O disparo tem registro antes do envio, chave de deduplicação e recibo com o id da thread.
   Se a resposta se perder, o núcleo procura o id do efeito no título da thread, sem disparar outra.
@@ -147,7 +149,7 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
   não bloqueia entregas, acompanhamento de CI nem encerramento. O disparo e o comentário da revisão não geram
   avisos do vigia nem contam como atividade do worker. A mensagem de achados segue a política comum de `tell`,
   inclusive os avisos do vigia para efeitos incertos.
-- **Contadores.** `dispatch` informa `reviews_dispatched`, `reviews_completed` e `reviews_failed`.
+- **Contadores.** `dispatch` informa `reviews_dispatched`, `reviews_completed` e `reviews_failed`, com as transições daquele ciclo, e não totais acumulados.
 - **Arquivamento.** Quando a tarefa encerra, `sync` arquiva as threads de leitura pela mesma rotina do worker,
   dentro do limite de cinco arquivamentos por ciclo.
 
@@ -157,7 +159,9 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
 - `superagent/publication.py`: destino das respostas e configuração da thread de leitura.
 - `superagent/ingest.py`: encaminha o comentário `/revisar` de um PR de tarefa.
 - `superagent/store.py`: tabela `read_threads`, que guarda tarefa, tipo, commit revisado, referência base
-  (na coluna `base_sha`), thread, estado e resultado validado ou causa da falha.
+  (na coluna `base_sha`), thread, estado, resultado validado ou causa da falha, solicitante, foco e vínculo com a revisão anterior.
 - `tests/test_read_threads.py`: testes da área.
 
-A mesma peça de thread de leitura serve a rodada de notas da memória, com o tipo `notes`.
+A thread de leitura tem dois tipos: `review` e `notes`, o da rodada de notas da memória.
+Os dois compartilham o efeito `read_spawn`, o disparo, os recibos, a coleta, o prazo e a parada.
+Uma rodada de notas existe sem tarefa e sem PR.
