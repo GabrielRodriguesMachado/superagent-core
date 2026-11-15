@@ -21,6 +21,18 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 - A implantação na VPS, com o daemon de máquina do BB no mesmo contêiner, está em [deploy/vps/README.md](../deploy/vps/README.md).
 - O comando `version` informa o commit em execução: veja [comandos](comandos.md#version).
 
+## Acrescentar um repositório
+
+Um núcleo atende vários repositórios, cada um com o seu projeto do BB ([configuração](configuracao.md#repositórios)).
+
+1. Dê à conta do agente acesso de escrita ao repositório.
+2. Na máquina dos workers, faça um clone próprio do repositório, com credencial git válida para buscar a base remota.
+3. Crie um projeto do BB para esse clone e defina nele as variáveis de commit do worker ([ambiente do BB](configuracao.md#ambiente-do-bb-para-os-workers)).
+4. Acrescente `[repositories."dono/nome"]`, com o `project`, ao TOML, e reinicie o núcleo. O comando `run` lê a configuração uma vez, na partida.
+5. No modo webhook, crie o webhook do repositório com o mesmo endereço, os mesmos tipos de evento e o mesmo `SUPERAGENT_WEBHOOK_SECRET`.
+
+O repositório novo começa na própria referência inicial: issues e comentários anteriores a ela não viram tarefa.
+
 ## Cópias do banco
 
 O laço faz cópias agendadas do banco com `--backup-dir`. A restauração é manual: veja [banco e cópias](areas/banco-e-copias.md#cópias-agendadas).
