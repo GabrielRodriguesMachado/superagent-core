@@ -30,10 +30,17 @@ def current_subjects(db, repository):
     ]
 
 
+def subject_repositories(page):
+    return sorted({issue.split('#')[0] for issue in page['issues']})
+
+
 def worker_memory_index(db, repository):
     if not os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         return []
-    return [{key: page[key] for key in ('slug', 'title', 'description')} for page in current_subjects(db, repository)]
+    return [
+        {key: page[key] for key in ('slug', 'title', 'description')} | {'repositories': subject_repositories(page)}
+        for page in current_subjects(db, repository)
+    ]
 
 
 def memory_document(db, repository, id):
@@ -93,6 +100,7 @@ class RepositoryObjects:
                     'title': page['title'],
                     'description': page['description'],
                     'records': len(page['issues']),
+                    'repositories': subject_repositories(page),
                 }
                 for page in current_subjects(db, self.repository)
             ]
@@ -129,9 +137,9 @@ class RepositoryObjects:
                            FROM tasks JOIN task_records ON task_records.task_id = tasks.id
                            JOIN conversations ON conversations.url = tasks.conversation_url
                            JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-                           WHERE lower(conversations.repository) = ?
-                             AND conversations.number IN (SELECT value FROM json_each(?)) ORDER BY tasks.rowid''',
-                        (self.repository, json.dumps(page['issues'])),
+                           WHERE lower(conversations.repository) || '#' || conversations.number
+                             IN (SELECT value FROM json_each(?)) ORDER BY tasks.rowid''',
+                        (json.dumps(page['issues']),),
                     )
                 ]
                 return {'id': id, 'title': page['title'], 'state': page['state'], 'records': records}

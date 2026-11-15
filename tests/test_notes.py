@@ -89,7 +89,7 @@ def subject(**changes):
         'title': 'CI',
         'description': 'Abra para consultar o CI.',
         'state': 'Executa pytest.',
-        'issues': [1],
+        'issues': ['acme/api#12'],
         'evidence': '.github/workflows/ci.yml:1',
         **changes,
     }
@@ -670,13 +670,13 @@ def test_api_writes_records_versions_and_removals(reading, database, memory_api)
     ]
     for page in (subject(), subject(state='Executa lint também.')):
         assert memory_api('PUT', '/memory/subjects/ci', page) == (200, {'ok': True})
-    assert memory_api('PUT', '/memory/subjects/deploy', subject(issues=[999]))[0] == 200
+    assert memory_api('PUT', '/memory/subjects/deploy', subject(issues=['owner/project#999']))[0] == 200
     assert memory_api('DELETE', '/memory/subjects/ci') == (200, {'ok': True})
     versions = rows(database, 'subject_versions')
     assert [json.loads(row['data']) if row['data'] else None for row in versions] == [
         subject() | {'slug': 'ci'},
         subject(state='Executa lint também.') | {'slug': 'ci'},
-        subject(issues=[999]) | {'slug': 'deploy'},
+        subject(issues=['owner/project#999']) | {'slug': 'deploy'},
         None,
     ]
     assert all(row['effect_id'] == reading['effect_id'] for row in versions)
@@ -690,7 +690,7 @@ def test_api_writes_records_versions_and_removals(reading, database, memory_api)
     assert status == 200 and saved['change'] == updated['change'] and saved['issue'] == 1
     assert memory_api('GET', '/memory/subjects/ci', token=read_token)[0] == 404
     status, page = memory_api('GET', '/memory/subjects/deploy', token=read_token)
-    assert status == 200 and page['issues'] == [999]
+    assert status == 200 and page['issues'] == ['owner/project#999']
 
 
 @pytest.mark.parametrize(
@@ -786,7 +786,7 @@ def test_invalid_record_preserves_previous_write(reading, database, memory_api, 
             for key in ('title', 'description', 'state', 'evidence')
             for value in ('', ' ', None, 1, [])
         ],
-        *[subject(issues=value) for value in (None, '1', [True], [1.0], ['1'])],
+        *[subject(issues=value) for value in (None, '1', [True], [1.0], ['1'], [12], ['Acme/API#12'])],
         *[{k: v for k, v in subject().items() if k != key} for key in subject()],
     ],
 )
@@ -986,7 +986,7 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         )
         db.execute(
             'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
-            ('owner/project', 'ci', effect_id, json.dumps(subject() | {'slug': 'ci'})),
+            ('owner/project', 'ci', effect_id, json.dumps(subject(issues=[12]) | {'slug': 'ci'})),
         )
         db.execute('INSERT INTO subject_versions VALUES (?, ?, ?, NULL)', ('owner/project', 'ci', effect_id))
         db.execute('ALTER TABLE read_threads DROP COLUMN write_token_hash')
@@ -994,13 +994,38 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 35
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             after = [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')]
             if table == 'read_threads':
                 assert all(row.pop('write_token_hash') is None for row in after)
+            if table == 'subject_versions':
+                assert json.loads(after[0]['data']) == subject(issues=['owner/project#12']) | {'slug': 'ci'}
+                after[0]['data'] = values[0]['data']
             assert after == values
+
+
+def test_v36_migration_preserves_subject_versions(reading, database):
+    pages = [subject(issues=[26, 82]), subject(issues=[82, 26], state='Executa lint também.')]
+    with store.connect(database) as db:
+        for page in pages:
+            db.execute(
+                'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+                ('Acme/API', 'ci', reading['effect_id'], json.dumps(page | {'slug': 'ci'})),
+            )
+        db.execute('INSERT INTO subject_versions VALUES (?, ?, ?, NULL)', ('Acme/API', 'ci', reading['effect_id']))
+        db.execute('PRAGMA user_version = 35')
+    before = rows(database, 'subject_versions')
+    with store.connect(database) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+    after = rows(database, 'subject_versions')
+    assert len(after) == len(before) == 3
+    for index, issues in enumerate((['acme/api#26', 'acme/api#82'], ['acme/api#82', 'acme/api#26'])):
+        assert json.loads(after[index]['data']) == pages[index] | {'slug': 'ci', 'issues': issues}
+        after[index]['data'] = before[index]['data']
+    assert after == before
+    assert after[2]['data'] is None
 
 
 def test_overlapping_claim_keeps_sent_credential(ready, config, database, fake_bb, memory_api, monkeypatch):

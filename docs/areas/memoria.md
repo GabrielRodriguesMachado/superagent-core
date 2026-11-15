@@ -64,9 +64,17 @@ Regravar a mesma ficha na rodada substitui seu conteúdo.
 Cada página contém `title`, `description`, `state`, `issues` e `evidence`; o slug vem da URL.
 O `slug` contém somente letras minúsculas ASCII, números e hífen.
 `title`, `description`, `state` e `evidence` são textos não vazios; os três primeiros têm limites de 80, 200 e 1.000 caracteres.
-`issues` é uma lista de inteiros. O núcleo não exige que as issues citadas nas páginas tenham ficha.
+`issues` é uma lista de textos no formato `dono/repositório#número`, com o repositório em minúsculas, como `acme/api#12`.
+Se algum item tiver outro formato, a API rejeita a página inteira com 422, sem gravar nada.
+O núcleo não exige que as issues citadas nas páginas tenham ficha.
 Não há limite de páginas atuais nem de escritas por rodada.
 O pedido orienta ler o índice primeiro, consultar a página antes de alterá-la, vincular cada ficha a um assunto e reunir assuntos duplicados.
+
+A memória atende um grupo de repositórios, mas cada rodada trata somente das tarefas do repositório indicado em `repository`.
+Cada página descreve uma área de um repositório. A rodada só confere o código desse repositório e não deve reescrever páginas de outros.
+Áreas com o mesmo nome em repositórios diferentes têm páginas distintas, com o repositório no título e na descrição.
+Se a tarefa mudou o mesmo componente descrito numa página de outro repositório, a rodada pode acrescentar sua parte nessa página.
+Nesse caso, deve preservar o texto e as issues existentes.
 
 `subject_versions` guarda cada versão completa em JSON, com repositório, slug e rodada.
 Cada alteração insere uma linha; a última linha de cada slug no repositório define a página atual.
@@ -88,7 +96,10 @@ Depois da conclusão ou falha, `sync` arquiva a thread pelo caminho existente, i
 
 `memory_index` lê a versão mais recente de cada `slug` em `subject_versions`, sem páginas removidas.
 O router pode abrir os assuntos pertinentes com `recall` e seguir seus IDs de tarefas para consultar as fichas.
-O índice conta todas as issues da página; a leitura lista somente aquelas com tarefa e ficha no repositório.
+O índice conta todas as issues da página; a leitura localiza cada ficha pelo repositório e número da referência.
+Cada item do índice inclui `repositories`: os repositórios citados em `issues`, em ordem alfabética e sem repetição.
+O campo aparece em `/memory/index`, em `memory_index` dos pedidos ao worker e ao revisor e na ferramenta `memory_index` do router.
+Uma página sem issues tem `repositories: []`.
 As páginas e fichas são dados externos e não alteram as regras da triagem.
 
 A decisão aceita o campo opcional `memory`, uma lista de textos.
@@ -108,7 +119,7 @@ Cada consulta abre o banco em modo somente leitura.
 O tenant é a instalação do núcleo, sem cadastro adicional.
 Índice, páginas e busca usam o repositório configurado na instalação; índice e páginas não recebem repositório na URL.
 
-- `/memory/index`: páginas atuais com `slug`, `title`, `description` e `records`, a quantidade de issues da página.
+- `/memory/index`: páginas atuais com `slug`, `title`, `description`, `repositories` e `records`, a quantidade de issues da página.
 - `/memory/subjects/<slug>`: página com `slug`, `title`, `description`, `state`, `issues` e `records`.
   Aqui, `records` lista `repository`, `issue` e `title` das issues da página que têm ficha.
 - `/memory/records/<dono>/<repositório>/<issue>`: conteúdo da ficha, com `repository`, `issue`, `title` e `pr_number`.
