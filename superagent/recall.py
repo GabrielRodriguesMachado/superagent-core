@@ -144,8 +144,10 @@ class RepositoryObjects:
                            JOIN conversations ON conversations.url = tasks.conversation_url
                            JOIN triggers AS origin ON origin.identity = tasks.trigger_id
                            WHERE lower(conversations.repository) || '#' || conversations.number
-                             IN (SELECT value FROM json_each(?)) ORDER BY tasks.rowid''',
-                        (json.dumps(page['issues']),),
+                             IN (SELECT value FROM json_each(?))
+                             AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
+                           ORDER BY tasks.rowid''',
+                        (json.dumps(page['issues']), json.dumps(self.repositories)),
                     )
                 ]
                 return {'id': id, 'title': page['title'], 'state': page['state'], 'records': records}

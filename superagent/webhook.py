@@ -96,7 +96,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     data['records'] = [
                         {key: item[key] for key in ('repository', 'issue', 'title')}
                         for issue in page['issues']
-                        if (item := issue_record(db, *issue.split('#'))) is not None
+                        if issue.split('#')[0] in repositories
+                        and (item := issue_record(db, *issue.split('#'))) is not None
                     ]
             elif record:
                 repository = (record[1] + '/' + record[2]).casefold()

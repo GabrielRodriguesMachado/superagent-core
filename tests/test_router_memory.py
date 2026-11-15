@@ -172,28 +172,44 @@ def test_memory_read_routes(memory_receiver, path, expected):
         connection.close()
 
 
-@pytest.mark.parametrize('reference', ['acme/api#12', 'outro/repo#12'])
-def test_subject_records_use_reference_repository(memory_receiver, memory_data, router_config, reference):
+@pytest.mark.parametrize('include_second', [False, True])
+def test_subject_records_only_from_configured_repositories(memory_data, router_config, monkeypatch, include_second):
+    repositories = router_config.repository_projects
+    if include_second:
+        repositories += (('acme/api', 'api'),)
+    config = replace(router_config, repositories=repositories)
+    issues = ['owner/project#47', 'acme/api#12']
     with store.connect(memory_data) as db:
         db.execute(
             'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
-            ('owner/project', 'calculo', 'notes', json.dumps(PAGE | {'issues': [reference]})),
+            ('owner/project', 'calculo', 'notes', json.dumps(PAGE | {'issues': issues})),
         )
-    port, token, _ = memory_receiver
-    connection = HTTPConnection('127.0.0.1', port, timeout=3)
+    token = secrets.token_hex()
+    monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', token)
+    server = WebhookServer(0, memory_data, config.repository_names, secrets.token_hex(), Event())
+    thread = server.start()
     try:
-        connection.request('GET', '/memory/subjects/calculo', headers={'Authorization': 'Bearer ' + token})
-        response = connection.getresponse()
-        assert response.status == 200
-        page = json.loads(response.read())
+        with closing(HTTPConnection('127.0.0.1', server.server_port, timeout=3)) as connection:
+            connection.request('GET', '/memory/subjects/calculo', headers={'Authorization': 'Bearer ' + token})
+            response = connection.getresponse()
+            assert response.status == 200
+            page = json.loads(response.read())
     finally:
-        connection.close()
-    recalled = RepositoryObjects(memory_data, router_config).get('subject:calculo')
-    if reference == 'acme/api#12':
-        assert page['records'] == [{'repository': 'acme/api', 'issue': 12, 'title': 'Histórico'}]
-        assert recalled['records'] == [{'id': 'task:12', 'number': 12, 'title': 'Histórico'}]
-    else:
-        assert page['records'] == recalled['records'] == []
+        server.shutdown()
+        thread.join()
+        server.server_close()
+    recalled = RepositoryObjects(memory_data, config).get('subject:calculo')
+    expected_api = [{'repository': 'owner/project', 'issue': 47, 'title': 'Histórico'}]
+    expected_recall = [{'id': 'task:47', 'number': 47, 'title': 'Histórico'}]
+    if include_second:
+        expected_api.append({'repository': 'acme/api', 'issue': 12, 'title': 'Histórico'})
+        expected_recall.append({'id': 'task:12', 'number': 12, 'title': 'Histórico'})
+    assert page['records'] == expected_api
+    assert recalled['records'] == expected_recall
+    assert page['issues'] == issues
+    with store.connect(memory_data) as db:
+        saved = db.execute('SELECT data FROM subject_versions ORDER BY rowid DESC LIMIT 1').fetchone()
+    assert json.loads(saved['data'])['issues'] == issues
 
 
 def test_memoria_index_command(memory_receiver, monkeypatch):
