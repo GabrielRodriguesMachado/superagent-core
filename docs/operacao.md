@@ -1,0 +1,54 @@
+# Operação
+
+Este guia é para quem instala e mantém o núcleo em execução.
+As chaves e as variáveis estão em [configuração](configuracao.md). Os comandos estão em [comandos](comandos.md).
+
+## Primeira execução
+
+Requisitos: Python 3.12 e `uv`. O despacho exige o CLI `bb` 0.49.0 no `PATH`.
+
+A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
+As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
+O cursor recebe o instante de início do ciclo, após a obtenção da trava inicial do banco.
+Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
+
+## Manter em execução
+
+- O comando `run` repete os passos com um intervalo: veja [laço contínuo](areas/laco-continuo.md).
+- Para receber eventos do GitHub sem esperar o intervalo, ligue o receptor: veja [ingestão e webhook](areas/ingestao-e-webhook.md#recebimento-por-webhook).
+- Para rodar em contêiner, use a imagem `app`: veja [imagens e testes](areas/imagens-e-testes.md#imagens).
+- A implantação na VPS, com o daemon de máquina do BB no mesmo contêiner, está em [deploy/vps/README.md](../deploy/vps/README.md).
+- O comando `version` informa o commit em execução: veja [comandos](comandos.md#version).
+
+## Cópias do banco
+
+O laço faz cópias agendadas do banco com `--backup-dir`. A restauração é manual: veja [banco e cópias](areas/banco-e-copias.md#cópias-agendadas).
+
+## Quando uma tarefa para
+
+O [vigia](areas/vigia.md) comenta na issue de origem quando uma tarefa precisa de uma pessoa. O comando `tasks --format text` mostra o estado de cada tarefa.
+
+| Situação | Ação |
+| --- | --- |
+| Efeito em `uncertain` | Confira o resultado e execute [`retry`](comandos.md#retry). |
+| Thread em erro antes do primeiro turno | Corrija a causa e execute [`recover`](comandos.md#recover). |
+| Comando pendente de aprovação na thread | Aprove ou negue no BB. |
+| Plano sem aprovação | Comente `/aprovar` na conversa ou execute [`approve`](areas/planos-e-aprovacao.md#comando-approve). |
+| Evento ignorado ou com decisão inválida do router | Execute [`requeue`](areas/triagem.md#nova-triagem-com-requeue). |
+| Entrega de webhook com falha | Consulte [`deliveries --state failed`](areas/ingestao-e-webhook.md#comando-deliveries). |
+
+O núcleo não repete escritas incertas sozinho e nunca faz o merge do PR.
+
+## Limites
+
+- A aplicação usa `api.github.com`, inclusive para repositórios privados. GitHub Enterprise não é suportado.
+- A API não oferece snapshot transacional da paginação. Alterações durante a consulta podem mover itens entre páginas.
+- A sobreposição de 60 segundos permite reler eventos entre ciclos. Ela não recupera versões intermediárias nunca observadas.
+- A referência inicial considera `created_at`, inclusive quando um evento antigo recebe edição recente.
+- Não há reabertura de tarefa nem leitura de commit statuses legados.
+- O CLI não oferece chave de idempotência para spawn ou tell. Um efeito incerto pode exigir inspeção, caso seu recibo não apareça.
+- Mantenha o repositório e o projeto configurados durante a vida dos efeitos; a conferência de recibos consulta esse projeto.
+
+Referências: [issues](https://docs.github.com/en/rest/issues/issues#list-repository-issues),
+[comentários](https://docs.github.com/en/rest/issues/comments#list-issue-comments-for-a-repository) e
+[limites da API](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#handle-rate-limit-errors-appropriately).

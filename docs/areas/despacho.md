@@ -158,7 +158,7 @@ O total incerto também inclui efeitos `inflight` ainda sem recibo.
 ## Configuração
 
 A máquina, o provedor e o modelo do worker vêm de `[bb]`. O modo de permissão e a rede vêm de `[machines.<nome>]`.
-O modo de aprovação vem de `approval`. Essas chaves estão descritas em [referência antiga](../referencia-antiga.md#execução).
+O modo de aprovação vem de `approval`. Essas chaves estão descritas em [configuração](../configuracao.md).
 
 ## Falhas e limites
 
