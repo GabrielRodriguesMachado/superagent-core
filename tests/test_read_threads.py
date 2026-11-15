@@ -1,5 +1,6 @@
 import hashlib
 import json
+import secrets
 import sqlite3
 from dataclasses import replace
 from datetime import timedelta
@@ -8,7 +9,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, TOKEN, issue
+from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, issue
 from test_worker_summary import route_summary
 
 from superagent import bb, store
@@ -84,6 +85,21 @@ def settle(config, database, *, at=CYCLE):
     cycle = dispatch(config, database, clock=lambda: at)
     dispatch(config, database, clock=lambda: at)
     return cycle
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_memory_read_instruction_in_review(ready, config, database, fake_bb, monkeypatch, enabled):
+    if enabled:
+        monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', secrets.token_hex())
+    else:
+        monkeypatch.delenv('SUPERAGENT_MEMORY_READ_TOKEN', raising=False)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    prompt = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert (MEMORY_READ_INSTRUCTION in prompt) == enabled
+    assert (
+        'Não execute testes nem outros comandos além de consultas do git e do comando memoria.' in prompt
+    ) == enabled
+    assert ('Não execute testes nem outros comandos além de consultas do git.' in prompt) == (not enabled)
 
 
 def test_no_review_preserves_calls_and_old_pr_is_not_reviewed(ready, config, database, fake_bb, fake_github):

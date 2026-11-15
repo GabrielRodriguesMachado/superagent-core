@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -7,6 +8,7 @@ from markdown_it import MarkdownIt
 
 from . import bb, notes, publication, watchdog
 from .config import BBConfig, SuperagentError
+from .recall import MEMORY_READ_RULE
 from .worker_summary import bounded_text
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
@@ -161,6 +163,10 @@ def reserve(db, task_id, kind, payload, pr_number, *, requester=None, focus=None
 def prompt(db, reading, config, base):
     from .dispatch import WORKER_REQUEST_LIMIT, worker_request
 
+    rules = REVIEW_RULES
+    if os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
+        rules = rules.replace('além de consultas do git.', 'além de consultas do git e do comando memoria.')
+        rules = rules.replace('Dados (JSON):\n', MEMORY_READ_RULE + '\nDados (JSON):\n')
     events = worker_request(db, reading['task_id'], config, through_latest=True)
     issue = next((event for event in events if event['kind'] == 'issue'), next(e for e in events if e['origin']))
     data = {
@@ -175,11 +181,11 @@ def prompt(db, reading, config, base):
             data['previous']['findings'] = json.loads(reading['previous_result'])['findings']
     if reading['focus']:
         data['focus'] = reading['focus']
-    while len(REVIEW_RULES + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
+    while len(rules + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
         oldest = next(e for e in data['issue']['events'] if not e['origin'] and e is not issue)
         data['issue']['events'].remove(oldest)
         data['issue']['omitted_events'] += 1
-    return REVIEW_RULES + json.dumps(data, ensure_ascii=False)
+    return rules + json.dumps(data, ensure_ascii=False)
 
 
 def comment(reading, model, result, error, heading):

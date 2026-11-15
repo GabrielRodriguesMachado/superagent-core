@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+case "${1:-}" in
+    index) [ "$#" -eq 1 ] || fail 'Uso: memoria index'; path=/memory/index; shift ;;
+    subject) [ "$#" -eq 2 ] || fail 'Uso: memoria subject SLUG'; path=/memory/subjects/$2; shift 2 ;;
+    record) [ "$#" -eq 3 ] || fail 'Uso: memoria record REPOSITÓRIO ISSUE'; path=/memory/records/$2/$3; shift 3 ;;
+    search) [ "$#" -ge 2 ] || fail 'Uso: memoria search TEXTO'; shift; path=/memory/search; set -- --get --data-urlencode "q=$*" ;;
+    *) fail 'Uso: memoria index | subject SLUG | record REPOSITÓRIO ISSUE | search TEXTO' ;;
+esac
+
+if [ "${SUPERAGENT_MEMORY_URL+x}" != x ]; then
+    [ -r "$HOME/.config/superagent/memoria.env" ] || fail 'Configure SUPERAGENT_MEMORY_URL ou memoria.env.'
+    . "$HOME/.config/superagent/memoria.env"
+fi
+[ -n "${SUPERAGENT_MEMORY_URL:-}" ] || fail 'SUPERAGENT_MEMORY_URL está vazia.'
+
+if [ "${SUPERAGENT_MEMORY_READ_TOKEN+x}" != x ]; then
+    [ -r "$HOME/.config/superagent/infisical.env" ] || fail 'Configure a identidade em infisical.env.'
+    set -a
+    . "$HOME/.config/superagent/infisical.env"
+    set +a
+    INFISICAL_TOKEN=$(infisical login --method=universal-auth --silent --plain 2>/dev/null) || fail 'Falha no login do Infisical.'
+    export INFISICAL_TOKEN
+    SUPERAGENT_MEMORY_READ_TOKEN=$(infisical secrets get SUPERAGENT_MEMORY_READ_TOKEN --projectId "$INFISICAL_PROJECT_ID" --env prod --plain --silent 2>/dev/null) || fail 'Falha ao ler a credencial no Infisical.'
+fi
+[ -n "${SUPERAGENT_MEMORY_READ_TOKEN:-}" ] || fail 'SUPERAGENT_MEMORY_READ_TOKEN está vazia.'
+
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT HUP INT TERM
+status=$(printf 'Authorization: Bearer %s\n' "$SUPERAGENT_MEMORY_READ_TOKEN" |
+    curl --silent --show-error --header @- --output "$body" --write-out '%{http_code}' "$@" "${SUPERAGENT_MEMORY_URL%/}$path") || fail 'Falha na consulta à memória.'
+if [ "$status" != 200 ]; then
+    printf 'Consulta à memória: HTTP %s\n' "$status" >&2
+    cat "$body" >&2
+    exit 1
+fi
+cat "$body"
