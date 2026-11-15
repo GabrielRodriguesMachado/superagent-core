@@ -11,8 +11,8 @@ O núcleo valida a escolha e executa em código: o modelo não escolhe máquina,
 `route` e `requeue` exigem `--repository NOME` quando há vários repositórios configurados.
 Cada execução trata somente as conversas do repositório selecionado.
 Os limites diário e do ciclo são contados separadamente por repositório.
-`memory_index` e `recall` com `subject:<slug>` consultam o repositório principal definido por `repository`.
-`recall` com `conversation:`, `task:` ou `event:`, `search_tasks` e as notas soltas do contexto usam o repositório selecionado para o passo.
+`memory_index` e `recall` com `subject:<slug>` ou `task:<ID>` consultam o grupo de todos os repositórios configurados.
+`recall` com `conversation:` ou `event:`, `search_tasks` e as notas soltas do contexto usam o repositório selecionado para o passo.
 
 ### Eventos pendentes e o ciclo
 
@@ -71,9 +71,10 @@ O modelo recebe seis ferramentas próprias de leitura:
 - `conversation_events`: ID da conversa em análise (`conversation:<número>`), eventos ordenados e decisões anteriores. Cada evento informa tipo, autor, decisão, motivo, título e corpo.
 - `open_tasks`: `id` no formato `task:<id no banco>`, `number` da conversa, `title` da issue, `request` de origem e `pr_number` ou nulo.
 - `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
-- `memory_index`: páginas de assunto atuais do repositório, com `id` (`subject:<slug>`), `title`, `description`, `records` (quantidade de issues) e `repositories`.
+- `memory_index`: páginas de assunto atuais do grupo, com `id` (`subject:<slug>`), `title`, `description`, `records` (quantidade de issues) e `repositories`.
   O campo `repositories` lista os repositórios das `issues` da página, em ordem alfabética e sem repetição.
-- `recall(id)`: um objeto do repositório, lido pelo ID no banco do núcleo, sem consultar GitHub ou BB.
+- `recall(id)`: um objeto lido pelo ID no banco do núcleo, sem consultar GitHub ou BB.
+  Assuntos e tarefas usam o grupo; conversas e eventos usam o repositório do passo.
 - `search_tasks(query)`: até cinco tarefas abertas ou encerradas do repositório, encontradas por texto.
 
 `FilesystemMiddleware(tools=["read_file"])` remove as ferramentas de escrita e execução.
@@ -148,9 +149,11 @@ Cada registro contém `id`, `kind`, `author`, `created_at` e `text`, com até 30
 A tarefa informa `record` com a ficha de `task_records`, ou nulo quando não existe ficha.
 A tarefa informa `state` como `open` ou `closed`. Na tarefa aberta, `closed_reason` e `closed_at` são nulos.
 `request` contém até 300 caracteres do texto visível do evento de origem, inclusive quando a origem é um comentário.
-`origin_conversation` e `origin_event` permitem seguir a origem.
-`pr_conversation` aponta para `conversation:<pr>` somente quando o núcleo conhece essa conversa no repositório configurado; caso contrário, fica nulo.
-`pr_number` permanece informado nos dois casos. Isso evita seguir um ID indisponível e receber `not_found`.
+Se a tarefa pertence ao repositório do passo, `origin_conversation` e `origin_event` permitem seguir a origem.
+Nesse caso, `pr_conversation` aponta para `conversation:<pr>` quando o núcleo conhece essa conversa no mesmo repositório; caso contrário, fica nulo.
+Se a tarefa pertence a outro repositório do grupo, `origin_conversation`, `origin_event` e `pr_conversation` são nulos.
+Isso impede que os links resolvam para objetos do repositório do passo que tenham os mesmos IDs.
+`pr_number` permanece informado nos dois casos.
 `last_summary` contém até 500 caracteres do resumo com publicação confirmada cujo efeito de comentário depende do efeito `pr` da tarefa.
 Sem esse resumo, contém o último resumo não nulo com publicação confirmada, pela sequência do turno; sem resumo aceito, contém nulo.
 
@@ -161,7 +164,7 @@ O filtro aceita autores de `allowed_authors` e a conta do agente.
 Eventos de outros autores não aparecem, não contam em `omitted_events` e não resolvem pelo ID.
 A comparação de autores e repositório não diferencia maiúsculas.
 
-Um ID malformado, inexistente, de outro repositório ou de evento não permitido devolve `{"id":"<id pedido>","error":"not_found"}`.
+Um ID malformado, inexistente, fora do escopo da consulta ou de evento não permitido devolve `{"id":"<id pedido>","error":"not_found"}`.
 Essa resposta é dado externo, não falha de execução.
 Não há limite de chamadas de `recall` por decisão, inclusive para IDs sem resultado e chamadas agrupadas.
 Cada consulta acrescenta uma requisição ao modelo para continuar a mesma decisão, com custo de tokens; chamadas agrupadas compartilham essa continuação.

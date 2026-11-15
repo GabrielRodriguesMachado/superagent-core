@@ -97,7 +97,7 @@ def memory_receiver(memory_data, monkeypatch, request):
         monkeypatch.delenv('SUPERAGENT_MEMORY_READ_TOKEN', raising=False)
     else:
         monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', token)
-    server = WebhookServer(0, memory_data, 'owner/project', secrets.token_hex(), Event())
+    server = WebhookServer(0, memory_data, ('owner/project',), secrets.token_hex(), Event())
     thread = server.start()
     try:
         yield server.server_port, token, mode
@@ -282,12 +282,12 @@ def test_memory_tools_read_current_repository_without_writes(
         assert list(db.iterdump()) == before
     assert fake_bb.calls() == before_bb and fake_github.calls == before_github
     with closing(store.connect(memory_data)) as db:
-        assert memory_document(db, 'other/project', 'task:49') == RECORD | {
+        assert memory_document(db, ('other/project',), 'task:49') == RECORD | {
             'issue': 49,
             'title': 'Histórico',
             'pr_number': 90,
         }
-        assert memory_document(db, 'other/project', 'subject:calculo')['state'] == 'Outro repositório'
+        assert memory_document(db, ('other/project',), 'subject:calculo')['state'] == 'Outro repositório'
 
 
 @pytest.mark.parametrize(

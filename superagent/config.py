@@ -66,8 +66,8 @@ class Config:
         return self.repositories or ((self.repository, self.bb.project),)
 
     @property
-    def memory_repository(self):
-        return self.repository_projects[0][0]
+    def repository_names(self):
+        return tuple(name.casefold() for name, _ in self.repository_projects)
 
     def for_repository(self, repository=None):
         if repository is None:

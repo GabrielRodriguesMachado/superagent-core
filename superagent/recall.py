@@ -18,14 +18,15 @@ MEMORY_READ_RULE = (
 )
 
 
-def current_subjects(db, repository):
+def current_subjects(db, repositories):
     return [
         json.loads(row['data'])
         for row in db.execute(
             '''SELECT data FROM subject_versions WHERE rowid IN (
-                SELECT MAX(rowid) FROM subject_versions WHERE repository = ? GROUP BY slug
+                SELECT MAX(rowid) FROM subject_versions
+                WHERE repository IN (SELECT value FROM json_each(?)) GROUP BY slug
             ) AND data IS NOT NULL ORDER BY rowid''',
-            (repository.casefold(),),
+            (json.dumps(repositories),),
         )
     ]
 
@@ -34,19 +35,19 @@ def subject_repositories(page):
     return sorted({issue.split('#')[0] for issue in page['issues']})
 
 
-def worker_memory_index(db, repository):
+def worker_memory_index(db, repositories):
     if not os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         return []
     return [
         {key: page[key] for key in ('slug', 'title', 'description')} | {'repositories': subject_repositories(page)}
-        for page in current_subjects(db, repository)
+        for page in current_subjects(db, repositories)
     ]
 
 
-def memory_document(db, repository, id):
+def memory_document(db, repositories, id):
     kind, _, key = id.partition(':')
     if kind == 'subject':
-        page = next((page for page in current_subjects(db, repository) if page['slug'] == key), None)
+        page = next((page for page in current_subjects(db, repositories) if page['slug'] == key), None)
         return {'subject': key, 'title': page['title'], 'state': page['state']} if page else None
     if kind == 'task':
         row = db.execute(
@@ -56,8 +57,8 @@ def memory_document(db, repository, id):
                FROM task_records JOIN tasks ON tasks.id = task_records.task_id
                JOIN conversations ON conversations.url = tasks.conversation_url
                JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-               WHERE lower(conversations.repository) = ? AND tasks.id = ?''',
-            (repository.casefold(), key),
+               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND tasks.id = ?''',
+            (json.dumps(repositories), key),
         ).fetchone()
         if row:
             return json.loads(row['data']) | {
@@ -76,7 +77,9 @@ def issue_record(db, repository, number):
         (repository.casefold(), number),
     ).fetchone()
     if row:
-        return memory_document(db, repository, 'task:' + row['id']) | {'repository': repository.casefold()}
+        return memory_document(db, (repository.casefold(),), 'task:' + row['id']) | {
+            'repository': repository.casefold()
+        }
     return None
 
 
@@ -89,7 +92,7 @@ class RepositoryObjects:
     def __init__(self, database, config):
         self.database = Path(database)
         self.repository = config.repository.casefold()
-        self.memory_repository = config.memory_repository.casefold()
+        self.repositories = config.repository_names
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
 
     def memory_index(self):
@@ -103,7 +106,7 @@ class RepositoryObjects:
                     'records': len(page['issues']),
                     'repositories': subject_repositories(page),
                 }
-                for page in current_subjects(db, self.memory_repository)
+                for page in current_subjects(db, self.repositories)
             ]
 
     def search_tasks(self, query):
@@ -127,7 +130,7 @@ class RepositoryObjects:
                 return self._task(db, id, match[4])
             if match[8]:
                 page = next(
-                    (page for page in current_subjects(db, self.memory_repository) if page['slug'] == match[9]), None
+                    (page for page in current_subjects(db, self.repositories) if page['slug'] == match[9]), None
                 )
                 if page is None:
                     return None
@@ -209,16 +212,17 @@ class RepositoryObjects:
 
     def _task(self, db, id, task_id):
         task = db.execute(
-            '''SELECT tasks.*, conversations.number, origin.kind, origin.external_id, origin.body,
+            '''SELECT tasks.*, conversations.repository, conversations.number, origin.kind, origin.external_id, origin.body,
             EXISTS(SELECT 1 FROM conversations AS pr
-                   WHERE lower(pr.repository) = ? AND pr.number = tasks.pr_number) AS known_pr
+                   WHERE lower(pr.repository) = lower(conversations.repository) AND pr.number = tasks.pr_number) AS known_pr
             FROM tasks JOIN conversations ON tasks.conversation_url = url
             JOIN triggers AS origin ON trigger_id = origin.identity
-            WHERE lower(repository) = ? AND tasks.id = ?''',
-            (self.repository, self.repository, task_id),
+            WHERE lower(repository) IN (SELECT value FROM json_each(?)) AND tasks.id = ?''',
+            (json.dumps(self.repositories), task_id),
         ).fetchone()
         if task is None:
             return None
+        same_repository = task['repository'].casefold() == self.repository
         summary = task_summary(db, task_id)
         record = db.execute('SELECT data FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
         return {
@@ -228,11 +232,11 @@ class RepositoryObjects:
             'closed_reason': task['closed_reason'] if task['closed_at'] else None,
             'created_at': task['created_at'],
             'closed_at': task['closed_at'],
-            'origin_conversation': f"conversation:{task['number']}",
-            'origin_event': f"event:{task['kind']}:{task['external_id']}",
+            'origin_conversation': f"conversation:{task['number']}" if same_repository else None,
+            'origin_event': f"event:{task['kind']}:{task['external_id']}" if same_repository else None,
             'request': limited(visible_text(task['body']).strip(), 300),
             'pr_number': task['pr_number'],
-            'pr_conversation': f"conversation:{task['pr_number']}" if task['known_pr'] else None,
+            'pr_conversation': f"conversation:{task['pr_number']}" if same_repository and task['known_pr'] else None,
             'last_summary': limited(summary, 500) if summary is not None else None,
             'record': json.loads(record['data']) if record else None,
         }

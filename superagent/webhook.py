@@ -19,10 +19,9 @@ BODY_LIMIT = 5_000_000
 
 
 class WebhookServer(HTTPServer):
-    def __init__(self, port, database, repository, secret, wake, *, repositories=()):
+    def __init__(self, port, database, repositories, secret, wake):
         self.database = database
-        self.repository = repository.casefold()
-        self.repositories = {name.casefold() for name in repositories} | {self.repository}
+        self.repositories = tuple(name.casefold() for name in repositories)
         self.secret = secret.encode()
         self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
         self.wake = wake
@@ -80,17 +79,17 @@ class WebhookHandler(BaseHTTPRequestHandler):
         ):
             self.respond_json(401)
             return
-        repository = self.server.repository
+        repositories = self.server.repositories
         with closing(sqlite3.connect(Path(self.server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             if path == '/memory/index':
                 data = [
                     {key: page[key] for key in ('slug', 'title', 'description')}
                     | {'records': len(page['issues']), 'repositories': subject_repositories(page)}
-                    for page in current_subjects(db, repository)
+                    for page in current_subjects(db, repositories)
                 ]
             elif subject:
-                page = next((page for page in current_subjects(db, repository) if page['slug'] == subject[1]), None)
+                page = next((page for page in current_subjects(db, repositories) if page['slug'] == subject[1]), None)
                 data = None
                 if page:
                     data = {key: page[key] for key in ('slug', 'title', 'description', 'state', 'issues')}
@@ -100,13 +99,19 @@ class WebhookHandler(BaseHTTPRequestHandler):
                         if (item := issue_record(db, *issue.split('#'))) is not None
                     ]
             elif record:
-                data = issue_record(db, record[1] + '/' + record[2], record[3])
+                repository = (record[1] + '/' + record[2]).casefold()
+                data = issue_record(db, repository, record[3]) if repository in repositories else None
             else:
                 query = parse_qs(url.query).get('q', [''])[0]
+                documents = [
+                    document | {'repository': repository}
+                    for repository in repositories
+                    for document in task_documents(db, repository)
+                ]
                 data = [
-                    {key: item[key] for key in ('title', 'state', 'closed_reason', 'pr_number')}
-                    | {'repository': repository, 'issue': item['number']}
-                    for item in search_tasks(task_documents(db, repository), query, 5)
+                    {key: item[key] for key in ('repository', 'title', 'state', 'closed_reason', 'pr_number')}
+                    | {'issue': item['number']}
+                    for item in search_tasks(documents, query, 5)
                 ]
         self.respond_json(404 if data is None else 200, data)
 
@@ -136,8 +141,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 db.execute('BEGIN IMMEDIATE')
                 reading = db.execute(
                     """SELECT * FROM read_threads WHERE type = 'notes' AND state = 'running'
-                       AND repository = ? AND write_token_hash = ?""",
-                    (self.server.repository, token_hash),
+                       AND repository IN (SELECT value FROM json_each(?)) AND write_token_hash = ?""",
+                    (json.dumps(self.server.repositories), token_hash),
                 ).fetchone()
                 if reading is None:
                     self.respond_json(403)
