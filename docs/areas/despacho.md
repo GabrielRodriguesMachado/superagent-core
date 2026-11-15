@@ -149,6 +149,12 @@ O relatório usa a última observação persistida. `Em andamento` não comprova
 O comando não exige configuração ou credenciais, não consulta serviços externos e abre o banco somente para leitura.
 Ele não cria banco, não executa migrações e não altera registros. Falhas de acesso mantêm o código de saída 1.
 
+### Resultado do passo
+
+O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
+`effects_by_kind` separa `spawn`, `tell`, `comment`, `push` e `pr`, cada um com `accepted`, `pending` e `uncertain`.
+O total incerto também inclui efeitos `inflight` ainda sem recibo.
+
 ## Configuração
 
 A máquina, o provedor e o modelo do worker vêm de `[bb]`. O modo de permissão e a rede vêm de `[machines.<nome>]`.
@@ -169,11 +175,8 @@ Falhas na consulta de recibos também deixam o efeito `uncertain`.
 O despacho nunca repete o spawn de um efeito incerto sem liberação humana por `retry`.
 Se a consulta de máquinas falhar, o comando termina com erro e preserva os efeitos pendentes.
 
-### Resultado do passo
+### Falhas de preparação
 
-O resumo JSON contém `tasks_created` neste ciclo e os totais atuais `effects_accepted`, `effects_pending` e `effects_uncertain`.
-`effects_by_kind` separa `spawn`, `tell`, `comment`, `push` e `pr`, cada um com `accepted`, `pending` e `uncertain`.
-O total incerto também inclui efeitos `inflight` ainda sem recibo.
 Se a preparação de uma entrega falhar, o despacho registra tarefa, thread e motivo em `tasks_failed` e continua nas demais tarefas.
 Os efeitos pendentes continuam sendo enviados. Após imprimir o resumo, o comando termina com código 1 se houver falhas de preparação.
 O limite da API mantém o prazo compartilhado e interrompe a preparação das entregas naquele ciclo.

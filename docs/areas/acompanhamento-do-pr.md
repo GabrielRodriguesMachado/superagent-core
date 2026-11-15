@@ -3,7 +3,7 @@
 ## Para que serve
 
 Depois da entrega, o núcleo acompanha o PR da tarefa: leva comentários e revisões ao worker, avisa falhas de CI e conflitos,
-e encerra a tarefa quando o PR ou a conversa de origem fecha.
+e encerra a tarefa quando o PR fecha. Uma tarefa sem PR próprio encerra quando a conversa de origem fecha.
 
 ## Como funciona hoje
 
@@ -143,7 +143,7 @@ Uma tarefa encerrada não reabre.
 
 ## Falhas e limites
 
-- O núcleo não faz merge, rebase nem resolve conflitos.
+- O núcleo não faz o merge do PR, não faz rebase e não resolve conflitos. A adoção de uma atualização de branch usa só fast-forward.
 - Uma tarefa encerrada não reabre, mesmo se o GitHub reabrir o PR ou a issue.
 - Não há comando local de encerramento nem encerramento por tempo.
 - Tokens granulares precisam de `Actions: read` para os logs privados; sem acesso, o aviso de CI segue sem o trecho do log.

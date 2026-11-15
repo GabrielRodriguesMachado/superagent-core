@@ -143,13 +143,6 @@ Ele não recebe `execute`, `task`, `delete`, `write_file` nem `edit_file`, nem a
 O comentário mantém o efeito `comment`, o marcador, o recibo e a reconciliação existentes.
 A chave do comentário usa o turno, sem depender do texto do resumo ou do commit, para impedir duplicatas.
 
-## Configuração
-
-As escritas no GitHub usam a variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
-O resumo usa o modelo da tabela `[router]` e só existe com `policy = "router"`.
-
-## Falhas e limites
-
 ### Conferência dos recibos
 
 A conferência usa estes recibos:
@@ -158,13 +151,20 @@ A conferência usa estes recibos:
 - `push`: a API retorna o commit esperado na branch.
 - `pr`: a API retorna um PR da branch.
 
+## Configuração
+
+As escritas no GitHub usam a variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
+O resumo usa o modelo da tabela `[router]` e só existe com `policy = "router"`.
+
+## Falhas e limites
+
 As escritas usam `SUPERAGENT_GITHUB_TOKEN` e o tratamento de erros e limites da ingestão.
 O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e conferência.
 Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
 
 - Falhas e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
-- O núcleo nunca faz merge.
-- Não existe nova tentativa de resumo para o mesmo turno: sem resumo, o comentário sai com o texto de entrega.
+- O núcleo nunca faz o merge do PR.
+- Não existe nova tentativa de resumo para o mesmo turno: sem resumo, o comentário sai com o texto de entrega ou com o aviso de ausência de alteração.
 
 ## Onde está no código
 
