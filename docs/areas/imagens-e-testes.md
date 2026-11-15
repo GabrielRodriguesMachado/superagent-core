@@ -74,6 +74,8 @@ Configure o prazo de parada do ambiente para permitir que o passo em andamento t
 
 A variável do repositório `CI_RUNNER` escolhe o executor dos jobs `pytest` e `ruff`.
 A implantação da VPS, com o daemon de máquina do BB e o núcleo no mesmo contêiner, está em [deploy/vps/](../../deploy/vps/). As regras para agentes estão em [AGENTS.md](../../AGENTS.md).
+Nessa implantação, `SUPERAGENT_BUILD_TOKEN` fornece o segredo `GIT_AUTH_TOKEN` para baixar o código do `superagent-core` durante a construção.
+O token de construção não entra no ambiente do contêiner; `SUPERAGENT_GITHUB_TOKEN` permanece disponível somente para a execução do núcleo.
 
 ## Falhas e limites
 

@@ -73,8 +73,11 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 | `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória e as rodadas de notas. | Credencial de leitura da memória. A API exige o servidor iniciado com `--webhook-port` ([memória](areas/memoria.md#consulta-pelos-workers)). |
 | `SUPERAGENT_COMMIT` | Opcional. | Commit que o comando `version` informa ([comandos](comandos.md#version)). |
 
-Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
+Forneça a credencial do núcleo para o GitHub somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
+
+Na [implantação da VPS](../deploy/vps/README.md), `SUPERAGENT_BUILD_TOKEN` fornece o segredo de construção `GIT_AUTH_TOKEN`, com acesso de leitura ao `superagent-core`.
+Essa variável não entra no ambiente do contêiner; `SUPERAGENT_GITHUB_TOKEN` permanece exclusivo da execução do núcleo.
 
 ## Ambiente do BB para os workers
 

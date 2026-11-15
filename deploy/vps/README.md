@@ -30,7 +30,7 @@ O contêiner espera estas variáveis:
 - `BB_BOOTSTRAP_B64`
 - `SUPERAGENT_RUN`
 - `SUPERAGENT_COMMIT`
-- `SUPERAGENT_GITHUB_TOKEN`
+- `SUPERAGENT_GITHUB_TOKEN`: token da conta do agente, usado pelo núcleo para ler e escrever nos repositórios atendidos.
 - `ANTHROPIC_API_KEY`
 - `SUPERAGENT_WEBHOOK_SECRET`
 - `SUPERAGENT_MEMORY_READ_TOKEN`: token de leitura da API de memória, com padrão vazio.
@@ -42,7 +42,9 @@ Se a variável estiver ausente ou vazia no contêiner, o comando informa `null` 
 O ambiente de implantação também aceita `BB_APP_VERSION` como argumento de construção, com padrão `0.49.0`.
 Esse valor define a versão do pacote `bb-app` instalada na imagem.
 
-A construção usa o segredo `GIT_AUTH_TOKEN`, fornecido pela variável `SUPERAGENT_GITHUB_TOKEN`.
+A construção usa o segredo `GIT_AUTH_TOKEN`, fornecido pela variável `SUPERAGENT_BUILD_TOKEN`, com acesso de leitura ao repositório `superagent-core`.
+`SUPERAGENT_BUILD_TOKEN` fica somente no ambiente de implantação e não entra no ambiente do contêiner.
+`SUPERAGENT_GITHUB_TOKEN` permanece no contêiner e não é usado na construção; esse token não precisa de acesso ao `superagent-core`.
 Forneça as credenciais pelo ambiente de implantação; não grave seus valores no repositório.
 
 ## Persistência, webhook e memória
