@@ -88,7 +88,8 @@ def limited(text, limit):
 class RepositoryObjects:
     def __init__(self, database, config):
         self.database = Path(database)
-        self.repository = config.memory_repository.casefold()
+        self.repository = config.repository.casefold()
+        self.memory_repository = config.memory_repository.casefold()
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
 
     def memory_index(self):
@@ -102,7 +103,7 @@ class RepositoryObjects:
                     'records': len(page['issues']),
                     'repositories': subject_repositories(page),
                 }
-                for page in current_subjects(db, self.repository)
+                for page in current_subjects(db, self.memory_repository)
             ]
 
     def search_tasks(self, query):
@@ -125,7 +126,9 @@ class RepositoryObjects:
             if match[3]:
                 return self._task(db, id, match[4])
             if match[8]:
-                page = next((page for page in current_subjects(db, self.repository) if page['slug'] == match[9]), None)
+                page = next(
+                    (page for page in current_subjects(db, self.memory_repository) if page['slug'] == match[9]), None
+                )
                 if page is None:
                     return None
                 records = [
