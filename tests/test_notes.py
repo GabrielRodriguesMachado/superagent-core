@@ -157,7 +157,9 @@ def test_round_threshold_or_note(ready, config, database, fake_bb, merged_count,
         assert len(rows(database, 'read_threads')) == 1
 
 
-def test_running_round_and_request(ready, history, config, database, fake_bb, fake_github):
+@pytest.mark.parametrize('permission', ['accept-edits', 'auto', 'full'])
+def test_running_round_and_request(ready, history, config, database, fake_bb, fake_github, permission):
+    config = replace(config, machines={'dev-mac': permission})
     fake_github.failures['GET', ''] = httpx.Response(200, json={'default_branch': 'trunk'})
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
     reading = rows(database, 'read_threads')[0]
@@ -170,7 +172,7 @@ def test_running_round_and_request(ready, history, config, database, fake_bb, fa
         ('model', 'notes-model'),
         ('reasoning-level', 'high'),
         ('base-branch', 'origin/trunk'),
-        ('permission-mode', 'accept-edits'),
+        ('permission-mode', permission),
         ('new-environment', 'worktree'),
     ]:
         assert sent['args'][sent['args'].index('--' + option) + 1] == value

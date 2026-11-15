@@ -112,7 +112,7 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
         ('--provider', 'codex'),
         ('--model', 'review-model'),
         ('--reasoning-level', 'high'),
-        ('--permission-mode', 'accept-edits'),
+        ('--permission-mode', config.machines['dev-mac']),
     ]:
         assert args[args.index(option) + 1] == value
     assert '--plan' not in args
@@ -829,11 +829,11 @@ def test_late_receipt_stops_failed_reading(ready, config, database, fake_bb, mon
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
 
 
-@pytest.mark.parametrize('permission', ['auto', 'full'])
-def test_worker_permission_does_not_change_review_permission(ready, config, database, fake_bb, permission):
+@pytest.mark.parametrize('permission', ['accept-edits', 'auto', 'full'])
+def test_review_uses_machine_permission(ready, config, database, fake_bb, permission):
     dispatch(replace(config, machines={'dev-mac': permission}), database, clock=lambda: CYCLE)
     args = fake_bb.calls(['thread', 'spawn'])[1]['args']
-    assert args[args.index('--permission-mode') + 1] == 'accept-edits'
+    assert args[args.index('--permission-mode') + 1] == permission
 
 
 @pytest.mark.parametrize('ref', ['main', 'release/V2.0_fix-1'])

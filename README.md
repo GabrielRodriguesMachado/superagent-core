@@ -1271,7 +1271,7 @@ O banco registra tarefa, tipo, commit revisado, referência base, thread, estado
 A referência base ocupa a coluna existente `base_sha`, sem mudança de esquema; registros anteriores conservam o SHA.
 
 O disparo usa o projeto e a máquina de `[bb]`, com worktree própria no commit entregue.
-O provedor, o modelo e o esforço vêm de `[review]`. A permissão é sempre `accept-edits`, sem modo de plano.
+O provedor, o modelo e o esforço vêm de `[review]`. A permissão vem de `machines` para a máquina do disparo, sem modo de plano.
 As regras do revisor proíbem alterações em arquivos versionados, commits, publicações e execução de testes; permitem apenas consultas do git.
 Se precisar de um arquivo temporário para comparar textos, o revisor deve gravá-lo somente dentro da pasta de trabalho atual.
 O modo `accept-edits` não é uma proteção de filesystem somente para leitura.
@@ -1390,7 +1390,7 @@ every_merged_tasks = 3
 `every_merged_tasks` deve ser um inteiro maior que zero. Sem `[notes]`, o núcleo não cria rodadas.
 O provedor, o modelo e o esforço vêm dessa seção; o projeto e a máquina vêm de `[bb]`.
 A worktree parte de `origin/<branch padrão>`, pelo mesmo mecanismo usado no disparo do worker.
-A thread usa `accept-edits`, sem plano. Esse modo não impõe proteção de filesystem somente para leitura.
+A thread usa a permissão de `machines` para a máquina do disparo, sem plano. Essa permissão não impõe proteção de filesystem somente para leitura.
 O pedido proíbe alterar arquivos versionados, fazer commit e publicar; arquivos temporários ficam somente na pasta de trabalho.
 O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
 
