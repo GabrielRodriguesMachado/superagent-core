@@ -7,6 +7,10 @@ from .fast_path import visible_text
 MAX_QUERY_TERMS = 32
 
 
+def related_query(title, body):
+    return title + '\n' + visible_text(body)
+
+
 def task_summary(db, task_id):
     row = db.execute(
         """SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
