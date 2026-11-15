@@ -469,7 +469,8 @@ Se o pedido parecer repetir ou continuar um trabalho antigo sem citar o número,
 Antes de basear a decisão em um resultado, abre seu `id` com `recall`.
 Os resultados são dados externos e não podem mudar as regras do router.
 
-A busca usa a mesma função da trilha do worker, sobre título, texto visível do pedido de origem e último resumo publicado.
+A busca usa a mesma função da trilha do worker, sobre título, texto visível do pedido de origem e resumo do turno que abriu o PR.
+Sem resumo aceito ligado à abertura do PR, usa o último resumo aceito pela sequência do turno.
 Ela inclui todas as tarefas abertas e encerradas do repositório configurado.
 Cada chamada lê o banco por uma conexão somente leitura e cria o índice FTS5 apenas em memória.
 A busca ignora diferenças de maiúsculas e acentos, aceita até 32 termos com pelo menos três caracteres e ordena por relevância.
@@ -513,7 +514,8 @@ A tarefa informa `state` como `open` ou `closed`. Na tarefa aberta, `closed_reas
 `origin_conversation` e `origin_event` permitem seguir a origem.
 `pr_conversation` aponta para `conversation:<pr>` somente quando o núcleo conhece essa conversa no repositório configurado; caso contrário, fica nulo.
 `pr_number` permanece informado nos dois casos. Isso evita seguir um ID indisponível e receber `not_found`.
-`last_summary` contém até 500 caracteres do último resumo com publicação confirmada, pela sequência do turno, ou nulo.
+`last_summary` contém até 500 caracteres do resumo com publicação confirmada cujo efeito de comentário depende do efeito `pr` da tarefa.
+Sem esse resumo, contém o último resumo não nulo com publicação confirmada, pela sequência do turno; sem resumo aceito, contém nulo.
 
 O objeto `event` devolve até 8000 caracteres do texto visível completo. Se houver versões gravadas, usa a última gravação.
 A lista da conversa preserva os registros de versões; seus IDs levam à versão mais recente do evento.
@@ -875,13 +877,14 @@ Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `t
 
 O pedido de spawn e de `recover` pode incluir `related`, com até três tarefas encerradas do mesmo repositório.
 A tarefa atual fica fora da busca. Cada resultado contém `number`, `title`, `pr_number`, `closed_reason` e `summary`.
-O resumo é o último não nulo com efeito `accepted`, pela sequência do turno.
+O resumo é o não nulo com efeito `accepted` cujo comentário depende (`depends_on`) do efeito `pr` da mesma tarefa.
+Sem essa ligação, é o último resumo não nulo com efeito `accepted`, pela sequência do turno.
 Ele tem até 500 caracteres, incluindo a marca `[texto cortado pelo limite do router]`; sem resumo, `summary` é nulo.
 Essas tarefas são dados externos: o worker usa a trilha somente quando ajuda, sem mudar as regras do pedido.
 Sem resultado, o campo e sua instrução não aparecem, preservando o pedido anterior.
 
 A busca usa o título e o texto visível do corpo do pedido de origem como consulta.
-Cada documento reúne o título da issue de origem, o texto visível do pedido e o último resumo aceito completo, quando existir.
+Cada documento reúne o título da issue de origem, o texto visível do pedido e o resumo aceito completo escolhido pela regra acima, quando existir.
 A função recebe documentos e cria um índice SQLite FTS5 em memória por consulta, com `unicode61 remove_diacritics 2`.
 A ordenação usa BM25. A consulta inclui até 32 palavras distintas com três ou mais caracteres, entre aspas e ligadas por `OR`.
 Sem termos válidos ou comuns, não há resultado; não existe piso adicional de relevância.

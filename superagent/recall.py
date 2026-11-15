@@ -4,7 +4,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .fast_path import visible_text
-from .task_search import search_tasks, task_documents
+from .task_search import search_tasks, task_documents, task_summary
 
 EVENT_TEXT_LIMIT = 8000
 
@@ -110,12 +110,7 @@ class RepositoryObjects:
         ).fetchone()
         if task is None:
             return None
-        summary = db.execute(
-            '''SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
-            WHERE worker_summaries.task_id = ? AND summary IS NOT NULL AND effects.state = 'accepted'
-            ORDER BY turn_seq DESC LIMIT 1''',
-            (task_id,),
-        ).fetchone()
+        summary = task_summary(db, task_id)
         return {
             'id': id,
             'type': 'task',
@@ -128,7 +123,7 @@ class RepositoryObjects:
             'request': limited(visible_text(task['body']).strip(), 300),
             'pr_number': task['pr_number'],
             'pr_conversation': f"conversation:{task['pr_number']}" if task['known_pr'] else None,
-            'last_summary': limited(summary['summary'], 500) if summary else None,
+            'last_summary': limited(summary, 500) if summary is not None else None,
         }
 
     def _event(self, db, id, kind, external_id):

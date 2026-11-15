@@ -10,6 +10,7 @@ from superagent import router_agent
 from superagent.recall import RepositoryObjects
 from superagent.route import conversation_context
 from superagent.store import connect
+from superagent.task_search import task_documents
 
 MARKER = '\n[texto cortado pelo limite do router]'
 DATE = '2026-01-02T00:00:00+00:00'
@@ -166,6 +167,47 @@ def test_published_summary_and_decision_limits(objects, database):
         db.execute("UPDATE router_decisions SET question = ? WHERE id = 'ask'", ('q' * 301,))
     assert objects.get('task:percentil')['last_summary'] == 'não publicado'
     assert objects.get('conversation:47')['decisions'][0]['question'] == 'q' * (300 - len(MARKER)) + MARKER
+
+
+@pytest.mark.parametrize('reader', ['documents', 'recall'])
+@pytest.mark.parametrize('case', ['pr', 'no_pr', 'unlinked', 'push', 'other_task', 'pending', 'null', 'no_summary'])
+def test_task_summary_prefers_pr_opening_turn(objects, database, reader, case):
+    with sqlite3.connect(database) as db:
+        if case != 'no_pr':
+            db.execute(
+                '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+                VALUES ('dependency', ?, ?, 'accepted', 'dev-mac', ?, ?)''',
+                ('sem-pr' if case == 'other_task' else 'percentil', 'push' if case == 'push' else 'pr', DATE, DATE),
+            )
+        for seq, summary in ((1, 'O worker implementou a funcionalidade.'), (2, 'O worker corrigiu uma duplicação.')):
+            db.execute(
+                '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, depends_on)
+                VALUES (?, 'percentil', 'comment', ?, 'dev-mac', ?, ?, ?)''',
+                (
+                    str(seq),
+                    'pending' if case == 'pending' and seq == 1 else 'accepted',
+                    DATE,
+                    DATE,
+                    'dependency' if seq == 1 and case not in ('no_pr', 'unlinked') else None,
+                ),
+            )
+            db.execute(
+                '''INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary)
+                VALUES ('percentil', ?, ?, 'done', ?)''',
+                (seq, str(seq), None if case == 'no_summary' or (case == 'null' and seq == 1) else summary),
+            )
+    if reader == 'documents':
+        db = connect(database)
+        try:
+            summary = next(
+                item['summary'] for item in task_documents(db, 'owner/project') if item['id'] == 'task:percentil'
+            )
+        finally:
+            db.close()
+    else:
+        summary = objects.get('task:percentil')['last_summary']
+    expected = 'O worker implementou a funcionalidade.' if case == 'pr' else 'O worker corrigiu uma duplicação.'
+    assert summary == (None if case == 'no_summary' else expected)
 
 
 def test_latest_twenty_order_and_author_filter(objects, database):
