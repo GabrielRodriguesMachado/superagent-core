@@ -205,6 +205,8 @@ def test_v28_migration_preserves_data_and_archives_old_tasks(closed_tasks, datab
     with sqlite3.connect(database) as db:
         for task, reason in zip(tasks, ['merged', 'closed', 'issue_closed']):
             db.execute('UPDATE tasks SET closed_reason = ? WHERE id = ?', (reason, task['id']))
+        db.execute('ALTER TABLE tasks DROP COLUMN memory')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')

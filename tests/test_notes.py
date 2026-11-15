@@ -945,7 +945,7 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
             for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
         }
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 33
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         migrated = {name: [dict(row) for row in db.execute(f'SELECT * FROM {name} ORDER BY rowid')] for name in before}
         assert db.execute('SELECT * FROM task_records').fetchall() == []
@@ -967,6 +967,9 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
                 error='Formato do pedido de notas anterior à migração V33.',
                 stop_pending=int(thread_id is not None),
             )
+    for table in ('tasks', 'router_decisions'):
+        for row in before[table]:
+            row['memory'] = '[]'
     assert migrated == before
 
 

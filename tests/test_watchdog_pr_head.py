@@ -322,6 +322,8 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
                 'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
                 (task, reason, at().isoformat(), '{}'),
             )
+        db.execute('ALTER TABLE tasks DROP COLUMN memory')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')
@@ -333,7 +335,9 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
-            assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == records
+            assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
+                (*row, '[]') if table in ('tasks', 'router_decisions') else row for row in records
+            ]
         insert = 'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)'
         db.execute(insert, (task, 'pr_head_diverged', at().isoformat(), '{}'))
         db.execute(insert, (task, 'uncertain_effect', at().isoformat(), '[]'))

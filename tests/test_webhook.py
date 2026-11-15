@@ -573,7 +573,8 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
-                (*row, 0, None) if table == 'tasks' else row for row in before[table]
+                (*row, 0, None, '[]') if table == 'tasks' else (*row, '[]') if table == 'router_decisions' else row
+                for row in before[table]
             ]
         assert db.execute('SELECT * FROM webhook_deliveries').fetchall() == []
     finally:
@@ -986,10 +987,14 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0, None)
+                    (*row, 0, None, '[]')
                     if table == 'tasks' and version == 25
+                    else (*row, None, '[]')
+                    if table == 'tasks'
+                    else (*row, '[]')
+                    if table == 'router_decisions'
                     else (*row, None)
-                    if table in ('tasks', 'webhook_deliveries')
+                    if table == 'webhook_deliveries'
                     else row
                     for row in before[table]
                 ]

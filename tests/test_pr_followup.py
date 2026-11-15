@@ -759,7 +759,9 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     expected = {table: rows(path, table) for table in tables}
     for plan in expected['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
-    expected['tasks'][0].update(closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None)
+    expected['tasks'][0].update(
+        closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None, memory='[]'
+    )
     for trigger in expected['triggers']:
         trigger.update(task_id=None, path=None, line=None)
     for effect in expected['effects']:
@@ -1479,7 +1481,8 @@ def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
             assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0, None) if table == 'tasks' else row for row in before[table]
+                    (*row, 0, None, '[]') if table == 'tasks' else (*row, '[]') if table == 'router_decisions' else row
+                    for row in before[table]
                 ]
     with store.connect(path) as db:
         db.execute(

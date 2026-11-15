@@ -535,6 +535,7 @@ def test_search_and_recall_through_evaluation(tmp_path, monkeypatch, with_object
         AIMessage(
             content='',
             tool_calls=[
+                {'name': 'memory_index', 'args': {}, 'id': 'index'},
                 {'name': 'search_tasks', 'args': {'query': 'calendario'}, 'id': 'search'},
             ],
         )
@@ -557,6 +558,7 @@ def test_search_and_recall_through_evaluation(tmp_path, monkeypatch, with_object
         for m in model.received[-1]
         if isinstance(m, ToolMessage)
     }
+    assert replies['memory_index'] == []
     assert replies['search_tasks'] == (
         [
             {
