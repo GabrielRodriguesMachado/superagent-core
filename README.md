@@ -28,7 +28,7 @@ flowchart LR
    e uma pessoa aprova com um comentário `/aprovar`.
 4. O worker implementa e faz commit. O núcleo publica a branch, abre o PR e comenta o que foi feito.
 5. O núcleo acompanha o CI e pode pedir uma revisão automática do PR.
-6. Uma pessoa revisa e faz o merge, e a tarefa encerra. Com a seção `[notes]` configurada, um agente atualiza a memória do repositório a cada grupo de tarefas mescladas.
+6. Uma pessoa revisa e faz o merge, e a tarefa encerra. Com a memória ligada (seção `[notes]` e API da memória), um agente atualiza a memória do repositório a cada grupo de tarefas mescladas.
 
 ## Primeiro uso
 
