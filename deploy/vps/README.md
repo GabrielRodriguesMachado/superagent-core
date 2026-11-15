@@ -5,6 +5,21 @@ Esta pasta registra a implantação do daemon de máquina do BB e do núcleo do 
 - `compose.yml` define a construção da imagem `app`, o serviço, os scripts e os volumes.
 - `start.sh` faz o pareamento inicial, inicia o daemon, aguarda sua resposta e inicia o núcleo quando `SUPERAGENT_RUN` habilita a execução.
 - `bb-shim.sh` fornece o atalho `bb` usado pelo núcleo.
+- `render.py` gera a composição em texto único, com os scripts embutidos.
+
+## Texto da implantação
+
+O texto implantado deve ser a saída deste comando, executado no checkout do commit que será implantado:
+
+```sh
+python deploy/vps/render.py <sha>
+```
+
+Substitua `<sha>` pelo identificador completo do commit, com 40 caracteres hexadecimais.
+O script fixa esse commit no contexto de construção e em `SUPERAGENT_COMMIT`.
+Ele embute os dois scripts e duplica seus dólares para preservar o conteúdo durante a interpolação do Compose.
+As demais referências `${...}` continuam disponíveis para o ambiente de implantação.
+Use essa saída no Dokploy; os arquivos desta pasta são a fonte do texto implantado.
 
 ## Variáveis de ambiente
 
@@ -18,14 +33,19 @@ O contêiner espera estas variáveis:
 - `SUPERAGENT_GITHUB_TOKEN`
 - `ANTHROPIC_API_KEY`
 - `SUPERAGENT_WEBHOOK_SECRET`
+- `SUPERAGENT_MEMORY_READ_TOKEN`: token de leitura da API de memória, com padrão vazio.
 
-O ambiente de implantação fornece o commit implantado em `SUPERAGENT_COMMIT`, usado pelo comando `version`.
-Se a variável estiver ausente ou vazia, o comando informa `null` para o commit.
+O texto gerado fornece o commit implantado em `SUPERAGENT_COMMIT`, usado pelo comando `version`.
+No Compose original, essa variável mantém a referência ao ambiente, com padrão vazio.
+Se a variável estiver ausente ou vazia no contêiner, o comando informa `null` para o commit.
+
+O ambiente de implantação também aceita `BB_APP_VERSION` como argumento de construção, com padrão `0.49.0`.
+Esse valor define a versão do pacote `bb-app` instalada na imagem.
 
 A construção usa o segredo `GIT_AUTH_TOKEN`, fornecido pela variável `SUPERAGENT_GITHUB_TOKEN`.
 Forneça as credenciais pelo ambiente de implantação; não grave seus valores no repositório.
 
-## Persistência e webhook
+## Persistência, webhook e memória
 
 - `bb_maquina` monta `/var/lib/superagent/bb` e preserva os dados e a autenticação da máquina do BB.
 - `nucleo_dados` monta `/data` e preserva `config.toml` e `state.sqlite3`, usados pelo núcleo.
@@ -36,19 +56,27 @@ Forneça as credenciais pelo ambiente de implantação; não grave seus valores 
 Para restaurar, pare o núcleo, copie o arquivo escolhido de `/backups` sobre `/data/state.sqlite3` e inicie o núcleo.
 
 O núcleo recebe o webhook por `POST /github`, na porta `38990` do contêiner.
-O Compose não publica essa porta no host; o ambiente de implantação deve fornecer o acesso ao webhook.
+A API de memória usa `/memory` na mesma porta.
+O Compose não publica essa porta no host; o ambiente de implantação deve expor as rotas `/github` e `/memory`.
 
 ## Primeira partida e atalho bb
 
 Se `auth.json` ainda não existir em `BB_DATA_DIR`, o script usa `BB_BOOTSTRAP_B64` para parear a máquina com o BB.
 Sem essa credencial, o contêiner aguarda. O volume preserva o pareamento nas próximas partidas.
 Depois do pareamento, o script remove `BB_BOOTSTRAP_B64` do ambiente e inicia o daemon sem os segredos do núcleo.
+Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN`, que permanece disponível para o núcleo.
 
 O núcleo chama `bb`, mas uma máquina remota precisa do CLI de máquina e da porta local de autenticação do daemon.
 Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda seu número em `/run/bb-proxy-port` e encaminha os argumentos.
+
+## Atualização do servidor BB
+
+Depois de atualizar o servidor BB, confira se a máquina da VPS continua conectada.
+Se ela perder a conexão, defina `BB_APP_VERSION` no ambiente de implantação com a versão do servidor e reimplante.
 
 ## Testes
 
 Os testes ficam em `tests/test_vps_deploy.py` e integram a suíte normal no checkout, no CI e na imagem `tests`.
 Eles verificam a sintaxe dos scripts, as referências do Compose, o volume de cópias, o parâmetro de backup e os segredos.
+Também verificam a renderização, a rejeição de SHA inválido, a versão do BB e a remoção do token de memória do daemon.
 Os testes não iniciam a implantação.

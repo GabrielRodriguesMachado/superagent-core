@@ -1,5 +1,6 @@
 FROM node:22.19.0-bookworm-slim AS bb-build
-RUN npm install -g bb-app@0.49.0
+ARG BB_APP_VERSION=0.49.0
+RUN npm install -g "bb-app@${BB_APP_VERSION}"
 
 FROM python:3.12-slim-bookworm AS core-deps
 WORKDIR /app
