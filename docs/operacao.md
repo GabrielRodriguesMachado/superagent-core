@@ -25,8 +25,8 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 
 Um núcleo atende vários repositórios, cada um com o seu projeto do BB ([configuração](configuracao.md#repositórios)).
 
-1. Dê à conta do agente acesso de escrita ao repositório.
-2. Na máquina dos workers, faça um clone próprio do repositório, com credencial git válida para buscar a base remota.
+1. Dê à conta do agente acesso de escrita ao repositório. Confira que o token de `SUPERAGENT_GITHUB_TOKEN` lê e escreve nesse repositório.
+2. Na máquina dos workers, faça um clone próprio do repositório, com credencial git válida para buscar a base remota e para enviar a branch da entrega.
 3. Crie um projeto do BB para esse clone e defina nele as variáveis de commit do worker ([ambiente do BB](configuracao.md#ambiente-do-bb-para-os-workers)).
 4. Acrescente `[repositories."dono/nome"]`, com o `project`, ao TOML, e reinicie o núcleo. O comando `run` lê a configuração uma vez, na partida.
 5. No modo webhook, crie o webhook do repositório com o mesmo endereço, os mesmos tipos de evento e o mesmo `SUPERAGENT_WEBHOOK_SECRET`.
