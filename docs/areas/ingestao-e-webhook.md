@@ -69,7 +69,7 @@ O receptor responde 202 somente depois do commit e sinaliza o laço para antecip
 Se a entrega chegar durante um ciclo, o próximo começa sem esperar `--interval`.
 Um identificador já gravado recebe 202 sem nova linha, inclusive após o processamento. Falha de gravação recebe 500.
 
-O mesmo servidor atende a API da memória, nas rotas `/memory/` (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
+Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o mesmo servidor atende a API da memória, nas rotas `/memory/` (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
 
 ### Processamento das entregas
 

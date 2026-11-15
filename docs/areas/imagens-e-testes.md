@@ -73,7 +73,7 @@ Configure o prazo de parada do ambiente para permitir que o passo em andamento t
 ## Configuração
 
 A variável do repositório `CI_RUNNER` escolhe o executor dos jobs `pytest` e `ruff`.
-A implantação da VPS está em [deploy/vps/](../../deploy/vps/). As regras para agentes estão em [AGENTS.md](../../AGENTS.md).
+A implantação da VPS, com o daemon de máquina do BB e o núcleo no mesmo contêiner, está em [deploy/vps/](../../deploy/vps/). As regras para agentes estão em [AGENTS.md](../../AGENTS.md).
 
 ## Falhas e limites
 

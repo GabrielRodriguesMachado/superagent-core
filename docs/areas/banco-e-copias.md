@@ -16,14 +16,17 @@ SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, 
 - `effects`: um índice único parcial mantém um único `spawn` por tarefa.
   Os efeitos `comment`, `push` e `pr` guardam conteúdo, chave de deduplicação e dependência.
   Os efeitos `tell` guardam `tell_plan`, com a decisão persistida de exigir plano.
+  `retry_requested_by` e `retry_requested_at` guardam quem pediu a nova tentativa e quando.
 - `effect_triggers` vincula cada Trigger a um único efeito, incluindo o Trigger que originou cada tarefa.
-- `tasks` guarda `pr_number` e `last_delivered_commit`.
+- `tasks` guarda `pr_number`, `last_delivered_commit`, `last_evaluated_turn_seq` e `pending_command`, o comando que aguarda aprovação na thread.
   Cada tarefa nova grava o `approval` da configuração. Alterações posteriores da configuração não mudam esse valor.
   Enquanto a tarefa está aberta, `closed_at` e `closed_reason` são nulos.
 - `triggers` guarda os tipos de evento do PR, `task_id`, `path` e `line`.
+  A decisão é `candidate`, `ignored` ou `router_pending`; os motivos do router estão em [triagem](triagem.md).
 - `plan_revisions`: a revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interaction_id` nulo.
   `approval_effect_id` vincula a revisão ao efeito `tell` de aprovação.
 - `router_decisions.publication_required`: perguntas e decisões inválidas gravam esse campo como 1; o recibo confirma a publicação.
+- `router_decision_events` permite várias decisões por evento, sem repetir o par evento/decisão.
 - `router_failures` guarda `publication_required`, `receipt` e `publication_error`.
 - `watchdog_occurrences`: cada ocorrência guarda tarefa, motivo, início UTC, encerramento, detalhes e efeito de aviso.
   Um índice parcial permite somente uma ocorrência aberta por tarefa e motivo.
@@ -31,6 +34,8 @@ SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, 
 - `worker_summaries` guarda tarefa, turno, efeito de comentário e resposta final limitada.
   Também guarda estado, modelo, instante da chamada, resumo ou erro. A chave primária é `(task_id, turn_seq)`.
   Essa persistência permite aguardar o `route` e impede repetir a chamada do mesmo turno após reiniciar o processo.
+- `router_decisions`, `worker_summaries` e `memory_calls` guardam `input_tokens` e `output_tokens` de cada chamada (ver [custo e uso](custo-e-uso.md)).
+- `memory_calls.evicted` guarda as notas removidas pelo limite (ver [memória](memoria.md)).
 
 ### Versão do esquema
 
