@@ -70,6 +70,8 @@ Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `t
 ### Memória e tarefas relacionadas no pedido
 
 O pedido de spawn e de `recover` pode incluir `memory`, com os documentos dos IDs guardados na tarefa.
+Os documentos e o `memory_index` usam o grupo de todos os repositórios configurados.
+A seleção aceita assuntos atuais e tarefas com ficha desse grupo.
 Uma página contém `subject` (slug), `title` e `state` da versão atual.
 Uma ficha contém `issue`, `title`, `pr_number`, `request`, `cause`, `change`, `files` e `review`.
 Sem documentos disponíveis, o campo e sua regra não entram no pedido.

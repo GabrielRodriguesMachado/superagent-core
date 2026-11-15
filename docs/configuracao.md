@@ -39,7 +39,8 @@ A comparação de repositórios ignora maiúsculas e inclui o valor de `reposito
 A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.
 Autores, aprovação, política, máquinas, vigia, router, revisão e notas valem para todos os repositórios.
 Cada repositório mantém sua referência inicial, seus limites do router e suas rodadas de notas.
-A API, o índice e as ferramentas de memória do router usam o repositório principal.
+A memória é compartilhada pelo grupo de todos os repositórios configurados.
+A API, os índices e as consultas de assuntos e tarefas do router usam esse grupo.
 
 ### approval
 

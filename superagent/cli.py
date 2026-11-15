@@ -128,10 +128,9 @@ def run(
                 server = WebhookServer(
                     webhook_port,
                     database,
-                    config.memory_repository,
+                    config.repository_names,
                     secret,
                     wake,
-                    repositories=[item.repository for item in configs],
                 )
                 thread = server.start()
             except (OSError, sqlite3.Error):

@@ -183,7 +183,7 @@ def prompt(db, reading, config, base):
             data['previous']['findings'] = json.loads(reading['previous_result'])['findings']
     if reading['focus']:
         data['focus'] = reading['focus']
-    if index := worker_memory_index(db, config.memory_repository):
+    if index := worker_memory_index(db, config.repository_names):
         data['memory_index'] = index
         if len(rules + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
             del data['memory_index']

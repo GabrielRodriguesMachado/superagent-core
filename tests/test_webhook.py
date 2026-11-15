@@ -44,7 +44,7 @@ def request(port, body, headers=None, method='POST', path='/github'):
 @pytest.fixture
 def receiver(database):
     wake = Event()
-    server = webhook.WebhookServer(0, database, 'owner/project', SECRET, wake)
+    server = webhook.WebhookServer(0, database, ('owner/project',), SECRET, wake)
     thread = server.start()
     try:
         yield server.server_port, wake
@@ -1006,10 +1006,9 @@ def test_webhook_accepts_each_configured_repository(multi_config, database):
     server = webhook.WebhookServer(
         0,
         database,
-        multi_config.repository,
+        multi_config.repository_names,
         SECRET,
         Event(),
-        repositories=[name for name, _ in multi_config.repository_projects],
     )
     thread = server.start()
     try:

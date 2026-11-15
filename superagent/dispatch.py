@@ -38,7 +38,7 @@ def create_tasks(db, config: Config) -> int:
             memory = []
             if decision:
                 for id in json.loads(decision['memory']):
-                    if memory_document(db, config.memory_repository, id) is not None:
+                    if memory_document(db, config.repository_names, id) is not None:
                         memory.append(id)
                         if len(memory) == 5:
                             break
@@ -376,9 +376,9 @@ def related_tasks(db, task_id, repository, text):
     ]
 
 
-def worker_memory(db, task, repository):
+def worker_memory(db, task, repositories):
     return [
-        document for id in json.loads(task['memory']) if (document := memory_document(db, repository, id)) is not None
+        document for id in json.loads(task['memory']) if (document := memory_document(db, repositories, id)) is not None
     ]
 
 
@@ -574,8 +574,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                                 effect["repository"],
                                 related_query(effect["title"], effect["body"]),
                             ),
-                            worker_memory(db, effect, config.memory_repository),
-                            worker_memory_index(db, config.memory_repository),
+                            worker_memory(db, effect, config.repository_names),
+                            worker_memory_index(db, config.repository_names),
                         ),
                         base_branch=base_branch,
                         permission_mode=permission_mode,
@@ -728,8 +728,8 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
             worker_request(db, task_id, config),
             task["machine"] in config.network_machines,
             related_tasks(db, task_id, task["repository"], related_query(task["title"], task["body"])),
-            worker_memory(db, task, config.memory_repository),
-            worker_memory_index(db, config.memory_repository),
+            worker_memory(db, task, config.repository_names),
+            worker_memory_index(db, config.repository_names),
         )
         now = datetime.now(UTC).isoformat()
         with db:

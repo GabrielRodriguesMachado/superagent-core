@@ -575,7 +575,7 @@ def memory_enabled(monkeypatch):
 
 @pytest.fixture
 def memory_api(database, fake_bb):
-    server = WebhookServer(0, database, 'owner/project', secrets.token_urlsafe(), Event())
+    server = WebhookServer(0, database, ('owner/project',), secrets.token_urlsafe(), Event())
     thread = server.start()
 
     def request(method, path, data=None, *, token=None, raw=None):
@@ -682,7 +682,7 @@ def test_api_writes_records_versions_and_removals(reading, database, memory_api)
     assert all(row['effect_id'] == reading['effect_id'] for row in versions)
     assert all(row['repository'] == 'owner/project' for row in versions)
     with store.connect(database) as db:
-        assert [page['slug'] for page in current_subjects(db, 'owner/project')] == ['deploy']
+        assert [page['slug'] for page in current_subjects(db, ('owner/project',))] == ['deploy']
     assert rows(database, 'repository_notes') == before
     assert rows(database, 'note_deletions') == []
     read_token = os.environ['SUPERAGENT_MEMORY_READ_TOKEN']
@@ -815,7 +815,7 @@ def test_subject_31_is_accepted(reading, database, memory_api):
     for i in range(31):
         assert memory_api('PUT', f'/memory/subjects/area-{i}', subject()) == (200, {'ok': True})
     with store.connect(database) as db:
-        assert len(current_subjects(db, 'owner/project')) == 31
+        assert len(current_subjects(db, ('owner/project',))) == 31
 
 
 @pytest.mark.parametrize('files', [[], ['file'] * 10])
