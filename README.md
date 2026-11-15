@@ -43,6 +43,7 @@ uv run python -m superagent.cli run --config config.toml --database superagent.s
 Antes de rodar, ajuste o `config.toml`: o repositório, a conta do agente, os autores permitidos,
 o modo de aprovação, a política do GitHub, o projeto e a máquina do BB.
 Defina no ambiente a variável `SUPERAGENT_GITHUB_TOKEN`, com o token da conta do agente.
+As chaves do router estão em [triagem](docs/areas/triagem.md#configuração) e as da memória em [memória](docs/areas/memoria.md#configuração).
 As outras chaves e variáveis estão em [docs/referencia-antiga.md](docs/referencia-antiga.md).
 
 O comando `run` executa o ciclo completo (ler eventos, triar, sincronizar e despachar) e espera 60 segundos entre um ciclo e o seguinte.

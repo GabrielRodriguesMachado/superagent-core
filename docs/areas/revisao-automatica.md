@@ -18,7 +18,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    Ele compara com `git diff BASE...HEAD`. O pedido respeita o limite de tamanho dos pedidos ao worker.
    Com a API da memória ligada (variável `SUPERAGENT_MEMORY_READ_TOKEN`), o pedido leva a orientação de consulta.
    Ele leva também o campo `memory_index`, quando a memória tem páginas e o pedido cabe no limite de tamanho
-   (ver [consulta de memória pelos workers](../referencia-antiga.md#consulta-de-memória-pelos-workers)).
+   (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
 4. **Resultado.** O primeiro turno termina com um único bloco `json`:
 
    ````text

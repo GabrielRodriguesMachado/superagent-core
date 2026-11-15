@@ -1,0 +1,114 @@
+# Avaliação
+
+## Para que serve
+
+Duas avaliações medem o comportamento antes de uma mudança: a da triagem, que chama o modelo e custa dinheiro,
+e a da busca de tarefas relacionadas, que só lê um banco.
+
+## Como funciona hoje
+
+### Avaliação da triagem
+
+O executor em `evals/triagem/run.py` mede a triagem antes de mudar o prompt ou o modelo.
+Ele chama `router_agent.decide` e `route.validate_decision`, sem modelo juiz, banco, publicação ou execução de tarefas.
+A rodada paga não integra o pytest nem o CI. Os testes do executor usam uma função de triagem simulada.
+
+O conjunto real fica em `evals/triagem/cases.jsonl`; o coordenador escreve os casos e o usuário os revisa.
+Esse arquivo é separado dos três exemplos sintéticos em [examples.jsonl](../../evals/triagem/examples.jsonl), usados pelos testes.
+Cada linha contém um objeto JSON em UTF-8 com estes campos:
+
+| Campo | Conteúdo |
+| --- | --- |
+| `id` | Texto não vazio, único no arquivo. |
+| `tags` | Lista de textos para agrupar medidas; uma tag repetida conta uma vez por caso. |
+| `context` | Objeto recebido por `decide`: `conversation`, `events`, `decisions`, `open_tasks`, `notes`, `pending_event_ids` e `objects`. |
+| `acceptable` | Lista não vazia das ações aceitas: `start_task`, `ask` e `ignore`. Pode aceitar mais de uma ação. |
+| `note` | Texto curto que explica o caso. |
+
+`conversation` é um objeto. `events`, `decisions`, `open_tasks` e `notes` são listas de objetos, na ordem recebida pela triagem.
+Cada evento contém `identity`, `kind`, `author`, `decision`, `title` e `body` textuais, além de `reason` textual ou nulo.
+Cada tarefa aberta exige `id` textual não vazio, `number` inteiro, `title` textual ou nulo, `request` textual e `pr_number` inteiro ou nulo.
+Por exemplo: `{"id":"task:abc","number":55,"title":"A moda está com problema","request":"Em empate, devolver o menor valor, com teste.","pr_number":60}`.
+Cada nota contém `text` textual.
+`objects` é obrigatório e pode ser vazio. Cada chave é texto; cada valor é um objeto com `id` igual à chave.
+O campo `type` de cada valor deve ser `conversation`, `task` ou `event`.
+O executor preserva esses dados em um dicionário que também oferece `search_tasks`, sem mudar o formato dos arquivos.
+A busca usa somente objetos `task` do caso e a mesma função de busca do núcleo, com até cinco resultados.
+O número vem de `origin_conversation`; o título vem da conversa referenciada ou, na ausência dele, do evento de origem.
+Os campos `request` e `last_summary` fornecem o pedido e o resumo para a busca.
+Um caso sem objetos ou sem tarefas devolve `[]`. `recall` continua lendo os objetos pelos mesmos IDs.
+O adaptador da avaliação também oferece `memory_index`, sempre com índice vazio; os casos atuais não mudam.
+O teto de passos e os limites de texto são aplicados pelo router também na avaliação.
+`pending_event_ids` lista identidades presentes em `events`. O executor preserva os campos adicionais do contexto.
+Antes de chamar o modelo, o executor valida o arquivo inteiro. Um erro informa a linha e a causa, sem chamada paga.
+
+Execute pela imagem `tests`, que contém `evals/`. A imagem `app` não contém esse diretório.
+Forneça `ANTHROPIC_API_KEY` pelo ambiente e use um diretório de saída novo em cada rodada:
+
+```sh
+docker build --target tests -t superagent-core-tests .
+mkdir -p eval-results
+docker run --rm -e ANTHROPIC_API_KEY \
+  -v "$PWD/evals:/app/evals:ro" -v "$PWD/eval-results:/results" \
+  superagent-core-tests /app/.venv/bin/python -m evals.triagem.run \
+  --cases evals/triagem/cases.jsonl --model anthropic:claude-haiku-5-5 \
+  --repetitions 3 --output /results/rodada-1
+```
+
+Para experimentar o formato, substitua `cases.jsonl` por `examples.jsonl`; essa execução também gera custo.
+`--model` usa o formato de `router.model`. `--repetitions` exige inteiro positivo e tem padrão 3.
+As chamadas são sequenciais: todas as repetições de um caso precedem o próximo caso.
+A unidade avaliada é uma chamada de triagem com o contexto completo, independentemente da quantidade de eventos.
+
+### Arquivos de resultado
+
+`results.jsonl` registra caso, repetição iniciada em 1, resultado, motivo, pergunta, erro, acerto e duração em segundos.
+Também registra `input_tokens` e `output_tokens` por chamada; sem uso disponível, ambos ficam nulos.
+Os resultados são `start_task`, `ask`, `ignore`, `invalid` ou `failed`.
+`invalid` preserva a causa da validação. `failed` registra somente a classe da exceção. Ambos contam como incorretos; a rodada continua.
+O executor não grava mensagens internas de exceções de execução, pois elas podem conter credenciais.
+
+`summary.json` registra modelo, início UTC, quantidade de casos, repetições, medidas gerais, medidas por tag e `problem_cases`.
+Também registra os totais conhecidos em `input_tokens` e `output_tokens`, além de `calls_without_usage`.
+Essa lista contém os identificadores dos casos com alguma chamada incorreta ou com resultados diferentes entre repetições.
+Cada medida contém `count`, `total` e `proportion`; quando `total` é zero, a proporção é `null`.
+
+| Medida | Numerador / denominador |
+| --- | --- |
+| `correct` | Ações presentes em `acceptable` / todas as chamadas. |
+| `undue_start` | `start_task` indevido / chamadas de casos que não aceitam `start_task`. |
+| `lost_request` | `ignore` indevido / chamadas de casos que não aceitam `ignore`. |
+| `invalid` | Saídas inválidas / todas as chamadas. |
+| `failed` | Falhas de execução / todas as chamadas. |
+| `stable_cases` | Casos com resultado igual em todas as repetições / todos os casos. |
+
+A estabilidade compara somente o resultado, sem comparar motivos, perguntas ou causas. Um caso sempre inválido pode ser estável, mas continua incorreto.
+As medidas por tag usam somente os casos daquela tag, com os mesmos denominadores condicionais.
+Uma rodada completa retorna código 0, mesmo com erros de triagem. Arquivo inválido ou falha de leitura ou gravação retorna código 1.
+O executor não sobrescreve saídas existentes. Uma falha de gravação pode deixar arquivos parciais; repita com outro diretório após corrigir a causa.
+
+### Avaliação da busca de tarefas relacionadas
+
+A avaliação da busca de tarefas relacionadas usa 21 casos reais do piloto:
+`python -m evals.trilha.run --database BANCO --cases evals/trilha/cases.jsonl`.
+O comando abre o banco somente para leitura, sem rede ou modelo, e busca entre tarefas encerradas antes da criação da tarefa avaliada.
+A saída é um JSON em uma linha: `cases` conta todos os casos; `hits`, os casos com alguma issue esperada entre os três resultados;
+`skipped`, os casos sem tarefa no banco; `misses` lista `issue`, `expected` e `received` de cada caso avaliado sem acerto.
+
+## Configuração
+
+A avaliação da triagem recebe `--cases`, `--model`, `--repetitions` e `--output`, e lê `ANTHROPIC_API_KEY` do ambiente.
+A avaliação da busca recebe `--database` e `--cases`.
+
+## Falhas e limites
+
+Cada rodada faz `quantidade de casos × repetições` chamadas de triagem; cada chamada pode executar várias requisições pagas ao modelo.
+O executor não aplica os limites diários de `route`. O custo depende do modelo, dos contextos e das ferramentas consultadas.
+As respostas podem variar entre rodadas. A nota mede somente a ação aceita pelos casos, sem avaliar a qualidade dos textos.
+O executor não calcula dólar, pois não lê a configuração do núcleo.
+
+## Onde está no código
+
+- `evals/triagem/run.py`, `evals/triagem/cases.jsonl` e `evals/triagem/examples.jsonl`: avaliação da triagem.
+- `evals/trilha/run.py` e `evals/trilha/cases.jsonl`: avaliação da busca.
+- `tests/test_triage_eval.py` e `tests/test_trilha_eval.py`: testes dos executores.
