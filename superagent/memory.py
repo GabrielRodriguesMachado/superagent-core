@@ -123,6 +123,8 @@ def memory_context(db, config, task):
 
 
 def route_memory(db, config, result, calls, remember, clock):
+    if config.notes is not None:
+        return
     repository = config.repository.casefold()
     with db:
         db.execute(
