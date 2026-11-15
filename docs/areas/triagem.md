@@ -65,7 +65,8 @@ O modelo recebe seis ferramentas próprias de leitura:
 - `conversation_events`: ID da conversa em análise (`conversation:<número>`), eventos ordenados e decisões anteriores. Cada evento informa tipo, autor, decisão, motivo, título e corpo.
 - `open_tasks`: `id` no formato `task:<id no banco>`, `number` da conversa, `title` da issue, `request` de origem e `pr_number` ou nulo.
 - `repository_notes`: somente os textos das notas, da mais nova para a mais antiga, sem identificadores nem datas.
-- `memory_index`: páginas de assunto atuais do repositório, com `id` (`subject:<slug>`), `title`, `description` e `records` (quantidade de issues).
+- `memory_index`: páginas de assunto atuais do repositório, com `id` (`subject:<slug>`), `title`, `description`, `records` (quantidade de issues) e `repositories`.
+  O campo `repositories` lista os repositórios das `issues` da página, em ordem alfabética e sem repetição.
 - `recall(id)`: um objeto do repositório, lido pelo ID no banco do núcleo, sem consultar GitHub ou BB.
 - `search_tasks(query)`: até cinco tarefas abertas ou encerradas do repositório, encontradas por texto.
 

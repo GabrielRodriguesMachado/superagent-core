@@ -91,7 +91,7 @@ def memory_subject(database):
         'title': 'CI',
         'description': 'Verificações',
         'state': 'Executa testes.',
-        'issues': [],
+        'issues': ['zeta/repo#2', 'acme/api#12', 'zeta/repo#1'],
         'evidence': 'tests/',
     }
     with connect(database) as db:

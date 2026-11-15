@@ -98,7 +98,9 @@ def test_memory_read_instruction_in_review(ready, config, database, memory_subje
     assert (MEMORY_READ_INSTRUCTION in prompt) == enabled
     data = json.loads(prompt.split('Dados (JSON):\n')[1])
     if enabled:
-        assert data['memory_index'] == [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações'}]
+        assert data['memory_index'] == [
+            {'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repositories': ['acme/api', 'zeta/repo']}
+        ]
     else:
         assert 'memory_index' not in data
     assert (

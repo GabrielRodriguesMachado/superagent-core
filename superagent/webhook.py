@@ -12,7 +12,7 @@ from threading import Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import notes
-from .recall import current_subjects, issue_record, search_tasks, task_documents
+from .recall import current_subjects, issue_record, search_tasks, subject_repositories, task_documents
 from .store import connect
 
 BODY_LIMIT = 5_000_000
@@ -84,7 +84,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
             db.row_factory = sqlite3.Row
             if path == '/memory/index':
                 data = [
-                    {key: page[key] for key in ('slug', 'title', 'description')} | {'records': len(page['issues'])}
+                    {key: page[key] for key in ('slug', 'title', 'description')}
+                    | {'records': len(page['issues']), 'repositories': subject_repositories(page)}
                     for page in current_subjects(db, repository)
                 ]
             elif subject:
@@ -94,8 +95,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     data = {key: page[key] for key in ('slug', 'title', 'description', 'state', 'issues')}
                     data['records'] = [
                         {key: item[key] for key in ('repository', 'issue', 'title')}
-                        for number in page['issues']
-                        if (item := issue_record(db, repository, number)) is not None
+                        for issue in page['issues']
+                        if (item := issue_record(db, *issue.split('#'))) is not None
                     ]
             elif record:
                 data = issue_record(db, record[1] + '/' + record[2], record[3])

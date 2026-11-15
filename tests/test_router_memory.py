@@ -37,7 +37,7 @@ PAGE = {
     'title': 'Cálculo',
     'description': 'Descrição',
     'state': 'Estado atual',
-    'issues': [47, 48, 49, 999],
+    'issues': ['owner/project#47', 'owner/project#48', 'owner/project#49', 'other/project#999'],
     'evidence': 'Evidência',
 }
 
@@ -53,6 +53,7 @@ def memory_data(database):
             (47, 'owner/project', True),
             (48, 'owner/project', False),
             (49, 'other/project', True),
+            (12, 'acme/api', True),
         ]:
             url = f'https://api.github.com/repos/{repository}/issues/{number}'
             db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, repository, number))
@@ -110,7 +111,18 @@ def memory_receiver(memory_data, monkeypatch, request):
 @pytest.mark.parametrize(
     'path,expected',
     [
-        ('/memory/index', [{'slug': 'calculo', 'title': 'Cálculo', 'description': 'Descrição', 'records': 4}]),
+        (
+            '/memory/index',
+            [
+                {
+                    'slug': 'calculo',
+                    'title': 'Cálculo',
+                    'description': 'Descrição',
+                    'records': 4,
+                    'repositories': ['other/project', 'owner/project'],
+                }
+            ],
+        ),
         (
             '/memory/subjects/calculo',
             {
@@ -118,7 +130,7 @@ def memory_receiver(memory_data, monkeypatch, request):
                 'title': 'Cálculo',
                 'description': 'Descrição',
                 'state': 'Estado atual',
-                'issues': [47, 48, 49, 999],
+                'issues': ['owner/project#47', 'owner/project#48', 'owner/project#49', 'other/project#999'],
                 'records': [{'repository': 'owner/project', 'issue': 47, 'title': 'Histórico'}],
             },
         ),
@@ -160,6 +172,30 @@ def test_memory_read_routes(memory_receiver, path, expected):
         connection.close()
 
 
+@pytest.mark.parametrize('reference', ['acme/api#12', 'outro/repo#12'])
+def test_subject_records_use_reference_repository(memory_receiver, memory_data, router_config, reference):
+    with store.connect(memory_data) as db:
+        db.execute(
+            'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+            ('owner/project', 'calculo', 'notes', json.dumps(PAGE | {'issues': [reference]})),
+        )
+    port, token, _ = memory_receiver
+    connection = HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        connection.request('GET', '/memory/subjects/calculo', headers={'Authorization': 'Bearer ' + token})
+        response = connection.getresponse()
+        assert response.status == 200
+        page = json.loads(response.read())
+    finally:
+        connection.close()
+    recalled = RepositoryObjects(memory_data, router_config).get('subject:calculo')
+    if reference == 'acme/api#12':
+        assert page['records'] == [{'repository': 'acme/api', 'issue': 12, 'title': 'Histórico'}]
+        assert recalled['records'] == [{'id': 'task:12', 'number': 12, 'title': 'Histórico'}]
+    else:
+        assert page['records'] == recalled['records'] == []
+
+
 def test_memoria_index_command(memory_receiver, monkeypatch):
     port, _, _ = memory_receiver
     monkeypatch.setenv('SUPERAGENT_MEMORY_URL', f'http://127.0.0.1:{port}')
@@ -171,7 +207,13 @@ def test_memoria_index_command(memory_receiver, monkeypatch):
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == [
-        {'slug': 'calculo', 'title': 'Cálculo', 'description': 'Descrição', 'records': 4}
+        {
+            'slug': 'calculo',
+            'title': 'Cálculo',
+            'description': 'Descrição',
+            'records': 4,
+            'repositories': ['other/project', 'owner/project'],
+        }
     ]
 
 
@@ -193,7 +235,9 @@ def test_memory_read_instruction_in_spawn_and_recover(
         assert (MEMORY_READ_INSTRUCTION in prompt) == enabled
         data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
         if enabled:
-            assert data['memory_index'] == [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações'}]
+            assert data['memory_index'] == [
+                {'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repositories': ['acme/api', 'zeta/repo']}
+            ]
         else:
             assert 'memory_index' not in data
 
@@ -216,7 +260,15 @@ def test_memory_tools_read_current_repository_without_writes(
         == decision()
     )
     replies = [json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)]
-    assert replies[0] == [{'id': 'subject:calculo', 'title': 'Cálculo', 'description': 'Descrição', 'records': 4}]
+    assert replies[0] == [
+        {
+            'id': 'subject:calculo',
+            'title': 'Cálculo',
+            'description': 'Descrição',
+            'records': 4,
+            'repositories': ['other/project', 'owner/project'],
+        }
+    ]
     assert replies[1] == {
         'id': 'subject:calculo',
         'title': 'Cálculo',
@@ -323,7 +375,7 @@ def test_prompt_cuts_index_then_related_then_memory_then_events(overflow):
     ]
     memory = [{'subject': 'calculo', 'title': 'Cálculo', 'state': 's' * 1000}]
     related = [{'number': 47, 'title': 'Histórico', 'summary': 'r' * 500}]
-    index = [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações'}]
+    index = [{'slug': 'ci', 'title': 'CI', 'description': 'Verificações', 'repositories': ['acme/api', 'zeta/repo']}]
     base = len(worker_prompt(effect, 'auto', events, False, []))
     with_memory = len(worker_prompt(effect, 'auto', events, False, [], memory))
     with_related = len(worker_prompt(effect, 'auto', events, False, related, memory))
@@ -356,6 +408,10 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
         for table in ('router_decisions', 'tasks'):
             db.execute(f'ALTER TABLE {table} DROP COLUMN memory')
         db.execute('ALTER TABLE read_threads DROP COLUMN write_token_hash')
+        for row in db.execute('SELECT rowid, data FROM subject_versions WHERE data IS NOT NULL').fetchall():
+            page = json.loads(row['data'])
+            page['issues'] = [int(issue.split('#')[1]) for issue in page['issues']]
+            db.execute('UPDATE subject_versions SET data = ? WHERE rowid = ?', (json.dumps(page), row['rowid']))
         db.execute('PRAGMA user_version = 33')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
@@ -369,4 +425,11 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
                 assert all(row.pop('memory') == '[]' for row in after)
             if table == 'read_threads':
                 assert all(row.pop('write_token_hash') is None for row in after)
+            if table == 'subject_versions':
+                for actual, old in zip(after, before[table], strict=True):
+                    if old['data'] is not None:
+                        page = json.loads(old['data'])
+                        page['issues'] = [f"{old['repository']}#{issue}" for issue in page['issues']]
+                        assert json.loads(actual['data']) == page
+                        actual['data'] = old['data']
             assert after == before[table]
