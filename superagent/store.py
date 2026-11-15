@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 
 
 SCHEMA_V1 = """
@@ -669,6 +669,34 @@ COMMIT;
 """
 
 
+MIGRATION_V31 = """
+BEGIN IMMEDIATE;
+CREATE TABLE read_threads_v31 (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id),
+    type TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    commit_sha TEXT NOT NULL,
+    base_sha TEXT,
+    pr_number INTEGER NOT NULL,
+    thread_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'completed', 'failed')),
+    dispatched_at TEXT,
+    stop_pending INTEGER NOT NULL DEFAULT 0 CHECK (stop_pending IN (0, 1)),
+    result TEXT,
+    error TEXT,
+    thread_archived_at TEXT,
+    requester TEXT,
+    focus TEXT,
+    previous_id TEXT REFERENCES read_threads(effect_id)
+);
+INSERT INTO read_threads_v31 SELECT *, NULL, NULL, NULL FROM read_threads ORDER BY rowid;
+DROP TABLE read_threads;
+ALTER TABLE read_threads_v31 RENAME TO read_threads;
+PRAGMA user_version = 31;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -784,6 +812,9 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V30)
             db.execute("PRAGMA foreign_keys = ON")
+            version = 30
+        if version == 30:
+            db.executescript(MIGRATION_V31)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

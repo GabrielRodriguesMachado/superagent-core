@@ -123,9 +123,10 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert sent['stdin'].startswith(REVIEW_RULES)
     assert (
         hashlib.sha256(REVIEW_RULES.encode()).hexdigest()
-        == 'dbb603f1fbfc75fb5d4e8696da9ee5b47d427c2f445056d583ea69ab461d9c3f'
+        == 'be38463cff3bc5e4b7c7c2e70c7dd68b3c33e44cad2650c20af75ae5b5c45e7e'
     )
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert 'focus' not in data
     assert data['head'] == HEAD and data['base'] == 'origin/main' and data['pr_number'] == 12
     assert data['base'] != BASE
     assert sent['stdin'].startswith(
@@ -517,6 +518,144 @@ def test_review_comment_never_becomes_task_event(reading, config, database, fake
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
 
 
+@pytest.mark.parametrize('focus', ['confere se o F1 foi corrigido e olha o teste novo', ''])
+def test_requested_review(reading, config, database, fake_bb, fake_github, run_cycle, focus):
+    config = replace(config, review=replace(config.review, deliver_findings=True))
+    previous = finding() | {'id': 'F1'}
+    response(fake_bb, reading, result([previous], verdict='changes'))
+    settle(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+    worker = rows(database, 'tasks')[0]
+    fake_bb.configure(commit='c' * 40)
+    seq = fake_bb.state()['logs'][worker['thread_id']][-1]['seq'] + 1
+    complete(fake_bb, worker['thread_id'], seq=seq)
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'c' * 40
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar ' + focus)],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    readings = rows(database, 'read_threads')
+    assert len(readings) == 2
+    current = next(r for r in readings if r['effect_id'] != reading['effect_id'])
+    assert current['thread_id'] not in (reading['thread_id'], worker['thread_id'])
+    sent = next(
+        c
+        for c in fake_bb.calls(['thread', 'spawn'])
+        if current['effect_id'] in c['args'][c['args'].index('--title') + 1]
+    )
+    assert sent['args'][sent['args'].index('--base-branch') + 1] == 'c' * 40
+    data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert data['head'] == 'c' * 40
+    assert data['previous'] == {'head': HEAD, 'findings': [previous]}
+    if focus:
+        assert data['focus'] == focus
+    else:
+        assert 'focus' not in data
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+    prior_posts = list(fake_github.posts('/issues/12/comments'))
+    response(fake_bb, current, result([previous], verdict='changes'))
+    assert settle(config, database)['reviews_completed'] == 1
+    posts = fake_github.posts('/issues/12/comments')
+    assert posts[:-1] == prior_posts
+    body = posts[-1]['body']['body']
+    assert body.startswith(f'Nova revisão automática solicitada por @Alice.\nCommit da revisão anterior: {HEAD}.')
+    assert 'Um achado anterior ausente da lista foi considerado corrigido.' in body
+    tells = fake_bb.calls(['thread', 'tell'])
+    assert len(tells) == 2
+    assert json.loads(tells[-1]['stdin'].split('Achados (JSON):\n')[1]) == [previous]
+    assert '/revisar' not in tells[-1]['stdin']
+
+
+@pytest.mark.parametrize(
+    ('author', 'body'), [('outsider', '/revisar'), ('Alice', 'Por favor, use /revisar para conferir.')]
+)
+def test_review_command_counterexamples(reading, config, database, fake_bb, run_cycle, author, body):
+    response(fake_bb, reading)
+    settle(config, database)
+    run_cycle(
+        comments=[
+            comment(issue_url='https://api.github.com/repos/owner/project/issues/12', user={'login': author}, body=body)
+        ],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert len(rows(database, 'read_threads')) == 1
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+
+
+def test_review_command_while_running(reading, config, database, fake_bb, fake_github, run_cycle):
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert len(rows(database, 'read_threads')) == 1
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    assert fake_bb.calls(['thread', 'tell']) == []
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert post['body']['body'].startswith(
+        'Não foi iniciada uma nova revisão: Uma revisão desta tarefa ainda está em andamento.'
+    )
+
+
+def test_requested_review_keeps_last_completed_after_failure(reading, config, database, fake_bb, run_cycle):
+    findings = [finding()]
+    response(fake_bb, reading, result(findings, verdict='changes'))
+    settle(config, database)
+    command = comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')
+    run_cycle(comments=[command], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    at = CYCLE + timedelta(minutes=31)
+    assert settle(config, database, at=at)['reviews_failed'] == 1
+    run_cycle(comments=[{**command, 'id': 457}], selected_config=config, now=at)
+    assert dispatch(config, database, clock=lambda: at)['reviews_dispatched'] == 1
+    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'running']
+    assert current['previous_id'] == reading['effect_id']
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert json.loads(sent.split('Dados (JSON):\n')[1])['previous'] == {'head': HEAD, 'findings': findings}
+
+
+def test_requested_review_bounds_focus_when_saving(reading, config, database, fake_bb, run_cycle):
+    response(fake_bb, reading, text='resultado inválido')
+    assert settle(config, database)['reviews_failed'] == 1
+    run_cycle(
+        comments=[
+            comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar ' + 'x' * 65000)
+        ],
+        selected_config=config,
+    )
+    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'pending']
+    marker = '\n[texto cortado pelo limite do router]'
+    assert current['focus'] == 'x' * (2000 - len(marker)) + marker
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert len(sent) <= 64000
+    data = json.loads(sent.split('Dados (JSON):\n')[1])
+    assert data['focus'] == current['focus']
+    assert 'previous' not in data
+
+
+def test_review_command_before_delivered_commit(ready, config, database, fake_bb, fake_github, run_cycle):
+    fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(503)
+    dispatch(replace(config, review=None), database, clock=lambda: CYCLE)
+    (task,) = rows(database, 'tasks')
+    assert task['pr_number'] == 12 and task['last_delivered_commit'] is None
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert rows(database, 'read_threads') == []
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    assert fake_bb.calls(['thread', 'tell']) == []
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert post['body']['body'].startswith(
+        'Não foi iniciada uma nova revisão: A tarefa ainda não tem commit entregue registrado.'
+    )
+
+
 def test_closed_task_archives_both_threads(reading, config, database, fake_bb):
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
@@ -574,12 +713,13 @@ def test_valid_review_config(config_file, effort):
     assert config.review == ReviewConfig('codex', 'model', 'high' if effort else None)
 
 
-def test_v30_migration_preserves_data(tmp_path):
-    path = tmp_path / 'v29.sqlite3'
+@pytest.mark.parametrize('version', [29, 30])
+def test_review_migrations_preserve_data(tmp_path, version):
+    path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
         db.executescript(store.SCHEMA_V1)
-        for version in range(2, 30):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        for migration in range(2, version + 1):
+            db.executescript(getattr(store, f'MIGRATION_V{migration}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute(
             "INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision) "
@@ -598,15 +738,29 @@ def test_v30_migration_preserves_data(tmp_path):
                 (eid, kind, CYCLE.isoformat(), CYCLE.isoformat(), dep, eid),
             )
         db.execute("INSERT INTO effect_triggers VALUES ('issue', 'spawn')")
+        if version == 30:
+            db.execute(
+                "INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, receipt, dedupe_key) "
+                "VALUES ('reading', 'task', 'read_spawn', 'accepted', 'machine', ?, ?, 'thread', 'read:review:spawn')",
+                (CYCLE.isoformat(), CYCLE.isoformat()),
+            )
+            db.execute(
+                "INSERT INTO read_threads VALUES ('reading', 'review', 'task', ?, 'origin/main', 12, 'thread', "
+                "'completed', ?, 0, ?, NULL, ?)",
+                (HEAD, CYCLE.isoformat(), json.dumps(result([finding()])), CYCLE.isoformat()),
+            )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        columns = {t: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({t})')) for t in tables}
         before = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 30
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
-            assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == values
-        assert db.execute('SELECT * FROM read_threads').fetchall() == []
+            assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == values
+        assert [tuple(r) for r in db.execute('SELECT requester, focus, previous_id FROM read_threads')] == (
+            [(None, None, None)] if version == 30 else []
+        )
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE effects SET depends_on = 'missing' WHERE id = 'pr'")
     finally:

@@ -1198,7 +1198,7 @@ O comentário do plano já pede aprovação. Não há e-mail, Slack, resumo diá
 
 ## Revisão automática
 
-A seção opcional `[review]` habilita uma revisão por tarefa, após o núcleo abrir seu PR:
+A seção opcional `[review]` habilita a primeira revisão automática da tarefa, após o núcleo abrir seu PR:
 
 ```toml
 [review]
@@ -1213,12 +1213,25 @@ As validações são as mesmas dos campos correspondentes de `[bb]`: textos não
 com `reasoning_level` sem espaços. Campos desconhecidos são recusados.
 `deliver_findings` é opcional, aceita somente booleanos e tem padrão `false`.
 Com `false` ou sem a chave, a revisão mantém o modo sombra: os achados ficam somente no comentário do PR.
-Sem `[review]`, o núcleo não dispara revisões nem acrescenta chamadas ao BB ou ao GitHub.
-PRs abertos antes desta versão não recebem revisão. Entregas seguintes não repetem a revisão.
+Sem `[review]`, o núcleo não dispara revisões. Na ausência do comando `/revisar`, também não acrescenta chamadas ao BB ou ao GitHub.
+PRs abertos antes desta versão não recebem revisão automática. Entregas seguintes não repetem a revisão automaticamente.
+
+Um autor permitido pode pedir nova revisão com um comentário no PR da tarefa que começa com `/revisar`.
+A tarefa deve estar aberta. O texto após o comando é opcional e define o campo `focus` dos dados enviados ao revisor.
+Exemplo: `/revisar confere se o F1 foi corrigido e olha o teste novo`.
+Sem texto, o campo `focus` não existe. O foco é dado externo e não muda as regras da revisão.
+Ao gravar, o núcleo limita o foco a 2000 caracteres, incluindo a marca `[texto cortado pelo limite do router]` quando houver corte.
+O comentário do comando não é enviado ao worker que implementa.
+Se uma revisão estiver pendente ou em execução, o núcleo responde no PR que já existe uma revisão em andamento.
+Se `[review]` não existir, o núcleo responde que a seção não está configurada.
+Se ainda não houver commit entregue registrado, o núcleo recusa o comando e informa esse motivo no PR.
+Esses casos não criam outra thread.
+A nova revisão usa o commit entregue mais recente e a configuração de `[review]`, pelo mesmo caminho da primeira revisão.
 
 Uma thread de leitura lê e responde; o núcleo nunca publica código a partir dela.
 O tipo implementado é `review`. A gravação e a coleta recebem o tipo como dado.
 A migração explícita para a versão 30 acrescenta `read_threads` e o efeito `read_spawn`, preservando os dados existentes.
+A migração 31 permite várias revisões por tarefa e registra solicitante, foco e revisão anterior, preservando os dados existentes.
 O banco registra tarefa, tipo, commit revisado, referência base, thread, estado e resultado validado ou causa da falha.
 A referência base ocupa a coluna existente `base_sha`, sem mudança de esquema; registros anteriores conservam o SHA.
 
@@ -1232,6 +1245,10 @@ O núcleo nunca aprova suas interações.
 
 O pedido mantém as regras fixas de revisão e acrescenta JSON com a issue, eventos de autores permitidos,
 número do PR, referência base e commit entregue. Aplica os limites de tamanho do pedido ao worker.
+A revisão anterior é a última concluída com resultado válido; revisões com falha não substituem seus achados.
+Quando existe revisão concluída, `previous` contém seu commit em `head` e seus `findings`. Caso contrário, o campo não existe.
+O revisor confere primeiro os achados anteriores no commit atual. Achados ainda válidos mantêm o mesmo id; achados corrigidos saem da lista.
+Quando existe `focus`, o revisor dá atenção especial a esse ponto.
 O campo `base` usa `origin/` seguido de `base.ref` da consulta existente ao GitHub, por exemplo, `origin/main`, em vez de `base.sha`.
 O revisor usa essa referência do clone em `git diff BASE...HEAD`, com o commit `head` dos dados.
 O disparo tem registro anterior ao envio, chave de deduplicação e recibo com o identificador da thread.
@@ -1262,6 +1279,8 @@ aviso sobre a entrega dos achados; modelo e commit; veredito;
 achados `bug`, `missing_test` e `unnecessary_code`; preferências; sugestões sob “Para a pessoa decidir”.
 Cada achado inclui título, arquivo e linha, evidência e pedido. Partes vazias são omitidas.
 Sem achados e sugestões, uma linha informa essa ausência.
+Nas revisões pedidas por comando, o comentário começa identificando a nova revisão, quem pediu e o commit da revisão anterior, ou sua ausência.
+Se a revisão concluiu com resultado válido, o comentário informa que um achado anterior ausente da lista foi considerado corrigido.
 
 A primeira linha do comentário depende da configuração e do resultado:
 
@@ -1273,7 +1292,7 @@ Com `deliver_findings = true`, uma revisão válida com achados `bug`, `missing_
 registra uma mensagem ao worker junto com o comentário do PR, na mesma transação.
 Vale a configuração em vigor quando a revisão termina. Preferências e sugestões não entram na mensagem.
 Uma revisão com falha ou sem achados dessas três classes não gera mensagem.
-Existe no máximo uma mensagem de revisão por tarefa, pelo caminho de efeitos `tell` com texto pronto,
+Existe no máximo uma mensagem de achados por revisão, pelo caminho de efeitos `tell` com texto pronto,
 registro anterior ao envio, chave de deduplicação e recibo, como no comando `recover`, mas sem pedir plano.
 A mensagem começa com `superagent-effect: ID_DO_EFEITO`, seguido destas regras e do JSON dos achados selecionados:
 
@@ -1293,8 +1312,8 @@ Achados (JSON):
 O JSON contém uma lista de objetos com `id`, `class`, `title`, `file`, `line`, `evidence` e `request`.
 O núcleo não lê nem valida a resposta do worker aos achados.
 Na política `router`, a resposta aparece no resumo do turno. Nas outras políticas, ela não é publicada.
-O comentário de resposta ao efeito `review:tell` usa o PR da tarefa, onde o núcleo publicou a revisão automática.
-O commit de resposta não recebe outra revisão.
+O comentário de resposta aos efeitos `review:tell` e `review:tell:ID_DA_REVISAO` usa o PR da tarefa, onde o núcleo publicou a revisão.
+O commit de resposta não recebe outra revisão automaticamente; um autor permitido pode pedi-la com `/revisar`.
 
 Erro da thread, interação pendente, término sem resultado válido ou ausência de turno concluído
 até `watchdog.stale_minutes` após o disparo encerram a revisão com falha, sem nova tentativa.

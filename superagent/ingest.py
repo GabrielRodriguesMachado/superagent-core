@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bb, watchdog
+from . import bb, read_threads, watchdog
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
 from .github import (
@@ -109,6 +109,8 @@ def apply_events(db, config, events, baseline, started_at):
         ):
             decision, reason = "ignored", "plan_approval"
         count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
+        if decision == "candidate" and event.kind == "pr_comment" and owner is not None:
+            read_threads.request_review(db, config, event, owner)
     return count
 
 
