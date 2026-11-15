@@ -24,6 +24,10 @@ permission_mode = "full"
 permission_mode = "accept-edits"
 # network = true
 
+# Repositórios adicionais, cada um com o seu projeto do BB.
+# [repositories."dono/outro"]
+# project = "proj_abc"
+
 # Ative somente com github.policy = "router".
 # [router]
 # model = "anthropic:claude-haiku-5-5"

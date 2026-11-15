@@ -4,7 +4,7 @@ Este guia é para quem pede trabalho ao Superagent pelo GitHub. Só os logins de
 
 ## 1. Pedir
 
-Abra uma issue ou comente em uma issue do repositório configurado. A política de `[github].policy` define o que vira tarefa:
+Abra uma issue ou comente em uma issue de um repositório configurado. A política de `[github].policy` define o que vira tarefa:
 
 - `explicit`: o pedido precisa mencionar a conta do agente, por exemplo `@conta-do-agente`. Depois que a conversa tem tarefa, a menção é dispensada.
 - `router`: um pedido com menção segue como em `explicit`. Um pedido sem menção passa pela [triagem](areas/triagem.md), que inicia a tarefa, publica uma pergunta na conversa ou ignora.

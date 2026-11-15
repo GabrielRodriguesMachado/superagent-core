@@ -34,7 +34,9 @@ flowchart LR
 
 ## O ciclo
 
-O comando `run` repete estes passos, nesta ordem ([laço contínuo](areas/laco-continuo.md)):
+O comando `run` repete estes passos, nesta ordem ([laço contínuo](areas/laco-continuo.md)).
+Com mais de um repositório configurado, `ingest`, `route` e `dispatch` rodam uma vez por repositório, com o projeto do BB de cada um; `sync` roda uma vez.
+A memória vale para o grupo, que são todos os repositórios configurados ([memória](areas/memoria.md)).
 
 1. `ingest`: lê os eventos do GitHub, grava os Triggers e decide quais são candidatos ([ingestão e webhook](areas/ingestao-e-webhook.md)).
 2. `route`, só com `policy = "router"`: tria os pedidos sem menção, resume os turnos do worker e, sem `[notes]`, extrai notas soltas ([triagem](areas/triagem.md), [memória](areas/memoria.md)).
