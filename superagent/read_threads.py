@@ -7,6 +7,7 @@ from markdown_it import MarkdownIt
 
 from . import bb, publication, watchdog
 from .config import BBConfig, SuperagentError
+from .worker_summary import bounded_text
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.
@@ -111,6 +112,8 @@ def request_review(db, config, event, task):
         (task['id'],),
     ).fetchone():
         error = 'Uma revisão desta tarefa ainda está em andamento.'
+    elif task['last_delivered_commit'] is None:
+        error = 'A tarefa ainda não tem commit entregue registrado.'
     if error:
         effect_id = publication.enqueue(
             db,
@@ -130,7 +133,7 @@ def request_review(db, config, event, task):
             },
             event.number,
             requester=event.author,
-            focus=(command.group(1) or '').strip() or None,
+            focus=bounded_text((command.group(1) or '').strip(), 2000) or None,
             key=f'read:review:spawn:{event.identity}',
         )
     db.execute('INSERT INTO effect_triggers VALUES (?, ?)', (event.identity, effect_id))
@@ -138,7 +141,8 @@ def request_review(db, config, event, task):
 
 def reserve(db, task_id, kind, payload, pr_number, *, requester=None, focus=None, key=None):
     previous = db.execute(
-        'SELECT effect_id FROM read_threads WHERE task_id = ? AND type = ? ORDER BY rowid DESC LIMIT 1',
+        """SELECT effect_id FROM read_threads WHERE task_id = ? AND type = ? AND state = 'completed'
+           ORDER BY rowid DESC LIMIT 1""",
         (task_id, kind),
     ).fetchone()
     effect_id = publication.enqueue(db, task_id, 'read_spawn', key or f'read:{kind}:spawn', payload['review'])

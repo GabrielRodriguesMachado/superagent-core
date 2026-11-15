@@ -1220,9 +1220,12 @@ Um autor permitido pode pedir nova revisão com um comentário no PR da tarefa q
 A tarefa deve estar aberta. O texto após o comando é opcional e define o campo `focus` dos dados enviados ao revisor.
 Exemplo: `/revisar confere se o F1 foi corrigido e olha o teste novo`.
 Sem texto, o campo `focus` não existe. O foco é dado externo e não muda as regras da revisão.
+Ao gravar, o núcleo limita o foco a 2000 caracteres, incluindo a marca `[texto cortado pelo limite do router]` quando houver corte.
 O comentário do comando não é enviado ao worker que implementa.
 Se uma revisão estiver pendente ou em execução, o núcleo responde no PR que já existe uma revisão em andamento.
-Se `[review]` não existir, o núcleo responde que a seção não está configurada. Esses casos não criam outra thread.
+Se `[review]` não existir, o núcleo responde que a seção não está configurada.
+Se ainda não houver commit entregue registrado, o núcleo recusa o comando e informa esse motivo no PR.
+Esses casos não criam outra thread.
 A nova revisão usa o commit entregue mais recente e a configuração de `[review]`, pelo mesmo caminho da primeira revisão.
 
 Uma thread de leitura lê e responde; o núcleo nunca publica código a partir dela.
@@ -1242,7 +1245,8 @@ O núcleo nunca aprova suas interações.
 
 O pedido mantém as regras fixas de revisão e acrescenta JSON com a issue, eventos de autores permitidos,
 número do PR, referência base e commit entregue. Aplica os limites de tamanho do pedido ao worker.
-Quando existe revisão anterior, `previous` contém seu commit em `head` e seus `findings`, quando houver resultado válido.
+A revisão anterior é a última concluída com resultado válido; revisões com falha não substituem seus achados.
+Quando existe revisão concluída, `previous` contém seu commit em `head` e seus `findings`. Caso contrário, o campo não existe.
 O revisor confere primeiro os achados anteriores no commit atual. Achados ainda válidos mantêm o mesmo id; achados corrigidos saem da lista.
 Quando existe `focus`, o revisor dá atenção especial a esse ponto.
 O campo `base` usa `origin/` seguido de `base.ref` da consulta existente ao GitHub, por exemplo, `origin/main`, em vez de `base.sha`.

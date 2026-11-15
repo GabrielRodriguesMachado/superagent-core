@@ -600,6 +600,62 @@ def test_review_command_while_running(reading, config, database, fake_bb, fake_g
     )
 
 
+def test_requested_review_keeps_last_completed_after_failure(reading, config, database, fake_bb, run_cycle):
+    findings = [finding()]
+    response(fake_bb, reading, result(findings, verdict='changes'))
+    settle(config, database)
+    command = comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')
+    run_cycle(comments=[command], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    at = CYCLE + timedelta(minutes=31)
+    assert settle(config, database, at=at)['reviews_failed'] == 1
+    run_cycle(comments=[{**command, 'id': 457}], selected_config=config, now=at)
+    assert dispatch(config, database, clock=lambda: at)['reviews_dispatched'] == 1
+    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'running']
+    assert current['previous_id'] == reading['effect_id']
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert json.loads(sent.split('Dados (JSON):\n')[1])['previous'] == {'head': HEAD, 'findings': findings}
+
+
+def test_requested_review_bounds_focus_when_saving(reading, config, database, fake_bb, run_cycle):
+    response(fake_bb, reading, text='resultado inválido')
+    assert settle(config, database)['reviews_failed'] == 1
+    run_cycle(
+        comments=[
+            comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar ' + 'x' * 65000)
+        ],
+        selected_config=config,
+    )
+    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'pending']
+    marker = '\n[texto cortado pelo limite do router]'
+    assert current['focus'] == 'x' * (2000 - len(marker)) + marker
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert len(sent) <= 64000
+    data = json.loads(sent.split('Dados (JSON):\n')[1])
+    assert data['focus'] == current['focus']
+    assert 'previous' not in data
+
+
+def test_review_command_before_delivered_commit(ready, config, database, fake_bb, fake_github, run_cycle):
+    fake_github.failures[('POST', '/issues/7/comments')] = httpx.Response(503)
+    dispatch(replace(config, review=None), database, clock=lambda: CYCLE)
+    (task,) = rows(database, 'tasks')
+    assert task['pr_number'] == 12 and task['last_delivered_commit'] is None
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert rows(database, 'read_threads') == []
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    assert fake_bb.calls(['thread', 'tell']) == []
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert post['body']['body'].startswith(
+        'Não foi iniciada uma nova revisão: A tarefa ainda não tem commit entregue registrado.'
+    )
+
+
 def test_closed_task_archives_both_threads(reading, config, database, fake_bb):
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
