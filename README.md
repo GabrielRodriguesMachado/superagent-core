@@ -1229,9 +1229,10 @@ Esses casos não criam outra thread.
 A nova revisão usa o commit entregue mais recente e a configuração de `[review]`, pelo mesmo caminho da primeira revisão.
 
 Uma thread de leitura lê e responde; o núcleo nunca publica código a partir dela.
-O tipo implementado é `review`. A gravação e a coleta recebem o tipo como dado.
+Os tipos implementados são `review` e `notes`. Eles compartilham disparo, recibos, coleta, prazo e parada.
 A migração explícita para a versão 30 acrescenta `read_threads` e o efeito `read_spawn`, preservando os dados existentes.
 A migração 31 permite várias revisões por tarefa e registra solicitante, foco e revisão anterior, preservando os dados existentes.
+A migração 32 permite rodadas de notas sem tarefa ou PR em `read_threads` e `effects`, preservando registros, vínculos e ordem existentes.
 O banco registra tarefa, tipo, commit revisado, referência base, thread, estado e resultado validado ou causa da falha.
 A referência base ocupa a coluna existente `base_sha`, sem mudança de esquema; registros anteriores conservam o SHA.
 
@@ -1337,6 +1338,65 @@ A mensagem de achados ao worker segue a política comum de `tell`, inclusive os 
 `dispatch` informa `reviews_dispatched`, `reviews_completed` e `reviews_failed`, com as transições do ciclo.
 Quando a tarefa encerra, `sync` arquiva suas threads de leitura pela rotina do worker,
 compartilhando o limite de cinco chamadas de arquivamento por ciclo.
+
+## Rodadas de notas
+
+As notas antigas podem deixar de corresponder ao código após novas entregas.
+A seção opcional `[notes]` habilita uma thread que confere as notas contra o repositório e propõe correções ou remoções:
+
+```toml
+[notes]
+provider = "codex"
+model = "seu-modelo-de-notas"
+reasoning_level = "high" # opcional
+every_merged_tasks = 3
+```
+
+`every_merged_tasks` deve ser um inteiro maior que zero. Sem `[notes]`, o núcleo não cria rodadas.
+O provedor, o modelo e o esforço vêm dessa seção; o projeto e a máquina vêm de `[bb]`.
+A worktree parte de `origin/<branch padrão>`, pelo mesmo mecanismo usado no disparo do worker.
+A thread usa `accept-edits`, sem plano. Esse modo não impõe proteção de filesystem somente para leitura.
+O pedido proíbe alterar arquivos versionados, fazer commit e publicar; arquivos temporários ficam somente na pasta de trabalho.
+O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
+
+Em `dispatch`, uma rodada exige pelo menos uma nota, o intervalo de tarefas mescladas e nenhuma rodada pendente ou em andamento no repositório.
+Contam somente tarefas encerradas com `closed_reason = 'merged'` após a criação da última rodada.
+Na primeira rodada, contam todas as tarefas mescladas. Rodadas com falha também reiniciam a contagem.
+O marco é a criação, não a conclusão: tarefas mescladas durante uma rodada contam para a próxima.
+Não há comando novo, disparo por relógio nem nova tentativa automática de uma rodada com falha.
+
+A reserva grava a rodada e seu efeito `read_spawn` na mesma transação, antes do envio.
+O envio e a reconciliação de recibos usam o caminho das revisões de PR, sem duplicar a thread quando o recibo se perde.
+Uma máquina desconectada mantém a rodada pendente. Falhas de consulta preservam o estado, conforme a política das threads de leitura.
+O prazo `watchdog.stale_minutes` começa no disparo.
+
+O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo.
+`notes` contém `id`, `text` e `from_issue`, o número da issue da tarefa de origem.
+`merged_tasks` contém `issue`, `title` e `pr` das tarefas consideradas na criação da rodada.
+Esses dados ficam registrados na reserva, inclusive enquanto a máquina está desconectada.
+O pedido respeita o limite de 64.000 caracteres: tarefas mais antigas saem primeiro de `merged_tasks`.
+`omitted_tasks` informa quantas saíram. As notas não são cortadas para incluir tarefas.
+
+A resposta final do primeiro turno deve conter um único bloco `json`, com `{"operations": [...]}`.
+A lista aceita de zero a cinco operações, sem repetir IDs.
+Cada operação exige `id`, `action`, `evidence` e `reason`, todos textos não vazios.
+`action` aceita `fix` ou `remove`; somente `fix` exige e aceita também `text`, não vazio.
+O worker deve propor operações somente com prova no repositório; notas verdadeiras permanecem, mesmo quando a redação pode melhorar.
+Ele não escreve notas nem acessa o banco: apenas propõe operações. O núcleo valida o formato e aplica o resultado.
+
+Erro da thread, interação pendente, resultado inválido ou prazo vencido encerram a rodada com falha.
+Nesses casos, nenhuma nota muda, e a thread segue a rotina existente de parada.
+Com resultado válido, o núcleo aplica as operações e registra a conclusão em uma transação:
+
+- `remove` apaga a nota de `repository_notes` e guarda seu texto antigo em `note_deletions`.
+- `fix` guarda a mesma exclusão e cria uma substituição com novo ID, a mesma tarefa de origem e a data atual.
+- As exclusões usam `requester = notes:<id da rodada>`. O ID da rodada é seu `effect_id` em `read_threads`.
+- ID ausente nas notas do repositório ou texto de substituição acima de 500 caracteres descarta somente aquela operação.
+- `read_threads.result` guarda `applied` e `discarded`; cada descarte contém a operação e seu motivo.
+
+Depois da conclusão ou falha, `sync` arquiva a thread pelo caminho existente, inclusive quando o recibo chega depois da falha.
+`dispatch` informa as transições do ciclo em `notes_dispatched`, `notes_completed` e `notes_failed`.
+A escrita de notas no fim das tarefas, o comando `forget`, as revisões de PR e `/revisar` mantêm seus comportamentos.
 
 ## Nova tentativa de efeito
 
