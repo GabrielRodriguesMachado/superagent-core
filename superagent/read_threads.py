@@ -423,7 +423,7 @@ def dispatch(db, config, api, clock, failures):
                     title,
                     request,
                     base_branch=head,
-                    permission_mode='accept-edits',
+                    permission_mode=config.machines[settings.machine],
                     plan=False,
                 )
             except bb.BBError as failure:
