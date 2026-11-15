@@ -10,7 +10,7 @@ from conftest import rows
 from helpers import CYCLE
 
 from superagent.dispatch import dispatch
-from superagent.recall import RepositoryObjects
+from superagent.recall import RepositoryObjects, memory_document
 from superagent.store import connect
 from superagent.webhook import WebhookServer
 
@@ -90,11 +90,17 @@ def test_group_index_reaches_api_router_and_worker(group_memory, multi_config, r
         assert group_memory('PUT', '/memory/subjects/' + slug, PAGE, repository=repository)[0] == 200
     status, index = group_memory('GET', '/memory/index')
     assert status == 200
-    assert {page['slug'] for page in index} == {'ci-a', 'ci-b'}
+    assert {(page['slug'], page['repository']) for page in index} == {
+        ('ci-a', 'owner/project'),
+        ('ci-b', 'acme/other'),
+    }
     assert len(index) == 2
     for repository in ('owner/project', 'acme/other'):
         index = RepositoryObjects(database, multi_config.for_repository(repository)).memory_index()
-        assert {page['id'] for page in index} == {'subject:ci-a', 'subject:ci-b'}
+        assert {(page['id'], page['repository']) for page in index} == {
+            ('subject:ci-a', 'owner/project'),
+            ('subject:ci-b', 'acme/other'),
+        }
         assert len(index) == 2
     with connect(database) as db:
         db.execute("UPDATE read_threads SET state = 'completed'")
@@ -102,7 +108,10 @@ def test_group_index_reaches_api_router_and_worker(group_memory, multi_config, r
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
     request = json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n')[1])
     assert request['url'] == 'https://github.com/acme/other/issues/5'
-    assert {page['slug'] for page in request['memory_index']} == {'ci-a', 'ci-b'}
+    assert {(page['slug'], page['repository']) for page in request['memory_index']} == {
+        ('ci-a', 'owner/project'),
+        ('ci-b', 'acme/other'),
+    }
     assert len(request['memory_index']) == 2
 
 
@@ -122,17 +131,85 @@ def test_group_round_writes_only_its_records(group_memory, database):
     assert not any(record['task_id'] == 'history-0' for record in records)
 
 
-def test_group_slug_uses_latest_round_version(group_memory):
+def test_group_slug_keeps_each_repository_part(group_memory, database, multi_config):
     assert group_memory('PUT', '/memory/subjects/ci', PAGE, repository='owner/project')[0] == 200
-    assert group_memory('GET', '/memory/subjects/ci')[1]['state'] == 'Executa testes.'
-    updated = PAGE | {'state': 'Executa testes e lint.'}
+    updated = PAGE | {'title': 'CI de B', 'description': 'Verificações de B', 'state': 'Executa testes e lint.'}
     assert group_memory('PUT', '/memory/subjects/ci', updated, repository='acme/other')[0] == 200
     status, index = group_memory('GET', '/memory/index')
     assert status == 200
-    assert [page['slug'] for page in index] == ['ci']
-    status, page = group_memory('GET', '/memory/subjects/ci')
+    assert len(index) == 2
+    assert {item['repository']: item for item in index} == {
+        'owner/project': {
+            'slug': 'ci',
+            'repository': 'owner/project',
+            'title': 'CI',
+            'description': 'Verificações',
+            'records': 0,
+        },
+        'acme/other': {
+            'slug': 'ci',
+            'repository': 'acme/other',
+            'title': 'CI de B',
+            'description': 'Verificações de B',
+            'records': 0,
+        },
+    }
+    status, parts = group_memory('GET', '/memory/subjects/ci')
     assert status == 200
-    assert page['state'] == 'Executa testes e lint.'
+    assert len(parts) == 2
+    part_a = {
+        'repository': 'owner/project',
+        'slug': 'ci',
+        'title': 'CI',
+        'description': 'Verificações',
+        'state': 'Executa testes.',
+        'issues': [],
+        'records': [],
+    }
+    assert {part['repository']: part for part in parts} == {
+        'owner/project': part_a,
+        'acme/other': {
+            'repository': 'acme/other',
+            'slug': 'ci',
+            'title': 'CI de B',
+            'description': 'Verificações de B',
+            'state': 'Executa testes e lint.',
+            'issues': [],
+            'records': [],
+        },
+    }
+    objects = RepositoryObjects(database, multi_config.for_repository('owner/project'))
+    recalled = objects.get('subject:ci')
+    assert recalled['id'] == 'subject:ci'
+    assert len(recalled['parts']) == 2
+    assert {part['repository']: part for part in recalled['parts']} == {
+        'owner/project': {
+            'repository': 'owner/project',
+            'title': 'CI',
+            'state': 'Executa testes.',
+            'records': [],
+        },
+        'acme/other': {
+            'repository': 'acme/other',
+            'title': 'CI de B',
+            'state': 'Executa testes e lint.',
+            'records': [],
+        },
+    }
+    with connect(database) as db:
+        document = memory_document(db, multi_config.repository_names, 'subject:ci')
+    assert document['subject'] == 'ci'
+    assert len(document['parts']) == 2
+    assert {part['repository']: part for part in document['parts']} == {
+        'owner/project': {'repository': 'owner/project', 'title': 'CI', 'state': 'Executa testes.'},
+        'acme/other': {'repository': 'acme/other', 'title': 'CI de B', 'state': 'Executa testes e lint.'},
+    }
+    assert group_memory('DELETE', '/memory/subjects/ci', repository='acme/other')[0] == 200
+    assert group_memory('GET', '/memory/subjects/ci') == (200, [part_a])
+    assert group_memory('GET', '/memory/index') == (
+        200,
+        [next(item for item in index if item['repository'] == 'owner/project')],
+    )
 
 
 def test_recall_accepts_tasks_only_from_group(group_memory, database, multi_config):
@@ -148,6 +225,7 @@ def test_recall_accepts_tasks_only_from_group(group_memory, database, multi_conf
     objects = RepositoryObjects(database, multi_config.for_repository('owner/project'))
     task = objects.get('task:history-1')
     assert task['id'] == 'task:history-1'
+    assert task['repository'] == 'acme/other'
     assert task['type'] == 'task'
     assert task['request'] == 'Corrigir CI.'
     assert task['pr_number'] == 12

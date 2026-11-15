@@ -92,6 +92,7 @@ def test_conversation_task_owner_and_resolvable_neighbors(objects):
     assert task == {
         'id': 'task:percentil',
         'type': 'task',
+        'repository': 'owner/project',
         'state': 'closed',
         'closed_reason': 'closed',
         'created_at': DATE,
