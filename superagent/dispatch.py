@@ -5,11 +5,10 @@ from uuid import uuid4
 
 from . import bb, notes, publication, read_threads, watchdog
 from .config import Config, SuperagentError
-from .fast_path import visible_text
 from .github import WORKER_EVENT_LIMIT, PublicationAPI
 from .recall import memory_document
 from .store import connect
-from .task_search import search_tasks, task_documents
+from .task_search import related_query, search_tasks, task_documents
 from .worker_summary import bounded_text
 
 
@@ -551,7 +550,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                                 db,
                                 effect["task_id"],
                                 effect["repository"],
-                                effect["title"] + "\n" + visible_text(effect["body"]),
+                                related_query(effect["title"], effect["body"]),
                             ),
                             worker_memory(db, effect),
                         ),
@@ -689,7 +688,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
             config.machines[task["machine"]],
             worker_request(db, task_id, config),
             task["machine"] in config.network_machines,
-            related_tasks(db, task_id, task["repository"], task["title"] + "\n" + visible_text(task["body"])),
+            related_tasks(db, task_id, task["repository"], related_query(task["title"], task["body"])),
             worker_memory(db, task),
         )
         now = datetime.now(UTC).isoformat()

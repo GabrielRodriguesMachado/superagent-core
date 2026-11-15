@@ -679,6 +679,12 @@ O executor não aplica os limites diários de `route`. O custo depende do modelo
 As respostas podem variar entre rodadas. A nota mede somente a ação aceita pelos casos, sem avaliar a qualidade dos textos.
 O executor não calcula dólar, pois não lê a configuração do núcleo.
 
+A avaliação da busca de tarefas relacionadas usa 21 casos reais do piloto:
+`python -m evals.trilha.run --database BANCO --cases evals/trilha/cases.jsonl`.
+O comando abre o banco somente para leitura, sem rede ou modelo, e busca entre tarefas encerradas antes da criação da tarefa avaliada.
+A saída é um JSON em uma linha: `cases` conta todos os casos; `hits`, os casos com alguma issue esperada entre os três resultados;
+`skipped`, os casos sem tarefa no banco; `misses` lista `issue`, `expected` e `received` de cada caso avaliado sem acerto.
+
 ## Memória entre tarefas
 
 Com `policy = "router"` e sem `[notes]`, o passo `route` extrai notas depois da triagem e dos resumos.

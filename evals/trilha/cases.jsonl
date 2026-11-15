@@ -1,0 +1,21 @@
+{"issue": 52, "expected": [42], "note": "arredondar o custo no comando usage continua o usage que conta triagens"}
+{"issue": 55, "expected": [52], "note": "teste quebrado pelo arredondamento do custo"}
+{"issue": 58, "expected": [32], "note": "trecho do log no aviso de falha de CI"}
+{"issue": 64, "expected": [62], "note": "segunda entrega do webhook"}
+{"issue": 67, "expected": [62, 64], "note": "falhas das entregas de webhook"}
+{"issue": 78, "expected": [68, 74], "note": "imagens Docker do projeto"}
+{"issue": 84, "expected": [82], "note": "ruff format depois do ruff no CI"}
+{"issue": 85, "expected": [26, 82], "note": "gatilhos do CI"}
+{"issue": 89, "expected": [68, 74, 78], "note": "CI constrói as imagens Docker"}
+{"issue": 94, "expected": [26, 85], "note": "executor do CI"}
+{"issue": 113, "expected": [110], "note": "busca do router sobre a busca da trilha"}
+{"issue": 115, "expected": [95, 97], "note": "variável do comando version na implantação da VPS"}
+{"issue": 119, "expected": [99], "note": "aviso de branch divergente"}
+{"issue": 121, "expected": [117], "note": "revisão automática"}
+{"issue": 122, "expected": [109], "note": "cópia agendada do banco"}
+{"issue": 125, "expected": [103], "note": "auxiliares compartilhados dos testes"}
+{"issue": 127, "expected": [117], "note": "revisão automática: base e arquivo temporário"}
+{"issue": 130, "expected": [127, 117], "note": "referência base do PR na revisão"}
+{"issue": 132, "expected": [117], "note": "achados da revisão entregues ao worker"}
+{"issue": 140, "expected": [132, 117], "note": "comando /revisar"}
+{"issue": 142, "expected": [117, 44], "note": "rodada de notas usa a thread de leitura e as notas"}
