@@ -1,0 +1,165 @@
+# Planos e aprovação
+
+## Para que serve
+
+Com `approval = "before_code"`, o worker apresenta um plano antes de alterar arquivos, e uma pessoa autorizada aprova.
+O núcleo captura cada plano, publica na conversa e só entrega código depois da aprovação da revisão mais recente.
+
+## Como funciona hoje
+
+### Captura dos planos
+
+`sync` executa um ciclo para cada tarefa aberta com thread. Primeiro consulta o estado com `thread show`.
+Se a thread estiver em `error`, lê o log e registra a tarefa em `tasks_failed`.
+O erro usa os campos textuais `code` e `detail` do último evento `system/error`.
+Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou sem esse evento, informa somente que a thread está em erro.
+O núcleo não envia mensagem, não recria a thread e não altera o efeito de spawn. A recuperação é humana.
+Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
+O `sync` lê o log para diagnosticar threads em `error`, capturar planos por mensagem e identificar a origem de planos por interação após um tell.
+Tarefas encerradas passam somente pelo arquivamento da thread.
+O `sync` consulta `interactions list` em todos os estados.
+Em `error`, usa a lista somente para registrar comandos pendentes.
+Em `before_code`, grava cada novo plano por id de interação.
+Se houver uma interação de plano pendente, esse caminho tem prioridade. Captura, aprovação e reconciliação do Claude Code permanecem iguais.
+Sem interação de plano pendente, o núcleo procura turnos de plano concluídos ainda sem revisão.
+São turnos pedidos pelo núcleo: o primeiro turno do spawn `before_code` ou um turno identificado pelo marcador de um `tell_plan`.
+Se a revisão mais recente veio de interação, o núcleo não captura revisões por mensagem, mesmo depois da aprovação.
+Nos demais casos, a captura continua depois do último `turn_seq` registrado, qualquer que seja o estado da aprovação.
+Um novo turno de `tell_plan` cria uma revisão sem aprovação, inclusive após uma entrega ou enquanto uma aprovação anterior está em curso.
+Os turnos do tell de aprovação e dos tells diretos não viram revisões. A entrega exige que a revisão mais recente esteja `accepted`.
+O plano é o último `agentMessage` antes do `turn/completed` com status `completed`. Sem resposta final, o núcleo não cria revisão.
+Cada turno gera no máximo uma revisão, mesmo após reiniciar o processo.
+Um evento novo na issue gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
+Somente a revisão mais recente pode receber aprovação.
+
+### Aviso de alteração e textos fixos
+
+Antes de gravar cada revisão por mensagem, o núcleo verifica alterações sem commit e conta commits com `origin/HEAD..HEAD`, como na avaliação de entrega.
+Se encontrar alguma alteração, inclui esta linha antes da orientação sobre `/aprovar`:
+
+> Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.
+
+Se a consulta ao BB falhar, não grava a revisão naquele ciclo e inclui a falha em `tasks_failed`.
+As outras tarefas continuam; o ciclo seguinte tenta capturar novamente. Após gravar a revisão, não repete essa conferência.
+O modo de plano do Codex não impede a escrita. A garantia do núcleo é não publicar sem plano aprovado.
+Os pedidos de plano do spawn e dos tells incluem:
+
+> Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. Um comentário de aprovação em texto livre não autoriza.
+>
+> Não descreva no plano como a aprovação acontece. O Superagent inclui essa orientação no comentário publicado.
+
+Planos por interação e por mensagem usam o mesmo texto final, depois do aviso de alteração quando existir:
+
+> A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. Depois disso, o Superagent envia a aprovação ao worker. Qualquer outro comentário é tratado como pedido de revisão do plano.
+
+### Revisões e comentário do plano
+
+Em `at_pr`, não cria revisões nem comentários de plano, mesmo quando o BB retorna um plano pendente.
+As revisões começam em 1 e sobem por tarefa. Consultar novamente a mesma interação não cria revisão nem altera seu texto.
+Uma revisão nova não herda a aprovação anterior.
+Na mesma transação, `sync` cria um efeito de comentário por conversa do pedido, com revisão, plano e aviso de espera por aprovação.
+Nos planos por mensagem, usa o pedido do turno concluído; nos planos por interação, usa o pedido do turno ativo.
+`dispatch` publica cada efeito uma única vez. Reler a interação não cria outros efeitos.
+O resumo JSON contém `revisions_created` e `file_changes_approved` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
+Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
+`tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos.
+Sem falhas, a lista fica vazia.
+Se houver falhas, o comando imprime o resumo e termina com código 1.
+O total incerto inclui aprovações `inflight` sem confirmação.
+
+`plans` lista somente a revisão mais recente de cada tarefa com plano, incluindo texto e estado da aprovação.
+A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.
+`approval_state: null` indica que ninguém solicitou aprovação pelo núcleo.
+
+### Aprovação por comentário
+
+Um autor de `allowed_authors` pode aprovar com um comentário `/aprovar` na conversa onde o plano foi publicado.
+O texto visível precisa ser exatamente `/aprovar`, ignorando espaços nas pontas e diferenças de maiúsculas.
+Código, citações e comentários HTML não contam como texto visível.
+`/aprovar agora`, `aprovar` e `/aprovar` dentro de bloco de código seguem como eventos normais.
+O comando exige tarefa aberta em `before_code`.
+Em `at_pr`, sem tarefa ou em um PR sem comentário preparado para o plano atual, o comentário segue a política normal do evento.
+A ingestão mantém as regras de identidade e autor: a conta do agente recebe `self`; autor não permitido recebe `author`.
+Um comando válido recebe `ignored/plan_approval`, sem criar tarefa ou efeito `tell`.
+
+No `sync`, somente a revisão de plano mais recente sem aprovação solicitada pode receber essa aprovação.
+O efeito de comentário desse plano na mesma conversa precisa estar `accepted`, com recibo.
+O ID numérico do comando precisa ser maior que o ID do comentário do plano no recibo; horários não decidem a ordem.
+Um comando anterior ao plano novo não aprova essa revisão.
+O primeiro comando elegível por ID fornece o aprovador.
+A autorização do autor fica registrada na ingestão; `sync` consome os comandos classificados como `plan_approval`.
+O núcleo usa o mesmo envio, estados, recibos e reconciliação do comando local `approve`.
+Revisões aceitas, em aprovação ou incertas não recebem outra solicitação por comentário.
+O comando local `approve` continua disponível com o mesmo comportamento.
+
+### Comando approve
+
+`approve TASK_ID REVISION --approver LOGIN` exige um login em `allowed_authors`, sem diferenciar maiúsculas, e a revisão mais recente.
+`approve` recusa tarefas `at_pr` com uma mensagem que explica que a revisão do PR é a aprovação.
+Uma revisão já aceita retorna sucesso sem consultar o BB.
+Para revisões por interação, a interação precisa continuar pendente no BB. Se ela não estiver pendente, o comando recusa e orienta executar `sync`.
+O núcleo grava aprovador, data e estado `inflight` antes de chamar `interactions approve`.
+Uma resposta `resolving`, ou `resolved` com decisão `allow_once`, grava `accepted` e o recibo.
+O recibo contém somente `id`, `status` e `decision`; ele não duplica o texto do plano.
+Falha, prazo esgotado ou saída inválida grava `uncertain` e o motivo.
+A primeira solicitação fornece o aprovador e a data preservados nas novas tentativas da mesma revisão.
+
+### Aprovação de plano por mensagem
+
+Para revisões por mensagem, `/aprovar` e `approve` criam o mesmo efeito `tell`, sem `--plan`:
+
+```text
+superagent-effect: <id>
+O plano da revisão <N> foi aprovado por <login>. Implemente esse plano e faça commit na branch atual.
+Não apresente plano.
+O merge do pull request é decisão humana.
+```
+
+A criação grava `approval_state = inflight`, aprovador, data e vínculo com o efeito na mesma transação.
+O próximo `dispatch` envia a mensagem. Um recibo válido grava `accepted` no efeito e na revisão.
+Uma falha de envio grava `uncertain` nos dois registros. A reconciliação procura o marcador na fila e no log antes de qualquer nova tentativa.
+Se encontrar o marcador, aceita sem reenviar. Sem marcador, exige `retry` para liberar o mesmo efeito; não cria outra mensagem.
+Repetir `/aprovar` ou `approve` não cria outro efeito para a revisão. Tarefas encerradas não recebem aprovação.
+
+### Conferência das aprovações por interação
+
+`sync` também confere cada aprovação por interação `inflight` ou `uncertain` por `interactions show`:
+
+- `resolving`, ou `resolved` com `allow_once`: grava `accepted` e o recibo.
+- `pending`: chama `approve` novamente, uma vez por ciclo. O BB permite resolver cada interação somente uma vez.
+- `resolved` com outra decisão, ou `interrupted`: mantém `uncertain` com o estado encontrado, sem aprovar.
+- Falha na consulta: mantém `uncertain` com o motivo.
+
+### Comandos e alterações de arquivo pendentes
+
+Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus textos ficam separados por quebra de linha.
+Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
+Em `before_code`, se a revisão mais recente tem aprovação `accepted`, `sync` aprova automaticamente as interações pendentes com `subject.kind: file_change`.
+Em `at_pr`, `sync` aprova esses pedidos sem exigir plano. O registro guarda `approved_revision: null`.
+Em `before_code`, o núcleo registra todos os planos recebidos antes de verificar essa condição. Uma aprovação de revisão antiga não autoriza o pedido.
+O registro `file_change_approvals` guarda interação, assunto, revisão aprovada, data, recibo e erro.
+`tasks.pending_file_changes` mostra os pedidos pendentes, com o assunto fornecido pelo BB e o motivo de eventual falha.
+O assunto informa o escopo de permissão; ele não lista os arquivos alterados.
+Depois da aprovação ou quando a interação deixa de estar pendente, o pedido sai da listagem.
+Se a aprovação falhar, o pedido permanece visível. No ciclo seguinte, o núcleo tenta novamente se a interação continuar pendente.
+O BB permite resolver cada interação somente uma vez. Pedidos de comando continuam sob decisão humana.
+Nenhuma chamada ao BB mantém transação de escrita aberta.
+
+## Configuração
+
+O modo vem da chave obrigatória `approval`: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
+Só autores de `allowed_authors` aprovam.
+
+## Falhas e limites
+
+- O modo de plano do Codex não impede a escrita. A garantia do núcleo é não publicar sem plano aprovado.
+- O núcleo nunca aprova nem nega comandos pendentes: essa decisão é humana, no BB.
+- Uma aprovação com falha de envio fica `uncertain` e exige conferência ou `retry`; o núcleo não cria outra mensagem.
+- Em `at_pr`, não há revisões nem comentários de plano.
+
+## Onde está no código
+
+- `superagent/plans.py`: `sync`, captura de planos, aprovações e arquivamento.
+- `superagent/ingest.py`: reconhecimento do comentário `/aprovar`.
+- `superagent/publication.py`: comentário do plano.
+- `tests/test_plans.py`, `tests/test_message_plans.py`, `tests/test_comment_approval.py` e `tests/test_file_changes.py`: testes da área.
