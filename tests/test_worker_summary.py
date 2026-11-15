@@ -434,6 +434,8 @@ def test_v12_migration_preserves_application_data(router_worker, database, fake_
         db.execute("DROP TABLE router_failures")
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN memory')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')

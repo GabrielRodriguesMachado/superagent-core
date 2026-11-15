@@ -220,6 +220,8 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
             db.execute(f'ALTER TABLE router_failures DROP COLUMN {column}')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN memory')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')

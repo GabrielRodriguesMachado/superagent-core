@@ -284,7 +284,7 @@ def test_extra_field_is_discarded_before_storage_and_next_context(
     following = route(router_config, pending, decide=lambda _, context: contexts.append(context) or decision('ignore'))
     assert len(contexts) == 1
     assert contexts[0]['decisions'] == [
-        {key: value for key, value in saved.items() if key not in ('input_tokens', 'output_tokens')}
+        {key: value for key, value in saved.items() if key not in ('input_tokens', 'output_tokens', 'memory')}
     ]
     with sqlite3.connect(pending) as db:
         dump = '\n'.join(db.iterdump())
@@ -381,6 +381,7 @@ def test_audit_and_events_arriving_during_call(pending, router_config, run_cycle
         'publication_required': 0,
         'input_tokens': None,
         'output_tokens': None,
+        'memory': '[]',
     }
     assert rows(pending, 'router_decision_events') == [{'trigger_id': before['identity'], 'decision_id': saved['id']}]
     assert [event['decision'] for event in rows(pending, 'triggers')] == ['ignored', 'router_pending']
@@ -434,7 +435,7 @@ def test_ask_once_and_author_reply(pending, router_config, run_cycle, fake_githu
     route(router_config, pending, decide=decide)
     assert len(calls) == 1 and len(calls[0]['events']) == 3
     assert calls[0]['decisions'] == [
-        {key: value for key, value in saved.items() if key not in ('input_tokens', 'output_tokens')}
+        {key: value for key, value in saved.items() if key not in ('input_tokens', 'output_tokens', 'memory')}
     ]
     assert len(calls[0]['pending_event_ids']) == 1
     dispatch(router_config, pending)
@@ -596,6 +597,7 @@ def test_v10_preserves_populated_v9(tmp_path):
     for task in before['tasks']:
         task['pr_read_pending'] = 0
         task['thread_archived_at'] = None
+        task['memory'] = '[]'
     for plan in before['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)

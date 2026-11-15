@@ -86,6 +86,7 @@ def test_conversation_task_owner_and_resolvable_neighbors(objects):
         'pr_number': 49,
         'pr_conversation': 'conversation:49',
         'last_summary': None,
+        'record': None,
     }
     pr = objects.get(task['pr_conversation'])
     assert pr['kind'] == 'pull_request' and pr['task'] == task['id']
@@ -415,7 +416,7 @@ def test_search_uses_title_visible_request_and_latest_published_summary(objects,
         assert objects.search_tasks(query) == []
 
 
-def test_search_limit_is_per_decision_and_independent_of_recall(objects, monkeypatch):
+def test_seven_recalls_and_three_searches_in_same_decision(objects, monkeypatch):
     from unittest.mock import Mock
 
     query = Mock(wraps=objects)
@@ -440,13 +441,13 @@ def test_search_limit_is_per_decision_and_independent_of_recall(objects, monkeyp
             if isinstance(m, ToolMessage)
         ]
         assert replies[0] == replies[1] and replies[1][0]['id'] == 'task:percentil'
-        assert replies[2] == {'error': 'search_limit'}
+        assert replies[2] == replies[0]
         assert all(reply['id'] == 'task:percentil' for reply in replies[3:9])
-        assert replies[9] == {'error': 'recall_limit'}
-        assert query.search_tasks.call_count == 2 and query.get.call_count == 6
+        assert replies[9]['id'] == 'task:percentil'
+        assert query.search_tasks.call_count == 3 and query.get.call_count == 7
 
 
-def test_search_parallel_empty_calls_consume_limit(objects, monkeypatch):
+def test_search_parallel_empty_calls_all_reach_database(objects, monkeypatch):
     from unittest.mock import Mock
 
     query = Mock(wraps=objects)
@@ -459,9 +460,8 @@ def test_search_parallel_empty_calls_consume_limit(objects, monkeypatch):
         for m in model.received[-1]
         if isinstance(m, ToolMessage)
     ]
-    assert replies.count([]) == 2
-    assert replies.count({'error': 'search_limit'}) == 8
-    assert query.search_tasks.call_count == 2
+    assert replies == [[]] * 10
+    assert query.search_tasks.call_count == 10
 
 
 def test_real_agent_reads_live_database_without_writes(
@@ -495,7 +495,7 @@ def test_real_agent_reads_live_database_without_writes(
     assert fake_bb.calls() == before_bb and fake_github.calls == before_github
 
 
-def test_recall_sixth_reads_seventh_and_later_do_not_and_new_decision_resets(monkeypatch):
+def test_recall_seventh_and_later_calls_read_objects(monkeypatch):
     class Query:
         def __init__(self):
             self.calls = []
@@ -519,13 +519,14 @@ def test_recall_sixth_reads_seventh_and_later_do_not_and_new_decision_resets(mon
         monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
         assert router_agent.decide(MODEL, context).value == decision()
         replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
-        assert query.calls == ['conversation:47'] * 5 + ['conversation:6']
+        assert query.calls[:6] == ['conversation:47'] * 5 + ['conversation:6']
+        assert set(query.calls[6:]) == {'conversation:7', 'conversation:8'}
         assert replies[:5] == [{'id': 'conversation:47', 'type': 'conversation'}] * 5
         assert replies[5] == {'id': 'conversation:6', 'type': 'conversation'}
-        assert replies[6:] == [{'error': 'recall_limit'}] * 2
+        assert replies[6:] == [{'id': f'conversation:{i}', 'type': 'conversation'} for i in (7, 8)]
 
 
-def test_recall_limit_counts_parallel_missing_objects(monkeypatch):
+def test_recall_parallel_missing_objects_all_reach_database(monkeypatch):
     from unittest.mock import Mock
 
     query = Mock()
@@ -535,9 +536,8 @@ def test_recall_limit_counts_parallel_missing_objects(monkeypatch):
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     router_agent.decide(MODEL, context)
     replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
-    assert query.get.call_count == 6
-    assert replies.count({'id': 'conversation:99', 'error': 'not_found'}) == 6
-    assert replies.count({'error': 'recall_limit'}) == 4
+    assert query.get.call_count == 10
+    assert replies == [{'id': 'conversation:99', 'error': 'not_found'}] * 10
 
 
 def test_comment_origin_and_unpublished_summary(objects, database):

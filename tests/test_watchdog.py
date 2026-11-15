@@ -400,6 +400,8 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN memory')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')
@@ -413,7 +415,8 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None) if table == 'tasks' else row for row in records
+                (*row, 0, None, '[]') if table == 'tasks' else (*row, '[]') if table == 'router_decisions' else row
+                for row in records
             ]
         db.execute(
             """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
@@ -654,6 +657,8 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute("DROP TABLE router_failures")
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('ALTER TABLE tasks DROP COLUMN memory')
+        db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')

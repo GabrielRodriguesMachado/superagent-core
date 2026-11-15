@@ -14,6 +14,9 @@ ACTIONS = ('start_task', 'ask', 'ignore')
 
 
 class CaseObjects(dict):
+    def memory_index(self):
+        return []
+
     def search_tasks(self, query):
         documents = []
         for task in self.values():

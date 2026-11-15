@@ -39,6 +39,10 @@ def validate_decision(value):
             raise InvalidRouterOutput("Pergunta do router vazia ou acima de 2000 caracteres.")
     else:
         question = None
+    if action == "start_task":
+        memory = value.get('memory', [])
+        if not isinstance(memory, list) or any(not isinstance(id, str) for id in memory):
+            raise InvalidRouterOutput("Memória do router deve ser uma lista de textos.")
     return action, reason, question.strip() if question is not None else None
 
 
@@ -269,8 +273,8 @@ def route(
                         db.execute("BEGIN IMMEDIATE")
                         db.execute(
                             """INSERT INTO router_decisions
-                                      (id, conversation_url, action, reason, question, model, created_at, error, publication_required, input_tokens, output_tokens)
-                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      (id, conversation_url, action, reason, question, model, created_at, error, publication_required, input_tokens, output_tokens, memory)
+                                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
                                 decision_id,
                                 url,
@@ -283,6 +287,7 @@ def route(
                                 action in ("ask", "invalid"),
                                 input_tokens,
                                 output_tokens,
+                                json.dumps(response.value.get("memory", []) if action == "start_task" else []),
                             ),
                         )
                         for event_id in event_ids:

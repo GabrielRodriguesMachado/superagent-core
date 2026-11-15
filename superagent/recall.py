@@ -1,3 +1,4 @@
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -7,6 +8,43 @@ from .fast_path import visible_text
 from .task_search import search_tasks, task_documents, task_summary
 
 EVENT_TEXT_LIMIT = 8000
+
+
+def current_subjects(db, repository):
+    return [
+        json.loads(row['data'])
+        for row in db.execute(
+            '''SELECT data FROM subject_versions WHERE rowid IN (
+                SELECT MAX(rowid) FROM subject_versions WHERE repository = ? GROUP BY slug
+            ) AND data IS NOT NULL ORDER BY rowid''',
+            (repository.casefold(),),
+        )
+    ]
+
+
+def memory_document(db, repository, id):
+    kind, _, key = id.partition(':')
+    if kind == 'subject':
+        page = next((page for page in current_subjects(db, repository) if page['slug'] == key), None)
+        return {'subject': key, 'title': page['title'], 'state': page['state']} if page else None
+    if kind == 'task':
+        row = db.execute(
+            '''SELECT task_records.data, conversations.number, tasks.pr_number,
+                      COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
+                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
+               FROM task_records JOIN tasks ON tasks.id = task_records.task_id
+               JOIN conversations ON conversations.url = tasks.conversation_url
+               JOIN triggers AS origin ON origin.identity = tasks.trigger_id
+               WHERE lower(conversations.repository) = ? AND tasks.id = ?''',
+            (repository.casefold(), key),
+        ).fetchone()
+        if row:
+            return json.loads(row['data']) | {
+                'issue': row['number'],
+                'title': row['title'],
+                'pr_number': row['pr_number'],
+            }
+    return None
 
 
 def limited(text, limit):
@@ -20,6 +58,19 @@ class RepositoryObjects:
         self.repository = config.repository.casefold()
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
 
+    def memory_index(self):
+        with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            return [
+                {
+                    'id': 'subject:' + page['slug'],
+                    'title': page['title'],
+                    'description': page['description'],
+                    'records': len(page['issues']),
+                }
+                for page in current_subjects(db, self.repository)
+            ]
+
     def search_tasks(self, query):
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -27,7 +78,9 @@ class RepositoryObjects:
         return search_tasks(documents, query, 5)
 
     def get(self, id):
-        match = re.fullmatch(r'(conversation):([1-9][0-9]*)|(task):([^:\s]+)|(event):([a-z_]+):([0-9]+)', id)
+        match = re.fullmatch(
+            r'(conversation):([1-9][0-9]*)|(task):([^:\s]+)|(event):([a-z_]+):([0-9]+)|(subject):([a-z0-9-]+)', id
+        )
         if match is None:
             return None
         # O SDK executa ferramentas em threads; cada consulta usa sua própria conexão somente leitura.
@@ -37,6 +90,25 @@ class RepositoryObjects:
                 return self._conversation(db, id, match[2])
             if match[3]:
                 return self._task(db, id, match[4])
+            if match[8]:
+                page = next((page for page in current_subjects(db, self.repository) if page['slug'] == match[9]), None)
+                if page is None:
+                    return None
+                records = [
+                    dict(row)
+                    for row in db.execute(
+                        '''SELECT 'task:' || tasks.id AS id, conversations.number,
+                                  COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
+                                            AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
+                           FROM tasks JOIN task_records ON task_records.task_id = tasks.id
+                           JOIN conversations ON conversations.url = tasks.conversation_url
+                           JOIN triggers AS origin ON origin.identity = tasks.trigger_id
+                           WHERE lower(conversations.repository) = ?
+                             AND conversations.number IN (SELECT value FROM json_each(?)) ORDER BY tasks.rowid''',
+                        (self.repository, json.dumps(page['issues'])),
+                    )
+                ]
+                return {'id': id, 'title': page['title'], 'state': page['state'], 'records': records}
             return self._event(db, id, match[6], match[7])
 
     def _conversation(self, db, id, number):
@@ -111,6 +183,7 @@ class RepositoryObjects:
         if task is None:
             return None
         summary = task_summary(db, task_id)
+        record = db.execute('SELECT data FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
         return {
             'id': id,
             'type': 'task',
@@ -124,6 +197,7 @@ class RepositoryObjects:
             'pr_number': task['pr_number'],
             'pr_conversation': f"conversation:{task['pr_number']}" if task['known_pr'] else None,
             'last_summary': limited(summary, 500) if summary is not None else None,
+            'record': json.loads(record['data']) if record else None,
         }
 
     def _event(self, db, id, kind, external_id):

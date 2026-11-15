@@ -147,7 +147,7 @@ def test_requeue_start_task_audit_history_and_no_requeue_counterexample(
     route(router_config, pending, decide=decide)
     assert len(contexts) == 1
     assert contexts[0]['decisions'] == [
-        {key: value for key, value in previous.items() if key not in ('input_tokens', 'output_tokens')}
+        {key: value for key, value in previous.items() if key not in ('input_tokens', 'output_tokens', 'memory')}
     ]
     assert contexts[0]['pending_event_ids'] == event_ids
     assert contexts[0]['requeue'] == {
@@ -468,7 +468,13 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
         db.close()
     assert {table: rows(database, table) for table in before} == before
     assert rows(database, 'router_decisions') == [
-        dict(record, publication_required=int(record['action'] == 'ask'), input_tokens=None, output_tokens=None)
+        dict(
+            record,
+            publication_required=int(record['action'] == 'ask'),
+            input_tokens=None,
+            output_tokens=None,
+            memory='[]',
+        )
         for record in old_decisions
     ]
     for _ in range(3):

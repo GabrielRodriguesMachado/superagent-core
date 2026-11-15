@@ -259,9 +259,12 @@ def test_v18_preserves_rows_order_and_references(tmp_path):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         assert db.execute('PRAGMA user_version').fetchone()[0] == 17
     before = {table: rows(path, table) for table in tables}
+    for record in before['router_decisions']:
+        record['memory'] = '[]'
     for task in before['tasks']:
         task['pr_read_pending'] = 0
         task['thread_archived_at'] = None
+        task['memory'] = '[]'
     with store.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
