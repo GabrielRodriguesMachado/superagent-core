@@ -765,6 +765,10 @@ CREATE TABLE subject_versions (
     effect_id TEXT NOT NULL REFERENCES read_threads(effect_id),
     data TEXT
 );
+UPDATE read_threads
+SET state = 'failed', error = 'Formato do pedido de notas anterior à migração V33.',
+    stop_pending = (thread_id IS NOT NULL)
+WHERE type = 'notes' AND state IN ('pending', 'running');
 PRAGMA user_version = 33;
 COMMIT;
 """

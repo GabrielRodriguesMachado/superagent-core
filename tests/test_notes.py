@@ -8,7 +8,7 @@ import pytest
 from conftest import rows
 from helpers import CYCLE, interaction
 
-from superagent import bb, notes, store
+from superagent import bb, notes, publication, store
 from superagent.config import Config, NotesConfig, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.plans import sync
@@ -867,9 +867,12 @@ def test_application_rolls_back_records_and_pages(reading, config, database, fak
     assert len(rows(database, 'subject_versions')) == 2
 
 
-def test_v33_migration_preserves_existing_data(tmp_path):
+@pytest.mark.parametrize('active_state,thread_id', [('pending', None), ('running', 'thr_old'), ('running', None)])
+def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_github, active_state, thread_id):
     path = tmp_path / 'v32.sqlite3'
+    fake_github.database = path
     with sqlite3.connect(path) as db:
+        db.row_factory = sqlite3.Row
         db.executescript(store.SCHEMA_V1)
         for version in range(2, 33):
             db.executescript(getattr(store, f'MIGRATION_V{version}'))
@@ -887,17 +890,68 @@ def test_v33_migration_preserves_existing_data(tmp_path):
         db.execute(
             "INSERT INTO note_deletions VALUES ('old', 'owner/project', 'Antiga', 'task', 'alice', '2026-01-01')"
         )
+        for effect_id, task_id in [('active-notes', None), ('active-review', 'task')]:
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, receipt)
+                   VALUES (?, ?, 'read_spawn', ?, 'dev-mac', ?, ?, ?, ?)""",
+                (
+                    effect_id,
+                    task_id,
+                    'pending' if active_state == 'pending' else 'accepted' if thread_id else 'uncertain',
+                    CYCLE.isoformat(),
+                    CYCLE.isoformat(),
+                    json.dumps(publication.read_payload(config, config.notes)),
+                    thread_id,
+                ),
+            )
+        db.execute(
+            """INSERT INTO read_threads (effect_id, type, state, repository, request_data, thread_id, dispatched_at)
+               VALUES ('active-notes', 'notes', ?, 'owner/project', ?, ?, ?)""",
+            (
+                active_state,
+                json.dumps(
+                    {
+                        'notes': [{'id': 'note', 'text': 'Nota', 'from_issue': 1}],
+                        'merged_tasks': [{'issue': 1, 'title': 'Título', 'pr': 101}],
+                    }
+                ),
+                thread_id,
+                CYCLE.isoformat() if active_state == 'running' else None,
+            ),
+        )
+        db.execute(
+            """INSERT INTO read_threads (effect_id, type, task_id, commit_sha, pr_number, state)
+               VALUES ('active-review', 'review', 'task', 'sha', 101, ?)""",
+            (active_state,),
+        )
         before = {
-            name: db.execute(f'SELECT * FROM {name} ORDER BY rowid').fetchall()
+            name: [dict(row) for row in db.execute(f'SELECT * FROM {name} ORDER BY rowid')]
             for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
         }
     with store.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 33
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-        for name, expected in before.items():
-            assert [tuple(row) for row in db.execute(f'SELECT * FROM {name} ORDER BY rowid')] == expected
+        migrated = {name: [dict(row) for row in db.execute(f'SELECT * FROM {name} ORDER BY rowid')] for name in before}
         assert db.execute('SELECT * FROM task_records').fetchall() == []
         assert db.execute('SELECT * FROM subject_versions').fetchall() == []
+    if thread_id:
+        fake_bb.configure(threads=[{'id': thread_id, 'title': 'Notes · active-notes', 'status': 'running'}])
+        complete(fake_bb, {'thread_id': thread_id}, [operation('note')])
+    result = dispatch(config, path, clock=lambda: CYCLE)
+    assert result['tasks_failed'] == []
+    assert result['notes_dispatched'] == result['notes_completed'] == 0
+    assert fake_bb.calls(['thread', 'spawn']) == []
+    assert len(fake_bb.calls(['thread', 'stop'])) == int(thread_id is not None)
+    assert sync(path, clock=lambda: CYCLE)['threads_archived'] == int(thread_id is not None)
+    assert rows(path, 'repository_notes') == before['repository_notes']
+    for row in before['read_threads']:
+        if row['effect_id'] == 'active-notes':
+            row.update(
+                state='failed',
+                error='Formato do pedido de notas anterior à migração V33.',
+                stop_pending=int(thread_id is not None),
+            )
+    assert migrated == before
 
 
 @pytest.mark.parametrize('recorded', [[1], [1, 2, 3]])

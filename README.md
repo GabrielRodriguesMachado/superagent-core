@@ -1412,6 +1412,8 @@ O pedido orienta vincular cada ficha a um assunto, reutilizar páginas existente
 O núcleo não exige que as issues citadas nas páginas tenham ficha.
 
 A migração V33 cria `task_records` e `subject_versions`, preservando os dados existentes.
+Rodadas de notas pendentes ou em andamento no formato anterior encerram com falha na migração, sem aplicar o resultado.
+Se já houver thread, ela segue a rotina de parada e arquivamento. O pedido original permanece registrado.
 `task_records` guarda uma ficha por tarefa, em JSON, com a referência à rodada.
 `subject_versions` guarda cada versão completa em JSON, com repositório, slug e rodada.
 Cada alteração insere uma linha; a última linha de cada slug no repositório define a página atual.
