@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import bb, publication, watchdog
+from . import bb, notes, publication, watchdog
 from .config import BBConfig, SuperagentError
 from .worker_summary import bounded_text
 
@@ -66,7 +66,7 @@ Achados (JSON):
 '''
 
 
-def validate(text):
+def json_result(text):
     if not isinstance(text, str):
         raise ValueError('Texto final ausente.')
     blocks = [token for token in MarkdownIt().parse(text) if token.type == 'fence']
@@ -75,7 +75,11 @@ def validate(text):
     closing = text.splitlines()[blocks[0].map[1] - 1]
     if not re.fullmatch(rf' {{0,3}}`{{{len(blocks[0].markup)},}}[ \t]*', closing):
         raise ValueError('Bloco JSON sem fechamento.')
-    result = json.loads(blocks[0].content)
+    return json.loads(blocks[0].content)
+
+
+def validate(text):
+    result = json_result(text)
     if (
         not isinstance(result, dict)
         or set(result) != {'verdict', 'findings', 'suggestions'}
@@ -129,7 +133,7 @@ def request_review(db, config, event, task):
             'review',
             {
                 'commit': task['last_delivered_commit'],
-                'review': publication.review_payload(config),
+                'review': publication.read_payload(config, config.review),
             },
             event.number,
             requester=event.author,
@@ -218,7 +222,6 @@ def comment(reading, model, result, error, heading):
 
 
 def finish(db, reading, *, result=None, error=None, deliver_findings=False):
-    model = json.loads(reading['payload'])['model']
     with db:
         changed = db.execute(
             '''UPDATE read_threads SET state = ?, result = ?, error = ?, stop_pending = (thread_id IS NOT NULL AND ? IS NOT NULL)
@@ -231,7 +234,16 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
                 reading['effect_id'],
             ),
         ).rowcount
+        if changed and reading['type'] == 'notes':
+            if error is None:
+                applied = notes.apply(db, reading, result)
+                db.execute(
+                    'UPDATE read_threads SET result = ? WHERE effect_id = ?',
+                    (json.dumps(applied, ensure_ascii=False), reading['effect_id']),
+                )
+            return 'failed' if error else 'completed'
         if changed:
+            model = json.loads(reading['payload'])['model']
             suffix = f":{reading['effect_id']}" if reading['requester'] else ''
             heading = 'Revisão automática em modo sombra. O worker não recebeu os achados.'
             if not error and deliver_findings:
@@ -272,7 +284,7 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
 
 
 def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
-    if kind != 'review':
+    if kind not in ('review', 'notes'):
         raise SuperagentError('Tipo de thread de leitura desconhecido.')
     if reading['state'] == 'failed':
         stop(db, reading)
@@ -308,7 +320,7 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                     error = 'Prazo da revisão vencido.'
                 else:
                     try:
-                        result = validate(final)
+                        result = notes.validate(json_result(final)) if kind == 'notes' else validate(final)
                     except (ValueError, RecursionError):
                         error = 'Resultado da revisão inválido.'
                 break
@@ -329,16 +341,22 @@ def stop(db, reading):
 def dispatch(db, config, api, clock, failures):
     from .dispatch import accept, record_failure
 
-    counts = {'dispatched': 0, 'completed': 0, 'failed': 0}
-    readings = db.execute('''SELECT read_threads.*, effects.payload,
+    counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in ('review', 'notes')}
+    readings = db.execute(
+        '''SELECT read_threads.*, effects.payload,
                                    previous.commit_sha AS previous_commit, previous.result AS previous_result
                             FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
                             LEFT JOIN read_threads AS previous ON previous.effect_id = read_threads.previous_id
-                            JOIN tasks ON tasks.id = read_threads.task_id
+                            LEFT JOIN tasks ON tasks.id = read_threads.task_id
                             WHERE tasks.closed_at IS NULL
+                              AND (read_threads.type != 'notes' OR (? AND read_threads.repository = ?))
                               AND (read_threads.state IN ('pending', 'running') OR read_threads.stop_pending = 1)
-                            ORDER BY read_threads.rowid''').fetchall()
+                            ORDER BY read_threads.rowid''',
+        (config.notes is not None, config.repository.casefold()),
+    ).fetchall()
     for reading in readings:
+        kind = reading['type']
+        totals = counts[kind]
         try:
             if reading['state'] in ('running', 'failed'):
                 outcome = collect(
@@ -350,31 +368,39 @@ def dispatch(db, config, api, clock, failures):
                     deliver_findings=config.review is not None and config.review.deliver_findings,
                 )
                 if outcome:
-                    counts[outcome] += 1
+                    totals[outcome] += 1
                 if outcome == 'failed' and reading['thread_id'] is not None:
                     stop(db, reading)
                 continue
-            if config.review is None:
+            if (config.notes if kind == 'notes' else config.review) is None:
                 continue
             settings = BBConfig(**json.loads(reading['payload']))
             if not any(m['name'] == settings.machine and m['status'] == 'connected' for m in bb.machines()):
                 continue
             if api.blocked_until():
                 continue
-            pr, _ = api.request('GET', f"/pulls/{reading['pr_number']}")
-            base = pr.get('base') if isinstance(pr, dict) else None
-            base = base.get('ref') if isinstance(base, dict) else None
-            if not isinstance(base, str) or not re.fullmatch('[A-Za-z0-9._/-]+', base):
-                if finish(db, reading, error='Referência base do PR inválida.'):
-                    counts['failed'] += 1
-                continue
-            base = f'origin/{base}'
-            request = prompt(db, reading, config, base)
+            if kind == 'notes':
+                base = 'origin/' + api.default_branch()
+                request = notes.prompt(reading)
+                head = base
+                title = f"Notes · {reading['effect_id']}"
+            else:
+                pr, _ = api.request('GET', f"/pulls/{reading['pr_number']}")
+                base = pr.get('base') if isinstance(pr, dict) else None
+                base = base.get('ref') if isinstance(base, dict) else None
+                if not isinstance(base, str) or not re.fullmatch('[A-Za-z0-9._/-]+', base):
+                    if finish(db, reading, error='Referência base do PR inválida.'):
+                        totals['failed'] += 1
+                    continue
+                base = f'origin/{base}'
+                request = prompt(db, reading, config, base)
+                head = reading['commit_sha']
+                title = f"Review PR #{reading['pr_number']} · {reading['effect_id']}"
             with db:
                 claimed = db.execute(
                     '''UPDATE effects SET state = 'inflight', updated_at = ?
                                         WHERE id = ? AND state = 'pending'
-                                        AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND closed_at IS NULL)''',
+                                        AND (task_id IS NULL OR EXISTS (SELECT 1 FROM tasks WHERE id = ? AND closed_at IS NULL))''',
                     (clock().isoformat(), reading['effect_id'], reading['task_id']),
                 ).rowcount
                 if not claimed:
@@ -383,15 +409,15 @@ def dispatch(db, config, api, clock, failures):
                     "UPDATE read_threads SET state = 'running', base_sha = ?, dispatched_at = ? WHERE effect_id = ?",
                     (base, clock().isoformat(), reading['effect_id']),
                 )
-            counts['dispatched'] += 1
+            totals['dispatched'] += 1
             effect = db.execute('SELECT * FROM effects WHERE id = ?', (reading['effect_id'],)).fetchone()
             try:
                 thread_id = bb.spawn(
                     settings,
                     settings.machine,
-                    f"Review PR #{reading['pr_number']} · {reading['effect_id']}",
+                    title,
                     request,
-                    base_branch=reading['commit_sha'],
+                    base_branch=head,
                     permission_mode='accept-edits',
                     plan=False,
                 )
@@ -404,7 +430,7 @@ def dispatch(db, config, api, clock, failures):
                             "UPDATE read_threads SET state = 'pending', dispatched_at = NULL WHERE effect_id = ?",
                             (reading['effect_id'],),
                         )
-                    counts['dispatched'] -= 1
+                    totals['dispatched'] -= 1
             else:
                 accept(db, effect, thread_id)
         except SuperagentError as failure:

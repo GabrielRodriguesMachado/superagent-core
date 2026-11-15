@@ -15,7 +15,14 @@ from superagent.store import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION, connect, l
 
 
 def summary_totals(result):
-    for key in ("reviews_dispatched", "reviews_completed", "reviews_failed"):
+    for key in (
+        "reviews_dispatched",
+        "reviews_completed",
+        "reviews_failed",
+        "notes_dispatched",
+        "notes_completed",
+        "notes_failed",
+    ):
         assert result.pop(key) == 0
     assert result.pop("tasks_failed") == []
     by_kind = result.pop("effects_by_kind")

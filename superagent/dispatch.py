@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import bb, publication, read_threads, watchdog
+from . import bb, notes, publication, read_threads, watchdog
 from .config import Config, SuperagentError
 from .fast_path import visible_text
 from .github import WORKER_EVENT_LIMIT, PublicationAPI
@@ -188,7 +188,7 @@ def record_failure(db, effect, state: str, error: str):
 def reconcile(db, project: str, api, *, readings=False):
     effects = db.execute(
         """
-        SELECT effects.*, tasks.thread_id FROM effects JOIN tasks ON tasks.id = effects.task_id
+        SELECT effects.*, tasks.thread_id FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
         WHERE state IN ('inflight', 'uncertain')
         AND COALESCE(dedupe_key LIKE 'read:%', 0) = ? ORDER BY effects.rowid
     """,
@@ -523,7 +523,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 else:
                     accept(db, effect, thread_id)
         reconcile(db, config.bb.project, api, readings=True)
-        reviews = read_threads.dispatch(db, config, api, clock, failures)
+        notes.reserve(db, config, clock())
+        readings = read_threads.dispatch(db, config, api, clock, failures)
         # O envio pode ter acabado de tornar um efeito incerto.
         watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes)
         counts = dict(db.execute("SELECT state, COUNT(*) FROM effects GROUP BY state"))
@@ -536,7 +537,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                 "uncertain": states.get("uncertain", 0) + states.get("inflight", 0),
             }
         return {
-            **{f"reviews_{key}": value for key, value in reviews.items()},
+            **{f"reviews_{key}": value for key, value in readings["review"].items()},
+            **{f"notes_{key}": value for key, value in readings["notes"].items()},
             "tasks_created": created,
             "tasks_failed": failures,
             "effects_by_kind": by_kind,

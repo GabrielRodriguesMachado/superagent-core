@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 
 
 SCHEMA_V1 = """
@@ -697,6 +697,61 @@ COMMIT;
 """
 
 
+MIGRATION_V32 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v32 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    CHECK (task_id IS NOT NULL OR kind = 'read_spawn'),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v32 SELECT * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v32 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE TABLE read_threads_v32 (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id),
+    type TEXT NOT NULL,
+    task_id TEXT REFERENCES tasks(id),
+    commit_sha TEXT,
+    base_sha TEXT,
+    pr_number INTEGER,
+    thread_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'completed', 'failed')),
+    dispatched_at TEXT,
+    stop_pending INTEGER NOT NULL DEFAULT 0 CHECK (stop_pending IN (0, 1)),
+    result TEXT,
+    error TEXT,
+    thread_archived_at TEXT,
+    requester TEXT,
+    focus TEXT,
+    previous_id TEXT REFERENCES read_threads(effect_id),
+    repository TEXT,
+    request_data TEXT,
+    CHECK ((type = 'notes' AND task_id IS NULL AND pr_number IS NULL AND repository IS NOT NULL AND request_data IS NOT NULL)
+        OR (type = 'review' AND task_id IS NOT NULL AND pr_number IS NOT NULL AND commit_sha IS NOT NULL))
+);
+INSERT INTO read_threads_v32 SELECT *, NULL, NULL FROM read_threads ORDER BY rowid;
+DROP TABLE read_threads;
+ALTER TABLE read_threads_v32 RENAME TO read_threads;
+PRAGMA user_version = 32;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -815,6 +870,11 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 30
         if version == 30:
             db.executescript(MIGRATION_V31)
+            version = 31
+        if version == 31:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V32)
+            db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

@@ -27,6 +27,14 @@ class ReviewConfig:
 
 
 @dataclass(frozen=True)
+class NotesConfig:
+    provider: str
+    model: str
+    every_merged_tasks: int
+    reasoning_level: str | None = None
+
+
+@dataclass(frozen=True)
 class RouterConfig:
     model: str
     daily_event_limit: int
@@ -50,6 +58,7 @@ class Config:
     network_machines: frozenset[str] = frozenset()
     pr_stale_minutes: int | None = None
     review: ReviewConfig | None = None
+    notes: NotesConfig | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -69,6 +78,7 @@ class Config:
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             router = data.get("router")
             review = data.get("review")
+            notes = data.get("notes")
             if policy == "router":
                 if (
                     not isinstance(router, dict)
@@ -105,6 +115,20 @@ class Config:
                     {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                     | ({"router"} if policy == "router" else set())
                     | ({"review"} if "review" in data else set())
+                    | ({"notes"} if "notes" in data else set())
+                )
+                and (
+                    notes is None
+                    or isinstance(notes, dict)
+                    and set(notes) - {"reasoning_level"} == {"provider", "model", "every_merged_tasks"}
+                    and all(
+                        isinstance(value, str) and value.strip()
+                        for key, value in notes.items()
+                        if key != "every_merged_tasks"
+                    )
+                    and type(notes["every_merged_tasks"]) is int
+                    and notes["every_merged_tasks"] > 0
+                    and ("reasoning_level" not in notes or re.fullmatch(r"\S+", notes["reasoning_level"]))
                 )
                 and (
                     review is None
@@ -156,10 +180,12 @@ class Config:
                     frozenset(name for name, machine in machines.items() if machine.get("network", False)),
                     pr_stale_minutes,
                     ReviewConfig(**review) if review is not None else None,
+                    NotesConfig(**notes) if notes is not None else None,
                 )
         except (OSError, ValueError, KeyError, TypeError):
             pass
         raise SuperagentError(
+            "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
             "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
             "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
         )
