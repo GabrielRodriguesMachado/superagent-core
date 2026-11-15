@@ -18,7 +18,7 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `[machines.<nome>]` | sim | Modo de permissão e rede de cada máquina. | Abaixo |
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
 | `[review]` | não | Liga a revisão automática. | [Revisão automática](areas/revisao-automatica.md#configuração) |
-| `[notes]` | não | Liga as rodadas de notas da memória. | [Memória](areas/memoria.md#configuração) |
+| `[notes]` | não | Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, liga as rodadas de notas da memória. | [Memória](areas/memoria.md#configuração) |
 
 Uma configuração inválida é recusada com uma mensagem que lista as chaves a conferir.
 
@@ -46,11 +46,11 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 
 | Variável | Quando é necessária | Efeito |
 | --- | --- | --- |
-| `SUPERAGENT_GITHUB_TOKEN` | Em toda consulta ou escrita no GitHub. | Token da conta do agente. A política `ignore` e a primeira execução não exigem o token. |
-| `BB_SERVER_URL` | Em toda chamada ao BB. | Seleciona o servidor BB. |
+| `SUPERAGENT_GITHUB_TOKEN` | Em toda consulta ou escrita no GitHub. | Token da conta do agente. Com `policy = "ignore"`, a ingestão não consulta o GitHub. |
+| `BB_SERVER_URL` | No ambiente de execução do núcleo. | Seleciona o servidor BB que o CLI `bb` usa. |
 | `ANTHROPIC_API_KEY` | Com `policy = "router"`. | Credencial do modelo do router ([triagem](areas/triagem.md#configuração)). |
 | `SUPERAGENT_WEBHOOK_SECRET` | Com `--webhook-port`. | Segredo que assina as entregas de webhook ([ingestão e webhook](areas/ingestao-e-webhook.md#recebimento-por-webhook)). |
-| `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória. | Credencial de leitura da memória ([memória](areas/memoria.md#consulta-pelos-workers)). |
+| `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória e as rodadas de notas. | Credencial de leitura da memória. A API exige o servidor iniciado com `--webhook-port` ([memória](areas/memoria.md#consulta-pelos-workers)). |
 | `SUPERAGENT_COMMIT` | Opcional. | Commit que o comando `version` informa ([comandos](comandos.md#version)). |
 
 Forneça a credencial somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.

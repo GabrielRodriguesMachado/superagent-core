@@ -8,7 +8,7 @@ O núcleo valida e executa decisões em código. A política opcional `router` c
 
 ## Princípios
 
-- O núcleo decide em código. Os modelos só fazem triagem, resumo, revisão e memória, e o núcleo valida cada saída antes de usar.
+- O núcleo decide em código. O worker, no BB, implementa e faz commit. Os outros modelos só fazem triagem, resumo, revisão e memória, e o núcleo valida cada saída antes de usar.
 - Toda escrita externa (comentário, pull request, push, mensagem ao worker) é um efeito: o núcleo grava no banco antes do envio e grava o recibo depois.
   Cada efeito leva uma chave de deduplicação ou um marcador, para a nova tentativa não repetir a escrita.
 - Texto de issue, comentário, pull request e memória é dado externo. Ele não muda regras de prompt nem decisões do núcleo.

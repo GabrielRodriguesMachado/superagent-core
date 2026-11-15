@@ -7,7 +7,8 @@ As chaves e as variáveis estão em [configuração](configuracao.md). Os comand
 
 Requisitos: Python 3.12 e `uv`. O despacho exige o CLI `bb` 0.49.0 no `PATH`.
 
-A primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
+Sem o receptor de webhook, a primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
+Com o receptor, a primeira execução grava a referência inicial e continua o ciclo, que já exige o token.
 As execuções seguintes exigem o token e consultam desde o cursor menos 60 segundos.
 O cursor recebe o instante de início do ciclo, após a obtenção da trava inicial do banco.
 Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.

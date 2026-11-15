@@ -23,7 +23,8 @@ Com `approval = "at_pr"`, não há plano: a revisão do PR é a aprovação. Det
 
 ## 3. Receber a entrega
 
-Quando o worker faz commit, o Superagent publica a branch, abre o PR e comenta o que foi feito ([publicação e entrega](areas/publicacao-e-entrega.md)).
+Quando o worker conclui um turno com commit novo e nada bloqueia a entrega, o Superagent publica a branch, abre ou atualiza o PR e publica o comentário de entrega.
+Com `approval = "before_code"`, a entrega exige o plano aprovado. As condições estão em [publicação e entrega](areas/publicacao-e-entrega.md#quando-uma-entrega-acontece).
 Comentários e revisões no PR da tarefa voltam ao worker. Falhas de CI e conflitos com a branch padrão também, até o limite configurado ([acompanhamento do PR](areas/acompanhamento-do-pr.md)).
 
 ## 4. Revisão automática
