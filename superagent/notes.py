@@ -13,11 +13,8 @@ RULES = '''Você cuida da memória de longo prazo de um repositório. Um modelo 
 
 A pasta de trabalho está no commit atual da branch principal. A memória tem notas, fichas e páginas de assunto. `tasks` lista as tarefas mescladas que ainda não têm ficha, com issue, título, pedido, PR e resumo.
 
-NOTAS. Confira cada nota de `notes` contra o código, a configuração e o histórico do git. Proponha uma operação só quando houver prova no repositório:
-- `fix`: um trecho da nota ficou falso, e o resto continua útil. Devolva em `text` a nota inteira reescrita, mudando só o necessário, em uma frase curta de até 500 caracteres.
-- `remove`: nada da nota merece ficar. Vale quando tudo o que ela diz ficou falso; quando outra nota já diz o mesmo, e nesse caso cite o id da outra nota em `evidence`; ou quando a nota não traz nenhum fato do repositório nem do que os autores esperam.
-Uma nota que continua verdadeira fica como está, mesmo que você a escrevesse melhor. Não proponha operação por estilo, por nota incompleta ou por preferência de redação. Não escreva notas novas. Na dúvida, não proponha.
-Cada operação tem: `id`, o id exato da nota; `action`, `fix` ou `remove`; `text`, só em `fix`; `evidence`, o arquivo com a linha ou o commit que prova a mudança; e `reason`, uma frase com o que mudou. Devolva no máximo 5 operações. Se houver mais, escolha as de prova mais forte.
+NOTAS. `notes` traz notas antigas, que estão sendo levadas para as páginas de assunto. Para cada nota: se o fato é verdadeiro e ajuda a decidir pedidos futuros, ponha-o no `state` da página do assunto dele, se ainda não estiver lá, e devolva essa página em `subjects`. Depois devolva uma operação `remove` para a nota, com o slug da página em `evidence`. Se a nota é falsa ou não traz fato do repositório nem do que os autores esperam, devolva `remove` com o motivo em `reason`. Trate quantas notas couberem nas páginas desta rodada. As outras ficam para a rodada seguinte.
+Cada operação tem: `id`, o id exato da nota; `action`, sempre `remove`; `evidence`; e `reason`, uma frase.
 
 FICHAS. Escreva uma ficha para cada tarefa de `tasks`. Leia o PR no histórico do git antes de escrever: o commit de merge cita o número do PR. Campos:
 - `issue`: o número da issue da tarefa.
@@ -38,7 +35,7 @@ PÁGINAS DE ASSUNTO. `subjects` traz todas as páginas que existem. Um assunto �
 Devolva em `subjects` a versão completa de cada página criada ou alterada, no máximo 10. Uma página que você não devolve fica como está.
 Organize: se duas páginas cobrem a mesma área, devolva uma só, com o conteúdo e as issues das duas, e ponha o slug da outra em `removed_subjects`. O total de páginas não passa de 30.
 
-Responda em português. Termine a resposta com um único bloco ```json, sem nenhum outro bloco de código na resposta, neste formato: {"operations": [{"id": "...", "action": "fix", "text": "...", "evidence": "...", "reason": "..."}], "records": [{"issue": 1, "request": "...", "cause": "", "change": "...", "files": ["..."], "review": ""}], "subjects": [{"slug": "...", "title": "...", "description": "...", "state": "...", "issues": [1], "evidence": "..."}], "removed_subjects": []}
+Responda em português. Termine a resposta com um único bloco ```json, sem nenhum outro bloco de código na resposta, neste formato: {"operations": [{"id": "...", "action": "remove", "evidence": "...", "reason": "..."}], "records": [{"issue": 1, "request": "...", "cause": "", "change": "...", "files": ["..."], "review": ""}], "subjects": [{"slug": "...", "title": "...", "description": "...", "state": "...", "issues": [1], "evidence": "..."}], "removed_subjects": []}
 '''
 
 
@@ -55,6 +52,7 @@ def reserve(db, config, now):
             return
         previous = db.execute(
             """SELECT EXISTS (SELECT 1 FROM task_records WHERE effect_id = read_threads.effect_id) AS has_records,
+                      json_array_length(read_threads.result, '$.applied') AS applied_count,
                       effects.created_at FROM read_threads
                JOIN effects ON effects.id = read_threads.effect_id
                WHERE type = 'notes' AND repository = ? ORDER BY read_threads.rowid DESC LIMIT 1""",
@@ -63,6 +61,7 @@ def reserve(db, config, now):
         if (
             previous
             and not previous['has_records']
+            and not previous['applied_count']
             and not db.execute(
                 """SELECT 1 FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                WHERE lower(conversations.repository) = ? AND tasks.closed_reason = 'merged'
@@ -97,7 +96,7 @@ def reserve(db, config, now):
                 (repository,),
             )
         ]
-        if len(tasks) < config.notes.every_merged_tasks:
+        if len(tasks) < config.notes.every_merged_tasks and not notes:
             return
         tasks = tasks[:10]
         for task in tasks:
@@ -162,7 +161,7 @@ def validate(result, reading):
         not isinstance(result, dict)
         or set(result) != {'operations', 'records', 'subjects', 'removed_subjects'}
         or not isinstance(result['operations'], list)
-        or len(result['operations']) > 5
+        or len(result['operations']) > 40
     ):
         raise ValueError('Formato das operações inválido.')
     ids = set()

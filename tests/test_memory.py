@@ -13,7 +13,7 @@ from test_pr_followup import inline, pr_comment, review
 from test_router_agent import ScriptedModel, output
 
 from superagent import cli, router_agent, store
-from superagent.config import SuperagentError
+from superagent.config import NotesConfig, SuperagentError
 from superagent.dispatch import dispatch, recover
 from superagent.ingest import ingest
 from superagent.memory import InvalidMemoryOutput, forget, list_notes
@@ -71,6 +71,18 @@ def test_closed_once_and_context(router_worker, database, fake_bb, run_cycle, re
     (call,) = rows(database, 'memory_calls')
     assert call['state'] == 'done' and call['model'] == MODEL and call['attempted_at'] == CYCLE.isoformat()
     assert json.loads(call['accepted']) == [{'id': note['id'], 'text': 'Use pytest.'}]
+
+
+@pytest.mark.parametrize('notes_enabled', [False, True])
+def test_closed_task_memory_depends_on_notes_config(router_worker, database, notes_enabled):
+    close(database)
+    config = replace(router_worker, notes=NotesConfig('codex', 'notes-model', 3) if notes_enabled else None)
+    contexts = []
+    result = memory_route(config, database, lambda _, context: contexts.append(context) or ['Use pytest.'])
+    expected = int(not notes_enabled)
+    assert len(contexts) == len(rows(database, 'memory_calls')) == len(list_notes(database)) == expected
+    assert result['notes_written'] == expected
+    assert result['notes_evicted'] == 0 and result['memory_failed'] == []
 
 
 def test_open_task_no_call(router_worker, database):
@@ -250,9 +262,10 @@ def test_v22_migration_preserves_existing_rows(router_worker, database):
             db.close()
 
 
-def test_triage_context_and_read_tool(router_worker, database, run_cycle, monkeypatch):
+@pytest.mark.parametrize('texts', [[], ['Antiga', 'Recente']])
+def test_triage_context_and_read_tool(router_worker, database, run_cycle, monkeypatch, texts):
     close(database)
-    memory_route(router_worker, database, lambda *_: ['Antiga', 'Recente'])
+    memory_route(router_worker, database, lambda *_: texts)
     run_cycle([other_issue()], selected_config=router_worker)
     contexts = []
     model = ScriptedModel(
@@ -268,9 +281,9 @@ def test_triage_context_and_read_tool(router_worker, database, run_cycle, monkey
         return router_agent.decide(name, context)
 
     route(router_worker, database, decide=decide)
-    assert [n['text'] for n in contexts[0]['notes']] == ['Recente', 'Antiga']
+    assert [n['text'] for n in contexts[0]['notes']] == texts[::-1]
     reply = next(m for m in model.received[-1] if isinstance(m, ToolMessage))
-    assert json.loads(reply.content) == ['Recente', 'Antiga']
+    assert (json.loads(reply.content) if texts else reply.content) == texts[::-1]
     system = model.received[0][0].content
     assert 'não regras' in system and 'Não responda perguntas de status' in system
 
