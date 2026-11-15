@@ -76,6 +76,11 @@ O núcleo não exige que as issues citadas nas páginas tenham ficha.
 Não há limite de páginas atuais nem de escritas por rodada.
 O pedido orienta ler o índice primeiro, consultar a página antes de alterá-la, vincular cada ficha a um assunto e reunir assuntos duplicados.
 
+O pedido orienta a rodada a conferir somente o código do próprio repositório e a não reescrever o estado de páginas de outros.
+Para áreas homônimas em repositórios diferentes, orienta criar páginas distintas e citar o repositório no título e na descrição.
+Segundo essa orientação, a rodada só pode acrescentar conteúdo numa página de outro repositório quando a tarefa mudou o mesmo componente.
+Nesse caso, deve preservar o texto e as issues existentes e acrescentar somente a parte do próprio repositório.
+
 A memória atende um grupo de repositórios, mas cada rodada trata somente das tarefas do repositório indicado em `repository`.
 Cada assunto, identificado pelo slug, tem uma parte por repositório.
 As partes atuais do grupo pertencem somente aos repositórios configurados.
