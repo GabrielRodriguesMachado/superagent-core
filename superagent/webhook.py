@@ -130,7 +130,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.respond(405 if self.path == '/github' else 404)
             return
         path = unquote(urlsplit(self.path).path)
-        subject = re.fullmatch(r'/memory/subjects/([^/]+)', path)
+        subject = re.fullmatch(r'/memory/subjects/([^/]+)/([^/]+)/([^/]+)', path)
         record = re.fullmatch(r'/memory/records/([^/]+)/([^/]+)/([1-9][0-9]*)', path)
         if not self.server.memory_token or not (subject or record and self.command == 'PUT'):
             self.respond_json(404)
@@ -164,11 +164,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     except (ValueError, RecursionError):
                         raise ValueError('Corpo JSON inválido.') from None
                 if record:
-                    if (record[1] + '/' + record[2]).casefold() != reading['repository']:
-                        raise ValueError('Ficha fora do repositório da rodada.')
-                    notes.write_record(db, reading, int(record[3]), data)
+                    repository = (record[1] + '/' + record[2]).casefold()
+                    notes.write_record(db, reading, repository, int(record[3]), data)
                 else:
-                    notes.write_subject(db, reading, subject[1], data, remove=self.command == 'DELETE')
+                    repository = (subject[1] + '/' + subject[2]).casefold()
+                    notes.write_subject(db, reading, repository, subject[3], data, remove=self.command == 'DELETE')
         except ValueError as error:
             self.respond_json(422, {'error': str(error)})
             return

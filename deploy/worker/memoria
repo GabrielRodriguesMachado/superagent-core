@@ -13,9 +13,9 @@ case "${1:-}" in
     record) [ "$#" -eq 3 ] || fail 'Uso: memoria record REPOSITÓRIO ISSUE'; path=/memory/records/$2/$3; shift 3 ;;
     search) [ "$#" -ge 2 ] || fail 'Uso: memoria search TEXTO'; shift; path=/memory/search; set -- --get --data-urlencode "q=$*" ;;
     put-record) [ "$#" -eq 3 ] || fail 'Uso: memoria put-record REPOSITÓRIO ISSUE'; method=PUT; path=/memory/records/$2/$3; shift 3 ;;
-    put-subject) [ "$#" -eq 2 ] || fail 'Uso: memoria put-subject SLUG'; method=PUT; path=/memory/subjects/$2; shift 2 ;;
-    remove-subject) [ "$#" -eq 2 ] || fail 'Uso: memoria remove-subject SLUG'; method=DELETE; path=/memory/subjects/$2; shift 2 ;;
-    *) fail 'Uso: memoria index | subject SLUG | record REPOSITÓRIO ISSUE | search TEXTO | put-record REPOSITÓRIO ISSUE | put-subject SLUG | remove-subject SLUG' ;;
+    put-subject) [ "$#" -eq 3 ] || fail 'Uso: memoria put-subject REPOSITÓRIO SLUG'; method=PUT; path=/memory/subjects/$2/$3; shift 3 ;;
+    remove-subject) [ "$#" -eq 3 ] || fail 'Uso: memoria remove-subject REPOSITÓRIO SLUG'; method=DELETE; path=/memory/subjects/$2/$3; shift 3 ;;
+    *) fail 'Uso: memoria index | subject SLUG | record REPOSITÓRIO ISSUE | search TEXTO | put-record REPOSITÓRIO ISSUE | put-subject REPOSITÓRIO SLUG | remove-subject REPOSITÓRIO SLUG' ;;
 esac
 
 if [ "${SUPERAGENT_MEMORY_URL+x}" != x ]; then
