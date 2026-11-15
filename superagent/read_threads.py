@@ -1,6 +1,8 @@
+import hashlib
 import json
 import os
 import re
+import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -241,12 +243,6 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
             ),
         ).rowcount
         if changed and reading['type'] == 'notes':
-            if error is None:
-                applied = notes.apply(db, reading, result)
-                db.execute(
-                    'UPDATE read_threads SET result = ? WHERE effect_id = ?',
-                    (json.dumps(applied, ensure_ascii=False), reading['effect_id']),
-                )
             return 'failed' if error else 'completed'
         if changed:
             model = json.loads(reading['payload'])['model']
@@ -324,9 +320,11 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                     error = 'Turno da revisão sem instante de conclusão válido.'
                 elif event['createdAt'] > deadline.timestamp() * 1000:
                     error = 'Prazo da revisão vencido.'
+                elif kind == 'notes':
+                    return finish(db, reading)
                 else:
                     try:
-                        result = notes.validate(json_result(final), reading) if kind == 'notes' else validate(final)
+                        result = validate(final)
                     except (ValueError, RecursionError):
                         error = 'Resultado da revisão inválido.'
                 break
@@ -388,7 +386,8 @@ def dispatch(db, config, api, clock, failures):
             if kind == 'notes':
                 base = 'origin/' + api.default_branch()
                 try:
-                    request = notes.prompt(db, reading)
+                    write_token = secrets.token_urlsafe(32)
+                    request = notes.prompt(db, reading, write_token)
                 except SuperagentError as failure:
                     if finish(db, reading, error=str(failure)):
                         totals['failed'] += 1
@@ -420,6 +419,11 @@ def dispatch(db, config, api, clock, failures):
                     "UPDATE read_threads SET state = 'running', base_sha = ?, dispatched_at = ? WHERE effect_id = ?",
                     (base, clock().isoformat(), reading['effect_id']),
                 )
+                if kind == 'notes':
+                    db.execute(
+                        'UPDATE read_threads SET write_token_hash = ? WHERE effect_id = ?',
+                        (hashlib.sha256(write_token.encode()).hexdigest(), reading['effect_id']),
+                    )
             totals['dispatched'] += 1
             effect = db.execute('SELECT * FROM effects WHERE id = ?', (reading['effect_id'],)).fetchone()
             try:
@@ -433,6 +437,8 @@ def dispatch(db, config, api, clock, failures):
                     plan=False,
                 )
             except bb.BBError as failure:
+                if kind == 'notes':
+                    failure.args = (str(failure).replace(write_token, '[credencial omitida]'),)
                 disconnected = isinstance(failure, bb.HostDisconnected)
                 record_failure(db, effect, 'pending' if disconnected else 'uncertain', str(failure))
                 if disconnected:

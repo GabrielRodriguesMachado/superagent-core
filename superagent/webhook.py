@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from . import notes
 from .recall import current_subjects, issue_record, search_tasks, task_documents
 from .store import connect
 
@@ -106,6 +107,64 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     for item in search_tasks(task_documents(db, repository), query, 5)
                 ]
         self.respond_json(404 if data is None else 200, data)
+
+    def do_PUT(self):
+        self.write_memory()
+
+    def do_DELETE(self):
+        self.write_memory()
+
+    def write_memory(self):
+        if not self.path.startswith('/memory/'):
+            self.respond(405 if self.path == '/github' else 404)
+            return
+        path = unquote(urlsplit(self.path).path)
+        subject = re.fullmatch(r'/memory/subjects/([^/]+)', path)
+        record = re.fullmatch(r'/memory/records/([^/]+)/([^/]+)/([1-9][0-9]*)', path)
+        if not self.server.memory_token or not (subject or record and self.command == 'PUT'):
+            self.respond_json(404)
+            return
+        authorization = self.headers.get('Authorization', '')
+        if not authorization.startswith('Bearer '):
+            self.respond_json(403)
+            return
+        token_hash = hashlib.sha256(authorization.removeprefix('Bearer ').encode()).hexdigest()
+        try:
+            with closing(connect(self.server.database)) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                reading = db.execute(
+                    """SELECT * FROM read_threads WHERE type = 'notes' AND state = 'running'
+                       AND repository = ? AND write_token_hash = ?""",
+                    (self.server.repository, token_hash),
+                ).fetchone()
+                if reading is None:
+                    self.respond_json(403)
+                    return
+                data = None
+                if self.command == 'PUT':
+                    try:
+                        length = int(self.headers.get('Content-Length', ''))
+                        if not 0 <= length <= BODY_LIMIT or self.headers.get('Transfer-Encoding'):
+                            raise ValueError
+                        body = self.rfile.read(length)
+                        if len(body) != length:
+                            raise ValueError
+                        data = json.loads(body)
+                    except (ValueError, RecursionError):
+                        raise ValueError('Corpo JSON inválido.') from None
+                if record:
+                    if (record[1] + '/' + record[2]).casefold() != reading['repository']:
+                        raise ValueError('Ficha fora do repositório da rodada.')
+                    notes.write_record(db, reading, int(record[3]), data)
+                else:
+                    notes.write_subject(db, reading, subject[1], data, remove=self.command == 'DELETE')
+        except ValueError as error:
+            self.respond_json(422, {'error': str(error)})
+            return
+        except sqlite3.Error:
+            self.respond_json(500)
+            return
+        self.respond_json(200, {'ok': True})
 
     def do_POST(self):
         if self.path != "/github":

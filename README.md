@@ -499,11 +499,25 @@ A decisão guarda a seleção até a criação da tarefa; a tarefa guarda os IDs
 
 ### Consulta de memória pelos workers
 
-Com `--webhook-port` e `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o servidor também oferece uma API de leitura da memória.
+Com `--webhook-port` e `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o servidor também oferece uma API de memória.
 Sem essa variável, as rotas de memória retornam 404 e os pedidos aos workers permanecem iguais.
-A API aceita somente GET e exige `Authorization: Bearer <credencial>`, com comparação em tempo constante.
+As consultas usam GET e exigem `Authorization: Bearer <credencial de leitura>`, com comparação em tempo constante.
 Credencial ausente ou incorreta retorna 401. Página ou ficha inexistente retorna 404. As respostas são JSON.
 Cada consulta abre o banco em modo somente leitura.
+
+As rodadas de notas usam uma credencial própria nas rotas de escrita, no mesmo servidor:
+
+- `PUT /memory/records/<dono>/<repositório>/<issue>` recebe `request`, `cause`, `change`, `files` e `review`.
+- `PUT /memory/subjects/<slug>` recebe `title`, `description`, `state`, `issues` e `evidence`.
+- `DELETE /memory/subjects/<slug>` registra a remoção da página.
+
+Essas rotas exigem `Authorization: Bearer <credencial da rodada>` e uma rodada em andamento no repositório da instalação.
+Credencial ausente, incorreta, de leitura ou de rodada que não está em andamento retorna 403.
+Uma ficha precisa pertencer ao repositório e às tarefas enviadas naquela rodada. Outra gravação substitui a ficha anterior.
+Cada gravação de página acrescenta uma versão; a remoção acrescenta uma versão com `data = NULL`.
+Uma escrita aceita retorna 200 com `{"ok": true}`.
+Dados recusados retornam 422 com `{"error": "<motivo>"}`, sem gravar nada naquela requisição.
+As conferências e os limites dos campos estão descritos em **Rodadas de notas**.
 
 O tenant é a instalação do núcleo, sem cadastro adicional.
 Índice, páginas e busca usam o repositório configurado na instalação; índice e páginas não recebem repositório na URL.
@@ -546,6 +560,16 @@ memoria record dono/repositorio 156
 memoria search "memória do repositório"
 ```
 
+Os comandos de escrita usam `MEMORIA_WRITE_TOKEN`, fornecida no pedido da rodada, e não consultam a credencial de leitura no Infisical.
+`put-record` e `put-subject` leem o corpo JSON da entrada padrão:
+
+```sh
+memoria put-record dono/repositorio 158 < ficha.json
+memoria put-subject memoria-do-repositorio < pagina.json
+memoria remove-subject assunto-antigo
+```
+
+Os arquivos temporários do comando ficam na pasta de trabalho e são removidos ao encerrar.
 O comando imprime o JSON nas respostas 200. Nas demais respostas, escreve o motivo em stderr e encerra com código 1.
 Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, `spawn`, `recover` e as regras do revisor incluem:
 
@@ -1432,9 +1456,8 @@ compartilhando o limite de cinco chamadas de arquivamento por ciclo.
 
 ## Rodadas de notas
 
-As notas antigas podem deixar de corresponder ao código após novas entregas.
-A seção opcional `[notes]` habilita uma thread que leva fatos úteis das notas antigas para páginas de assunto.
-Essa thread também escreve fichas de tarefas mescladas:
+A seção opcional `[notes]` habilita uma thread que grava fichas de tarefas mescladas e páginas de assunto pela API de memória.
+A thread consulta o índice, as páginas e as fichas com o comando `memoria`.
 
 ```toml
 [notes]
@@ -1444,87 +1467,74 @@ reasoning_level = "high" # opcional
 every_merged_tasks = 3
 ```
 
-`every_merged_tasks` deve ser um inteiro maior que zero. Sem `[notes]`, o núcleo não cria rodadas.
+`every_merged_tasks` deve ser um inteiro maior que zero. Sem `[notes]` ou sem `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o núcleo não cria rodadas.
 O provedor, o modelo e o esforço vêm dessa seção; o projeto e a máquina vêm de `[bb]`.
 A worktree parte de `origin/<branch padrão>`, pelo mesmo mecanismo usado no disparo do worker.
 A thread usa a permissão de `machines` para a máquina do disparo, sem plano. Essa permissão não impõe proteção de filesystem somente para leitura.
 O pedido proíbe alterar arquivos versionados, fazer commit e publicar; arquivos temporários ficam somente na pasta de trabalho.
 O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
 
-Em `dispatch`, uma rodada exige as três condições:
+Com a API habilitada, uma rodada exige as três condições:
 
 - Nenhuma rodada do repositório está pendente ou em andamento.
-- Há pelo menos `every_merged_tasks` tarefas encerradas com `closed_reason = 'merged'` e sem ficha, ou existe alguma nota no repositório.
-- Nunca houve rodada, ou a última gravou ficha ou aplicou operação de nota, ou houve merge posterior à criação da última rodada.
+- Há pelo menos `every_merged_tasks` tarefas encerradas com `closed_reason = 'merged'` e sem ficha.
+- Nunca houve rodada, ou a última gravou pelo menos uma ficha, ou houve merge posterior à criação da última rodada.
 
-A existência de notas não é necessária. Tarefas sem ficha continuam elegíveis, inclusive quando uma rodada concluída não escreveu todas as fichas.
-Notas permitem uma rodada mesmo sem tarefas sem ficha.
-Se a última rodada não gravou ficha nem aplicou operação de nota, outra rodada exige um merge posterior à criação dela.
-Operações descartadas não contam como progresso; as demais condições de disparo continuam obrigatórias.
-Não há comando novo nem disparo por relógio.
+Notas existentes e operações históricas sobre notas não disparam rodadas nem contam como progresso.
+Tarefas sem ficha continuam elegíveis, inclusive quando uma rodada concluída não escreveu todas as fichas.
+Uma ficha gravada antes de uma falha também conta como progresso. As outras condições de disparo continuam obrigatórias.
+Não há disparo por relógio.
 
 A reserva grava a rodada e seu efeito `read_spawn` na mesma transação, antes do envio.
 O envio e a reconciliação de recibos usam o caminho das revisões de PR, sem duplicar a thread quando o recibo se perde.
 Uma máquina desconectada mantém a rodada pendente. Falhas de consulta preservam o estado, conforme a política das threads de leitura.
 O prazo `watchdog.stale_minutes` começa no disparo.
 
-O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo.
-`notes` contém `id`, `text` e `from_issue`, o número da issue da tarefa de origem.
-`subjects` contém todas as páginas atuais do repositório, sem `evidence`.
-`tasks` substitui `merged_tasks`: contém até dez tarefas mescladas sem ficha, da mais antiga para a mais nova.
+O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo, com `repository`, `write_token` e `tasks`.
+Páginas e notas não entram no pedido.
+`tasks` contém até dez tarefas mescladas sem ficha, da mais antiga para a mais nova.
 Cada tarefa contém `issue`, `title`, `pr`, `request` e `summary`.
 `request` usa o texto visível do pedido de origem, limitado a 1.000 caracteres.
 `summary` usa a seleção de `task_summary`, limitada a 300 caracteres; sem resumo disponível, contém texto vazio.
-Esses dados ficam registrados na reserva, inclusive enquanto a máquina está desconectada.
+As tarefas ficam registradas na reserva, inclusive enquanto a máquina está desconectada.
 O pedido respeita o limite de 64.000 caracteres: as tarefas mais novas saem primeiro e continuam elegíveis para outra rodada.
 O núcleo registra o conjunto efetivamente enviado e aceita fichas somente dessas tarefas.
-Notas e páginas não são cortadas. Se o pedido exceder o limite mesmo sem tarefas, a rodada encerra com falha.
+Se o texto fixo e os demais campos excederem o limite mesmo sem tarefas, a rodada encerra com falha.
 
-A resposta final do primeiro turno deve conter um único bloco `json`, com exatamente `operations`, `records`, `subjects` e `removed_subjects`.
-A lista aceita de zero a quarenta operações, sem repetir IDs.
-Cada operação exige `id`, `action`, `evidence` e `reason`, todos textos não vazios.
-`action` aceita `fix` ou `remove`; somente `fix` exige e aceita também `text`, não vazio.
-O pedido orienta o worker a incorporar fatos verdadeiros e úteis no `state` da página correspondente, quando ainda não estiverem lá.
-O worker devolve a página em `subjects` e uma operação `remove` para a nota, com o slug da página em `evidence`.
-Para notas falsas ou sem fatos do repositório ou expectativas dos autores, devolve `remove` com o motivo em `reason`.
-Notas que não couberem nas páginas desta rodada ficam para a seguinte.
-A validação continua aceitando `fix`; o pedido orienta usar somente `remove`.
-O núcleo não confere se o fato entrou na página; essa conferência cabe ao worker de notas.
-O worker não escreve notas novas nem acessa o banco. O núcleo valida e grava as operações, fichas e páginas propostas.
+A cada disparo, o núcleo sorteia uma credencial de escrita e guarda somente seu resumo SHA-256 em `read_threads.write_token_hash`.
+O valor entra em `write_token` no pedido enviado à thread; não fica no banco do núcleo.
+O worker fornece esse valor em `MEMORIA_WRITE_TOKEN` para os três comandos de escrita.
+A credencial só autoriza escritas enquanto a rodada está em andamento. Um novo disparo da mesma rodada substitui a credencial.
+A transição para andamento e o resumo são gravados antes do envio, pelo efeito `read_spawn` existente.
 
-`records` aceita no máximo uma ficha por tarefa de `tasks`.
-Cada ficha contém `issue`, `request`, `cause`, `change`, `files` e `review`.
+Cada ficha contém `request`, `cause`, `change`, `files` e `review`; a issue vem da URL.
 Os quatro textos têm até 500 caracteres; `request` e `change` não podem ser vazios.
 `cause` descreve a causa de um defeito, e `review` descreve os apontamentos corrigidos; ambos podem ser vazios.
 `files` aceita até dez caminhos não vazios. O pedido orienta conferir o PR no histórico do git antes de escrever.
+`task_records` guarda uma ficha por tarefa, em JSON, com a referência à rodada.
+Regravar a mesma ficha na rodada substitui seu conteúdo.
 
-`subjects` aceita até dez páginas completas, sem repetir `slug`.
-Cada página contém `slug`, `title`, `description`, `state`, `issues` e `evidence`.
+Cada página contém `title`, `description`, `state`, `issues` e `evidence`; o slug vem da URL.
 O `slug` contém somente letras minúsculas ASCII, números e hífen.
 `title`, `description`, `state` e `evidence` são textos não vazios; os três primeiros têm limites de 80, 200 e 1.000 caracteres.
-`issues` é uma lista de inteiros. `removed_subjects` é uma lista de slugs.
-Depois da aplicação, o repositório pode ter até trinta páginas atuais.
-O pedido orienta vincular cada ficha a um assunto, reutilizar páginas existentes e reunir assuntos duplicados.
-O núcleo não exige que as issues citadas nas páginas tenham ficha.
+`issues` é uma lista de inteiros. O núcleo não exige que as issues citadas nas páginas tenham ficha.
+O repositório pode ter até trinta páginas atuais. Não há limite de escritas por rodada.
+Ao atingir trinta páginas, remova uma página antes de criar outra; atualizar uma página existente não aumenta o total.
+O pedido orienta ler o índice primeiro, consultar a página antes de alterá-la, vincular cada ficha a um assunto e reunir assuntos duplicados.
 
-A migração V33 cria `task_records` e `subject_versions`, preservando os dados existentes.
-Rodadas de notas pendentes ou em andamento no formato anterior encerram com falha na migração, sem aplicar o resultado.
-Se já houver thread, ela segue a rotina de parada e arquivamento. O pedido original permanece registrado.
-`task_records` guarda uma ficha por tarefa, em JSON, com a referência à rodada.
+A migração V33 criou `task_records` e `subject_versions`, preservando os dados existentes.
+A migração V35 acrescenta `read_threads.write_token_hash`, inicialmente nulo, preservando todos os dados existentes.
+Rodadas anteriores não recebem credencial retroativa. Novos disparos usam o pedido com acesso pela API.
 `subject_versions` guarda cada versão completa em JSON, com repositório, slug e rodada.
 Cada alteração insere uma linha; a última linha de cada slug no repositório define a página atual.
 Uma remoção insere uma linha com `data = NULL`. As versões anteriores permanecem no banco, sem tabela adicional de histórico.
-Uma página ausente da resposta permanece como está. O router consulta fichas e páginas com `memory_index` e `recall`; o worker implementador recebe os documentos selecionados em `memory`.
+Uma página não gravada permanece como está.
 
-Erro da thread, interação pendente, resultado inválido ou prazo vencido encerram a rodada com falha.
-Nesses casos, nenhuma nota, ficha ou página muda, e a thread segue a rotina existente de parada.
-Com resultado válido, o núcleo aplica notas, fichas, versões e remoções de páginas na mesma transação que registra a conclusão:
-
-- `remove` apaga a nota de `repository_notes` e guarda seu texto antigo em `note_deletions`.
-- `fix` guarda a mesma exclusão e cria uma substituição com novo ID, a mesma tarefa de origem e a data atual.
-- As exclusões usam `requester = notes:<id da rodada>`. O ID da rodada é seu `effect_id` em `read_threads`.
-- ID ausente nas notas do repositório ou texto de substituição acima de 500 caracteres descarta somente aquela operação.
-- `read_threads.result` guarda `applied` e `discarded`; cada descarte contém a operação e seu motivo.
+O primeiro turno concluído com sucesso encerra a rodada. A resposta final não precisa conter um bloco JSON.
+O pedido orienta terminar com uma frase curta que informa quantas fichas e páginas foram gravadas.
+Erro da thread, interação pendente ou prazo vencido encerram a rodada com falha, pela rotina existente de parada.
+As gravações aceitas pela API permanecem mesmo se uma escrita posterior for recusada ou a rodada falhar.
+A rodada não aplica operações sobre notas soltas. A tabela de notas, `forget` e a regra de `route_memory` permanecem iguais.
 
 Depois da conclusão ou falha, `sync` arquiva a thread pelo caminho existente, inclusive quando o recibo chega depois da falha.
 `dispatch` informa as transições do ciclo em `notes_dispatched`, `notes_completed` e `notes_failed`.
