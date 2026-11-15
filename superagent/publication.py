@@ -11,6 +11,17 @@ from .worker_summary import FINAL_TEXT_LIMIT, bounded_text
 KINDS = ("comment", "push", "pr")
 
 
+def review_payload(config):
+    return asdict(
+        replace(
+            config.bb,
+            provider=config.review.provider,
+            model=config.review.model,
+            reasoning_level=config.review.reasoning_level,
+        )
+    )
+
+
 def enqueue(db, task_id, kind, key, payload, depends_on=None):
     effect_id = str(uuid4())
     now = datetime.now(UTC).isoformat()
@@ -271,20 +282,7 @@ def create_deliveries(db, api):
                                 **payload,
                                 "title": task["title"],
                                 "base": base,
-                                **(
-                                    {
-                                        "review": asdict(
-                                            replace(
-                                                api.config.bb,
-                                                provider=api.config.review.provider,
-                                                model=api.config.review.model,
-                                                reasoning_level=api.config.review.reasoning_level,
-                                            )
-                                        )
-                                    }
-                                    if api.config.review is not None
-                                    else {}
-                                ),
+                                **({"review": review_payload(api.config)} if api.config.review is not None else {}),
                                 "body": (
                                     f"Closes #{task['number']}\n\n"
                                     + (

@@ -1,6 +1,5 @@
 import json
 import re
-from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -127,14 +126,7 @@ def request_review(db, config, event, task):
             'review',
             {
                 'commit': task['last_delivered_commit'],
-                'review': asdict(
-                    replace(
-                        config.bb,
-                        provider=config.review.provider,
-                        model=config.review.model,
-                        reasoning_level=config.review.reasoning_level,
-                    )
-                ),
+                'review': publication.review_payload(config),
             },
             event.number,
             requester=event.author,
@@ -145,14 +137,10 @@ def request_review(db, config, event, task):
 
 
 def reserve(db, task_id, kind, payload, pr_number, *, requester=None, focus=None, key=None):
-    previous = (
-        db.execute(
-            'SELECT effect_id FROM read_threads WHERE task_id = ? AND type = ? ORDER BY rowid DESC LIMIT 1',
-            (task_id, kind),
-        ).fetchone()
-        if requester
-        else None
-    )
+    previous = db.execute(
+        'SELECT effect_id FROM read_threads WHERE task_id = ? AND type = ? ORDER BY rowid DESC LIMIT 1',
+        (task_id, kind),
+    ).fetchone()
     effect_id = publication.enqueue(db, task_id, 'read_spawn', key or f'read:{kind}:spawn', payload['review'])
     db.execute(
         '''INSERT INTO read_threads (effect_id, type, task_id, commit_sha, pr_number, state, requester, focus, previous_id)
