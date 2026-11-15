@@ -339,15 +339,18 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
         db.row_factory = sqlite3.Row
         for table in ('router_decisions', 'tasks'):
             db.execute(f'ALTER TABLE {table} DROP COLUMN memory')
+        db.execute('ALTER TABLE read_threads DROP COLUMN write_token_hash')
         db.execute('PRAGMA user_version = 33')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
     assert before['router_decisions'] and before['tasks'] and before['task_records'] and before['subject_versions']
     with closing(store.connect(memory_data)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 34
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             after = [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')]
             if table in ('router_decisions', 'tasks'):
                 assert all(row.pop('memory') == '[]' for row in after)
+            if table == 'read_threads':
+                assert all(row.pop('write_token_hash') is None for row in after)
             assert after == before[table]
