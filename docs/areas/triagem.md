@@ -186,6 +186,13 @@ Sem devolução, o contexto não muda. O prompt orienta o router a reavaliar o p
 Se a decisão for inválida novamente, haverá outro aviso e será possível executar `requeue` outra vez.
 Sem triagem entre dois comandos, o segundo `requeue` é recusado. Não há nova tentativa automática de decisão inválida.
 
+### Resultado do passo
+
+O resultado contém `conversations_decided` por ação, `conversations_failed` com conversa e erro, `limit_reached` e `questions_published`.
+`limit_reached` é `cycle`, `daily` ou nulo. `questions_published` conta recibos de perguntas confirmados, incluindo comentários adotados.
+`invalid_notices_published` conta os recibos de avisos de decisão inválida, também incluindo comentários adotados.
+Falhas retornam código 1 após processar as demais conversas. O laço `run` continua com os próximos passos e ciclos.
+
 ## Configuração
 
 As dependências do SDK pertencem ao grupo opcional `router`. Instale com `uv sync --frozen --group router`.
@@ -250,7 +257,7 @@ As demais conversas continuam após falhas de execução ou de gravação de uma
 `router_decisions` guarda conversa, ação, motivo, pergunta, modelo, momento UTC, erro, recibo e erro de publicação.
 `router_decision_events` permite várias decisões por evento, sem repetir o par evento/decisão.
 A decisão, os vínculos e a mudança dos eventos são gravados na mesma transação.
-Um evento decidido só volta à fila pelo comando `requeue`, nas condições descritas abaixo.
+Um evento decidido só volta à fila pelo comando `requeue`, nas condições de [nova triagem com requeue](#nova-triagem-com-requeue).
 O arquivo adjacente `<banco>.router.lock` serializa ciclos de `route`, incluindo publicação, para preservar limites e recibos entre processos.
 A trava não mantém uma transação SQLite durante chamadas externas. A saída do processo libera a trava; o arquivo permanece.
 
@@ -271,13 +278,6 @@ Depois de uma decisão gravada, uma nova sequência pode gerar outro aviso.
 Avisos pendentes continuam sendo reconciliados durante a espera da conversa e quando o limite impede chamadas ao modelo.
 O comentário publicado recebe `ignored/self` na ingestão.
 A resposta posterior do autor, sem menção, fica pendente; a próxima triagem recebe também a pergunta e a decisão anterior.
-
-### Resultado do passo
-
-O resultado contém `conversations_decided` por ação, `conversations_failed` com conversa e erro, `limit_reached` e `questions_published`.
-`limit_reached` é `cycle`, `daily` ou nulo. `questions_published` conta recibos de perguntas confirmados, incluindo comentários adotados.
-`invalid_notices_published` conta os recibos de avisos de decisão inválida, também incluindo comentários adotados.
-Falhas retornam código 1 após processar as demais conversas. O laço `run` continua com os próximos passos e ciclos.
 
 ## Onde está no código
 

@@ -4,7 +4,7 @@
 
 A memória guarda o que o time já fez no repositório, para a triagem e os workers decidirem com contexto.
 Ela tem três camadas: uma ficha por tarefa mesclada, uma página por assunto com o estado atual, e um índice dos assuntos.
-Só a rodada de notas escreve. O router, o worker que implementa e o revisor leem.
+Só a rodada de notas escreve as fichas e as páginas de assunto. O router, o worker que implementa e o revisor leem.
 
 ## Como funciona hoje
 
@@ -115,29 +115,7 @@ O tenant é a instalação do núcleo, sem cadastro adicional.
 - `/memory/search?q=<texto>`: até cinco tarefas, pela mesma busca por palavras de `search_tasks`.
   Cada resultado contém `repository`, `issue`, `title`, `state`, `closed_reason` e `pr_number`.
 
-Em cada máquina de worker, instale o script executável numa pasta do PATH. A máquina precisa de shell e `curl`:
-
-```sh
-mkdir -p "$HOME/.local/bin" "$HOME/.config/superagent"
-install -m 755 deploy/worker/memoria "$HOME/.local/bin/memoria"
-export PATH="$HOME/.local/bin:$PATH"
-printf '%s\n' 'SUPERAGENT_MEMORY_URL=https://nucleo.exemplo' > "$HOME/.config/superagent/memoria.env"
-```
-
-`SUPERAGENT_MEMORY_URL` define o endereço base do servidor, sem `/memory`.
-Se a variável não existir, o comando lê `~/.config/superagent/memoria.env`.
-`SUPERAGENT_MEMORY_READ_TOKEN` fornece a credencial quando definida no ambiente do worker.
-Se ela não existir, o comando carrega `~/.config/superagent/infisical.env`, com a identidade de máquina e `INFISICAL_PROJECT_ID`.
-Nesse caso, a máquina também precisa do CLI Infisical e de uma identidade autorizada a ler o segredo em `prod`.
-O script exporta as variáveis desse arquivo e executa:
-
-```sh
-infisical login --method=universal-auth --silent --plain
-infisical secrets get SUPERAGENT_MEMORY_READ_TOKEN --projectId "$INFISICAL_PROJECT_ID" --env prod --plain --silent
-```
-
-O script captura o resultado do login em `INFISICAL_TOKEN` e captura o segredo, sem imprimir as credenciais.
-O núcleo e o worker devem usar a mesma credencial. Não grave valores de segredo no repositório.
+O worker consulta a API com o comando `memoria`; a instalação está em [Configuração](#comando-memoria-nas-máquinas-de-worker).
 
 ```sh
 memoria index
@@ -275,6 +253,32 @@ every_merged_tasks = 3
 ```
 
 `every_merged_tasks` deve ser um inteiro maior que zero. Sem `[notes]` ou sem `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o núcleo não cria rodadas.
+
+### Comando `memoria` nas máquinas de worker
+
+Em cada máquina de worker, instale o script executável numa pasta do PATH. A máquina precisa de shell e `curl`:
+
+```sh
+mkdir -p "$HOME/.local/bin" "$HOME/.config/superagent"
+install -m 755 deploy/worker/memoria "$HOME/.local/bin/memoria"
+export PATH="$HOME/.local/bin:$PATH"
+printf '%s\n' 'SUPERAGENT_MEMORY_URL=https://nucleo.exemplo' > "$HOME/.config/superagent/memoria.env"
+```
+
+`SUPERAGENT_MEMORY_URL` define o endereço base do servidor, sem `/memory`.
+Se a variável não existir, o comando lê `~/.config/superagent/memoria.env`.
+`SUPERAGENT_MEMORY_READ_TOKEN` fornece a credencial quando definida no ambiente do worker.
+Se ela não existir, o comando carrega `~/.config/superagent/infisical.env`, com a identidade de máquina e `INFISICAL_PROJECT_ID`.
+Nesse caso, a máquina também precisa do CLI Infisical e de uma identidade autorizada a ler o segredo em `prod`.
+O script exporta as variáveis desse arquivo e executa:
+
+```sh
+infisical login --method=universal-auth --silent --plain
+infisical secrets get SUPERAGENT_MEMORY_READ_TOKEN --projectId "$INFISICAL_PROJECT_ID" --env prod --plain --silent
+```
+
+O script captura o resultado do login em `INFISICAL_TOKEN` e captura o segredo, sem imprimir as credenciais.
+O núcleo e o worker devem usar a mesma credencial. Não grave valores de segredo no repositório.
 
 ## Falhas e limites
 
