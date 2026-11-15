@@ -39,7 +39,7 @@ configs:
 
 secrets:
   GIT_AUTH_TOKEN:
-    environment: SUPERAGENT_GITHUB_TOKEN
+    environment: SUPERAGENT_BUILD_TOKEN
 
 volumes:
   bb_maquina:

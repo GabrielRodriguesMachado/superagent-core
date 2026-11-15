@@ -26,6 +26,8 @@ def test_vps_compose_references_scripts():
 
 def test_vps_compose_uses_environment_references_for_secrets():
     compose = (DEPLOY / 'compose.yml').read_text()
+    environment = compose.split('    environment:\n', 1)[1].split('    configs:\n', 1)[0]
+    assert 'SUPERAGENT_BUILD_TOKEN' not in environment
     for name in (
         'BB_BOOTSTRAP_B64',
         'SUPERAGENT_GITHUB_TOKEN',
@@ -33,10 +35,10 @@ def test_vps_compose_uses_environment_references_for_secrets():
         'SUPERAGENT_WEBHOOK_SECRET',
         'SUPERAGENT_MEMORY_READ_TOKEN',
     ):
-        values = re.findall(rf'^[ \t]*{name}:[ \t]*(.*)$', compose, re.MULTILINE)
+        values = re.findall(rf'^[ \t]*{name}:[ \t]*(.*)$', environment, re.MULTILINE)
         assert values == [f'${{{name}:-}}'], name
     assert '      secrets: [GIT_AUTH_TOKEN]' in compose.splitlines()
-    assert '\nsecrets:\n  GIT_AUTH_TOKEN:\n    environment: SUPERAGENT_GITHUB_TOKEN\n' in compose
+    assert '\nsecrets:\n  GIT_AUTH_TOKEN:\n    environment: SUPERAGENT_BUILD_TOKEN\n' in compose
 
 
 def test_vps_compose_uses_environment_reference_for_commit():
