@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 
 
 SCHEMA_V1 = """
@@ -752,6 +752,24 @@ COMMIT;
 """
 
 
+MIGRATION_V33 = """
+BEGIN IMMEDIATE;
+CREATE TABLE task_records (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+    effect_id TEXT NOT NULL REFERENCES read_threads(effect_id),
+    data TEXT NOT NULL
+);
+CREATE TABLE subject_versions (
+    repository TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    effect_id TEXT NOT NULL REFERENCES read_threads(effect_id),
+    data TEXT
+);
+PRAGMA user_version = 33;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -875,6 +893,9 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V32)
             db.execute("PRAGMA foreign_keys = ON")
+            version = 32
+        if version == 32:
+            db.executescript(MIGRATION_V33)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

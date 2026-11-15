@@ -220,6 +220,8 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
             db.execute(f'ALTER TABLE router_failures DROP COLUMN {column}')
         db.execute('DROP TABLE webhook_deliveries')
         db.execute('ALTER TABLE tasks DROP COLUMN pr_read_pending')
+        db.execute('DROP TABLE task_records')
+        db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('PRAGMA user_version = 23')
@@ -248,7 +250,7 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(
                 tables
-            ) | {'webhook_deliveries', 'read_threads'}
+            ) | {'webhook_deliveries', 'read_threads', 'task_records', 'subject_versions'}
             for table in tables:
                 assert [
                     tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')
