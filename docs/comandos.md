@@ -1,0 +1,79 @@
+# Comandos
+
+Todos os comandos são subcomandos de `python -m superagent.cli`. Exemplo: `uv run python -m superagent.cli tasks --database superagent.sqlite3`.
+Os comandos que leem a configuração recebem `--config`. Os comandos que abrem o banco recebem `--database`.
+
+| Comando | O que faz | Detalhes |
+| --- | --- | --- |
+| `run` | Executa os passos em laço. | [Laço contínuo](areas/laco-continuo.md) |
+| `ingest` | Executa um ciclo de ingestão. | [Ingestão e webhook](areas/ingestao-e-webhook.md) |
+| `route` | Executa um ciclo de triagem pelo router. | [Triagem](areas/triagem.md) |
+| `sync` | Captura planos, confere aprovações e arquiva threads de tarefas encerradas. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
+| `dispatch` | Executa um ciclo de despacho ao BB e envia os efeitos pendentes. | [Despacho](areas/despacho.md) |
+| `triggers [--decision D]` | Lista os Triggers em JSON. `D` é `candidate`, `ignored` ou `router_pending`. | [Ingestão e webhook](areas/ingestao-e-webhook.md) |
+| `tasks [--format json\|text]` | Lista as tarefas, só leitura. | [Despacho](areas/despacho.md#consulta-das-tarefas) |
+| `effects TASK_ID` | Lista os efeitos de uma tarefa em JSON. | [Despacho](areas/despacho.md) |
+| `plans` | Lista as revisões de plano mais recentes em JSON. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
+| `deliveries [--state S]` | Lista as entregas de webhook, só leitura. | [Ingestão e webhook](areas/ingestao-e-webhook.md#comando-deliveries) |
+| `usage` | Lista tokens e custo estimado, só leitura. | [Custo e uso](areas/custo-e-uso.md#comando-usage) |
+| `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
+| `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
+| `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
+| `requeue NÚMERO --requester LOGIN` | Devolve à triagem eventos ignorados ou com decisão inválida. | [Triagem](areas/triagem.md#nova-triagem-com-requeue) |
+| `notes` | Lista as notas soltas em JSON, só leitura. | [Memória](areas/memoria.md) |
+| `forget NOTE_ID --requester LOGIN` | Remove uma nota solta, com auditoria. | [Memória](areas/memoria.md) |
+| `version` | Informa o commit em execução. | [Abaixo](#version) |
+
+`approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
+Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
+
+## retry
+
+`retry EFFECT_ID --requester LOGIN` exige um login em `allowed_authors` e um efeito em `uncertain`.
+Para `spawn`, o comando procura o recibo pelo título da thread, incluindo threads arquivadas:
+
+- Uma correspondência: grava o recibo e `accepted`, sem reenvio.
+- Múltiplas correspondências ou falha na consulta: recusa e mantém `uncertain`, com o motivo.
+- Nenhuma correspondência: muda para `pending`, registrando solicitante e data. O próximo `dispatch` envia o efeito.
+
+Para `tell`, `retry` confere a fila e o log antes de liberar o envio.
+Um marcador encontrado grava `accepted`; sem marcador, grava `pending`, solicitante e data.
+Se a consulta falhar, mantém `uncertain` e recusa a nova tentativa.
+
+Para `comment`, `push` e `pr`, `retry` também confere o recibo antes de liberar o envio.
+Um recibo encontrado grava `accepted`. Sem recibo, grava `pending`, solicitante e data.
+Uma falha na consulta mantém `uncertain`. O comando respeita o prazo de limite da API.
+
+## recover
+
+Para recuperar uma falha de provisionamento, corrija a causa e execute:
+
+```sh
+.venv/bin/python -m superagent.cli recover TASK_ID --requester alice --config config.toml --database superagent.sqlite3
+```
+
+O solicitante precisa estar em `allowed_authors`.
+O comando exige tarefa aberta com thread em `error`, sem evento `turn/started` no log.
+Tarefa inexistente, encerrada, sem thread ou com turno iniciado é recusada, sem criar efeito.
+Outra recuperação ainda não aceita também impede o comando.
+O comando grava um efeito `tell` pendente com o pedido original completo e o marcador do efeito novo.
+Ele reconstrói o mesmo pedido que o spawn enviaria agora, usando a máquina e a política de aprovação da tarefa.
+O próximo `dispatch` envia pela fila do BB; `recover` não envia mensagens.
+Em `before_code`, o envio usa `--plan`; em `at_pr`, não usa plano.
+A mensagem refaz o provisionamento. O BB não reenvia o pedido original do spawn.
+O efeito usa os estados, recibos por marcador, reconciliação e `retry` existentes de `tell`.
+Se a thread falhar novamente antes do primeiro turno, `sync` relata a falha e outra recuperação pode ser solicitada.
+O comando retorna JSON e usa os mesmos códigos de saída de `retry`.
+
+## version
+
+O comando `version` informa o commit fornecido pela variável de ambiente `SUPERAGENT_COMMIT`:
+
+```sh
+SUPERAGENT_COMMIT=abc123 .venv/bin/python -m superagent.cli version
+```
+
+A saída contém uma única linha JSON: `{"commit": "abc123"}`.
+Sem a variável, ou com ela vazia, a saída é `{"commit": null}`.
+O comando não exige `--config` nem `--database`, não abre banco e não faz chamadas de rede.
+Ele lê somente a variável; não consulta o git. O ambiente de execução deve fornecer o valor do commit implantado.

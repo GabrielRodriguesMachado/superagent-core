@@ -43,8 +43,7 @@ uv run python -m superagent.cli run --config config.toml --database superagent.s
 Antes de rodar, ajuste o `config.toml`: o repositório, a conta do agente, os autores permitidos,
 o modo de aprovação, a política do GitHub, o projeto e a máquina do BB.
 Defina no ambiente a variável `SUPERAGENT_GITHUB_TOKEN`, com o token da conta do agente.
-As chaves do router estão em [triagem](docs/areas/triagem.md#configuração) e as da memória em [memória](docs/areas/memoria.md#configuração).
-As outras chaves e variáveis estão na seção "Configuração" de cada arquivo de [docs/areas/](docs/areas/) e em [docs/referencia-antiga.md](docs/referencia-antiga.md).
+As chaves e as variáveis de ambiente estão em [docs/configuracao.md](docs/configuracao.md).
 
 O comando `run` executa o ciclo completo (ler eventos, triar, sincronizar e despachar) e espera 60 segundos entre um ciclo e o seguinte.
 
@@ -54,8 +53,12 @@ Para instalar em um servidor, veja [deploy/vps/README.md](deploy/vps/README.md).
 
 | Onde | O que tem |
 | --- | --- |
-| [docs/areas/](docs/areas/) | Um arquivo por área do sistema, com o comportamento de hoje. Comece por [revisão automática](docs/areas/revisao-automatica.md). |
-| [docs/referencia-antiga.md](docs/referencia-antiga.md) | O texto do README anterior, em transição. As áreas que ainda não têm arquivo próprio estão aqui. |
+| [docs/uso.md](docs/uso.md) | Como pedir trabalho pelo GitHub: pedido, plano, entrega, revisão e merge. |
+| [docs/operacao.md](docs/operacao.md) | Instalar, manter em execução e agir quando uma tarefa para. |
+| [docs/configuracao.md](docs/configuracao.md) | Chaves do TOML e variáveis de ambiente. |
+| [docs/comandos.md](docs/comandos.md) | Os comandos do CLI. |
+| [docs/arquitetura.md](docs/arquitetura.md) | Princípios, componentes, ciclo e mapa dos módulos. |
+| [docs/areas/](docs/areas/) | Um arquivo por área do sistema, com o comportamento de hoje. |
 | [deploy/vps/README.md](deploy/vps/README.md) | Implantação na VPS. |
 | [AGENTS.md](AGENTS.md) | Regras para agentes que alteram este repositório. |
 | [evals/](evals/) | Avaliações da triagem e da busca de tarefas relacionadas. |

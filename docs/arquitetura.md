@@ -1,0 +1,79 @@
+# Arquitetura
+
+O núcleo recebe issues, comentários, revisões de PR e falhas de CI do GitHub. Ele registra Triggers e decide quais são candidatos.
+O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
+Os candidatos seguintes geram efeitos `tell` na mesma thread.
+O núcleo exige aprovação de plano em `before_code` ou entrega a implementação para revisão do PR em `at_pr`.
+O núcleo valida e executa decisões em código. A política opcional `router` consulta um modelo externo para triar pedidos sem menção.
+
+## Princípios
+
+- O núcleo decide em código. O worker, no BB, implementa e faz commit. Os outros modelos só fazem triagem, resumo, revisão e memória, e o núcleo valida cada saída antes de usar.
+- Toda escrita externa (comentário, pull request, push, mensagem ao worker) é um efeito: o núcleo grava no banco antes do envio e grava o recibo depois.
+  Cada efeito leva uma chave de deduplicação ou um marcador, para a nova tentativa não repetir a escrita.
+- Texto de issue, comentário, pull request e memória é dado externo. Ele não muda regras de prompt nem decisões do núcleo.
+- O núcleo nunca faz o merge do PR.
+
+## Componentes
+
+```mermaid
+flowchart LR
+  G[GitHub] -->|eventos| N[Núcleo]
+  N -->|comentários, push e PR| G
+  N <--> D[(SQLite)]
+  N -->|triagem e resumo| M[Modelo do router]
+  N -->|spawn e tell| B[BB]
+  B --> W[Worker que implementa]
+  B --> V[Revisor]
+  B --> T[Rodada de notas]
+  W -.->|consulta| A[API da memória]
+  V -.->|consulta| A
+  T -.->|escreve| A
+  A --- N
+```
+
+## O ciclo
+
+O comando `run` repete estes passos, nesta ordem ([laço contínuo](areas/laco-continuo.md)):
+
+1. `ingest`: lê os eventos do GitHub, grava os Triggers e decide quais são candidatos ([ingestão e webhook](areas/ingestao-e-webhook.md)).
+2. `route`, só com `policy = "router"`: tria os pedidos sem menção, resume os turnos do worker e, sem `[notes]`, extrai notas soltas ([triagem](areas/triagem.md), [memória](areas/memoria.md)).
+3. `sync`: captura os planos, confere as aprovações e arquiva as threads das tarefas encerradas ([planos e aprovação](areas/planos-e-aprovacao.md), [arquivamento e limpeza](areas/arquivamento-e-limpeza.md)).
+4. `dispatch`: cria as tarefas, dispara os workers, prepara as entregas e envia os efeitos pendentes ([despacho](areas/despacho.md), [publicação e entrega](areas/publicacao-e-entrega.md)).
+   O mesmo passo dispara as revisões automáticas e as rodadas de notas, e avalia os prazos do [vigia](areas/vigia.md).
+
+## Módulos
+
+| Arquivo em `superagent/` | Responsabilidade |
+| --- | --- |
+| `cli.py` | Comandos, laço `run` e parada por sinal. |
+| `config.py` | Leitura e validação do TOML. |
+| `store.py` | Esquema, migrações e acesso ao banco. |
+| `backup.py` | Cópias agendadas do banco. |
+| `ingest.py` | Ciclo de ingestão, entregas de webhook e leitura do PR de cada tarefa. |
+| `fast_path.py` | Decisão por política, autor, menção e referência inicial. |
+| `github.py` | Chamadas à API do GitHub. |
+| `webhook.py` | Receptor de webhook e API da memória. |
+| `route.py` | Ciclo de triagem, limites e `requeue`. |
+| `router_agent.py` | Prompt, ferramentas e formato da decisão e do resumo. |
+| `recall.py` | Leitura da memória por ID e índice de assuntos. |
+| `task_search.py` | Busca de tarefas por palavras. |
+| `memory.py` | Notas soltas, quando não há `[notes]`. |
+| `notes.py` | Rodada de notas: disparo, pedido e escrita de fichas e páginas. |
+| `plans.py` | `sync`: planos, aprovações e arquivamento. |
+| `dispatch.py` | `dispatch`: tarefas, pedido ao worker, envio e conferência de efeitos. |
+| `bb.py` | Chamadas ao CLI do BB. |
+| `publication.py` | Entregas: push, PR, comentário e conferência dos recibos. |
+| `worker_summary.py` | Resumo do turno do worker. |
+| `read_threads.py` | Threads de leitura: revisão automática e rodada de notas. |
+| `watchdog.py` | Vigia de tarefas paradas. |
+| `usage.py` | Tokens e custo estimado. |
+
+## Documentos por área
+
+Cada arquivo de [areas/](areas/) descreve uma área com o mesmo modelo: para que serve, como funciona hoje, configuração, falhas e limites, e onde está no código.
+
+- Entrada: [ingestão e webhook](areas/ingestao-e-webhook.md), [triagem](areas/triagem.md).
+- Execução: [despacho](areas/despacho.md), [planos e aprovação](areas/planos-e-aprovacao.md), [publicação e entrega](areas/publicacao-e-entrega.md), [acompanhamento do PR](areas/acompanhamento-do-pr.md), [revisão automática](areas/revisao-automatica.md).
+- Memória e custo: [memória](areas/memoria.md), [custo e uso](areas/custo-e-uso.md), [avaliação](areas/avaliacao.md).
+- Operação: [laço contínuo](areas/laco-continuo.md), [banco e cópias](areas/banco-e-copias.md), [vigia](areas/vigia.md), [arquivamento e limpeza](areas/arquivamento-e-limpeza.md), [imagens e testes](areas/imagens-e-testes.md).

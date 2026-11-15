@@ -36,7 +36,7 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 
 ## Documentação e segredos
 
-- Mudança de comportamento entra no arquivo da área, em `docs/areas/`. Se a área ainda não tem arquivo, a mudança entra na seção dela em `docs/referencia-antiga.md`. Uma área nova, sem arquivo e sem seção, ganha um arquivo `docs/areas/<área>.md`.
+- Mudança de comportamento entra no arquivo da área, em `docs/areas/`. Uma área nova ganha um arquivo `docs/areas/<área>.md`. Chave de configuração nova entra também em `docs/configuracao.md`, e comando novo em `docs/comandos.md`.
 - A documentação descreve o estado atual: como funciona agora. Não conte o que mudou, nem migrações, nem versões do banco. O histórico fica nos pull requests.
 - O `README.md` é a porta de entrada e tem no máximo 150 linhas. Ele só muda quando muda a visão geral do fluxo, o primeiro uso ou o mapa dos documentos.
 - Nenhum valor de segredo entra no repositório, em teste, em log ou em mensagem de erro.
