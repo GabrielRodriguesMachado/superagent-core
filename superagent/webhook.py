@@ -12,6 +12,7 @@ from threading import Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import auth, notes
+from .page import handle as handle_page
 from .recall import current_subjects, issue_record, search_tasks, task_documents
 from .store import connect
 
@@ -71,6 +72,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith('/api/') and urlsplit(self.path).path != '/api/me':
+            handle_page(self)
+            return
         if self.path.startswith(('/auth/', '/api/')):
             auth.handle(self)
             return

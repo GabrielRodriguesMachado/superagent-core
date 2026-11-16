@@ -28,6 +28,18 @@ def cookie_value(handler, name):
     return cookies[name].value if name in cookies else ''
 
 
+def session_login(db, handler):
+    token_hash = hashlib.sha256(cookie_value(handler, 'superagent_session').encode()).hexdigest()
+    session = db.execute('SELECT * FROM sessions WHERE token_hash = ?', (token_hash,)).fetchone()
+    if (
+        session is not None
+        and datetime.fromisoformat(session['expires_at']) > datetime.now(UTC)
+        and session['login'].casefold() in {author.casefold() for author in handler.server.allowed_authors}
+    ):
+        return session['login']
+    return None
+
+
 def handle(handler):
     server = handler.server
     if not server.oauth_client_id or not server.oauth_client_secret:
@@ -49,17 +61,12 @@ def handle(handler):
         elif route == ('GET', '/auth/callback'):
             callback(handler, parse_qs(url.query))
         elif route == ('GET', '/api/me'):
-            token_hash = hashlib.sha256(cookie_value(handler, 'superagent_session').encode()).hexdigest()
             with closing(connect(server.database)) as db:
-                session = db.execute('SELECT * FROM sessions WHERE token_hash = ?', (token_hash,)).fetchone()
-            if (
-                session is None
-                or datetime.fromisoformat(session['expires_at']) <= datetime.now(UTC)
-                or session['login'].casefold() not in {author.casefold() for author in server.allowed_authors}
-            ):
+                login = session_login(db, handler)
+            if login is None:
                 handler.respond_json(401)
             else:
-                handler.respond_json(200, {'login': session['login']})
+                handler.respond_json(200, {'login': login})
         elif route == ('POST', '/auth/logout'):
             token_hash = hashlib.sha256(cookie_value(handler, 'superagent_session').encode()).hexdigest()
             with closing(connect(server.database)) as db, db:

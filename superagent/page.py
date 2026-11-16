@@ -1,0 +1,240 @@
+import json
+import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from .auth import session_login
+from .recall import current_subjects, issue_record
+from .task_search import search_tasks, task_documents
+
+
+def task_items(db, repositories, task_id=None):
+    return [
+        dict(row)
+        for row in db.execute(
+            """SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue,
+                      COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
+                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+                      origin.author AS requester, tasks.created_at, tasks.closed_at, tasks.closed_reason,
+                      tasks.pr_number,
+                      CASE WHEN tasks.closed_at IS NOT NULL THEN
+                               CASE WHEN tasks.closed_reason = 'merged' THEN 'merged' ELSE 'closed' END
+                           WHEN tasks.approval = 'before_code' AND plan.revision IS NOT NULL
+                               AND plan.approval_state IS NOT 'accepted' THEN 'plan_pending'
+                           WHEN tasks.pr_number IS NOT NULL THEN 'pr_open'
+                           ELSE 'working' END AS stage
+               FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+               JOIN triggers AS origin ON origin.identity = tasks.trigger_id
+               LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
+                   AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
+               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?))
+                   AND (? IS NULL OR tasks.id = ?)
+               ORDER BY tasks.created_at DESC, tasks.rowid DESC""",
+            (json.dumps(repositories), task_id, task_id),
+        )
+    ]
+
+
+def task_detail(db, repositories, task_id):
+    items = task_items(db, repositories, task_id)
+    if not items:
+        return None
+    task = items[0]
+    task['events'] = [
+        dict(row)
+        for row in db.execute(
+            '''SELECT triggers.kind, triggers.author, triggers.title, triggers.body, triggers.created_at
+               FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
+               WHERE lower(conversations.repository) = ? AND conversations.number IN (?, ?)
+               ORDER BY triggers.created_at, triggers.rowid''',
+            (task['repository'], task['issue'], task['pr_number']),
+        )
+    ]
+    task['plans'] = [
+        dict(row)
+        for row in db.execute(
+            '''SELECT revision, plan, approval_state, approver FROM plan_revisions
+               WHERE task_id = ? ORDER BY revision''',
+            (task_id,),
+        )
+    ]
+    return task
+
+
+def subject_parts(db, repositories):
+    parts = current_subjects(db, repositories)
+    for part in parts:
+        metadata = db.execute(
+            '''SELECT read_threads.dispatched_at AS written_at,
+                      (SELECT COUNT(*) FROM subject_versions WHERE repository = ? AND slug = ?) AS versions
+               FROM subject_versions JOIN read_threads USING (effect_id)
+               WHERE subject_versions.repository = ? AND slug = ?
+               ORDER BY subject_versions.rowid DESC LIMIT 1''',
+            (part['repository'], part['slug'], part['repository'], part['slug']),
+        ).fetchone()
+        part.update(metadata)
+    return parts
+
+
+def index_item(part):
+    return {key: part[key] for key in ('repository', 'slug', 'title', 'description', 'written_at', 'versions')} | {
+        'records': len(part['issues'])
+    }
+
+
+def subject_detail(db, repositories, slug):
+    parts = []
+    for part in subject_parts(db, repositories):
+        if part['slug'] != slug:
+            continue
+        part['records'] = [
+            {key: record[key] for key in ('repository', 'issue', 'title')}
+            for issue in part['issues']
+            if issue.split('#')[0] in repositories and (record := issue_record(db, *issue.split('#'))) is not None
+        ]
+        parts.append(part)
+    return parts or None
+
+
+def subject_versions(db, repository, slug):
+    versions = []
+    for row in db.execute(
+        '''SELECT subject_versions.data, read_threads.dispatched_at
+               FROM subject_versions JOIN read_threads USING (effect_id)
+               WHERE subject_versions.repository = ? AND slug = ? ORDER BY subject_versions.rowid''',
+        (repository, slug),
+    ):
+        data = json.loads(row['data']) if row['data'] is not None else None
+        versions.append(
+            {key: data[key] if data is not None else None for key in ('title', 'description', 'state', 'evidence')}
+            | {'written_at': row['dispatched_at'], 'removed': data is None}
+        )
+    return versions or None
+
+
+def record_items(db, repositories):
+    return [
+        dict(row)
+        for row in db.execute(
+            '''SELECT lower(conversations.repository) AS repository, conversations.number AS issue,
+                      COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
+                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+                      tasks.pr_number, tasks.closed_at
+               FROM task_records JOIN tasks ON tasks.id = task_records.task_id
+               JOIN conversations ON conversations.url = tasks.conversation_url
+               JOIN triggers AS origin ON origin.identity = tasks.trigger_id
+               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?))
+               ORDER BY tasks.closed_at DESC, tasks.rowid DESC''',
+            (json.dumps(repositories),),
+        )
+    ]
+
+
+def last_round(db, repositories):
+    reading = db.execute(
+        """SELECT effect_id, dispatched_at FROM read_threads
+           WHERE type = 'notes' AND state = 'completed' AND repository IN (SELECT value FROM json_each(?))
+           ORDER BY dispatched_at DESC, rowid DESC LIMIT 1""",
+        (json.dumps(repositories),),
+    ).fetchone()
+    if reading is None:
+        return None
+    records = db.execute(
+        '''SELECT COUNT(*) FROM task_records JOIN tasks ON tasks.id = task_records.task_id
+           JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE effect_id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
+        (reading['effect_id'], json.dumps(repositories)),
+    ).fetchone()[0]
+    parts = []
+    for row in db.execute(
+        '''SELECT version.repository, version.slug, json_extract(version.data, '$.title') AS title,
+                  NOT EXISTS (SELECT 1 FROM subject_versions WHERE repository = version.repository
+                              AND slug = version.slug AND rowid < version.rowid
+                              AND effect_id != version.effect_id) AS new
+           FROM subject_versions AS version WHERE rowid IN (
+               SELECT MAX(rowid) FROM subject_versions WHERE effect_id = ?
+                 AND repository IN (SELECT value FROM json_each(?)) GROUP BY repository, slug)
+           ORDER BY version.rowid''',
+        (reading['effect_id'], json.dumps(repositories)),
+    ):
+        parts.append(dict(row) | {'new': bool(row['new'])})
+    return {'at': reading['dispatched_at'], 'records': records, 'parts': parts}
+
+
+def search(db, repositories, query):
+    result = {'tasks': [], 'parts': [], 'records': []}
+    if len(query) < 2:
+        return result
+    documents = [document for repository in repositories for document in task_documents(db, repository)]
+    for document in search_tasks(documents, query, 10):
+        result['tasks'].extend(task_items(db, repositories, document['id'].removeprefix('task:')))
+    text = query.casefold()
+    result['parts'] = [
+        index_item(part)
+        for part in subject_parts(db, repositories)
+        if any(text in part[key].casefold() for key in ('slug', 'title', 'description', 'state'))
+    ]
+    for item in record_items(db, repositories):
+        record = issue_record(db, item['repository'], item['issue'])
+        if any(
+            text in value.casefold()
+            for value in (record['title'], record['request'], record['cause'], record['change'], *record['files'])
+        ):
+            result['records'].append(item)
+    return result
+
+
+def handle(handler):
+    server = handler.server
+    url = urlsplit(handler.path)
+    path = unquote(url.path)
+    task = re.fullmatch(r'/api/tasks/([^/]+)', path)
+    subject = re.fullmatch(r'/api/memory/subjects/([a-z0-9-]+)', path)
+    versions = re.fullmatch(r'/api/memory/subjects/([^/]+)/([^/]+)/([a-z0-9-]+)/versions', path)
+    record = re.fullmatch(r'/api/memory/records/([^/]+)/([^/]+)/([1-9][0-9]*)', path)
+    if (
+        not server.oauth_client_id
+        or not server.oauth_client_secret
+        or not (
+            path in ('/api/tasks', '/api/memory/index', '/api/memory/records', '/api/memory/rounds/last', '/api/search')
+            or task
+            or subject
+            or versions
+            or record
+        )
+    ):
+        handler.respond_json(404)
+        return
+    repositories = server.repositories
+    try:
+        with closing(sqlite3.connect(Path(server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            if session_login(db, handler) is None:
+                handler.respond_json(401)
+                return
+            if path == '/api/tasks':
+                data = task_items(db, repositories)
+            elif task:
+                data = task_detail(db, repositories, task[1])
+            elif path == '/api/memory/index':
+                data = [index_item(part) for part in subject_parts(db, repositories)]
+            elif subject:
+                data = subject_detail(db, repositories, subject[1])
+            elif versions:
+                repository = (versions[1] + '/' + versions[2]).casefold()
+                data = subject_versions(db, repository, versions[3]) if repository in repositories else None
+            elif path == '/api/memory/records':
+                data = record_items(db, repositories)
+            elif record:
+                repository = (record[1] + '/' + record[2]).casefold()
+                data = issue_record(db, repository, record[3]) if repository in repositories else None
+            elif path == '/api/memory/rounds/last':
+                data = last_round(db, repositories)
+            else:
+                data = search(db, repositories, parse_qs(url.query).get('q', [''])[0])
+    except sqlite3.Error:
+        handler.respond_json(500)
+        return
+    handler.respond_json(404 if data is None else 200, data)

@@ -1,8 +1,8 @@
-# Página do time: entrada pelo GitHub
+# Página do time: entrada e leituras
 
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
-As telas e as leituras de tarefas e memória pela página não estão disponíveis.
+A API permite ler tarefas, conversas e memória dos repositórios configurados. As telas ainda não estão disponíveis.
 
 ## Configuração
 
@@ -46,6 +46,98 @@ Sem sessão válida, responde 401 em JSON.
 
 Apaga a sessão do banco, apaga o cookie e responde 204. Sem sessão, também responde 204.
 
+## Leituras da página
+
+As rotas abaixo aceitam somente `GET` e devolvem JSON.
+Sem qualquer uma das variáveis OAuth, respondem 404; sem sessão válida, respondem 401.
+Usam a mesma validação de sessão de `/api/me`, incluindo vencimento e `allowed_authors`.
+Não dependem do token de `/memory`.
+Cada requisição abre o banco somente para leitura, inclusive para validar a sessão.
+As consultas mostram apenas tarefas, fichas e partes dos repositórios configurados.
+Não há paginação, filtros adicionais, ordenação configurável, cache ou rotas de escrita da página.
+
+### GET /api/tasks
+
+Lista tarefas da criação mais recente para a mais antiga.
+Cada item contém `id`, `repository`, `issue`, `title`, `requester`, `created_at`, `closed_at`, `closed_reason`, `pr_number` e `stage`.
+`requester` é o autor do evento que originou a tarefa.
+`title` usa o último título de issue gravado; na ausência dele, usa o título do evento de origem.
+
+O estágio segue esta precedência:
+
+- `merged`: tarefa encerrada com `closed_reason = merged`.
+- `closed`: tarefa encerrada por outro motivo.
+- `plan_pending`: tarefa aberta com `approval = before_code` cuja revisão mais recente existe e não tem `approval_state = accepted`.
+- `pr_open`: outra tarefa aberta com PR.
+- `working`: outra tarefa aberta.
+
+Uma tarefa sem revisão de plano segue as regras de PR e trabalho.
+
+### GET /api/tasks/<id>
+
+Devolve os campos da lista e acrescenta `events` e `plans`.
+Tarefa inexistente ou de repositório não configurado responde 404.
+
+`events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
+Cada evento contém `kind`, `author`, `title`, `body` e `created_at`.
+`plans` contém `revision`, `plan`, `approval_state` e `approver`, por revisão crescente.
+
+### GET /api/memory/index
+
+Devolve o conteúdo de `/memory/index`: `repository`, `slug`, `title`, `description` e `records` por parte atual.
+Acrescenta `written_at` e `versions`.
+`written_at` é o horário de disparo da rodada que gravou a versão atual.
+`versions` conta todas as versões da parte, incluindo remoções.
+
+### GET /api/memory/subjects/<slug>
+
+Devolve as partes atuais do assunto, como `/memory/subjects/<slug>`.
+Cada parte contém `repository`, `slug`, `title`, `description`, `state`, `issues` e `records`.
+Acrescenta `evidence`, `written_at` e `versions`.
+`issues` preserva as referências gravadas; `records` contém somente fichas dos repositórios configurados.
+Sem parte atual no grupo, responde 404.
+
+### GET /api/memory/subjects/<dono>/<repositório>/<slug>/versions
+
+Lista todas as versões da parte, na ordem de gravação, da mais antiga para a mais nova.
+Cada versão contém `title`, `description`, `state`, `evidence`, `written_at` e `removed`.
+Na remoção, `removed` é verdadeiro e os quatro campos de conteúdo são nulos.
+A remoção permanece no histórico, mas retira a parte das consultas atuais.
+Parte sem histórico ou de repositório não configurado responde 404.
+
+### GET /api/memory/records
+
+Lista fichas pelo encerramento da tarefa, da mais recente para a mais antiga.
+Cada item contém `repository`, `issue`, `title`, `pr_number` e `closed_at`.
+
+### GET /api/memory/records/<dono>/<repositório>/<issue>
+
+Devolve o mesmo conteúdo de `/memory/records/<dono>/<repositório>/<issue>`.
+A ficha contém `request`, `cause`, `change`, `files`, `review`, `repository`, `issue`, `title` e `pr_number`.
+Ficha inexistente ou de repositório não configurado responde 404.
+
+### GET /api/memory/rounds/last
+
+Seleciona a rodada de notas concluída com disparo mais recente no grupo.
+Sem rodada concluída, responde 404.
+`at` contém o horário de disparo; `records` conta as fichas vinculadas à rodada nos repositórios configurados.
+`parts` lista as partes gravadas, com `repository`, `slug`, `title` e `new`.
+Se a rodada gravou a parte mais de uma vez, a lista usa sua última versão naquela rodada.
+`new` é verdadeiro quando a rodada criou a parte: nenhuma rodada anterior gravou uma versão dela.
+Se a mesma rodada gravar várias versões da parte nova, `new` continua verdadeiro.
+Em remoções, o título é nulo.
+
+### GET /api/search?q=...
+
+Devolve `tasks`, `parts` e `records`. Com `q` de menos de dois caracteres, as três listas ficam vazias.
+
+- `tasks`: busca existente do núcleo, limitada a dez resultados, com os campos de `/api/tasks`.
+  A busca mantém a classificação por relevância e os termos com pelo menos três caracteres.
+- `parts`: partes atuais cujo `slug`, `title`, `description` ou `state` contém o texto, sem diferenciar maiúsculas.
+  Usa os campos de `/api/memory/index`.
+- `records`: fichas cujo título, `request`, `cause`, `change` ou caminho em `files` contém o texto, sem diferenciar maiúsculas.
+  Usa os campos de `/api/memory/records`, na mesma ordem.
+
 ## Sessões
 
 O cookie contém um token aleatório. O banco guarda somente seu SHA-256, o login, a criação e o vencimento após 30 dias.
@@ -60,6 +152,8 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 ## Código e testes
 
 - `superagent/auth.py`: OAuth, cookies, consulta de identidade e sessões.
+- `superagent/page.py`: leituras autenticadas de tarefas, conversas e memória.
 - `superagent/webhook.py` e `superagent/cli.py`: servidor HTTP e configuração de partida.
 - `superagent/store.py`: esquema das sessões.
 - `tests/test_auth.py` e `tests/test_webhook.py`: cenários de autenticação, migração e conexão parada.
+- `tests/test_page.py`: leituras, autorização, isolamento por repositório e ausência de escrita.
