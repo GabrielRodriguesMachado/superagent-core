@@ -15,10 +15,12 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Linter: `uv run --frozen --all-groups ruff check .`.
 - Formatação: `uv run --frozen --all-groups ruff format --check .`.
 - Os três têm de passar antes do commit.
+- Front (Node 24, na pasta `web/`): `npm ci`, `npm run typecheck`, `npm test` e `npm run build`.
+- Se alterar o front, os checks de tipos, testes e construção também têm de passar antes do commit.
 
 ## Testes
 
-- Teste novo fica em `tests/` e roda no check `pytest`. Não crie teste de execução manual.
+- Teste novo do núcleo fica em `tests/` e roda no check `pytest`. Teste do front fica em `web/tests/` e roda com Vitest no check `web`. Não crie teste de execução manual.
 - Não use `skip` nem `xfail` para fazer a suíte passar.
 - Cada garantia nova precisa de contraprova: um caso em que a condição não vale e o resultado muda.
 - Os testes não usam rede. Use os simuladores `fake_bb` e `fake_github`.

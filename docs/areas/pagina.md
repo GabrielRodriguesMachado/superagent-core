@@ -1,8 +1,9 @@
-# Página do time: entrada e leituras
+# Página do time
 
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
-A API permite ler tarefas, conversas e memória dos repositórios configurados. As telas ainda não estão disponíveis.
+A API permite ler tarefas, conversas e memória dos repositórios configurados.
+O front em `/app/` oferece entrada, lista de tarefas e fio de uma tarefa, somente para leitura.
 
 ## Configuração
 
@@ -34,7 +35,6 @@ O token GitHub serve somente à consulta da identidade; não entra no banco, nos
 
 Se o login não pertencer a `allowed_authors`, responde 403 com o texto “Esta conta não tem acesso.”, sem criar sessão.
 Se pertencer, cria a sessão, apaga o cookie de `state` e responde 302 para `/app/`.
-Esse redirecionamento não disponibiliza uma tela em `/app/`.
 O cookie `superagent_session` recebe `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`.
 
 ### GET /api/me
@@ -79,7 +79,8 @@ Devolve os campos da lista e acrescenta `events` e `plans`.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
 `events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
-Cada evento contém `kind`, `author`, `title`, `body` e `created_at`.
+Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_approval`.
+`plan_approval` é booleano: vale verdadeiro somente quando o núcleo gravou `reason = plan_approval` no evento.
 `plans` contém `revision`, `plan`, `approval_state` e `approver`, por revisão crescente.
 
 ### GET /api/memory/index
@@ -138,6 +139,62 @@ Devolve `tasks`, `parts` e `records`. Com `q` de menos de dois caracteres, as tr
 - `records`: fichas cujo título, `request`, `cause`, `change` ou caminho em `files` contém o texto, sem diferenciar maiúsculas.
   Usa os campos de `/api/memory/records`, na mesma ordem.
 
+## Front
+
+O projeto `web/` usa React, TypeScript e Vite. A navegação usa `#/tarefas` e `#/t/<id>`;
+recarregar a página mantém a tela. O tema segue a preferência do sistema, com cores da maquete e fonte Inter Variable local.
+Até 899 px, a navegação fica no topo. Desde 900 px, fica na barra lateral com fundo próprio.
+A barra mostra o login e “Sair”, que chama `POST /auth/logout`. Essa é a única escrita da interface.
+
+Antes de mostrar dados, o front consulta `/api/me`. Com 401, mostra somente “Entrar com o GitHub”, ligado a `/auth/login`.
+Com 404 nessa consulta, mostra “A entrada de pessoas não está configurada neste núcleo.”
+Qualquer leitura com 401 volta à entrada. Durante leituras, aparece “A carregar…”.
+Nas falhas, aparece “Não foi possível ler os dados.” e “Tentar de novo”. O botão repete a leitura, sem repetição automática.
+
+### Tarefas e fio
+
+A lista consulta `/api/tasks` e separa “Abertas” e “Concluídas”, com contagens.
+Os estados são “plano à espera de aprovação”, “PR aberto”, “em andamento”, “entrou no código” e “encerrada sem merge”.
+Planos pendentes vêm primeiro nas abertas. A ordem inicial dos demais itens segue a criação mais recente.
+No desktop, os cabeçalhos ordenam Tarefa, Estado, Repositório, Pedida por e Criada, preservando a prioridade dos planos pendentes.
+Abaixo de 900 px, as tarefas aparecem em lista.
+Na lista, tabela e fio, o repositório mostra somente o nome, em fonte mono; o atributo `title` contém o nome completo.
+As datas usam o horário local no formato `16 nov, 20:17`.
+
+O fio consulta `/api/tasks/<id>` e mostra os metadados e links da issue e do PR, quando existir.
+Os eventos seguem a ordem da API. Mensagens da pessoa conectada ficam à direita, com fundo; as demais ficam à esquerda, com autor.
+Eventos `ci_failure` e `pr_conflict` aparecem como linhas curtas.
+Somente eventos com `plan_approval` verdadeiro aparecem como “plano aprovado por LOGIN”, tanto na issue quanto no PR.
+Um `/aprovar` não aceito pelo núcleo permanece como mensagem comum. O front não interpreta o comando.
+Se o primeiro evento tiver tipo `issue`, aparece como seção “Pedido”, na largura toda e sem fundo.
+O pedido começa recolhido em cerca de 12 linhas; “Mostrar tudo” expande o documento e “Mostrar menos” o recolhe.
+
+Um corpo iniciado por `Plano — revisão N` cede sua posição à caixa da revisão N, com o texto de `plans`.
+Cada revisão aparece uma vez, com seu número. O aprovador aparece somente quando `approval_state` é `accepted` e existe `approver`.
+Revisões sem comentário correspondente aparecem após os eventos, na ordem fornecida pela API, sem data inventada.
+Os corpos dos eventos e planos usam Markdown com GFM, com títulos de até 16 px.
+Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da renderização. O restante do HTML permanece como texto, sem execução.
+
+### Arquivos construídos
+
+`SUPERAGENT_WEB_DIR` define o diretório dos arquivos construídos, lido na inicialização do servidor.
+`GET /app/` serve `index.html`; `/app/assets/...` serve os assets com seus tipos de conteúdo.
+Esses arquivos são públicos e não dependem de sessão nem da configuração OAuth. Os dados continuam protegidos pela API.
+Sem a variável, `/app/` responde 404. Arquivos inexistentes, caminhos com `..` e escapes do diretório também respondem 404.
+As imagens `app` e `app-core` incluem o front construído com Node 24 e definem `SUPERAGENT_WEB_DIR=/app/web`.
+
+### Desenvolvimento
+
+Use Node 24. Na pasta `web/`, execute `npm ci` e `npm run dev`.
+Abra `/app/` no servidor do Vite. O proxy de desenvolvimento encaminha `/api` e `/auth` ao núcleo em `http://127.0.0.1:8080`.
+Inicie o núcleo com `--webhook-port 8080` e as variáveis OAuth descritas acima para usar dados reais.
+Como os cookies exigem HTTPS, use uma origem HTTPS que encaminhe `/app/`, `/api/` e `/auth/` ao Vite.
+Registre `/auth/callback` nessa origem no OAuth App. Não altere os atributos dos cookies para desenvolvimento.
+
+Execute `npm run typecheck`, `npm test` e `npm run build` para verificar tipos, cenários simulados e construção.
+A construção fica em `web/dist/`. Para servir esse resultado pelo núcleo, configure `SUPERAGENT_WEB_DIR` com seu caminho absoluto.
+O job `web` do CI executa os mesmos checks com Node 24. Os testes Vitest usam respostas simuladas, sem rede.
+
 ## Sessões
 
 O cookie contém um token aleatório. O banco guarda somente seu SHA-256, o login, a criação e o vencimento após 30 dias.
@@ -157,3 +214,6 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `superagent/store.py`: esquema das sessões.
 - `tests/test_auth.py` e `tests/test_webhook.py`: cenários de autenticação, migração e conexão parada.
 - `tests/test_page.py`: leituras, autorização, isolamento por repositório e ausência de escrita.
+- `web/src/`: telas, leituras da API, navegação e estilos.
+- `web/tests/App.test.tsx`: entrada, lista, fio e falha de leitura.
+- `tests/test_web.py`: arquivos públicos, tipos de conteúdo e limites do diretório.

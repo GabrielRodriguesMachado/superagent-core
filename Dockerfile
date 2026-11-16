@@ -11,6 +11,13 @@ RUN uv sync --frozen --no-dev --no-cache
 FROM core-deps AS app-deps
 RUN uv sync --frozen --no-dev --group router --no-cache
 
+FROM node:24-bookworm-slim AS web-build
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 COPY --from=bb-build /usr/local/bin/node /usr/local/bin/node
@@ -24,6 +31,8 @@ RUN mkdir -p "$BB_DATA_DIR" \
         ln -s "../lib/node_modules/bb-app/dist/$executable.js" "/usr/local/bin/$executable"; \
     done
 COPY superagent ./superagent
+COPY --from=web-build /web/dist /app/web
+ENV SUPERAGENT_WEB_DIR=/app/web
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "superagent.cli"]
 CMD ["--help"]
 

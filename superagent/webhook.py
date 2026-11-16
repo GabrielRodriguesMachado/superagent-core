@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import re
 import sqlite3
@@ -27,6 +28,7 @@ class WebhookServer(ThreadingHTTPServer):
         self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
         self.oauth_client_id = os.environ.get('SUPERAGENT_OAUTH_CLIENT_ID', '')
         self.oauth_client_secret = os.environ.get('SUPERAGENT_OAUTH_CLIENT_SECRET', '')
+        self.web_dir = os.environ.get('SUPERAGENT_WEB_DIR', '')
         self.allowed_authors = allowed_authors
         self.wake = wake
         db = connect(database)
@@ -72,6 +74,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith('/app/'):
+            self.serve_web()
+            return
         if self.path.startswith('/api/') and urlsplit(self.path).path != '/api/me':
             handle_page(self)
             return
@@ -132,6 +137,24 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     for item in search_tasks(documents, query, 5)
                 ]
         self.respond_json(404 if data is None else 200, data)
+
+    def serve_web(self):
+        if not self.server.web_dir:
+            self.respond(404)
+            return
+        path = unquote(urlsplit(self.path).path).removeprefix('/app/')
+        try:
+            root = Path(self.server.web_dir).resolve()
+            file = (root / (path or 'index.html')).resolve()
+            if '..' in Path(path).parts or not file.is_relative_to(root):
+                self.respond(404)
+                return
+            body = file.read_bytes()
+        except (OSError, ValueError):
+            self.respond(404)
+            return
+        content_type = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+        self.respond(200, headers=(('Content-Type', content_type),), body=body)
 
     def do_PUT(self):
         self.write_memory()
