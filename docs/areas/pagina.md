@@ -67,7 +67,7 @@ O estágio segue esta precedência:
 
 - `merged`: tarefa encerrada com `closed_reason = merged`.
 - `closed`: tarefa encerrada por outro motivo.
-- `plan_pending`: tarefa aberta cuja revisão mais recente existe e não tem `approval_state = accepted`.
+- `plan_pending`: tarefa aberta com `approval = before_code` cuja revisão mais recente existe e não tem `approval_state = accepted`.
 - `pr_open`: outra tarefa aberta com PR.
 - `working`: outra tarefa aberta.
 
@@ -123,7 +123,8 @@ Sem rodada concluída, responde 404.
 `at` contém o horário de disparo; `records` conta as fichas vinculadas à rodada nos repositórios configurados.
 `parts` lista as partes gravadas, com `repository`, `slug`, `title` e `new`.
 Se a rodada gravou a parte mais de uma vez, a lista usa sua última versão naquela rodada.
-`new` é verdadeiro quando essa versão é a primeira da parte.
+`new` é verdadeiro quando a rodada criou a parte: nenhuma rodada anterior gravou uma versão dela.
+Se a mesma rodada gravar várias versões da parte nova, `new` continua verdadeiro.
 Em remoções, o título é nulo.
 
 ### GET /api/search?q=...

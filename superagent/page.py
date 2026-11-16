@@ -21,7 +21,8 @@ def task_items(db, repositories, task_id=None):
                       tasks.pr_number,
                       CASE WHEN tasks.closed_at IS NOT NULL THEN
                                CASE WHEN tasks.closed_reason = 'merged' THEN 'merged' ELSE 'closed' END
-                           WHEN plan.revision IS NOT NULL AND plan.approval_state IS NOT 'accepted' THEN 'plan_pending'
+                           WHEN tasks.approval = 'before_code' AND plan.revision IS NOT NULL
+                               AND plan.approval_state IS NOT 'accepted' THEN 'plan_pending'
                            WHEN tasks.pr_number IS NOT NULL THEN 'pr_open'
                            ELSE 'working' END AS stage
                FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
@@ -150,7 +151,8 @@ def last_round(db, repositories):
     for row in db.execute(
         '''SELECT version.repository, version.slug, json_extract(version.data, '$.title') AS title,
                   NOT EXISTS (SELECT 1 FROM subject_versions WHERE repository = version.repository
-                              AND slug = version.slug AND rowid < version.rowid) AS new
+                              AND slug = version.slug AND rowid < version.rowid
+                              AND effect_id != version.effect_id) AS new
            FROM subject_versions AS version WHERE rowid IN (
                SELECT MAX(rowid) FROM subject_versions WHERE effect_id = ?
                  AND repository IN (SELECT value FROM json_each(?)) GROUP BY repository, slug)

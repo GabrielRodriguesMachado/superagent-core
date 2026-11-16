@@ -176,7 +176,7 @@ def test_session_required(page_api, database, invalid):
         assert request(path, **kwargs)[0] == (404 if invalid.startswith('client_') else 401)
 
 
-def test_task_list(page_api):
+def test_task_list(page_api, database):
     _, request = page_api
     status, tasks = request('/api/tasks')
     assert status == 200
@@ -242,6 +242,13 @@ def test_task_list(page_api):
             'stage': 'plan_pending',
         },
     ]
+    with closing(connect(database)) as db, db:
+        db.execute("UPDATE tasks SET approval = 'at_pr' WHERE id = 't2'")
+        db.execute("UPDATE plan_revisions SET approval_state = NULL, approver = NULL WHERE task_id = 't2'")
+    assert request('/api/tasks') == (200, tasks)
+    with closing(connect(database)) as db, db:
+        db.execute("UPDATE tasks SET pr_number = NULL WHERE id = 't2'")
+    assert next(item for item in request('/api/tasks')[1] if item['id'] == 't2')['stage'] == 'working'
 
 
 def test_task_detail(page_api):
@@ -390,6 +397,11 @@ def test_records(page_api):
 
 def test_last_round(page_api, database):
     _, request = page_api
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO subject_versions VALUES ('acme/other', 'novo', 'n2', ?)",
+            (json.dumps(PAGE | {'slug': 'novo', 'title': 'Novo atualizado', 'issues': []}),),
+        )
     assert request('/api/memory/rounds/last') == (
         200,
         {
@@ -397,7 +409,7 @@ def test_last_round(page_api, database):
             'records': 1,
             'parts': [
                 {'repository': 'owner/project', 'slug': 'ci', 'title': 'Integração', 'new': False},
-                {'repository': 'acme/other', 'slug': 'novo', 'title': 'Novo', 'new': True},
+                {'repository': 'acme/other', 'slug': 'novo', 'title': 'Novo atualizado', 'new': True},
             ],
         },
     )
