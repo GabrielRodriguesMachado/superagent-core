@@ -6,24 +6,27 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import notes
+from . import auth, notes
 from .recall import current_subjects, issue_record, search_tasks, task_documents
 from .store import connect
 
 BODY_LIMIT = 5_000_000
 
 
-class WebhookServer(HTTPServer):
-    def __init__(self, port, database, repositories, secret, wake):
+class WebhookServer(ThreadingHTTPServer):
+    def __init__(self, port, database, repositories, secret, wake, allowed_authors=()):
         self.database = database
         self.repositories = tuple(name.casefold() for name in repositories)
         self.secret = secret.encode()
         self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
+        self.oauth_client_id = os.environ.get('SUPERAGENT_OAUTH_CLIENT_ID', '')
+        self.oauth_client_secret = os.environ.get('SUPERAGENT_OAUTH_CLIENT_SECRET', '')
+        self.allowed_authors = allowed_authors
         self.wake = wake
         db = connect(database)
         db.close()
@@ -44,10 +47,14 @@ class WebhookHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def respond(self, status):
+    def respond(self, status, *, headers=(), body=b''):
         self.send_response(status)
-        self.send_header("Content-Length", "0")
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
+        if body:
+            self.wfile.write(body)
 
     def send_error(self, code, message=None, explain=None):
         # BaseHTTPRequestHandler despacha métodos desconhecidos por este caminho.
@@ -64,6 +71,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith(('/auth/', '/api/')):
+            auth.handle(self)
+            return
         if not self.path.startswith('/memory/'):
             self.respond(405 if self.path == '/github' else 404)
             return
@@ -178,6 +188,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.respond_json(200, {'ok': True})
 
     def do_POST(self):
+        if self.path.startswith(('/auth/', '/api/')):
+            auth.handle(self)
+            return
         if self.path != "/github":
             self.respond(404)
             return

@@ -75,7 +75,7 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 
 Cada arquivo de [areas/](areas/) descreve uma área com o mesmo modelo: para que serve, como funciona hoje, configuração, falhas e limites, e onde está no código.
 
-- Entrada: [ingestão e webhook](areas/ingestao-e-webhook.md), [triagem](areas/triagem.md).
+- Entrada: [ingestão e webhook](areas/ingestao-e-webhook.md), [triagem](areas/triagem.md), [página do time](areas/pagina.md).
 - Execução: [despacho](areas/despacho.md), [planos e aprovação](areas/planos-e-aprovacao.md), [publicação e entrega](areas/publicacao-e-entrega.md), [acompanhamento do PR](areas/acompanhamento-do-pr.md), [revisão automática](areas/revisao-automatica.md).
 - Memória e custo: [memória](areas/memoria.md), [custo e uso](areas/custo-e-uso.md), [avaliação](areas/avaliacao.md).
 - Operação: [laço contínuo](areas/laco-continuo.md), [banco e cópias](areas/banco-e-copias.md), [vigia](areas/vigia.md), [arquivamento e limpeza](areas/arquivamento-e-limpeza.md), [imagens e testes](areas/imagens-e-testes.md).

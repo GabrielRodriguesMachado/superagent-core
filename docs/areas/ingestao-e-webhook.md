@@ -59,8 +59,9 @@ Para usar entregas do GitHub como fonte principal, defina `SUPERAGENT_WEBHOOK_SE
   --interval 60 --webhook-port 8080 --reconcile-interval 600
 ```
 
-O receptor usa HTTP da biblioteca padrão, escuta na porta configurada e roda em uma thread do mesmo processo.
-Ele aceita `POST /github`. Outro caminho recebe 404; outro método nesse caminho recebe 405.
+O receptor usa HTTP da biblioteca padrão, escuta na porta configurada e atende cada conexão em uma thread do mesmo processo.
+Uma conexão aberta e parada não bloqueia as outras. Cada conexão tem prazo de 30 segundos.
+Ele aceita `POST /github`. Um caminho não atendido recebe 404; outro método em `/github` recebe 405.
 O corpo tem limite de 5 MB (5.000.000 bytes); acima disso, recebe 413.
 O receptor exige `Content-Length`; tamanho inválido, cabeçalhos de identificação ausentes ou transferência chunked recebem 400.
 Antes de interpretar o conteúdo, confere `X-Hub-Signature-256` por HMAC SHA-256 e comparação em tempo constante.
@@ -75,6 +76,7 @@ Se a entrega chegar durante um ciclo, o próximo começa sem esperar `--interval
 Um identificador já gravado recebe 202 sem nova linha, inclusive após o processamento. Falha de gravação recebe 500.
 
 Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o mesmo servidor atende a API da memória, nas rotas `/memory/` (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
+Com as duas variáveis OAuth preenchidas, ele também atende a [entrada de pessoas pelo GitHub](pagina.md).
 
 ### Processamento das entregas
 

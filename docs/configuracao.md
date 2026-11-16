@@ -9,7 +9,7 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | --- | --- | --- | --- |
 | `repository` | sim | Primeiro repositório acompanhado, no formato `dono/nome`. | [Ingestão](areas/ingestao-e-webhook.md) |
 | `agent_login` | sim | Conta do agente no GitHub. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
-| `allowed_authors` | sim | Logins que podem pedir trabalho, aprovar planos e usar os comandos com `--requester` ou `--approver`. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
+| `allowed_authors` | sim | Logins que podem entrar pelo GitHub, pedir trabalho, aprovar planos e usar os comandos com `--requester` ou `--approver`. | [Políticas](areas/ingestao-e-webhook.md#políticas) e [página do time](areas/pagina.md) |
 | `approval` | sim | `before_code` ou `at_pr`. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
 | `[github].policy` | sim | `ignore`, `explicit`, `candidate` ou `router`. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
@@ -71,9 +71,11 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 | `ANTHROPIC_API_KEY` | Com `policy = "router"`. | Credencial do modelo do router ([triagem](areas/triagem.md#configuração)). |
 | `SUPERAGENT_WEBHOOK_SECRET` | Com `--webhook-port`. | Segredo que assina as entregas de webhook ([ingestão e webhook](areas/ingestao-e-webhook.md#recebimento-por-webhook)). |
 | `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória e as rodadas de notas. | Credencial de leitura da memória. A API exige o servidor iniciado com `--webhook-port` ([memória](areas/memoria.md#consulta-pelos-workers)). |
+| `SUPERAGENT_OAUTH_CLIENT_ID` | Para ligar a entrada de pessoas pelo GitHub. | Identificador do OAuth App, lido na inicialização do servidor ([página do time](areas/pagina.md)). |
+| `SUPERAGENT_OAUTH_CLIENT_SECRET` | Para ligar a entrada de pessoas pelo GitHub. | Segredo do OAuth App, lido na inicialização do servidor. Se qualquer variável OAuth faltar ou estiver vazia, `/auth/` e `/api/` retornam 404. |
 | `SUPERAGENT_COMMIT` | Opcional. | Commit que o comando `version` informa ([comandos](comandos.md#version)). |
 
-Forneça a credencial do núcleo para o GitHub somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
+Forneça a credencial da conta do agente somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.
 O TOML não aceita credenciais. A aplicação não imprime respostas de erro da API nem erros internos de transporte.
 
 Na [implantação da VPS](../deploy/vps/README.md), `SUPERAGENT_BUILD_TOKEN` fornece o segredo de construção `GIT_AUTH_TOKEN`, com acesso de leitura ao `superagent-core`.

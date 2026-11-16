@@ -19,9 +19,21 @@ class FakeGitHub:
         self.issues = {}
         self.crash_after = None
         self.transport = httpx.MockTransport(self.respond)
+        self.oauth_calls = []
+        self.oauth_token = None
+        self.oauth_login = 'Alice'
 
     def respond(self, request):
         path = request.url.path
+        if path in ('/login/oauth/access_token', '/user'):
+            self.oauth_calls.append(request)
+            if failure := self.failures.get((request.method, path)):
+                if isinstance(failure, Exception):
+                    raise failure
+                return failure
+            if path == '/login/oauth/access_token':
+                return httpx.Response(200, json={'access_token': self.oauth_token})
+            return httpx.Response(200, json={'login': self.oauth_login})
         _, resource, owner, name, *rest = path.split('/')
         assert resource == 'repos'
         repository = f'{owner}/{name}'
