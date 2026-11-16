@@ -3,11 +3,13 @@ import hmac
 import json
 import select
 import signal
+import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from threading import Event
+from time import monotonic
 
 import pytest
 from conftest import BASELINE, comment, rows
@@ -56,6 +58,22 @@ def receiver(database):
 
 def body(**changes):
     return json.dumps({'repository': REPOSITORY, 'action': 'opened', 'issue': issue(), **changes}).encode()
+
+
+def test_idle_connection_does_not_block_webhook(receiver, monkeypatch):
+    accepted = Event()
+    setup = webhook.WebhookHandler.setup
+
+    def observed(handler):
+        setup(handler)
+        accepted.set()
+
+    monkeypatch.setattr(webhook.WebhookHandler, 'setup', observed)
+    with socket.create_connection(('127.0.0.1', receiver[0]), timeout=3):
+        assert accepted.wait(2)
+        start = monotonic()
+        assert request(receiver[0], body()) == 202
+        assert monotonic() - start < 2
 
 
 def test_valid_delivery_persisted_duplicate_and_secret(receiver, database, capsys):

@@ -211,6 +211,7 @@ def test_v28_migration_preserves_data_and_archives_old_tasks(closed_tasks, datab
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
+        db.execute('DROP TABLE sessions')
         db.execute('PRAGMA user_version = 27')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {

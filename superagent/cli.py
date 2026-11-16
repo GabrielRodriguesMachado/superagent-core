@@ -131,6 +131,7 @@ def run(
                     config.repository_names,
                     secret,
                     wake,
+                    config.allowed_authors,
                 )
                 thread = server.start()
             except (OSError, sqlite3.Error):

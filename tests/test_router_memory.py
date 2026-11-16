@@ -444,6 +444,7 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
             page = json.loads(row['data'])
             page['issues'] = [int(issue.split('#')[1]) for issue in page['issues']]
             db.execute('UPDATE subject_versions SET data = ? WHERE rowid = ?', (json.dumps(page), row['rowid']))
+        db.execute('DROP TABLE sessions')
         db.execute('PRAGMA user_version = 33')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
