@@ -15,6 +15,7 @@ export type Task = {
   stage: Stage;
 };
 export type TaskEvent = {
+  plan_approval: boolean;
   kind: string;
   author: string;
   title: string;

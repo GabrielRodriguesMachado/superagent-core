@@ -15,7 +15,7 @@ const task: Task = {
   repository: "time/projeto",
   issue: 12,
   requester: "ana",
-  created_at: "2026-11-01T12:00:00Z",
+  created_at: new Date(2026, 10, 16, 20, 17).toISOString(),
   closed_at: null,
   closed_reason: null,
   pr_number: 15,
@@ -55,7 +55,7 @@ test("Lista: conta as abas, traduz os cinco estados e prioriza o plano pendente"
       id: "pr",
       title: "PR recente",
       stage: "pr_open",
-      created_at: "2026-11-10T12:00:00Z",
+      created_at: "2026-11-20T12:00:00Z",
     },
     task,
     { ...task, id: "closed", title: "Encerrada", stage: "closed" },
@@ -75,6 +75,16 @@ test("Lista: conta as abas, traduz os cinco estados e prioriza o plano pendente"
   );
   const completed = screen.getByRole("tab", { name: "Concluídas 2" });
   const table = within(screen.getByRole("table"));
+  const mobile = within(screen.getByRole("list", { name: "Tarefas" }));
+  expect(table.getAllByTitle("time/projeto")).toHaveLength(6);
+  expect(mobile.getAllByTitle("time/projeto")).toHaveLength(3);
+  for (const repository of [
+    ...table.getAllByTitle("time/projeto"),
+    ...mobile.getAllByTitle("time/projeto"),
+  ]) {
+    expect(repository).toHaveTextContent(/^projeto$/);
+  }
+  expect(table.getByText("16 nov, 20:17")).toBeInTheDocument();
   expect(table.getByText("plano à espera de aprovação")).toBeInTheDocument();
   expect(table.getByText("PR aberto")).toBeInTheDocument();
   expect(table.getByText("em andamento")).toBeInTheDocument();
@@ -98,6 +108,7 @@ test("Lista: conta as abas, traduz os cinco estados e prioriza o plano pendente"
 test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML como texto", async () => {
   window.history.replaceState(null, "", "/app/#/t/t1");
   const event = {
+    plan_approval: false,
     kind: "comment",
     author: "robot",
     title: "",
@@ -107,11 +118,25 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
   const detail: TaskDetail = {
     ...task,
     events: [
+      {
+        ...event,
+        kind: "issue",
+        author: "ana",
+        body:
+          "# Documento de origem\n\n" + "Uma linha do pedido.\n\n".repeat(20),
+      },
       { ...event, author: "ANA", body: "Pedido da pessoa" },
       { ...event, body: "Plano — revisão 1\n\nTexto duplicado do comentário" },
-      { ...event, body: "Resposta do agente" },
-      { ...event, author: "ana", body: "/aprovar" },
-      { ...event, kind: "pr_comment", author: "bruno", body: "/aprovar" },
+      { ...event, body: "Resposta do agente\n\n<!-- superagent-effect: x -->" },
+      { ...event, author: "ana", body: "/APROVAR", plan_approval: true },
+      { ...event, author: "visitante", body: "/aprovar" },
+      {
+        ...event,
+        kind: "pr_comment",
+        author: "bruno",
+        body: "/aprovar",
+        plan_approval: true,
+      },
       { ...event, body: "Plano — revisão 1\n\nPublicação repetida" },
       { ...event, body: "/aprovar depois da revisão" },
       { ...event, body: "Uma citação: Plano — revisão 1" },
@@ -127,8 +152,8 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
       {
         revision: 2,
         plan: "Revisão sem comentário",
-        approval_state: null,
-        approver: null,
+        approval_state: "inflight",
+        approver: "bruno",
       },
     ],
   };
@@ -136,6 +161,19 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
   const { container } = render(<App />);
   const own = (await screen.findByText("Pedido da pessoa")).closest("article");
   const other = screen.getByText("Resposta do agente").closest("article");
+  const request = screen.getByRole("region", { name: "Pedido" });
+  expect(within(request).getByText("Documento de origem")).toBeInTheDocument();
+  expect(request.closest(".own")).toBeNull();
+  const expand = within(request).getByRole("button", { name: "Mostrar tudo" });
+  expect(expand).toHaveAttribute("aria-expanded", "false");
+  expect(request.querySelector(".request-body")).not.toHaveClass("expanded");
+  fireEvent.click(expand);
+  expect(
+    within(request).getByRole("button", { name: "Mostrar menos" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  expect(request.querySelector(".request-body")).toHaveClass("expanded");
+  expect(screen.getByTitle("time/projeto")).toHaveTextContent(/^projeto$/);
+  expect(screen.queryByText(/superagent-effect/)).not.toBeInTheDocument();
   expect(own).toHaveClass("own");
   expect(other).not.toHaveClass("own");
   expect(other).toHaveTextContent("robot");
@@ -159,7 +197,13 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
     screen.getByText("plano aprovado por bruno").closest("article"),
   ).toBeNull();
   expect(
-    screen.queryByText("/aprovar", { exact: true }),
+    screen.getByText("/aprovar", { exact: true }).closest("article"),
+  ).toHaveTextContent("visitante");
+  expect(
+    screen.queryByText("plano aprovado por visitante"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("/APROVAR", { exact: true }),
   ).not.toBeInTheDocument();
   expect(
     screen.getByText("/aprovar depois da revisão").closest("article"),
@@ -174,7 +218,9 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
     screen.getByText('<script>alert("plano")</script>'),
   ).toBeInTheDocument();
   expect(container.querySelector("script")).toBeNull();
-  expect(screen.getAllByRole("region")).toHaveLength(2);
+  expect(
+    screen.getAllByRole("region", { name: /^Plano — revisão/ }),
+  ).toHaveLength(2);
   expect(
     screen.getByRole("region", { name: "Plano — revisão 2" }),
   ).not.toHaveTextContent("aprovado por");

@@ -43,9 +43,10 @@ def task_detail(db, repositories, task_id):
         return None
     task = items[0]
     task['events'] = [
-        dict(row)
+        dict(row) | {'plan_approval': bool(row['plan_approval'])}
         for row in db.execute(
-            '''SELECT triggers.kind, triggers.author, triggers.title, triggers.body, triggers.created_at
+            '''SELECT triggers.kind, triggers.author, triggers.title, triggers.body, triggers.created_at,
+                      triggers.reason IS 'plan_approval' AS plan_approval
                FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
                WHERE lower(conversations.repository) = ? AND conversations.number IN (?, ?)
                ORDER BY triggers.created_at, triggers.rowid''',

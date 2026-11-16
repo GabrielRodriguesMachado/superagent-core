@@ -16,11 +16,28 @@ const labels: Record<Stage, string> = {
   merged: "entrou no código",
   closed: "encerrada sem merge",
 };
-const date = (value: string) =>
-  new Date(value).toLocaleString("pt-BR", {
-    dateStyle: "short",
-    timeStyle: "short",
-  });
+const date = (value: string) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("pt-BR", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+      .formatToParts(new Date(value))
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${parts.day} ${parts.month.replace(/\.$/, "")}, ${parts.hour}:${parts.minute}`;
+};
+
+function Repository({ name }: { name: string }) {
+  return (
+    <span className="repository" title={name}>
+      {name.split("/")[1]}
+    </span>
+  );
+}
+
 const taskLink = (task: Task) => `#/t/${encodeURIComponent(task.id)}`;
 
 function ReadError({ retry }: { retry: () => void }) {
@@ -41,7 +58,9 @@ function Status({ stage }: { stage: Stage }) {
 function Body({ text }: { text: string }) {
   return (
     <div className="markdown">
-      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
+      <Markdown remarkPlugins={[remarkGfm]}>
+        {text.replace(/<!--[\s\S]*?-->/g, "")}
+      </Markdown>
     </div>
   );
 }
@@ -54,7 +73,9 @@ function PlanBox({ plan }: { plan: Plan }) {
         <span>revisão {plan.revision}</span>
       </header>
       <Body text={plan.plan} />
-      {plan.approver && <footer>aprovado por {plan.approver}</footer>}
+      {plan.approval_state === "accepted" && plan.approver && (
+        <footer>aprovado por {plan.approver}</footer>
+      )}
     </section>
   );
 }
@@ -68,6 +89,7 @@ function Thread({
   login: string;
   onUnauthorized: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const { reading, retry } = useRead<TaskDetail>(
     `/api/tasks/${id}`,
     onUnauthorized,
@@ -86,7 +108,9 @@ function Thread({
       <Status stage={task.stage} />
       <dl className="metadata">
         <dt>Repositório</dt>
-        <dd>{task.repository}</dd>
+        <dd>
+          <Repository name={task.repository} />
+        </dd>
         <dt>Pedida por</dt>
         <dd>{task.requester}</dd>
         <dt>GitHub</dt>
@@ -105,6 +129,33 @@ function Thread({
       </dl>
       <div className="thread">
         {task.events.map((event, index) => {
+          if (index === 0 && event.kind === "issue") {
+            return (
+              <section className="request" aria-label="Pedido" key={index}>
+                <h2>Pedido</h2>
+                <p className="muted">
+                  {event.author} ·{" "}
+                  <time dateTime={event.created_at}>
+                    {date(event.created_at)}
+                  </time>
+                </p>
+                <div
+                  id="request-body"
+                  className={`request-body${expanded ? " expanded" : ""}`}
+                >
+                  <Body text={event.body} />
+                </div>
+                <button
+                  className="button"
+                  aria-expanded={expanded}
+                  aria-controls="request-body"
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? "Mostrar menos" : "Mostrar tudo"}
+                </button>
+              </section>
+            );
+          }
           const match = /^Plano — revisão (\d+)\b/.exec(event.body);
           if (match) {
             const revision = Number(match[1]);
@@ -113,9 +164,7 @@ function Thread({
             shownPlans.add(revision);
             return <PlanBox key={`plan-${revision}`} plan={plan} />;
           }
-          const approval =
-            ["comment", "pr_comment"].includes(event.kind) &&
-            event.body.trim() === "/aprovar";
+          const approval = event.plan_approval;
           if (
             approval ||
             event.kind === "ci_failure" ||
@@ -188,7 +237,11 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
       const priority =
         Number(b.stage === "plan_pending") - Number(a.stage === "plan_pending");
       const value = (task: Task) =>
-        sort.key === "stage" ? labels[task.stage] : task[sort.key];
+        sort.key === "stage"
+          ? labels[task.stage]
+          : sort.key === "repository"
+            ? task.repository.split("/")[1]
+            : task[sort.key];
       const order =
         sort.key === "created_at"
           ? Date.parse(a.created_at) - Date.parse(b.created_at)
@@ -251,13 +304,15 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
                   {task.title}
                 </a>
                 <small>
-                  {task.repository} #{task.issue}
+                  <Repository name={task.repository} /> #{task.issue}
                 </small>
               </td>
               <td>
                 <Status stage={task.stage} />
               </td>
-              <td>{task.repository}</td>
+              <td>
+                <Repository name={task.repository} />
+              </td>
               <td>{task.requester}</td>
               <td>
                 <time dateTime={task.created_at}>{date(task.created_at)}</time>
@@ -273,7 +328,7 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
               <strong>{task.title}</strong>
               <Status stage={task.stage} />
               <small>
-                {task.repository} #{task.issue}
+                <Repository name={task.repository} /> #{task.issue}
               </small>
               <small>
                 Pedida por {task.requester} · {date(task.created_at)}

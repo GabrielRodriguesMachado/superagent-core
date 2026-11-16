@@ -251,13 +251,19 @@ def test_task_list(page_api, database):
     assert next(item for item in request('/api/tasks')[1] if item['id'] == 't2')['stage'] == 'working'
 
 
-def test_task_detail(page_api):
+def test_task_detail(page_api, database):
+    with closing(connect(database)) as db, db:
+        db.execute("UPDATE triggers SET body = '/APROVAR', reason = 'plan_approval' WHERE identity = 'pr'")
+        db.execute("UPDATE triggers SET body = '/aprovar' WHERE identity = 'person'")
     _, request = page_api
     status, task = request('/api/tasks/t2')
     assert status == 200
-    assert task.pop('events') == [
+    events = task.pop('events')
+    assert all(type(event['plan_approval']) is bool for event in events)
+    assert events == [
         {
             'kind': 'issue',
+            'plan_approval': False,
             'author': 'Alice',
             'title': 'Correção 2',
             'body': 'Pedido original',
@@ -265,16 +271,18 @@ def test_task_detail(page_api):
         },
         {
             'kind': 'comment',
+            'plan_approval': False,
             'author': 'Carol',
             'title': 'Comentário',
-            'body': 'Detalhe humano',
+            'body': '/aprovar',
             'created_at': '2026-01-02T13:00:00+00:00',
         },
         {
             'kind': 'pr_comment',
+            'plan_approval': True,
             'author': 'Bob',
             'title': 'PR',
-            'body': 'Revisão humana',
+            'body': '/APROVAR',
             'created_at': '2026-01-03T12:00:00+00:00',
         },
     ]

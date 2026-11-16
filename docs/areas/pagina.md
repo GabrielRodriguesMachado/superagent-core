@@ -79,7 +79,8 @@ Devolve os campos da lista e acrescenta `events` e `plans`.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
 `events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
-Cada evento contém `kind`, `author`, `title`, `body` e `created_at`.
+Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_approval`.
+`plan_approval` é booleano: vale verdadeiro somente quando o núcleo gravou `reason = plan_approval` no evento.
 `plans` contém `revision`, `plan`, `approval_state` e `approver`, por revisão crescente.
 
 ### GET /api/memory/index
@@ -157,16 +158,22 @@ Os estados são “plano à espera de aprovação”, “PR aberto”, “em and
 Planos pendentes vêm primeiro nas abertas. A ordem inicial dos demais itens segue a criação mais recente.
 No desktop, os cabeçalhos ordenam Tarefa, Estado, Repositório, Pedida por e Criada, preservando a prioridade dos planos pendentes.
 Abaixo de 900 px, as tarefas aparecem em lista.
+Na lista, tabela e fio, o repositório mostra somente o nome, em fonte mono; o atributo `title` contém o nome completo.
+As datas usam o horário local no formato `16 nov, 20:17`.
 
 O fio consulta `/api/tasks/<id>` e mostra os metadados e links da issue e do PR, quando existir.
 Os eventos seguem a ordem da API. Mensagens da pessoa conectada ficam à direita, com fundo; as demais ficam à esquerda, com autor.
 Eventos `ci_failure` e `pr_conflict` aparecem como linhas curtas.
-Um comentário contendo somente `/aprovar` aparece como “plano aprovado por LOGIN”, tanto na issue quanto no PR.
+Somente eventos com `plan_approval` verdadeiro aparecem como “plano aprovado por LOGIN”, tanto na issue quanto no PR.
+Um `/aprovar` não aceito pelo núcleo permanece como mensagem comum. O front não interpreta o comando.
+Se o primeiro evento tiver tipo `issue`, aparece como seção “Pedido”, na largura toda e sem fundo.
+O pedido começa recolhido em cerca de 12 linhas; “Mostrar tudo” expande o documento e “Mostrar menos” o recolhe.
 
 Um corpo iniciado por `Plano — revisão N` cede sua posição à caixa da revisão N, com o texto de `plans`.
-Cada revisão aparece uma vez, com número e aprovador, quando houver.
+Cada revisão aparece uma vez, com seu número. O aprovador aparece somente quando `approval_state` é `accepted` e existe `approver`.
 Revisões sem comentário correspondente aparecem após os eventos, na ordem fornecida pela API, sem data inventada.
-Os corpos dos eventos e planos usam Markdown com GFM; HTML permanece como texto, sem execução.
+Os corpos dos eventos e planos usam Markdown com GFM, com títulos de até 16 px.
+Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da renderização. O restante do HTML permanece como texto, sem execução.
 
 ### Arquivos construídos
 

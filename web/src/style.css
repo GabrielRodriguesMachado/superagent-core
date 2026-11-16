@@ -472,3 +472,25 @@ small {
     color: var(--faint);
   }
 }
+
+.repository {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.request {
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.request h2,
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 16px;
+}
+.request-body {
+  font-size: 15.5px;
+}
+.request-body:not(.expanded) {
+  max-height: 19.2em;
+  overflow: hidden;
+}
+.request .button {
+  margin-top: 12px;
+}
