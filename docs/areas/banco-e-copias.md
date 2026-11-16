@@ -11,7 +11,7 @@ O laço pode fazer cópias agendadas desse arquivo.
 
 SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`,
 `router_decisions`, `router_failures`, `router_decision_events`, `router_requeues`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`,
-`repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records` e `subject_versions`.
+`repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records`, `subject_versions` e `sessions`.
 
 - `effects`: um índice único parcial mantém um único `spawn` por tarefa.
   Os efeitos `comment`, `push` e `pr` guardam conteúdo, chave de deduplicação e dependência.
