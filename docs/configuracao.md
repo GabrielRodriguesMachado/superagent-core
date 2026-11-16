@@ -73,6 +73,7 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 | `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória e as rodadas de notas. | Credencial de leitura da memória. A API exige o servidor iniciado com `--webhook-port` ([memória](areas/memoria.md#consulta-pelos-workers)). |
 | `SUPERAGENT_OAUTH_CLIENT_ID` | Para ligar a entrada de pessoas pelo GitHub. | Identificador do OAuth App, lido na inicialização do servidor ([página do time](areas/pagina.md)). |
 | `SUPERAGENT_OAUTH_CLIENT_SECRET` | Para ligar a entrada de pessoas pelo GitHub. | Segredo do OAuth App, lido na inicialização do servidor. Se qualquer variável OAuth faltar ou estiver vazia, `/auth/` e `/api/` retornam 404. |
+| `SUPERAGENT_WEB_DIR` | Para servir o front em `/app/`. | Diretório dos arquivos construídos, lido na inicialização. Sem ele, `/app/` responde 404. As imagens `app` e `app-core` usam `/app/web` ([página do time](areas/pagina.md#arquivos-construídos)). |
 | `SUPERAGENT_COMMIT` | Opcional. | Commit que o comando `version` informa ([comandos](comandos.md#version)). |
 
 Forneça a credencial da conta do agente somente pela variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.

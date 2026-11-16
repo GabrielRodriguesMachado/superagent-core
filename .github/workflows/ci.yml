@@ -10,6 +10,21 @@ env:
   UV_MANAGED_PYTHON: 'true'
 
 jobs:
+  web:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
   ruff:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
