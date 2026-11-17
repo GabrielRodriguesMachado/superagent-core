@@ -96,6 +96,9 @@ def test_message_evaluation_results_and_tags(tmp_path):
             decision('ask'),
             decision('ask'),
             decision('ask'),
+            decision('new'),
+            decision('new'),
+            decision('new'),
         ]
     )
     calls = []
@@ -114,9 +117,22 @@ def test_message_evaluation_results_and_tags(tmp_path):
     )
     rows = [json.loads(line) for line in (output / 'results.jsonl').read_text().splitlines()]
     summary = json.loads((output / 'summary.json').read_text())
-    assert len(rows) == len(calls) == 9
+    assert len(rows) == len(calls) == 12
     assert [row['case_id'] for row in rows] == [case['id'] for case in cases for _ in range(3)]
-    assert [row['correct'] for row in rows] == [True, False, False, True, False, False, True, True, True]
+    assert [row['correct'] for row in rows] == [
+        True,
+        False,
+        False,
+        True,
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+    ]
     assert rows[2]['result'] == 'none' and rows[2]['accepted_action'] is False
     assert rows[3]['wrong_task'] is False and rows[4]['wrong_task'] is True
     assert rows[4]['decision']['task'] == 'task:filtro'
@@ -125,19 +141,19 @@ def test_message_evaluation_results_and_tags(tmp_path):
     assert all(row['duration_seconds'] >= 0 for row in rows)
     assert summary['by_tag']['sintetico'] == summary['metrics']
     assert summary['metrics'] == {
-        'calls': 9,
-        'accepted_action': 7,
+        'calls': 12,
+        'accepted_action': 10,
         'wrong_task': 1,
         'wrong_repository': 1,
         'invalid': 1,
         'failed': 0,
-        'correct': 5,
+        'correct': 8,
         'mean_input_tokens': 100,
         'mean_output_tokens': 20,
-        'mean_duration_seconds': sum(row['duration_seconds'] for row in rows) / 9,
+        'mean_duration_seconds': sum(row['duration_seconds'] for row in rows) / 12,
         'calls_without_usage': 0,
     }
-    assert summary['by_tag']['novo']['correct'] == 1
+    assert summary['by_tag']['novo']['correct'] == 4
     assert summary['by_tag']['novo']['wrong_repository'] == 1
     assert summary['by_tag']['continuacao']['wrong_task'] == 1
     assert summary['by_tag']['continuacao']['invalid'] == 1
@@ -154,6 +170,7 @@ def test_message_evaluation_results_and_tags(tmp_path):
         decide=lambda model, context: full_calls.append(context) or decision('none'),
     )
     assert full_calls[1]['recent'] == cases[1]['context']['recent']
+    assert full_calls[3]['cards'] == cases[3]['context']['cards']
 
 
 def test_issue_triage_schema_keeps_three_actions():

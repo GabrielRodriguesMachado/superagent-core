@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
+from . import linear
 from .auth import session_login
 from .bb import BBError
 from .config import SuperagentError
@@ -109,13 +110,18 @@ def task_detail(db, repositories, task_id):
     task['events'] = [
         {key: row[key] for key in ('kind', 'author', 'title', 'body', 'created_at')}
         | {'plan_approval': bool(row['plan_approval'])}
+        | (
+            {'cards': linear.cards(db, trigger_id=row['identity'], summary=True)}
+            if row['kind'] in ('page_request', 'page_message') and linear.enabled()
+            else {}
+        )
         for row in db.execute(
-            '''SELECT triggers.kind, triggers.author, triggers.title, triggers.body, triggers.created_at,
+            '''SELECT triggers.kind, triggers.author, triggers.title, triggers.body, triggers.created_at, triggers.identity,
                       triggers.reason IS 'plan_approval' AS plan_approval, 0 AS source, triggers.rowid AS position
                FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
                WHERE lower(conversations.repository) = ? AND (conversations.url = ? OR conversations.number = ?)
                UNION ALL
-               SELECT 'agent_comment', author, '', body, created_at, 0, 1, rowid
+               SELECT 'agent_comment', author, '', body, created_at, NULL, 0, 1, rowid
                FROM page_comments WHERE conversation_url = ?
                ORDER BY created_at, source, position''',
             (task['repository'], conversation, task['pr_number'], conversation),

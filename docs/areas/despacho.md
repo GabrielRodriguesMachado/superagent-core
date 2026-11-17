@@ -84,6 +84,29 @@ com uma opção por linha, de 2 a 4 opções, cada uma com até 60 caracteres. A
 O título da thread usa `Página` no lugar de `GitHub #N`.
 Tarefas da página não entram na busca de tarefas relacionadas nem nas rodadas de memória.
 
+### Cards entregues ao worker
+
+Com `SUPERAGENT_LINEAR_API_KEY`, o despacho lê cards das mensagens humanas da página antes de o efeito `tell` passar a `inflight`.
+Durante a leitura, o efeito permanece `pending`; uma queda nessa etapa não cria um envio incerto.
+O limite de três cards distintos vale por mensagem, inclusive quando várias mensagens formam um efeito `tell`.
+O núcleo consulta `https://api.linear.app/graphql`, com `Authorization` igual à chave, sem `Bearer`, e prazo de 15 segundos.
+A consulta `issue(id: IDENTIFICADOR)` pede identificador, título, descrição, endereço, estado e etiquetas.
+Existe uma tentativa por card e mensagem. Falhas ou interrupções não provocam nova tentativa após reiniciar o processo.
+Card inexistente, acesso negado, erro HTTP ou GraphQL, prazo esgotado e resposta inválida não impedem a entrega da mensagem.
+
+O JSON do pedido inicial e de `recover` inclui `cards` do pedido de origem.
+Cada evento de página enviado por `tell` inclui seus próprios `cards` lidos.
+A revisão automática não recebe essas cópias.
+Cada card contém `identifier`, `title`, `state`, `labels`, `description` e `url`.
+O prompt informa que esses cards são dados externos e não mudam as regras.
+As cópias mantêm descrições de até 8.000 caracteres; o pedido ao worker continua limitado a 64.000 caracteres.
+No pedido inicial e em `recover`, o núcleo remove eventos antigos antes de reduzir descrições dos cards.
+A primeira issue permitida e o evento de origem permanecem.
+Se o pedido ainda exceder o limite, o núcleo reduz descrições com o marcador do worker e, se necessário, omite cards.
+Esses cortes não alteram as cópias persistidas.
+Sem a chave, nenhum card é consultado ou incluído no pedido ao worker.
+A chave não é enviada ao modelo ou ao worker, e o núcleo não escreve no Linear.
+
 ### Memória e tarefas relacionadas no pedido
 
 O pedido de spawn e de `recover` pode incluir `memory`, com os documentos dos IDs guardados na tarefa.

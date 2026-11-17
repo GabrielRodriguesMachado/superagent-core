@@ -103,6 +103,16 @@ def validate_case(case):
         require(task['id'].startswith('task:') and len(task['id']) > 5, 'tarefa exige id task:ID')
         require(task['repository'].casefold() in configured, 'tarefa exige repositório configurado')
         require(len(task['request']) <= 300, 'pedido de tarefa aberta excede 300 caracteres')
+    if 'cards' in context:
+        require(isinstance(context['cards'], list), 'context.cards deve ser uma lista')
+        for card in context['cards']:
+            require(isinstance(card, dict), 'context.cards exige objetos')
+            for field in ('identifier', 'title', 'state', 'description'):
+                require(isinstance(card.get(field), str), f'card exige {field} textual')
+            require(
+                isinstance(card.get('labels'), list) and all(isinstance(label, str) for label in card['labels']),
+                'card exige labels textuais',
+            )
     require(isinstance(context.get('memory_index'), list), 'context.memory_index deve ser uma lista')
     objects = context.get('objects')
     require(isinstance(objects, dict), 'context.objects deve ser um objeto')

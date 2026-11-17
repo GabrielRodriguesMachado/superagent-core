@@ -98,6 +98,22 @@ Em `done`, `version` identifica a última versão escrita pela execução, ou é
 `result` contém o texto final do agente, limitado aos primeiros 2.000 caracteres.
 Em `failed`, `error` contém o motivo curto. Pedidos não passam pela triagem de mensagens.
 
+### Cards do Linear
+
+Com `SUPERAGENT_LINEAR_API_KEY`, o núcleo lê até três cards distintos citados em cada mensagem humana da Conversa ou do fio.
+Reconhece `https://linear.app/<espaço>/issue/<IDENTIFICADOR>`, também com sufixo após o identificador.
+O identificador contém letras maiúsculas e números, um hífen e um número, como `BREN-123`.
+Links repetidos contam uma vez por mensagem; links excedentes são ignorados.
+O núcleo faz a leitura no ciclo, antes da decisão da Conversa ou do despacho da mensagem do fio.
+Mensagens da página em tarefas originadas no GitHub também participam; issues, comentários e revisões do GitHub não geram leituras.
+
+Cada mensagem humana de `GET /api/conversation` traz `cards`.
+Em `GET /api/tasks/<id>`, cada evento humano da página traz `cards`.
+Cada item contém `identifier`, `url` e `read`; quando lido, também contém `title` e `state`.
+Antes da leitura, a lista fica vazia. Falhas aparecem como `read: false`, sem resposta adicional do agente.
+Sem a chave, essas respostas não incluem `cards`, mesmo quando há cópias gravadas.
+Esses campos não acrescentam cartões à interface.
+
 ### GET /api/tasks
 
 Lista tarefas da criação mais recente para a mais antiga.
