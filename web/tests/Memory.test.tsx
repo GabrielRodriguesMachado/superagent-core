@@ -514,10 +514,12 @@ test("Busca: texto curto não consulta; resultados têm três seções e links c
   render(<App />);
   await screen.findByText("Digite pelo menos 2 caracteres para buscar.");
   expect(screen.getByRole("heading", { name: "Busca" })).toBeInTheDocument();
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    "/api/me",
-    "/api/me/threads",
-  ]);
+  await waitFor(() =>
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/me",
+      "/api/me/threads",
+    ]),
+  );
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "memória" },
   });
