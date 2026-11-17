@@ -327,14 +327,22 @@ def turn_events(thread_id: str, after: int | None = None, *, initial_effect_id=N
         yield None, final, request_effect_id
 
 
-def terminal(environment: str, command: list[str]) -> str:
+class BranchAdvanced(BBError):
+    pass
+
+
+def terminal(environment: str, command: list[str], *, pushed_ref=None) -> str:
     result = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
-    if (
-        not isinstance(result, dict)
-        or result.get("status") != "exited"
-        or result.get("exitCode") != 0
-        or not isinstance(result.get("output"), str)
-    ):
+    if not isinstance(result, dict) or result.get("status") != "exited" or not isinstance(result.get("output"), str):
+        raise BBError("Comando no terminal do BB não concluiu com sucesso.")
+    if result.get("exitCode") != 0:
+        if result.get("exitCode") == 1 and pushed_ref:
+            lines = result["output"].splitlines()
+            if any(
+                f"!\tHEAD:{pushed_ref}\t[rejected] ({reason})" in lines
+                for reason in ("fetch first", "non-fast-forward")
+            ):
+                raise BranchAdvanced("A branch do PR recebeu commits de outra origem.")
         raise BBError("Comando no terminal do BB não concluiu com sucesso.")
     return result["output"].strip()
 

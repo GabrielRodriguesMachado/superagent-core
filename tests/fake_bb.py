@@ -171,8 +171,9 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
             if not behavior:
                 state["commit"] = command[3]
                 state_path.write_text(json.dumps(state))
-        elif command[:4] == ["git", "push", "-u", "origin"] and (
-            command[4] == "HEAD" or command[4].startswith("HEAD:refs/heads/")
+        elif command == ["git", "push", "-u", "origin", "HEAD"] or (
+            command[:7] == ["env", "LC_ALL=C", "git", "push", "--porcelain", "-u", "origin"]
+            and command[7].startswith("HEAD:refs/heads/")
         ):
             behavior = state.get("push", {})
             output = "branch 'bb/worker' set up to track 'origin/bb/worker'."

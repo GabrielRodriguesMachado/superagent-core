@@ -40,6 +40,24 @@ def close_conversation(db, event, started_at):
         )
 
 
+def before_pr_task(db, event, task):
+    birth = datetime.fromisoformat(task["created_at"])
+    if datetime.fromisoformat(event.created_at) >= birth or (
+        event.updated_at and datetime.fromisoformat(event.updated_at) >= birth
+    ):
+        return False
+    if event.kind == "review":
+        # REST fornece submitted_at mesmo quando o texto de uma revisão publicada muda.
+        initial = db.execute(
+            """SELECT item.value FROM effects, json_each(payload, '$.context.reviews') AS item
+               WHERE effects.task_id = ? AND kind = 'spawn' AND json_extract(item.value, '$.id') = ?""",
+            (task["id"], event.external_id),
+        ).fetchone()
+        if initial and identity("review", json.loads(initial[0])) != event.identity:
+            return False
+    return True
+
+
 def apply_events(db, config, events, baseline, started_at):
     repository = config.repository.casefold()
     count = 0
@@ -90,6 +108,13 @@ def apply_events(db, config, events, baseline, started_at):
         )
         if task is not None and task["closed_at"]:
             decision, reason = "ignored", "closed"
+        elif (
+            owner is not None
+            and owner["conversation_url"] == event.conversation_url
+            and event.kind in ("pr_comment", "review", "review_comment")
+            and before_pr_task(db, event, owner)
+        ):
+            decision, reason = "ignored", "baseline"
         elif event.kind in ("ci_failure", "pr_conflict"):
             decision, reason = "candidate", None
         else:

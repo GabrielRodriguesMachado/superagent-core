@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -33,6 +34,7 @@ class Event:
     line: int | None = None
     closed_at: datetime | None = None
     channel: str = "github"
+    updated_at: str | None = None
 
 
 def identity(kind: str, item: dict) -> str:
@@ -82,6 +84,7 @@ def normalize(kind: str, item: dict) -> Event:
         if kind == "review_comment"
         else None,
         closed_at,
+        updated_at=item.get("updated_at"),
     )
 
 
@@ -96,6 +99,7 @@ def normalize_review(review, conversation):
             "state": state,
             "issue_url": conversation,
             "created_at": review["submitted_at"],
+            "updated_at": review.get("updated_at"),
         },
     )
 
@@ -353,6 +357,45 @@ def fetch_task_pr(client, repository, task, clock):
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
+def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, require_all_completed=True):
+    endpoint = f"https://api.github.com/repos/{repository}"
+    checks = fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs")
+    failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
+    if failed and (not require_all_completed or all(check["status"] == "completed" for check in checks)):
+        failures = [
+            {
+                "name": check["name"],
+                "conclusion": check["conclusion"],
+                "html_url": check["html_url"],
+                **(
+                    {"title": check["output"]["title"]}
+                    if isinstance((check.get("output") or {}).get("title"), str)
+                    else {}
+                ),
+            }
+            for check in failed
+        ]
+        if include_ci_logs:
+            for check, failure in zip(failed, failures):
+                if tail := fetch_job_log_tail(client, repository, check, clock):
+                    failure["log_tail"] = tail
+        return ci_failure_body(failures)
+    return None
+
+
+def pr_event(kind, repository, number, task_id, key, body, created_at):
+    event_id = identity(kind, {"id": number, "body": [task_id, *key]})
+    conversation = f"https://api.github.com/repos/{repository}/issues/{number}"
+    return Event(event_id, kind, number, repository, number, conversation, True, "", "", body, created_at)
+
+
+def conflict_commits(pr):
+    commits = {"head_sha": pr["head"]["sha"], "base_sha": pr["base"]["sha"]}
+    if not all(isinstance(sha, str) and sha for sha in commits.values()):
+        raise ValueError("Commits do PR inválidos")
+    return commits
+
+
 def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
     endpoint = f"https://api.github.com/repos/{repository}"
     number = task["pr_number"]
@@ -362,23 +405,14 @@ def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
             return "merged" if pr["merged"] else "closed", [], True
         events = []
         if pr.get("mergeable") is False:
-            commits = {"head_sha": pr["head"]["sha"], "base_sha": pr["base"]["sha"]}
-            if not all(isinstance(sha, str) and sha for sha in commits.values()):
-                raise ValueError("Commits do PR inválidos")
-            event_id = identity(
-                "pr_conflict", {"id": number, "body": [task["id"], commits["head_sha"], commits["base_sha"]]}
-            )
+            commits = conflict_commits(pr)
             events.append(
-                Event(
-                    event_id,
+                pr_event(
                     "pr_conflict",
-                    number,
                     repository,
                     number,
-                    conversation,
-                    True,
-                    "",
-                    "",
+                    task["id"],
+                    [commits["head_sha"], commits["base_sha"]],
                     json.dumps(commits),
                     clock().isoformat(),
                 )
@@ -388,51 +422,87 @@ def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
                 events.append(event)
         commit = task["last_delivered_commit"]
         if commit:
-            checks = fetch_list(
-                client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs"
-            )
-            failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
-            if failed and all(check["status"] == "completed" for check in checks):
-                failures = [
-                    {
-                        "name": check["name"],
-                        "conclusion": check["conclusion"],
-                        "html_url": check["html_url"],
-                        **(
-                            {"title": check["output"]["title"]}
-                            if isinstance((check.get("output") or {}).get("title"), str)
-                            else {}
-                        ),
-                    }
-                    for check in failed
-                ]
-                if include_ci_logs:
-                    for check, failure in zip(failed, failures):
-                        if tail := fetch_job_log_tail(client, repository, check, clock):
-                            failure["log_tail"] = tail
-                body = ci_failure_body(failures)
+            body = fetch_failed_checks(client, repository, commit, clock, include_ci_logs=include_ci_logs)
+            if body:
                 # CI tem identidade por tarefa e commit, mesmo se o conjunto de falhas mudar.
-                event_id = identity("ci_failure", {"id": number, "body": [task["id"], commit]})
                 events.append(
-                    Event(
-                        event_id,
-                        "ci_failure",
-                        number,
-                        repository,
-                        number,
-                        conversation,
-                        True,
-                        "",
-                        "",
-                        body,
-                        clock().isoformat(),
-                    )
+                    pr_event("ci_failure", repository, number, task["id"], [commit], body, clock().isoformat())
                 )
         return None, events, isinstance(pr.get("mergeable"), bool)
     except httpx.HTTPError:
         raise SuperagentError("Falha de comunicação com o GitHub.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         raise SuperagentError("Resposta inválida do GitHub.") from None
+
+
+def fetch_review_threads(client, repository, number, clock, cutoff):
+    fields = "nodes { createdAt author { login } body } pageInfo { hasNextPage endCursor }"
+    threads_query = (
+        """query($owner:String!, $name:String!, $number:Int!, $after:String) {
+      repository(owner:$owner, name:$name) { pullRequest(number:$number) {
+        reviewThreads(first:100, after:$after) {
+          nodes { id isResolved path line originalLine comments(first:100) { %s } }
+          pageInfo { hasNextPage endCursor }
+        }
+      } }
+    }"""
+        % fields
+    )
+    comments_query = (
+        """query($id:ID!, $after:String!) {
+      node(id:$id) { ... on PullRequestReviewThread { comments(first:100, after:$after) { %s } } }
+    }"""
+        % fields
+    )
+
+    def query(document, **variables):
+        response = client.post(
+            "https://api.github.com/graphql", json={"query": document, "variables": variables}, timeout=30
+        )
+        check_response(response, clock())
+        result = response.json()
+        if result.get("errors"):
+            raise SuperagentError("O GitHub não concluiu a leitura das conversas de revisão.")
+        return result["data"]
+
+    def next_cursor(page):
+        info = page["pageInfo"]
+        if info["hasNextPage"]:
+            if not info["endCursor"]:
+                raise ValueError("Cursor de revisão inválido")
+            return info["endCursor"]
+
+    owner, name = repository.split("/")
+    cursor = None
+    while True:
+        data = query(threads_query, owner=owner, name=name, number=number, after=cursor)
+        threads = data["repository"]["pullRequest"]["reviewThreads"]
+        for thread in threads["nodes"]:
+            if thread["isResolved"]:
+                continue
+            comments = []
+            page = thread["comments"]
+            while True:
+                for comment in page["nodes"]:
+                    date = datetime.fromisoformat(comment["createdAt"])
+                    if date < cutoff:
+                        comments.append(
+                            (date, {"author": (comment["author"] or {}).get("login"), "body": comment["body"]})
+                        )
+                if not (after := next_cursor(page)):
+                    break
+                page = query(comments_query, id=thread["id"], after=after)["node"]["comments"]
+            if comments:
+                yield (
+                    max(date for date, _ in comments),
+                    {
+                        "path": thread["path"],
+                        "line": thread["line"] or thread["originalLine"],
+                        "comments": [comment for _, comment in comments],
+                    },
+                )
+        if not (cursor := next_cursor(threads)):
+            break
 
 
 class PublicationAPI:
@@ -451,7 +521,8 @@ class PublicationAPI:
             return datetime.fromisoformat(state[0])
         return None
 
-    def request(self, method, suffix, *, body=None, params=None, missing=False):
+    @contextmanager
+    def client(self):
         if until := self.blocked_until():
             raise RateLimited(until)
         token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
@@ -462,11 +533,7 @@ class PublicationAPI:
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
                 transport=self.transport,
             ) as client:
-                response = client.request(
-                    method, self.endpoint + suffix, json=body, params=params, timeout=30, follow_redirects=False
-                )
-            check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
-            return (None if response.status_code == 404 else response.json()), response.links
+                yield client
         except RateLimited as error:
             with self.db:
                 self.db.execute(
@@ -480,11 +547,66 @@ class PublicationAPI:
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
+    def request(self, method, suffix, *, body=None, params=None, missing=False):
+        with self.client() as client:
+            response = client.request(
+                method, self.endpoint + suffix, json=body, params=params, timeout=30, follow_redirects=False
+            )
+            check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
+            return (None if response.status_code == 404 else response.json()), response.links
+
     def default_branch(self):
         item, _ = self.request("GET", "")
         if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:
             raise SuperagentError("Branch padrão do GitHub inválida.")
         return item["default_branch"]
+
+    def pr_context(self, number, target, cutoff):
+        with self.client() as client:
+            response = client.get(f"{self.endpoint}/pulls/{number}", timeout=30, follow_redirects=False)
+            check_response(response, self.clock())
+            pr = response.json()
+            mergeable = pr["mergeable"]
+            if mergeable is None:
+                return None
+            if not isinstance(mergeable, bool):
+                raise ValueError("Estado de conflito do PR inválido")
+            context = dict(target.get("context", {}))
+            if mergeable:
+                context.pop("pr_conflict", None)
+            else:
+                context["pr_conflict"] = conflict_commits(pr)
+            if "context" in target:
+                return context
+            reviews = list(fetch_review_threads(client, self.config.repository, number, self.clock, cutoff))
+            for review in fetch_list(client, f"{self.endpoint}/pulls/{number}/reviews", {"per_page": 100}, self.clock):
+                if review["state"].upper() == "PENDING" or not review.get("body"):
+                    continue
+                date = datetime.fromisoformat(review["submitted_at"])
+                if date < cutoff:
+                    reviews.append(
+                        (
+                            date,
+                            {
+                                "id": review["id"],
+                                "author": (review["user"] or {}).get("login"),
+                                "state": review["state"].upper(),
+                                "body": review["body"],
+                            },
+                        )
+                    )
+            context["reviews"] = [item for _, item in sorted(reviews, key=lambda pair: pair[0])]
+            failure = fetch_failed_checks(
+                client,
+                self.config.repository,
+                target["start_commit"],
+                self.clock,
+                include_ci_logs=True,
+                require_all_completed=False,
+            )
+            if failure:
+                context["ci_failure"] = json.loads(failure)
+            return context
 
     def adoption_target(self, number, is_pull_request):
         try:
