@@ -305,9 +305,7 @@ def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, i
             yield event["seq"], event["data"].get("status"), final, effect_ids
 
 
-def turn_events(
-    thread_id: str, after: int | None = None, *, initial_effect_id=None, include_active=False, interaction_ids=()
-):
+def turn_events(thread_id: str, after: int | None = None, *, initial_effect_id=None, include_active=False):
     final = active_requests = None
     # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
     next_request = initial_effect_id
@@ -331,14 +329,6 @@ def turn_events(
             item = event["data"].get("item", {})
             if item.get("type") == "agentMessage":
                 final = item.get("text")
-        elif (
-            interaction_ids
-            and active_requests is not None
-            and event["type"] == "system/interaction/lifecycle"
-            and (interaction := event["data"].get("interaction", {})).get("status") == "pending"
-            and interaction.get("id") in interaction_ids
-        ):
-            yield event, final, active_requests
         elif event["type"] == "turn/completed":
             yield event, final, active_requests or [None]
             final = active_requests = None

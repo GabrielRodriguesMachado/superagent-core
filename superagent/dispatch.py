@@ -375,29 +375,19 @@ def tell_message(db, effect) -> str:
     return header + json.dumps(events, ensure_ascii=False)
 
 
-def awaiting_plan_revision(db, effect):
-    task_id = effect["task_id"]
-    requests = {
+def plan_turn_active(db, effect):
+    plan_requests = {
         row[0]
         for row in db.execute(
-            """SELECT id FROM effects WHERE task_id = ? AND kind = 'tell' AND tell_plan = 1 AND state = 'accepted'
-               EXCEPT SELECT json_extract(payload, '$.request_effect_id') FROM effects
-               WHERE task_id = ? AND dedupe_key LIKE 'plan:%'""",
-            (task_id, task_id),
+            "SELECT id FROM effects WHERE task_id = ? AND kind = 'tell' AND tell_plan = 1", (effect["task_id"],)
         )
     }
-    if not requests:
+    if not plan_requests:
         return False
-    revisions = db.execute(
-        "SELECT turn_seq, interaction_id FROM plan_revisions WHERE task_id = ?", (task_id,)
-    ).fetchall()
-    captured_turns = {revision["turn_seq"] for revision in revisions}
-    interactions = {revision["interaction_id"] for revision in revisions if revision["interaction_id"] is not None}
-    # Revisões sem vínculo no comentário ainda identificam o turno pelo seq ou pela interação registrada no BB.
-    for event, final, ids in bb.turn_events(effect["thread_id"], interaction_ids=interactions):
-        if interactions or event["seq"] in captured_turns or event["data"].get("status") != "completed" or not final:
-            requests.discard(ids[0])
-    return bool(requests)
+    return any(
+        seq is None and effect_ids[0] in plan_requests
+        for seq, _, _, effect_ids in bb.turn_results(effect["thread_id"], None, include_active=True)
+    )
 
 
 def send_tell(db, effect):
@@ -418,7 +408,7 @@ def send_tell(db, effect):
         queued = (
             effect["tell_plan"]
             or (effect["dedupe_key"] or "").startswith(("approve:", "recover:"))
-            or awaiting_plan_revision(db, effect)
+            or plan_turn_active(db, effect)
         )
     except bb.BBError as failure:
         record_failure(db, effect, "pending", str(failure))

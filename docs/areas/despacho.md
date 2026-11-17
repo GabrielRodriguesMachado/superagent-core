@@ -172,8 +172,8 @@ Em `at_pr`, os lotes de eventos usam `bb thread tell <thread> --mode auto --mess
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
 O lote direto segue sem `--plan`, consulta de interações ou parada.
-Depois de aceitar um `tell_plan`, o núcleo usa `--mode queue` nos envios diretos da tarefa até capturar a revisão desse pedido.
-Se o turno terminar sem produzir um plano, ele também libera os envios diretos.
+Enquanto o turno iniciado por um `tell_plan` estiver ativo, o núcleo usa `--mode queue` nos envios diretos da tarefa.
+A captura da revisão por interação mantém essa regra até `turn/completed`.
 Assim, um lote do PR aguarda seu próprio turno e recebe resposta depois do plano.
 Fora desse intervalo, os envios diretos usam `--mode auto`.
 Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
