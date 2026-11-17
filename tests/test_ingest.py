@@ -354,6 +354,8 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "subject_versions",
             "sessions",
             "page_comments",
+            "task_follows",
+            "task_visits",
         }
 
 

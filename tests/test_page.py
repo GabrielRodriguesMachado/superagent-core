@@ -11,13 +11,16 @@ from unittest.mock import Mock
 import pytest
 from conftest import rows
 
+from superagent import store
 from superagent.dispatch import dispatch, related_tasks
+from superagent.publication import enqueue, plan_comment
 from superagent.recall import RepositoryObjects
 from superagent.store import SCHEMA_VERSION, connect
 from superagent.webhook import WebhookServer
 
 PATHS = (
     '/api/tasks',
+    '/api/me/threads',
     '/api/tasks/t2',
     '/api/memory/index',
     '/api/memory/subjects/ci',
@@ -145,7 +148,9 @@ def page_api(database, monkeypatch):
             )
         for task_id, effect_id in (('t5', 'n1'), ('t4', 'n2'), ('t6', 'n4')):
             db.execute('INSERT INTO task_records VALUES (?, ?, ?)', (task_id, effect_id, json.dumps(RECORD)))
-    server = WebhookServer(0, database, ('owner/project', 'acme/other'), secrets.token_urlsafe(), Event(), ('alice',))
+    server = WebhookServer(
+        0, database, ('owner/project', 'acme/other'), secrets.token_urlsafe(), Event(), ('alice',), 'robot'
+    )
     thread = server.start()
 
     def request(path, *, method='GET', session=token, bearer=False, data=None, extra_headers=None):
@@ -207,6 +212,7 @@ def test_task_list(page_api, database):
             'closed_reason': 'issue_closed',
             'pr_number': 25,
             'stage': 'closed',
+            'unseen': False,
         },
         {
             'id': 't4',
@@ -220,6 +226,7 @@ def test_task_list(page_api, database):
             'closed_reason': 'merged',
             'pr_number': 24,
             'stage': 'merged',
+            'unseen': False,
         },
         {
             'id': 't3',
@@ -233,6 +240,7 @@ def test_task_list(page_api, database):
             'closed_reason': None,
             'pr_number': None,
             'stage': 'working',
+            'unseen': False,
         },
         {
             'id': 't2',
@@ -246,6 +254,7 @@ def test_task_list(page_api, database):
             'closed_reason': None,
             'pr_number': 22,
             'stage': 'pr_open',
+            'unseen': True,
         },
         {
             'id': 't1',
@@ -259,6 +268,7 @@ def test_task_list(page_api, database):
             'closed_reason': None,
             'pr_number': 21,
             'stage': 'plan_pending',
+            'unseen': False,
         },
     ]
     with closing(connect(database)) as db, db:
@@ -310,6 +320,7 @@ def test_task_detail(page_api, database):
         {'revision': 2, 'plan': 'Plano 2', 'approval_state': 'accepted', 'approver': 'Gabriel'},
     ]
     assert task.pop('can_act') is False
+    assert task.pop('following') is True
     assert task == next(item for item in request('/api/tasks')[1] if item['id'] == 't2')
     assert request('/api/tasks/t6')[0] == request('/api/tasks/absent')[0] == 404
 
@@ -543,7 +554,7 @@ def test_last_round(page_api, database):
 
 def test_search(page_api, database):
     _, request = page_api
-    tasks = request('/api/tasks')[1]
+    tasks = [{key: value for key, value in item.items() if key != 'unseen'} for item in request('/api/tasks')[1]]
     index = request('/api/memory/index')[1]
     records = request('/api/memory/records')[1]
     status, result = request('/api/search?q=Corre%C3%A7%C3%A3o')
@@ -699,6 +710,8 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
                 SELECT rowid, repository, slug, effect_id, data FROM subject_versions_current;
             DROP TABLE subject_versions_current;
             DROP TABLE page_comments;
+            DROP TABLE task_follows;
+            DROP TABLE task_visits;
             PRAGMA user_version = 37;
         ''')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -762,6 +775,7 @@ def test_request_and_queue(page_api, database, config, fake_bb, fake_github):
         'closed_reason': None,
         'pr_number': None,
         'stage': 'queued',
+        'unseen': False,
     }
     assert dispatch(config, database)['tasks_created'] == 1
     (task,) = [item for item in request('/api/tasks')[1] if item['channel'] == 'page']
@@ -902,3 +916,287 @@ def test_page_writes_wake(page_plan_task, page_api, monkeypatch, action):
     if action in ('approve', 'close'):
         assert request(path, method=method, data=data)[0] == 200
         wake.set.assert_called_once_with()
+
+
+@pytest.fixture
+def person_session(page_api, database):
+    server, _ = page_api
+
+    def create(login):
+        token = secrets.token_urlsafe()
+        now = datetime.now(UTC)
+        with closing(connect(database)) as db, db:
+            db.execute(
+                'INSERT INTO sessions VALUES (?, ?, ?, ?)',
+                (
+                    hashlib.sha256(token.encode()).hexdigest(),
+                    login,
+                    now.isoformat(),
+                    (now + timedelta(days=1)).isoformat(),
+                ),
+            )
+        server.allowed_authors = (*server.allowed_authors, login)
+        return token
+
+    return create
+
+
+def thread_event(db, task_id, author, at, *, pr=False):
+    task = db.execute(
+        '''SELECT tasks.*, conversations.repository, conversations.channel FROM tasks
+           JOIN conversations ON conversations.url = tasks.conversation_url WHERE tasks.id = ?''',
+        (task_id,),
+    ).fetchone()
+    conversation = task['conversation_url']
+    kind = 'page_message' if task['channel'] == 'page' else 'comment'
+    if pr:
+        conversation = f"https://api.github.com/repos/{task['repository']}/issues/{task['pr_number']}"
+        db.execute(
+            'INSERT OR IGNORE INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, 1)',
+            (conversation, task['repository'], task['pr_number']),
+        )
+        kind = 'pr_comment'
+    db.execute(
+        '''INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)
+           VALUES (?, ?, 1000, ?, ?, '', 'Mensagem', ?, 'ignored', 'author')''',
+        (f'{task_id}:{kind}:{author}:{at}', kind, conversation, author, at),
+    )
+
+
+@pytest.mark.parametrize(
+    'login, target, expected',
+    [
+        ('aLiCe', 't2', True),
+        ('Bob', 't2', True),
+        ('Carol', 't2', True),
+        ('Gabriel', 't2', True),
+        ('Davi', 'page', True),
+        ('Eva', 'page', True),
+        ('ROBOT', 'page', False),
+        ('Visitor', 't2', False),
+    ],
+)
+def test_thread_automatic_follow(page_task, page_api, database, person_session, login, target, expected):
+    _, request = page_api
+    with closing(connect(database)) as db, db:
+        thread_event(db, page_task, 'Davi', datetime.now(UTC).isoformat())
+        thread_event(db, page_task, 'robot', datetime.now(UTC).isoformat())
+        db.execute(
+            '''INSERT INTO plan_revisions (task_id, revision, turn_seq, plan, approver, approval_state)
+               VALUES (?, 1, 1, 'Plano anterior', 'Eva', 'inflight')''',
+            (page_task,),
+        )
+        db.executemany(
+            "INSERT INTO plan_revisions (task_id, revision, turn_seq, plan) VALUES (?, 3, 3, 'Plano atual')",
+            [('t2',), (page_task,)],
+        )
+    task_id = page_task if target == 'page' else target
+    session = person_session(login)
+    status, detail = request(f'/api/tasks/{task_id}', session=session)
+    assert status == 200 and detail['following'] is expected
+    status, threads = request('/api/me/threads', session=session)
+    assert status == 200
+    assert (task_id in [item['id'] for item in threads]) is expected
+    assert request('/api/tasks/t3', session=session)[1]['following'] is (login.casefold() == 'alice')
+    assert 't6' not in [item['id'] for item in threads]
+
+
+@pytest.mark.parametrize('channel', ['github', 'page'])
+def test_thread_choice(page_task, page_api, database, person_session, fake_github, monkeypatch, channel):
+    server, request = page_api
+    task_id = page_task if channel == 'page' else 't2'
+    path = f'/api/tasks/{task_id}'
+    wake = Mock(wraps=server.wake)
+    monkeypatch.setattr(server, 'wake', wake)
+    github_calls = list(fake_github.calls)
+    effects = rows(database, 'effects')
+    assert request(path)[1]['following'] is True
+    assert request(path + '/unfollow', method='POST', data={}) == (200, {'ok': True})
+    assert request(path)[1]['following'] is False
+    assert task_id not in [item['id'] for item in request('/api/me/threads')[1]]
+    assert next(item for item in request('/api/tasks')[1] if item['id'] == task_id)['unseen'] is False
+    visitor = person_session('Visitor')
+    assert request(path, session=visitor)[1]['following'] is False
+    assert request(path + '/follow', method='POST', data={}, session=visitor) == (200, {'ok': True})
+    assert request(path, session=visitor)[1]['following'] is True
+    assert task_id in [item['id'] for item in request('/api/me/threads', session=visitor)[1]]
+    with closing(connect(database)) as db:
+        before = list(db.iterdump())
+    assert request(path + '/unfollow', method='POST', data={})[0] == 200
+    assert request(path + '/follow', method='POST', data={}, session=visitor)[0] == 200
+    with closing(connect(database)) as db:
+        assert list(db.iterdump()) == before
+    assert request(path + '/follow', method='POST', data={})[0] == 200
+    assert request(path)[1]['following'] is True
+    robot = person_session('RoBoT')
+    assert request(path + '/follow', method='POST', data={}, session=robot)[0] == 200
+    assert request(path, session=robot)[1]['following'] is False
+    assert request('/api/me/threads', session=robot) == (200, [])
+    assert rows(database, 'effects') == effects
+    assert fake_github.calls == github_calls
+    wake.set.assert_not_called()
+
+
+@pytest.mark.parametrize('source', ['page_comment', 'issue', 'page_message', 'pr', 'plan'])
+def test_thread_unseen(page_task, page_api, database, monkeypatch, fake_github, source):
+    server, request = page_api
+    task_id = 't2' if source in ('issue', 'pr') else page_task
+    path = f'/api/tasks/{task_id}'
+    wake = Mock(wraps=server.wake)
+    monkeypatch.setattr(server, 'wake', wake)
+    github_calls = list(fake_github.calls)
+    assert request(path + '/seen', method='POST', data={})[0] == 200
+    assert request(path)[1]['unseen'] is False
+    with closing(connect(database)) as db, db:
+        at = datetime.now(UTC).isoformat()
+        if source == 'page_comment':
+            effect_id = enqueue(db, task_id, 'comment', 'answer', {'number': None, 'body': 'Resposta'})
+            db.execute(
+                '''INSERT INTO page_comments SELECT ?, conversation_url, 'robot', 'Resposta', ? FROM tasks WHERE id = ?''',
+                (effect_id, at, task_id),
+            )
+        elif source == 'plan':
+            db.execute(
+                "INSERT INTO plan_revisions (task_id, revision, turn_seq, plan) VALUES (?, 1, 1, 'Plano novo')",
+                (task_id,),
+            )
+            plan_comment(db, db.execute('SELECT * FROM plan_revisions WHERE task_id = ?', (task_id,)).fetchone())
+        else:
+            thread_event(db, task_id, 'robot' if source == 'issue' else 'Bob', at, pr=source == 'pr')
+    assert request(path)[1]['unseen'] is True
+    assert next(item for item in request('/api/tasks')[1] if item['id'] == task_id)['unseen'] is True
+    effects = rows(database, 'effects')
+    before = datetime.now(UTC)
+    assert request(path + '/seen', method='POST', data={}) == (200, {'ok': True})
+    visit = next(row for row in rows(database, 'task_visits') if row['task_id'] == task_id)
+    assert before <= datetime.fromisoformat(visit['seen_at']) <= datetime.now(UTC)
+    assert request(path)[1]['unseen'] is False
+    with closing(connect(database)) as db, db:
+        thread_event(db, task_id, 'ALICE', datetime.now(UTC).isoformat(), pr=source == 'pr')
+    assert request(path)[1]['unseen'] is False
+    assert next(item for item in request('/api/tasks')[1] if item['id'] == task_id)['unseen'] is False
+    assert request(path + '/seen', method='POST', data={})[0] == 200
+    assert rows(database, 'effects') == effects
+    assert fake_github.calls == github_calls
+    wake.set.assert_not_called()
+
+
+def test_my_threads(page_task, page_api, database):
+    _, request = page_api
+    with closing(connect(database)) as db, db:
+        thread_event(db, 't2', 'Bob', '2026-11-01T12:00:00+00:00', pr=True)
+        thread_event(db, 't5', 'robot', '2026-11-02T12:00:00+00:00')
+        thread_event(db, 't4', 'Alice', '2026-11-03T12:00:00+00:00')
+        thread_event(db, 't3', 'Alice', '2026-11-03T10:00:00-03:00')
+    status, threads = request('/api/me/threads')
+    assert status == 200
+    assert [item['id'] for item in threads] == ['t1', page_task, 't3', 't5', 't2']
+    listing = {item['id']: item for item in request('/api/tasks')[1]}
+    for item in threads:
+        assert item['needs_you'] is (item['id'] == 't1')
+        assert {key: value for key, value in item.items() if key not in ('needs_you', 'last_activity_at')} == listing[
+            item['id']
+        ]
+    assert next(item for item in threads if item['id'] == 't5')['last_activity_at'] == '2026-11-02T12:00:00+00:00'
+    assert next(item for item in threads if item['id'] == 't2')['last_activity_at'] == '2026-11-01T12:00:00+00:00'
+    assert request('/api/tasks/t5/seen', method='POST', data={})[0] == 200
+    assert [item['id'] for item in request('/api/me/threads')[1]] == ['t1', page_task, 't3', 't2']
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?",
+            (datetime.now(UTC).isoformat(), page_task),
+        )
+        thread_event(db, page_task, 'robot', datetime.now(UTC).isoformat())
+    assert page_task in [item['id'] for item in request('/api/me/threads')[1]]
+    assert request(f'/api/tasks/{page_task}/seen', method='POST', data={})[0] == 200
+    assert page_task not in [item['id'] for item in request('/api/me/threads')[1]]
+
+
+def test_thread_migration(page_task, page_api, database, tmp_path, person_session):
+    server, request = page_api
+    sessions = {login: person_session(login) for login in ('Alice', 'Bob', 'Carol', 'Gabriel', 'Davi')}
+    with closing(connect(database)) as db, db:
+        thread_event(db, page_task, 'Davi', '2026-01-01T12:00:00+00:00')
+        thread_event(db, page_task, 'robot', '2026-01-02T12:00:00+00:00')
+        thread_event(db, 't2', 'robot', '2026-01-04T12:00:00+00:00')
+        db.execute("UPDATE tasks SET closed_at = '2026-02-01T12:00:00+00:00', closed_reason = 'closed' WHERE id = 't2'")
+        tables = [
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            if row[0] not in ('task_follows', 'task_visits')
+        ]
+        before = {
+            table: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] for table in tables
+        }
+    legacy = tmp_path / 'legacy.sqlite3'
+    with closing(sqlite3.connect(legacy)) as db, db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 40):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        for table, records in before.items():
+            for record in records:
+                db.execute(
+                    f"INSERT INTO {table} ({', '.join(record)}) VALUES ({', '.join('?' for _ in record)})",
+                    tuple(record.values()),
+                )
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 39
+    started = datetime.now(UTC)
+    with closing(connect(legacy)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        for table, records in before.items():
+            assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] == records
+        visits = [dict(row) for row in db.execute('SELECT * FROM task_visits')]
+        assert visits and all(
+            started - timedelta(milliseconds=1) <= datetime.fromisoformat(row['seen_at']) <= datetime.now(UTC)
+            for row in visits
+        )
+        assert db.execute('SELECT * FROM task_follows').fetchall() == []
+    server.database = legacy
+    for login, session in sessions.items():
+        task_id = page_task if login == 'Davi' else 't2'
+        detail = request(f'/api/tasks/{task_id}', session=session)[1]
+        assert detail['following'] is True and detail['unseen'] is False
+        assert 't2' not in [item['id'] for item in request('/api/me/threads', session=session)[1]]
+    with closing(connect(legacy)) as db, db:
+        thread_event(db, 't2', 'robot', datetime.now(UTC).isoformat())
+    assert request('/api/tasks/t2')[1]['unseen'] is True
+    assert 't2' in [item['id'] for item in request('/api/me/threads')[1]]
+
+
+def test_thread_privacy(page_api, database, person_session):
+    _, request = page_api
+    bob = person_session('Bob')
+    alice = person_session('ALICE')
+    path = '/api/tasks/t2'
+    before_bob = {url: request(url, session=bob) for url in (path, '/api/tasks', '/api/me/threads')}
+    assert before_bob[path][1]['following'] is True and before_bob[path][1]['unseen'] is True
+    assert request(path + '/seen', method='POST', data={})[0] == 200
+    assert request(path + '/unfollow', method='POST', data={})[0] == 200
+    assert request(path, session=alice)[1]['following'] is False
+    assert request(path, session=alice)[1]['unseen'] is False
+    assert {url: request(url, session=bob) for url in before_bob} == before_bob
+    assert request(path + '/follow', method='POST', data={}, session=alice)[0] == 200
+    detail = request(path)[1]
+    assert detail['following'] is True and detail['unseen'] is False
+    assert {url: request(url, session=bob) for url in before_bob} == before_bob
+    assert not {'seen_at', 'login', 'followers', 'visits'} & detail.keys()
+    assert rows(database, 'task_follows') == [{'task_id': 't2', 'login': 'alice', 'following': 1}]
+
+
+@pytest.mark.parametrize('action', ['follow', 'unfollow', 'seen'])
+def test_thread_write_protection(page_api, database, monkeypatch, action):
+    server, request = page_api
+    wake = Mock(wraps=server.wake)
+    monkeypatch.setattr(server, 'wake', wake)
+    with closing(connect(database)) as db:
+        before = list(db.iterdump())
+    path = f'/api/tasks/t2/{action}'
+    assert request(path, method='POST', data={}, session='')[0] == 401
+    assert request(path, method='POST', data={}, extra_headers={'Origin': 'https://outro.example'})[0] == 403
+    for task_id in ('t6', 'absent'):
+        assert request(f'/api/tasks/{task_id}/{action}', method='POST', data={})[0] == 404
+    with closing(connect(database)) as db:
+        assert list(db.iterdump()) == before
+    assert request(path, method='POST', data={}) == (200, {'ok': True})
+    wake.set.assert_not_called()

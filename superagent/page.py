@@ -53,6 +53,52 @@ def task_items(db, repositories, task_id=None):
     ]
 
 
+def thread_status(db, task, login, agent_login):
+    if task['id'] is None:
+        return {'following': False, 'unseen': False, 'last_activity_at': task['created_at']}
+    login = login.casefold()
+    activity = [
+        (row['author'].casefold() if row['author'] is not None else None, datetime.fromisoformat(row['created_at']))
+        for row in db.execute(
+            '''SELECT triggers.author, triggers.created_at
+               FROM tasks JOIN conversations ON lower(conversations.repository) = ?
+                   AND (conversations.url = tasks.conversation_url OR conversations.number = tasks.pr_number)
+               JOIN triggers ON triggers.conversation_url = conversations.url
+               WHERE tasks.id = ?
+               UNION ALL
+               SELECT page_comments.author, page_comments.created_at
+               FROM page_comments JOIN tasks ON tasks.conversation_url = page_comments.conversation_url
+               WHERE tasks.id = ?
+               UNION ALL
+               SELECT NULL, effects.created_at FROM plan_revisions JOIN effects
+                   ON effects.task_id = plan_revisions.task_id AND effects.dedupe_key = 'plan:' || revision
+               WHERE plan_revisions.task_id = ?''',
+            (task['repository'], task['id'], task['id'], task['id']),
+        )
+    ]
+    personal = db.execute(
+        '''SELECT task_follows.following, task_visits.seen_at,
+                  EXISTS (SELECT 1 FROM plan_revisions WHERE task_id = tasks.id
+                          AND lower(approver) = ?) AS approved
+           FROM tasks LEFT JOIN task_follows ON task_follows.task_id = tasks.id AND task_follows.login = ?
+           LEFT JOIN task_visits ON task_visits.task_id = tasks.id AND task_visits.login = ?
+           WHERE tasks.id = ?''',
+        (login, login, login, task['id']),
+    ).fetchone()
+    automatic = any(author == login for author, _ in activity) or personal['approved']
+    following = login != agent_login.casefold() and bool(
+        personal['following'] if personal['following'] is not None else automatic
+    )
+    seen_at = datetime.fromisoformat(personal['seen_at']) if personal['seen_at'] is not None else None
+    return {
+        'following': following,
+        'unseen': following and any(author != login and (seen_at is None or at > seen_at) for author, at in activity),
+        'last_activity_at': max(
+            (at for _, at in activity), default=datetime.fromisoformat(task['created_at'])
+        ).isoformat(),
+    }
+
+
 def task_detail(db, repositories, task_id):
     items = task_items(db, repositories, task_id)
     if not items:
@@ -197,6 +243,7 @@ def handle(handler):
             in (
                 '/api/repositories',
                 '/api/tasks',
+                '/api/me/threads',
                 '/api/memory/index',
                 '/api/memory/records',
                 '/api/memory/rounds/last',
@@ -214,15 +261,33 @@ def handle(handler):
     try:
         with closing(sqlite3.connect(Path(server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
-            if session_login(db, handler) is None:
+            login = session_login(db, handler)
+            if login is None:
                 handler.respond_json(401)
                 return
             if path == '/api/repositories':
                 data = repositories
-            elif path == '/api/tasks':
-                data = task_items(db, repositories)
+            elif path in ('/api/tasks', '/api/me/threads'):
+                data = []
+                for item in task_items(db, repositories):
+                    status = thread_status(db, item, login, server.agent_login)
+                    item['unseen'] = status['unseen']
+                    if path == '/api/me/threads':
+                        if not status['following'] or (item['closed_at'] is not None and not status['unseen']):
+                            continue
+                        item['needs_you'] = item['stage'] == 'plan_pending'
+                        item['last_activity_at'] = status['last_activity_at']
+                    data.append(item)
+                if path == '/api/me/threads':
+                    data.sort(
+                        key=lambda item: (item['needs_you'], datetime.fromisoformat(item['last_activity_at'])),
+                        reverse=True,
+                    )
             elif task:
                 data = task_detail(db, repositories, task[1])
+                if data is not None:
+                    status = thread_status(db, data, login, server.agent_login)
+                    data.update(following=status['following'], unseen=status['unseen'])
             elif path == '/api/memory/index':
                 data = memory_index(db, repositories, metadata=True)
             elif subject:
@@ -286,6 +351,40 @@ def write_request(db, handler, *, body_limit=20_000):
         handler.respond_json(400)
         return None
     return login, data
+
+
+def write_thread(handler, task_action):
+    try:
+        with closing(connect(handler.server.database)) as db, db:
+            request = write_request(db, handler)
+            if request is None:
+                return
+            login, _ = request
+            db.execute('BEGIN IMMEDIATE')
+            task = db.execute(
+                '''SELECT tasks.id FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+                   WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
+                (task_action[1], json.dumps(handler.server.repositories)),
+            ).fetchone()
+            if task is None:
+                handler.respond_json(404)
+                return
+            if task_action[2] == 'seen':
+                db.execute(
+                    '''INSERT INTO task_visits (task_id, login, seen_at) VALUES (?, ?, ?)
+                       ON CONFLICT(task_id, login) DO UPDATE SET seen_at = excluded.seen_at''',
+                    (task['id'], login.casefold(), datetime.now(UTC).isoformat()),
+                )
+            else:
+                db.execute(
+                    '''INSERT INTO task_follows (task_id, login, following) VALUES (?, ?, ?)
+                       ON CONFLICT(task_id, login) DO UPDATE SET following = excluded.following''',
+                    (task['id'], login.casefold(), task_action[2] == 'follow'),
+                )
+    except sqlite3.Error:
+        handler.respond_json(500)
+        return
+    handler.respond_json(200, {'ok': True})
 
 
 def write_task(handler, task_action):
@@ -369,6 +468,10 @@ def write_task(handler, task_action):
 
 def write(handler):
     path = unquote(urlsplit(handler.path).path)
+    thread_action = re.fullmatch(r'/api/tasks/([^/]+)/(follow|unfollow|seen)', path)
+    if handler.command == 'POST' and thread_action:
+        write_thread(handler, thread_action)
+        return
     task_action = re.fullmatch(r'/api/tasks/([^/]+)/(messages|close|plans/([1-9][0-9]*)/approve)', path)
     if handler.command == 'POST' and (path == '/api/requests' or task_action):
         write_task(handler, task_action)

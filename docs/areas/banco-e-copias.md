@@ -11,7 +11,8 @@ O laço pode fazer cópias agendadas desse arquivo.
 
 SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`,
 `router_decisions`, `router_failures`, `router_decision_events`, `router_requeues`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`,
-`repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records`, `subject_versions` e `sessions`.
+`repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records`, `subject_versions`, `sessions`,
+`page_comments`, `task_follows` e `task_visits`.
 
 - `effects`: um índice único parcial mantém um único `spawn` por tarefa.
   Os efeitos `comment`, `push` e `pr` guardam conteúdo, chave de deduplicação e dependência.
@@ -25,6 +26,12 @@ SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, 
   A decisão é `candidate`, `ignored` ou `router_pending`; os motivos do router estão em [triagem](triagem.md).
 - `plan_revisions`: a revisão por mensagem guarda `turn_seq`, único por tarefa, e deixa `interaction_id` nulo.
   `approval_effect_id` vincula a revisão ao efeito `tell` de aprovação.
+- `task_follows` guarda a escolha explícita de acompanhar ou não acompanhar uma tarefa, em `following`.
+  A chave é `(task_id, login)`, com login em minúsculas. Sem registro, vale a regra automática de participação.
+- `task_visits` guarda `seen_at`, o instante UTC da última visita, também com chave `(task_id, login)` e login em minúsculas.
+  A escolha de acompanhamento e a visita são independentes. Cada pessoa lê apenas o resultado de seus próprios registros.
+  As rotas `POST /api/tasks/<id>/follow`, `/unfollow` e `/seen` gravam essas tabelas sem efeitos externos nem despertar do laço.
+  `GET /api/me/threads`, `/api/tasks` e `/api/tasks/<id>` consultam esses dados; veja [página do time](pagina.md).
 - `router_decisions.publication_required`: perguntas e decisões inválidas gravam esse campo como 1; o recibo confirma a publicação.
 - `router_decision_events` permite várias decisões por evento, sem repetir o par evento/decisão.
 - `router_failures` guarda `publication_required`, `receipt` e `publication_error`.

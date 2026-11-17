@@ -228,6 +228,8 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('DROP TABLE sessions')
         db.execute('DROP TABLE page_comments')
+        db.execute('DROP TABLE task_follows')
+        db.execute('DROP TABLE task_visits')
         db.execute('PRAGMA user_version = 23')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
@@ -254,7 +256,16 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(
                 tables
-            ) | {'webhook_deliveries', 'read_threads', 'task_records', 'subject_versions', 'sessions', 'page_comments'}
+            ) | {
+                'webhook_deliveries',
+                'read_threads',
+                'task_records',
+                'subject_versions',
+                'sessions',
+                'page_comments',
+                'task_follows',
+                'task_visits',
+            }
             for table in tables:
                 assert [
                     tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')

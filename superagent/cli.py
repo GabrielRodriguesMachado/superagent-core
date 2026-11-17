@@ -133,6 +133,7 @@ def run(
                     secret,
                     wake,
                     config.allowed_authors,
+                    config.agent_login,
                 )
                 thread = server.start()
             except (OSError, sqlite3.Error):

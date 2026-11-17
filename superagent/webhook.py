@@ -22,7 +22,7 @@ BODY_LIMIT = 5_000_000
 
 
 class WebhookServer(ThreadingHTTPServer):
-    def __init__(self, port, database, repositories, secret, wake, allowed_authors=()):
+    def __init__(self, port, database, repositories, secret, wake, allowed_authors=(), agent_login=''):
         self.database = database
         self.repositories = tuple(name.casefold() for name in repositories)
         self.secret = secret.encode()
@@ -31,6 +31,7 @@ class WebhookServer(ThreadingHTTPServer):
         self.oauth_client_secret = os.environ.get('SUPERAGENT_OAUTH_CLIENT_SECRET', '')
         self.web_dir = os.environ.get('SUPERAGENT_WEB_DIR', '')
         self.allowed_authors = allowed_authors
+        self.agent_login = agent_login
         self.wake = wake
         db = connect(database)
         db.close()
