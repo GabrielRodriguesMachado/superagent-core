@@ -14,11 +14,11 @@
   --amber: oklch(70% 0.16 50);
   --green: oklch(70% 0.15 155);
   --red: oklch(45% 0.19 25.8625);
-  --add: color-mix(in oklch, var(--green) 16%, var(--canvas));
-  --addx: color-mix(in oklch, var(--green) 38%, var(--canvas));
-  --rem: color-mix(in oklch, var(--red) 8%, var(--canvas));
-  --remx: color-mix(in oklch, var(--red) 24%, var(--canvas));
-  --mark: color-mix(in oklch, var(--amber) 26%, var(--canvas));
+  --add: color-mix(in oklab, var(--green) 16%, var(--canvas));
+  --addx: color-mix(in oklab, var(--green) 38%, var(--canvas));
+  --rem: color-mix(in oklab, var(--red) 8%, var(--canvas));
+  --remx: color-mix(in oklab, var(--red) 24%, var(--canvas));
+  --mark: color-mix(in oklab, var(--amber) 26%, var(--canvas));
   --shadow: 0px 2px 0px 0px #33333326, 0px 1px 2px -1px #33333326;
 }
 @media (prefers-color-scheme: dark) {
@@ -683,6 +683,9 @@ summary {
     border-bottom: 1px solid var(--line);
     vertical-align: top;
     overflow-wrap: anywhere;
+  }
+  .records-table :is(th, td):nth-child(n + 3) {
+    white-space: nowrap;
   }
   .records-table th {
     color: var(--mut);

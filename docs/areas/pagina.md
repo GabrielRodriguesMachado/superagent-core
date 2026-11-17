@@ -215,11 +215,14 @@ O par mostra `−` e `+`, com as palavras alteradas destacadas. Título e descri
 
 `#/fichas` consulta `/api/memory/records`, mantém a ordem da API e oferece filtro por repositório.
 Desde 900 px, mostra tabela com Tarefa, Repositório, Issue, PR e “Entrou em”. Abaixo disso, mostra lista.
+As colunas Issue, PR e “Entrou em” não quebram linha.
 Cada ficha abre `#/f/<dono>/<repositório>/<issue>`, que consulta `/api/memory/records/<dono>/<repositório>/<issue>`.
 A tela mostra título, pedido, mudança, arquivos e links da issue e do PR, quando existir.
 Causa e revisão aparecem quando preenchidas. A tela informa que a ficha é histórico e fica só para leitura.
 
 Enviar o campo de busca abre `#/busca/<texto>`, com o texto codificado na URL.
+O título mostra “Busca: <texto>”; com menos de dois caracteres, mostra somente “Busca”.
+Nas rotas de parte, ficha e busca, se a decodificação de um segmento falhar, a tela usa o texto recebido.
 Com menos de dois caracteres após retirar espaços nas extremidades, a tela pede mais texto e não consulta `/api/search`.
 Nos demais casos, consulta `/api/search?q=<texto>` e mostra Tarefas, Partes e Fichas, com links para suas telas.
 Sem resultados nas três listas, mostra “Nada encontrado”.

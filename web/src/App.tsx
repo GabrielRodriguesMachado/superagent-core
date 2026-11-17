@@ -314,6 +314,14 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
   );
 }
 
+function decodeSegment(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function Workspace({
   login,
   onUnauthorized,
@@ -413,21 +421,21 @@ function Workspace({
         ) : part ? (
           <Part
             key={hash}
-            slug={decodeURIComponent(part[1])}
-            repository={decodeURIComponent(part[2])}
+            slug={decodeSegment(part[1])}
+            repository={decodeSegment(part[2])}
             onUnauthorized={onUnauthorized}
           />
         ) : record ? (
           <RecordPage
             key={hash}
-            repository={`${decodeURIComponent(record[1])}/${decodeURIComponent(record[2])}`}
+            repository={`${decodeSegment(record[1])}/${decodeSegment(record[2])}`}
             issue={Number(record[3])}
             onUnauthorized={onUnauthorized}
           />
         ) : search ? (
           <Search
             key={hash}
-            query={decodeURIComponent(search[1])}
+            query={decodeSegment(search[1])}
             onUnauthorized={onUnauthorized}
           />
         ) : page === "tarefas" ? (

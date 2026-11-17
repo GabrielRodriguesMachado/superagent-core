@@ -397,6 +397,7 @@ test("Busca: texto curto não consulta; resultados têm três seções e links c
   });
   render(<App />);
   await screen.findByText("Digite pelo menos 2 caracteres para buscar.");
+  expect(screen.getByRole("heading", { name: "Busca" })).toBeInTheDocument();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/me"]);
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "memória" },
@@ -404,6 +405,9 @@ test("Busca: texto curto não consulta; resultados têm três seções e links c
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/me"]);
   fireEvent.submit(screen.getByRole("search"));
   const tasks = await screen.findByRole("region", { name: "Tarefas" });
+  expect(
+    screen.getByRole("heading", { name: "Busca: memória" }),
+  ).toBeInTheDocument();
   expect(window.location.hash).toBe("#/busca/mem%C3%B3ria");
   expect(within(tasks).getByRole("link")).toHaveAttribute("href", "#/t/t1");
   expect(
@@ -421,4 +425,21 @@ test("Busca: texto curto não consulta; resultados têm três seções e links c
       fetch.mock.calls.filter(([url]) => url.startsWith("/api/search")),
     ).toHaveLength(2),
   );
+});
+
+test("Busca: endereço com porcentagem inválida preserva o texto e consulta a API", async () => {
+  navigate("#/busca/100%");
+  const fetch = mockApi({
+    "/api/search?q=100%25": { body: { tasks: [], parts: [], records: [] } },
+  });
+  render(<App />);
+  expect(
+    await screen.findByRole("heading", { name: "Busca: 100%" }),
+  ).toBeInTheDocument();
+  await screen.findByText("Nada encontrado");
+  expect(
+    fetch.mock.calls
+      .map(([url]) => url)
+      .filter((url) => url.startsWith("/api/search")),
+  ).toEqual(["/api/search?q=100%25"]);
 });

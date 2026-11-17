@@ -506,7 +506,7 @@ export function Search({
   const text = query.trim();
   return (
     <>
-      <h1>Busca</h1>
+      <h1>{text.length < 2 ? "Busca" : `Busca: ${text}`}</h1>
       {text.length < 2 ? (
         <p>Digite pelo menos 2 caracteres para buscar.</p>
       ) : (
