@@ -85,9 +85,7 @@ def thread_status(db, task, login, agent_login):
            WHERE tasks.id = ?''',
         (login, login, login, task['id']),
     ).fetchone()
-    automatic = (
-        task['requester'].casefold() == login or any(author == login for author, _ in activity) or personal['approved']
-    )
+    automatic = any(author == login for author, _ in activity) or personal['approved']
     following = login != agent_login.casefold() and bool(
         personal['following'] if personal['following'] is not None else automatic
     )
@@ -380,8 +378,7 @@ def write_thread(handler, task_action):
             else:
                 db.execute(
                     '''INSERT INTO task_follows (task_id, login, following) VALUES (?, ?, ?)
-                       ON CONFLICT(task_id, login) DO UPDATE SET following = excluded.following
-                       WHERE following != excluded.following''',
+                       ON CONFLICT(task_id, login) DO UPDATE SET following = excluded.following''',
                     (task['id'], login.casefold(), task_action[2] == 'follow'),
                 )
     except sqlite3.Error:

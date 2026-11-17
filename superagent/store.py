@@ -902,10 +902,7 @@ CREATE TABLE task_visits (
 );
 INSERT INTO task_visits (task_id, login, seen_at)
 SELECT task_id, login, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now') FROM (
-    SELECT tasks.id AS task_id, lower(origin.author) AS login
-    FROM tasks JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-    UNION
-    SELECT tasks.id, lower(triggers.author)
+    SELECT tasks.id AS task_id, lower(triggers.author) AS login
     FROM tasks JOIN conversations AS origin ON origin.url = tasks.conversation_url
     JOIN conversations ON lower(conversations.repository) = lower(origin.repository)
         AND (conversations.url = tasks.conversation_url OR conversations.number = tasks.pr_number)
