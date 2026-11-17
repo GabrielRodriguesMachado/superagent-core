@@ -83,7 +83,7 @@ def memory_data(database):
             ('other/project', 'privado', PAGE | {'slug': 'privado'}),
         ]:
             db.execute(
-                'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+                'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
                 (repository, slug, 'notes', json.dumps(data) if data else None),
             )
     return database
@@ -132,6 +132,8 @@ def memory_receiver(memory_data, monkeypatch, request):
                     'title': 'Cálculo',
                     'description': 'Descrição',
                     'state': 'Estado atual',
+                    'author': None,
+                    'reason': None,
                     'issues': ['owner/project#47', 'owner/project#48', 'owner/project#49', 'other/project#999'],
                     'records': [{'repository': 'owner/project', 'issue': 47, 'title': 'Histórico'}],
                 }
@@ -184,7 +186,7 @@ def test_subject_records_only_from_configured_repositories(memory_data, router_c
     issues = ['owner/project#47', 'acme/api#12']
     with store.connect(memory_data) as db:
         db.execute(
-            'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+            'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
             ('owner/project', 'calculo', 'notes', json.dumps(PAGE | {'issues': issues})),
         )
     token = secrets.token_hex()
@@ -359,7 +361,7 @@ def test_only_first_five_valid_ids_are_saved_in_received_order(memory_data, rout
         for i in range(4):
             slug = f'page-{i}'
             db.execute(
-                'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+                'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
                 ('owner/project', slug, 'notes', json.dumps(PAGE | {'slug': slug})),
             )
             ids.append('subject:' + slug)

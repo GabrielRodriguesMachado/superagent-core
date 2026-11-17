@@ -100,7 +100,7 @@ def memory_subject(database):
         db.execute("""INSERT INTO read_threads (effect_id, type, state, repository, request_data)
                       VALUES ('notes', 'notes', 'completed', 'owner/project', '{}')""")
         db.execute(
-            'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+            'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
             ('owner/project', 'ci', 'notes', json.dumps(page)),
         )
 

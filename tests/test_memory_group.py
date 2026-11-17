@@ -58,7 +58,7 @@ def group_memory(database, multi_config, monkeypatch):
                 ),
             )
         db.execute(
-            'INSERT INTO subject_versions VALUES (?, ?, ?, ?)',
+            'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
             ('outside/project', 'external', 'notes-2', json.dumps(PAGE | {'slug': 'external'})),
         )
         db.execute('INSERT INTO task_records VALUES (?, ?, ?)', ('history-2', 'notes-2', json.dumps(RECORD)))
@@ -194,6 +194,8 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
         'state': 'Executa testes.',
         'issues': [],
         'records': [],
+        'author': None,
+        'reason': None,
     }
     assert {part['repository']: part for part in parts} == {
         'owner/project': part_a,
@@ -205,6 +207,8 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
             'state': 'Executa testes e lint.',
             'issues': [],
             'records': [],
+            'author': None,
+            'reason': None,
         },
     }
     objects = RepositoryObjects(database, multi_config.for_repository('owner/project'))

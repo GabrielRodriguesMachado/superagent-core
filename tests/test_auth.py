@@ -236,7 +236,7 @@ def test_migration_v37_preserves_data(tmp_path):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     with closing(store.connect(path)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 37
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('SELECT * FROM sessions').fetchall() == []
         assert {row[1] for row in db.execute('PRAGMA table_info(sessions)')} == {
             'token_hash',

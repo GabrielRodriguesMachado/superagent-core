@@ -2,11 +2,14 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .auth import session_login
-from .recall import current_subjects, issue_record
+from .notes import SUBJECT_LIMITS
+from .recall import index_item, issue_record, memory_index, subject_detail, subject_parts
+from .store import connect
 from .task_search import search_tasks, task_documents
 
 
@@ -64,53 +67,20 @@ def task_detail(db, repositories, task_id):
     return task
 
 
-def subject_parts(db, repositories):
-    parts = current_subjects(db, repositories)
-    for part in parts:
-        metadata = db.execute(
-            '''SELECT read_threads.dispatched_at AS written_at,
-                      (SELECT COUNT(*) FROM subject_versions WHERE repository = ? AND slug = ?) AS versions
-               FROM subject_versions JOIN read_threads USING (effect_id)
-               WHERE subject_versions.repository = ? AND slug = ?
-               ORDER BY subject_versions.rowid DESC LIMIT 1''',
-            (part['repository'], part['slug'], part['repository'], part['slug']),
-        ).fetchone()
-        part.update(metadata)
-    return parts
-
-
-def index_item(part):
-    return {key: part[key] for key in ('repository', 'slug', 'title', 'description', 'written_at', 'versions')} | {
-        'records': len(part['issues'])
-    }
-
-
-def subject_detail(db, repositories, slug):
-    parts = []
-    for part in subject_parts(db, repositories):
-        if part['slug'] != slug:
-            continue
-        part['records'] = [
-            {key: record[key] for key in ('repository', 'issue', 'title')}
-            for issue in part['issues']
-            if issue.split('#')[0] in repositories and (record := issue_record(db, *issue.split('#'))) is not None
-        ]
-        parts.append(part)
-    return parts or None
-
-
 def subject_versions(db, repository, slug):
     versions = []
     for row in db.execute(
-        '''SELECT subject_versions.data, read_threads.dispatched_at
-               FROM subject_versions JOIN read_threads USING (effect_id)
+        '''SELECT subject_versions.data, subject_versions.author, subject_versions.reason,
+                      COALESCE(subject_versions.written_at, read_threads.dispatched_at) AS written_at
+               FROM subject_versions LEFT JOIN read_threads USING (effect_id)
                WHERE subject_versions.repository = ? AND slug = ? ORDER BY subject_versions.rowid''',
         (repository, slug),
     ):
         data = json.loads(row['data']) if row['data'] is not None else None
         versions.append(
             {key: data[key] if data is not None else None for key in ('title', 'description', 'state', 'evidence')}
-            | {'written_at': row['dispatched_at'], 'removed': data is None}
+            | {key: row[key] for key in ('written_at', 'author', 'reason')}
+            | {'removed': data is None}
         )
     return versions or None
 
@@ -153,14 +123,18 @@ def last_round(db, repositories):
         '''SELECT version.repository, version.slug, json_extract(version.data, '$.title') AS title,
                   NOT EXISTS (SELECT 1 FROM subject_versions WHERE repository = version.repository
                               AND slug = version.slug AND rowid < version.rowid
-                              AND effect_id != version.effect_id) AS new
+                              AND effect_id IS NOT version.effect_id) AS new,
+                  (SELECT author FROM subject_versions WHERE repository = version.repository
+                   AND slug = version.slug AND rowid < version.rowid
+                   AND effect_id IS NOT version.effect_id
+                   ORDER BY rowid DESC LIMIT 1) IS NOT NULL AS overwrote_person
            FROM subject_versions AS version WHERE rowid IN (
                SELECT MAX(rowid) FROM subject_versions WHERE effect_id = ?
                  AND repository IN (SELECT value FROM json_each(?)) GROUP BY repository, slug)
            ORDER BY version.rowid''',
         (reading['effect_id'], json.dumps(repositories)),
     ):
-        parts.append(dict(row) | {'new': bool(row['new'])})
+        parts.append(dict(row) | {key: bool(row[key]) for key in ('new', 'overwrote_person')})
     return {'at': reading['dispatched_at'], 'records': records, 'parts': parts}
 
 
@@ -220,7 +194,7 @@ def handle(handler):
             elif task:
                 data = task_detail(db, repositories, task[1])
             elif path == '/api/memory/index':
-                data = [index_item(part) for part in subject_parts(db, repositories)]
+                data = memory_index(db, repositories, metadata=True)
             elif subject:
                 data = subject_detail(db, repositories, subject[1])
             elif versions:
@@ -239,3 +213,127 @@ def handle(handler):
         handler.respond_json(500)
         return
     handler.respond_json(404 if data is None else 200, data)
+
+
+def write_request(db, handler):
+    server = handler.server
+    if not server.oauth_client_id or not server.oauth_client_secret:
+        handler.respond_json(404)
+        return None
+    login = session_login(db, handler)
+    if login is None:
+        handler.respond_json(401)
+        return None
+    try:
+        origin = urlsplit(handler.headers.get('Origin', ''))
+        same_host = (
+            origin.scheme in ('http', 'https')
+            and bool(origin.netloc)
+            and origin.netloc.casefold() == handler.headers.get('Host', '').casefold()
+        )
+    except ValueError:
+        same_host = False
+    if not same_host:
+        handler.respond_json(403)
+        return None
+    if handler.headers.get_content_type() != 'application/json':
+        handler.respond_json(415)
+        return None
+    try:
+        length = int(handler.headers.get('Content-Length', ''))
+        if length < 0 or handler.headers.get('Transfer-Encoding'):
+            raise ValueError
+        if length > 20_000:
+            handler.respond_json(413)
+            return None
+        body = handler.rfile.read(length)
+        if len(body) != length:
+            raise ValueError
+        data = json.loads(body.decode('utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError
+    except (ValueError, RecursionError):
+        handler.respond_json(400)
+        return None
+    return login, data
+
+
+def write(handler):
+    path = unquote(urlsplit(handler.path).path)
+    subject = re.fullmatch(r'/api/memory/subjects/([^/]+)/([^/]+)/([a-z0-9-]+)(/restore)?', path)
+    if subject is None or handler.command not in (('POST',) if subject[4] else ('PUT', 'DELETE')):
+        handler.respond_json(404)
+        return
+    repository = (subject[1] + '/' + subject[2]).casefold()
+    slug = subject[3]
+    try:
+        with closing(connect(handler.server.database)) as db, db:
+            request = write_request(db, handler)
+            if request is None:
+                return
+            login, data = request
+            if repository not in handler.server.repositories:
+                handler.respond_json(404)
+                return
+            db.execute('BEGIN IMMEDIATE')
+            versions = db.execute(
+                'SELECT data FROM subject_versions WHERE repository = ? AND slug = ? ORDER BY rowid',
+                (repository, slug),
+            ).fetchall()
+            if not versions:
+                handler.respond_json(404)
+                return
+            reason = data.get('reason')
+            base = data.get('base')
+            if (
+                not isinstance(reason, str)
+                or not reason.strip()
+                or len(reason) > 200
+                or type(base) is not int
+                or base < 1
+            ):
+                handler.respond_json(400)
+                return
+            if base != len(versions):
+                handler.respond_json(409)
+                return
+            if handler.command == 'PUT':
+                if any(
+                    not isinstance(data.get(key), str) or not data[key].strip() or len(data[key]) > limit
+                    for key, limit in SUBJECT_LIMITS.items()
+                ):
+                    handler.respond_json(400)
+                    return
+                if versions[-1]['data'] is None:
+                    handler.respond_json(404)
+                    return
+                content = json.loads(versions[-1]['data']) | {key: data[key] for key in SUBJECT_LIMITS}
+            elif handler.command == 'POST':
+                version = data.get('version')
+                if (
+                    type(version) is not int
+                    or not 1 <= version <= len(versions)
+                    or versions[version - 1]['data'] is None
+                ):
+                    handler.respond_json(400)
+                    return
+                content = json.loads(versions[version - 1]['data'])
+                reason = f'Restaurada a versão {version}: {reason}'
+            else:
+                content = None
+            db.execute(
+                '''INSERT INTO subject_versions (repository, slug, data, author, written_at, reason)
+                   VALUES (?, ?, ?, ?, ?, ?)''',
+                (
+                    repository,
+                    slug,
+                    json.dumps(content, ensure_ascii=False) if content is not None else None,
+                    login,
+                    datetime.now(UTC).isoformat(),
+                    reason,
+                ),
+            )
+    except sqlite3.Error:
+        handler.respond_json(500)
+        return
+    handler.respond_json(200, {'ok': True})

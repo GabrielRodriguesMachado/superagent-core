@@ -31,6 +31,53 @@ def current_subjects(db, repositories):
     ]
 
 
+def subject_parts(db, repositories):
+    parts = current_subjects(db, repositories)
+    for part in parts:
+        metadata = db.execute(
+            '''SELECT COALESCE(subject_versions.written_at, read_threads.dispatched_at) AS written_at,
+                      subject_versions.author, subject_versions.reason,
+                      (SELECT COUNT(*) FROM subject_versions WHERE repository = ? AND slug = ?) AS versions
+               FROM subject_versions LEFT JOIN read_threads USING (effect_id)
+               WHERE subject_versions.repository = ? AND slug = ?
+               ORDER BY subject_versions.rowid DESC LIMIT 1''',
+            (part['repository'], part['slug'], part['repository'], part['slug']),
+        ).fetchone()
+        part.update(metadata)
+    return parts
+
+
+def index_item(part):
+    return {key: part[key] for key in ('repository', 'slug', 'title', 'description', 'written_at', 'versions')} | {
+        'records': len(part['issues'])
+    }
+
+
+def subject_detail(db, repositories, slug, *, metadata=True):
+    parts = []
+    for part in subject_parts(db, repositories):
+        if part['slug'] != slug:
+            continue
+        part['records'] = [
+            {key: record[key] for key in ('repository', 'issue', 'title')}
+            for issue in part['issues']
+            if issue.split('#')[0] in repositories and (record := issue_record(db, *issue.split('#'))) is not None
+        ]
+        if not metadata:
+            part = {key: value for key, value in part.items() if key not in ('evidence', 'written_at', 'versions')}
+        parts.append(part)
+    return parts or None
+
+
+def memory_index(db, repositories, *, metadata=False):
+    return [
+        index_item(part)
+        if metadata
+        else {key: value for key, value in index_item(part).items() if key not in ('written_at', 'versions')}
+        for part in subject_parts(db, repositories)
+    ]
+
+
 def worker_memory_index(db, repositories):
     if not os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         return []

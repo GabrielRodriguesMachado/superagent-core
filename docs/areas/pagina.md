@@ -2,7 +2,7 @@
 
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
-A API permite ler tarefas, conversas e memória dos repositórios configurados.
+A API permite ler tarefas, conversas e memória dos repositórios configurados, além de corrigir partes existentes da memória.
 O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca, somente para leitura.
 
 ## Configuração
@@ -48,13 +48,13 @@ Apaga a sessão do banco, apaga o cookie e responde 204. Sem sessão, também re
 
 ## Leituras da página
 
-As rotas abaixo aceitam somente `GET` e devolvem JSON.
+As rotas de leitura abaixo aceitam `GET` e devolvem JSON.
 Sem qualquer uma das variáveis OAuth, respondem 404; sem sessão válida, respondem 401.
 Usam a mesma validação de sessão de `/api/me`, incluindo vencimento e `allowed_authors`.
 Não dependem do token de `/memory`.
 Cada requisição abre o banco somente para leitura, inclusive para validar a sessão.
 As consultas mostram apenas tarefas, fichas e partes dos repositórios configurados.
-Não há paginação, filtros adicionais, ordenação configurável, cache ou rotas de escrita da página.
+Não há paginação, filtros adicionais, ordenação configurável ou cache.
 
 ### GET /api/tasks
 
@@ -87,7 +87,7 @@ Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_appr
 
 Devolve o conteúdo de `/memory/index`: `repository`, `slug`, `title`, `description` e `records` por parte atual.
 Acrescenta `written_at` e `versions`.
-`written_at` é o horário de disparo da rodada que gravou a versão atual.
+`written_at` é o horário de disparo da rodada ou a data da gravação pela pessoa.
 `versions` conta todas as versões da parte, incluindo remoções.
 
 ### GET /api/memory/subjects/<slug>
@@ -95,13 +95,16 @@ Acrescenta `written_at` e `versions`.
 Devolve as partes atuais do assunto, como `/memory/subjects/<slug>`.
 Cada parte contém `repository`, `slug`, `title`, `description`, `state`, `issues` e `records`.
 Acrescenta `evidence`, `written_at` e `versions`.
+Cada parte também traz `author` e `reason`: login e motivo da pessoa, ou valores nulos para versões de rodada.
 `issues` preserva as referências gravadas; `records` contém somente fichas dos repositórios configurados.
 Sem parte atual no grupo, responde 404.
 
 ### GET /api/memory/subjects/<dono>/<repositório>/<slug>/versions
 
 Lista todas as versões da parte, na ordem de gravação, da mais antiga para a mais nova.
-Cada versão contém `title`, `description`, `state`, `evidence`, `written_at` e `removed`.
+Cada versão contém `title`, `description`, `state`, `evidence`, `written_at`, `removed`, `author` e `reason`.
+`author` e `reason` são nulos nas versões de rodada. Nas versões humanas, contêm o login e o motivo.
+`written_at` usa a data da gravação humana ou o horário de disparo da rodada.
 Na remoção, `removed` é verdadeiro e os quatro campos de conteúdo são nulos.
 A remoção permanece no histórico, mas retira a parte das consultas atuais.
 Parte sem histórico ou de repositório não configurado responde 404.
@@ -122,9 +125,11 @@ Ficha inexistente ou de repositório não configurado responde 404.
 Seleciona a rodada de notas concluída com disparo mais recente no grupo.
 Sem rodada concluída, responde 404.
 `at` contém o horário de disparo; `records` conta as fichas vinculadas à rodada nos repositórios configurados.
-`parts` lista as partes gravadas, com `repository`, `slug`, `title` e `new`.
+`parts` lista as partes gravadas, com `repository`, `slug`, `title`, `new` e `overwrote_person`.
+`overwrote_person` é verdadeiro quando a versão anterior, desconsiderando as gravações da própria rodada, era de pessoa.
+O aviso permanece verdadeiro se a rodada gravar a mesma parte novamente.
 Se a rodada gravou a parte mais de uma vez, a lista usa sua última versão naquela rodada.
-`new` é verdadeiro quando a rodada criou a parte: nenhuma rodada anterior gravou uma versão dela.
+`new` é verdadeiro quando a rodada criou a parte: nenhuma versão anterior pertence a uma pessoa ou a outra rodada.
 Se a mesma rodada gravar várias versões da parte nova, `new` continua verdadeiro.
 Em remoções, o título é nulo.
 
@@ -138,6 +143,52 @@ Devolve `tasks`, `parts` e `records`. Com `q` de menos de dois caracteres, as tr
   Usa os campos de `/api/memory/index`.
 - `records`: fichas cujo título, `request`, `cause`, `change` ou caminho em `files` contém o texto, sem diferenciar maiúsculas.
   Usa os campos de `/api/memory/records`, na mesma ordem.
+
+## Escrita de partes da memória
+
+Estas rotas usam a sessão da página e não dependem do token de `/memory`.
+Uma função comum aplica a proteção de escrita, também disponível para futuras rotas:
+
+- OAuth não configurado: 404. Sessão ausente, vencida ou inválida: 401.
+- `Origin` ausente ou com host diferente de `Host`: 403.
+- `Content-Type` diferente de `application/json`: 415.
+- Corpo acima de 20.000 bytes: 413.
+- Corpo JSON inválido ou diferente de objeto: 400.
+
+O login vem da sessão. Cada operação aceita grava uma versão com login, data e motivo, sem rodada associada.
+Uma resposta de sucesso é 200 com `{"ok": true}`.
+
+### PUT /api/memory/subjects/<dono>/<repositório>/<slug>
+
+Recebe `title`, `description`, `state`, `reason` e `base`.
+Os textos de conteúdo são obrigatórios, não podem conter somente espaços e aceitam até 80, 200 e 1.000 caracteres, respectivamente.
+A versão nova copia `issues` e `evidence` da versão atual.
+Para recuperar uma parte removida, use a restauração.
+
+### POST /api/memory/subjects/<dono>/<repositório>/<slug>/restore
+
+Recebe `version`, `reason` e `base`.
+`version` é um inteiro que indica a posição na rota de versões, começando em 1.
+A operação copia todo o conteúdo indicado e grava o motivo `Restaurada a versão N: ` seguido de `reason`.
+Uma posição inexistente ou uma versão de remoção retorna 400.
+
+### DELETE /api/memory/subjects/<dono>/<repositório>/<slug>
+
+Recebe `reason` e `base`. Acrescenta uma versão de remoção, preservando as anteriores.
+Restaurar uma versão anterior traz a parte de volta.
+
+### Campos e concorrência
+
+`reason` é obrigatório, não pode conter somente espaços e aceita de 1 a 200 caracteres antes do prefixo de restauração.
+`base` é um inteiro positivo: o campo `versions` da leitura, incluindo remoções.
+Se a contagem atual for diferente, a resposta é 409 e nada é gravado.
+A conferência e a inserção usam a mesma transação.
+Campos ausentes, tipos incorretos ou valores fora dos limites retornam 400.
+Parte sem histórico ou repositório não configurado retorna 404. As rotas não permitem criar partes novas.
+
+Índice, assunto e ficha usam as mesmas funções de montagem que `/memory`, com os campos adicionais da página.
+A rodada de notas deve preservar correções humanas, salvo quando uma tarefa sua mudar aquele ponto no código.
+Nesse caso, deve citar a tarefa em `evidence`. O motivo da correção está em `reason`.
 
 ## Front
 

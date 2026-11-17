@@ -82,6 +82,9 @@ Se algum item tiver outro formato, a API rejeita a página inteira com 422, sem 
 O núcleo não exige que as issues citadas nas páginas tenham ficha.
 Não há limite de páginas atuais nem de escritas por rodada.
 O pedido orienta ler o índice primeiro, consultar a página antes de alterá-la, vincular cada ficha a um assunto e reunir assuntos duplicados.
+Se a versão atual tem `author`, uma pessoa corrigiu a parte pelo motivo em `reason`.
+A rodada deve manter esse conteúdo, salvo quando uma tarefa da rodada mudou aquele ponto no código.
+Nesse caso, deve citar a tarefa em `evidence`.
 
 O pedido orienta a rodada a conferir o código de cada repositório das tarefas.
 Para ler outro repositório, o agente deve cloná-lo dentro da pasta de trabalho, usando a credencial do clone inicial.
@@ -100,7 +103,9 @@ A memória e a rodada atendem o grupo de repositórios configurados.
 Cada assunto, identificado pelo slug, tem uma parte por repositório.
 As partes atuais do grupo pertencem somente aos repositórios configurados.
 
-`subject_versions` guarda cada versão completa em JSON, com repositório, slug e rodada.
+`subject_versions` guarda cada versão completa em JSON, com repositório, slug e autoria.
+Versões da rodada mantêm o vínculo com ela; `author` e `reason` são nulos.
+Versões escritas por pessoa guardam o login em `author`, a data da gravação e o motivo em `reason`, sem vínculo com rodada.
 Cada alteração insere uma linha com o repositório indicado na URL de escrita.
 A última linha de cada par repositório e slug define sua parte atual.
 Uma remoção insere uma linha com `data = NULL` e remove somente a parte daquele repositório, sem recuperar versões anteriores.
@@ -153,7 +158,8 @@ O tenant é a instalação do núcleo, sem cadastro adicional.
 A leitura direta de ficha de um repositório fora do grupo retorna 404.
 
 - `/memory/index`: partes atuais com `slug`, `repository`, `title`, `description` e `records`, a quantidade de issues da parte.
-- `/memory/subjects/<slug>`: lista de partes com `repository`, `slug`, `title`, `description`, `state`, `issues` e `records`.
+- `/memory/subjects/<slug>`: lista de partes com `repository`, `slug`, `title`, `description`, `state`, `issues`, `records`, `author` e `reason`.
+  `author` contém o login da pessoa e `reason` contém o motivo; ambos são nulos nas versões de rodada.
   Sem partes atuais, retorna 404.
   Aqui, `records` lista `repository`, `issue` e `title` das issues da parte que têm ficha em repositórios configurados.
   O campo `issues` permanece completo, incluindo referências a repositórios fora da configuração.
@@ -211,6 +217,33 @@ memoria put-record dono/repositorio 158 < ficha.json
 memoria put-subject dono/repositorio memoria-do-repositorio < pagina.json
 memoria remove-subject dono/repositorio assunto-antigo
 ```
+
+### Escrita por pessoa
+
+As pessoas corrigem partes existentes com a sessão da página do time, sem usar a credencial da rodada:
+
+- `PUT /api/memory/subjects/<dono>/<repositório>/<slug>` recebe `title`, `description`, `state`, `reason` e `base`.
+  Os três textos de conteúdo têm os mesmos limites da escrita pela rodada.
+  A versão nova copia `issues` e `evidence` da versão atual.
+- `POST /api/memory/subjects/<dono>/<repositório>/<slug>/restore` recebe `version`, `reason` e `base`.
+  `version` é a posição no histórico, começando em 1. A versão nova copia todo o conteúdo dessa posição.
+  O motivo gravado é `Restaurada a versão N: ` seguido do motivo informado.
+  Uma versão de remoção não pode ser restaurada.
+- `DELETE /api/memory/subjects/<dono>/<repositório>/<slug>` recebe `reason` e `base` e grava uma versão de remoção.
+  Restaurar uma versão anterior traz a parte de volta.
+
+Cada operação acrescenta uma versão com login, data e motivo, sem alterar o histórico.
+`reason` é obrigatório, não pode conter somente espaços e aceita até 200 caracteres.
+`base` é a contagem `versions` que a pessoa leu, incluindo remoções.
+A conferência e a gravação ocorrem na mesma transação. Se a contagem mudou, a resposta é 409, sem escrita.
+Parte sem histórico ou repositório não configurado retorna 404. Estas rotas não criam partes novas.
+Campos ausentes, tipos incorretos ou valores fora dos limites retornam 400.
+
+A proteção comum exige sessão válida, `Origin` com o mesmo host de `Host` e `Content-Type: application/json`.
+O corpo deve ser um objeto JSON de até 20.000 bytes.
+Os códigos de recusa estão em [Página do time](pagina.md#escrita-de-partes-da-memória).
+Índice, assunto e ficha usam as mesmas funções de montagem nas duas APIs, preservando os campos próprios de cada uma.
+Em `/api/memory/rounds/last`, `overwrote_person` informa se a versão imediatamente anterior à versão da rodada era de pessoa.
 
 ### Notas soltas, sem `[notes]`
 

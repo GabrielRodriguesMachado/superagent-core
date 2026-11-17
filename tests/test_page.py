@@ -9,7 +9,7 @@ from threading import Event
 
 import pytest
 
-from superagent.store import connect
+from superagent.store import SCHEMA_VERSION, connect
 from superagent.webhook import WebhookServer
 
 PATHS = (
@@ -130,21 +130,25 @@ def page_api(database, monkeypatch):
             ('outside/project', 'ci', 'n4', PAGE),
         ):
             db.execute(
-                'INSERT INTO subject_versions VALUES (?, ?, ?, ?)', (repository, slug, effect_id, json.dumps(data))
+                'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
+                (repository, slug, effect_id, json.dumps(data)),
             )
         for task_id, effect_id in (('t5', 'n1'), ('t4', 'n2'), ('t6', 'n4')):
             db.execute('INSERT INTO task_records VALUES (?, ?, ?)', (task_id, effect_id, json.dumps(RECORD)))
     server = WebhookServer(0, database, ('owner/project', 'acme/other'), secrets.token_urlsafe(), Event(), ('alice',))
     thread = server.start()
 
-    def request(path, *, method='GET', session=token, bearer=False):
+    def request(path, *, method='GET', session=token, bearer=False, data=None, extra_headers=None):
         headers = (
             {'Authorization': 'Bearer ' + server.memory_token}
             if bearer
             else {'Cookie': 'superagent_session=' + session}
         )
+        if data is not None:
+            headers |= {'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{server.server_port}'}
+        headers.update(extra_headers or {})
         with closing(HTTPConnection('127.0.0.1', server.server_port, timeout=3)) as connection:
-            connection.request(method, path, headers=headers)
+            connection.request(method, path, body=json.dumps(data) if data is not None else None, headers=headers)
             response = connection.getresponse()
             body = response.read()
             if body:
@@ -318,6 +322,10 @@ def test_memory(page_api, database):
             'versions': 1,
         },
     ]
+    assert request('/memory/index', bearer=True) == (
+        200,
+        [{key: value for key, value in part.items() if key not in ('written_at', 'versions')} for part in index],
+    )
     status, parts = request('/api/memory/subjects/ci')
     assert status == 200
     assert parts == [
@@ -326,6 +334,8 @@ def test_memory(page_api, database):
             'repository': 'owner/project',
             'written_at': '2026-03-02T12:00:00+00:00',
             'versions': 2,
+            'author': None,
+            'reason': None,
             'records': [
                 {'repository': 'owner/project', 'issue': 4, 'title': 'Correção 4'},
                 {'repository': 'acme/other', 'issue': 5, 'title': 'Correção 5'},
@@ -338,7 +348,9 @@ def test_memory(page_api, database):
         {key: value for key, value in parts[0].items() if key not in ('evidence', 'written_at', 'versions')}
     ]
     with closing(connect(database)) as db, db:
-        db.execute("INSERT INTO subject_versions VALUES ('owner/project', 'ci', 'n3', NULL)")
+        db.execute(
+            "INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES ('owner/project', 'ci', 'n3', NULL)"
+        )
     status, versions = request('/api/memory/subjects/owner/project/ci/versions')
     assert status == 200
     assert versions == [
@@ -349,6 +361,8 @@ def test_memory(page_api, database):
             'evidence': 'tests/test_ci.py:10',
             'written_at': '2026-03-01T12:00:00+00:00',
             'removed': False,
+            'author': None,
+            'reason': None,
         },
         {
             'title': 'Integração',
@@ -357,6 +371,8 @@ def test_memory(page_api, database):
             'evidence': 'tests/test_ci.py:10',
             'written_at': '2026-03-02T12:00:00+00:00',
             'removed': False,
+            'author': None,
+            'reason': None,
         },
         {
             'title': None,
@@ -365,6 +381,8 @@ def test_memory(page_api, database):
             'evidence': None,
             'written_at': '2026-03-03T12:00:00+00:00',
             'removed': True,
+            'author': None,
+            'reason': None,
         },
     ]
     assert request('/api/memory/index')[1] == [index[1]]
@@ -407,7 +425,7 @@ def test_last_round(page_api, database):
     _, request = page_api
     with closing(connect(database)) as db, db:
         db.execute(
-            "INSERT INTO subject_versions VALUES ('acme/other', 'novo', 'n2', ?)",
+            "INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES ('acme/other', 'novo', 'n2', ?)",
             (json.dumps(PAGE | {'slug': 'novo', 'title': 'Novo atualizado', 'issues': []}),),
         )
     assert request('/api/memory/rounds/last') == (
@@ -416,11 +434,37 @@ def test_last_round(page_api, database):
             'at': '2026-03-02T12:00:00+00:00',
             'records': 1,
             'parts': [
-                {'repository': 'owner/project', 'slug': 'ci', 'title': 'Integração', 'new': False},
-                {'repository': 'acme/other', 'slug': 'novo', 'title': 'Novo atualizado', 'new': True},
+                {
+                    'repository': 'owner/project',
+                    'slug': 'ci',
+                    'title': 'Integração',
+                    'new': False,
+                    'overwrote_person': False,
+                },
+                {
+                    'repository': 'acme/other',
+                    'slug': 'novo',
+                    'title': 'Novo atualizado',
+                    'new': True,
+                    'overwrote_person': False,
+                },
             ],
         },
     )
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO subject_versions (repository, slug, data, author, written_at, reason) VALUES (?, ?, ?, ?, ?, ?)",
+            ('owner/project', 'ci', json.dumps(PAGE), 'Alice', '2026-03-02T13:00:00+00:00', 'Correção'),
+        )
+    for _ in range(2):
+        with closing(connect(database)) as db, db:
+            db.execute(
+                'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
+                ('owner/project', 'ci', 'n2', json.dumps(PAGE)),
+            )
+        parts = request('/api/memory/rounds/last')[1]['parts']
+        assert {part['slug']: part['overwrote_person'] for part in parts} == {'ci': True, 'novo': False}
+        assert next(part for part in parts if part['slug'] == 'ci')['new'] is False
     with closing(connect(database)) as db, db:
         db.execute("UPDATE read_threads SET state = 'failed' WHERE repository = 'owner/project'")
     assert request('/api/memory/rounds/last')[0] == 404
@@ -470,3 +514,149 @@ def test_read_only(page_api, database, monkeypatch):
     )
     with closing(original_connect(database)) as db:
         assert list(db.iterdump()) == before
+
+
+PART_PATH = '/api/memory/subjects/owner/project/ci'
+EDIT = {
+    'title': 'CI corrigido',
+    'description': 'Quando consultar',
+    'state': 'Executa lint.',
+    'reason': 'Corrigir comando',
+    'base': 2,
+}
+
+
+def test_person_changes_part(page_api, database):
+    _, request = page_api
+    before = datetime.now(UTC)
+    assert request(PART_PATH, method='PUT', data=EDIT) == (200, {'ok': True})
+    with closing(connect(database)) as db:
+        rows = db.execute(
+            'SELECT * FROM subject_versions WHERE repository = ? AND slug = ? ORDER BY rowid', ('owner/project', 'ci')
+        ).fetchall()
+    assert len(rows) == 3
+    row = rows[-1]
+    assert row['effect_id'] is None and row['author'] == 'Alice' and row['reason'] == 'Corrigir comando'
+    assert before <= datetime.fromisoformat(row['written_at']) <= datetime.now(UTC)
+    assert json.loads(row['data']) == PAGE | {key: EDIT[key] for key in ('title', 'description', 'state')}
+    for data, expected in (
+        ({key: value for key, value in (EDIT | {'base': 3}).items() if key != 'reason'}, 400),
+        (EDIT | {'base': 3, 'state': 'a' * 1001}, 400),
+        (EDIT, 409),
+    ):
+        assert request(PART_PATH, method='PUT', data=data)[0] == expected
+        with closing(connect(database)) as db:
+            assert (
+                db.execute(
+                    'SELECT COUNT(*) FROM subject_versions WHERE repository = ? AND slug = ?', ('owner/project', 'ci')
+                ).fetchone()[0]
+                == 3
+            )
+
+
+def test_person_restores_and_removes_part(page_api, database):
+    _, request = page_api
+    previous = PAGE | {
+        'title': 'CI anterior',
+        'description': 'Verificações antigas',
+        'state': 'Estado antigo',
+        'issues': ['owner/project#4'],
+        'evidence': 'tests/test_ci.py:1',
+    }
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "UPDATE subject_versions SET data = ? WHERE repository = 'owner/project' AND slug = 'ci' AND effect_id = 'n1'",
+            (json.dumps(previous),),
+        )
+    assert request(
+        PART_PATH + '/restore', method='POST', data={'version': 1, 'reason': 'Recuperar texto', 'base': 2}
+    ) == (200, {'ok': True})
+    with closing(connect(database)) as db:
+        restored = db.execute('SELECT * FROM subject_versions ORDER BY rowid DESC LIMIT 1').fetchone()
+    assert json.loads(restored['data']) == previous
+    assert restored['author'] == 'Alice' and restored['effect_id'] is None
+    assert restored['reason'] == 'Restaurada a versão 1: Recuperar texto'
+    assert request(PART_PATH, method='DELETE', data={'reason': 'Remover erro', 'base': 3}) == (200, {'ok': True})
+    assert request('/api/memory/subjects/ci')[0] == 404
+    with closing(connect(database)) as db:
+        removed = db.execute('SELECT * FROM subject_versions ORDER BY rowid DESC LIMIT 1').fetchone()
+    assert removed['data'] is None and removed['author'] == 'Alice' and removed['reason'] == 'Remover erro'
+    assert (
+        request(PART_PATH + '/restore', method='POST', data={'version': 4, 'reason': 'Inválido', 'base': 4})[0] == 400
+    )
+    assert len(request(PART_PATH + '/versions')[1]) == 4
+    assert (
+        request(PART_PATH + '/restore', method='POST', data={'version': 3, 'reason': 'Trazer de volta', 'base': 4})[0]
+        == 200
+    )
+    part = request('/api/memory/subjects/ci')[1][0]
+    assert {key: part[key] for key in PAGE} == previous
+    assert part['versions'] == 5 and part['reason'] == 'Restaurada a versão 3: Trazer de volta'
+
+
+@pytest.mark.parametrize(
+    'kwargs,status',
+    [
+        ({'session': ''}, 401),
+        ({'extra_headers': {'Origin': 'https://outro.example'}}, 403),
+        ({'extra_headers': {'Content-Type': 'application/x-www-form-urlencoded'}}, 415),
+    ],
+)
+def test_person_write_protection(page_api, database, kwargs, status):
+    _, request = page_api
+    with closing(connect(database)) as db:
+        before = [tuple(row) for row in db.execute('SELECT * FROM subject_versions ORDER BY rowid')]
+    assert request(PART_PATH, method='PUT', data=EDIT, **kwargs)[0] == status
+    with closing(connect(database)) as db:
+        assert [tuple(row) for row in db.execute('SELECT * FROM subject_versions ORDER BY rowid')] == before
+    assert request(PART_PATH, method='PUT', data=EDIT)[0] == 200
+
+
+def test_person_and_round_readings_preserve_migrated_history(page_api, database):
+    _, request = page_api
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO subject_versions (rowid, repository, slug, effect_id, data) VALUES (20, 'acme/other', 'novo', 'n2', NULL)"
+        )
+        db.executescript('''
+            ALTER TABLE subject_versions RENAME TO subject_versions_current;
+            CREATE TABLE subject_versions (
+                repository TEXT NOT NULL, slug TEXT NOT NULL,
+                effect_id TEXT NOT NULL REFERENCES read_threads(effect_id), data TEXT
+            );
+            INSERT INTO subject_versions (rowid, repository, slug, effect_id, data)
+                SELECT rowid, repository, slug, effect_id, data FROM subject_versions_current;
+            DROP TABLE subject_versions_current;
+            PRAGMA user_version = 37;
+        ''')
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        before = {
+            table: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] for table in tables
+        }
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        for table, expected in before.items():
+            actual = [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')]
+            if table == 'subject_versions':
+                for row in actual:
+                    assert row.pop('author') is None
+                    assert row.pop('reason') is None
+                    assert row.pop('written_at') is None
+            assert actual == expected
+    assert request(PART_PATH, method='PUT', data=EDIT)[0] == 200
+    status, versions = request(PART_PATH + '/versions')
+    assert status == 200 and len(versions) == 3
+    assert [version['author'] for version in versions] == [None, None, 'Alice']
+    assert [version['reason'] for version in versions] == [None, None, 'Corrigir comando']
+    assert versions[0]['written_at'] == '2026-03-01T12:00:00+00:00'
+    with closing(connect(database)) as db:
+        written_at = db.execute('SELECT written_at FROM subject_versions ORDER BY rowid DESC LIMIT 1').fetchone()[0]
+    assert versions[2]['written_at'] == written_at
+    status, parts = request('/api/memory/subjects/ci')
+    assert status == 200 and parts[0]['written_at'] == written_at
+    assert parts[0]['author'] == 'Alice' and parts[0]['reason'] == 'Corrigir comando'
+    assert request('/memory/subjects/ci', bearer=True) == (
+        200,
+        [{key: value for key, value in parts[0].items() if key not in ('evidence', 'written_at', 'versions')}],
+    )

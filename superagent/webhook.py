@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import auth, notes
 from .page import handle as handle_page
-from .recall import current_subjects, issue_record, search_tasks, task_documents
+from .page import write as write_page
+from .recall import issue_record, memory_index, search_tasks, subject_detail, task_documents
 from .store import connect
 
 BODY_LIMIT = 5_000_000
@@ -102,25 +103,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         with closing(sqlite3.connect(Path(self.server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             if path == '/memory/index':
-                data = [
-                    {key: page[key] for key in ('slug', 'repository', 'title', 'description')}
-                    | {'records': len(page['issues'])}
-                    for page in current_subjects(db, repositories)
-                ]
+                data = memory_index(db, repositories)
             elif subject:
-                parts = []
-                for page in current_subjects(db, repositories):
-                    if page['slug'] != subject[1]:
-                        continue
-                    part = {key: page[key] for key in ('repository', 'slug', 'title', 'description', 'state', 'issues')}
-                    part['records'] = [
-                        {key: item[key] for key in ('repository', 'issue', 'title')}
-                        for issue in page['issues']
-                        if issue.split('#')[0] in repositories
-                        and (item := issue_record(db, *issue.split('#'))) is not None
-                    ]
-                    parts.append(part)
-                data = parts or None
+                data = subject_detail(db, repositories, subject[1], metadata=False)
             elif record:
                 repository = (record[1] + '/' + record[2]).casefold()
                 data = issue_record(db, repository, record[3]) if repository in repositories else None
@@ -163,6 +148,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.write_memory()
 
     def write_memory(self):
+        if self.path.startswith('/api/'):
+            write_page(self)
+            return
         if not self.path.startswith('/memory/'):
             self.respond(405 if self.path == '/github' else 404)
             return
@@ -215,6 +203,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.respond_json(200, {'ok': True})
 
     def do_POST(self):
+        if self.path.startswith('/api/memory/'):
+            write_page(self)
+            return
         if self.path.startswith(('/auth/', '/api/')):
             auth.handle(self)
             return
