@@ -167,15 +167,16 @@ def capture_message_plans(db, task):
 
 def archive_closed_threads(db, failures, clock):
     archived = attempts = 0
-    tasks = db.execute("""SELECT id, thread_id, NULL AS reading_id, closed_at, rowid AS position FROM tasks
+    tasks = db.execute("""SELECT id, thread_id, 0 AS is_reading, closed_at, rowid AS position FROM tasks
                           WHERE closed_at IS NOT NULL AND thread_id IS NOT NULL AND thread_archived_at IS NULL
                           UNION ALL
-                          SELECT tasks.id, read_threads.thread_id, effect_id, closed_at, tasks.rowid AS position
+                          SELECT tasks.id, read_threads.thread_id, 1, closed_at, tasks.rowid AS position
                           FROM read_threads JOIN tasks ON tasks.id = read_threads.task_id
                           WHERE closed_at IS NOT NULL AND read_threads.thread_id IS NOT NULL
                             AND read_threads.thread_archived_at IS NULL
+                          GROUP BY tasks.id, read_threads.thread_id
                           UNION ALL
-                          SELECT NULL, read_threads.thread_id, effect_id, effects.created_at, read_threads.rowid
+                          SELECT NULL, read_threads.thread_id, 1, effects.created_at, read_threads.rowid
                           FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
                           WHERE type = 'notes' AND read_threads.state IN ('completed', 'failed')
                             AND read_threads.thread_id IS NOT NULL AND read_threads.thread_archived_at IS NULL
@@ -194,14 +195,14 @@ def archive_closed_threads(db, failures, clock):
                 bb.archive(task["thread_id"])
                 archived += 1
             with db:
-                if task["reading_id"] is None:
+                if not task["is_reading"]:
                     db.execute(
                         "UPDATE tasks SET thread_archived_at = ? WHERE id = ?", (clock().isoformat(), task["id"])
                     )
                 else:
                     db.execute(
-                        "UPDATE read_threads SET thread_archived_at = ? WHERE effect_id = ?",
-                        (clock().isoformat(), task["reading_id"]),
+                        "UPDATE read_threads SET thread_archived_at = ? WHERE thread_id = ? AND thread_archived_at IS NULL",
+                        (clock().isoformat(), task["thread_id"]),
                     )
         except bb.BBError as failure:
             failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})

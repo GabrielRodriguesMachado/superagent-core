@@ -19,7 +19,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    Com a API da memória ligada (variável `SUPERAGENT_MEMORY_READ_TOKEN`), o pedido leva a orientação de consulta.
    Ele leva também o campo `memory_index`, quando a memória tem páginas e o pedido cabe no limite de tamanho
    (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
-4. **Resultado.** O primeiro turno termina com um único bloco `json`:
+4. **Resultado.** O turno do pedido termina com um único bloco `json`:
 
    ````text
    ```json
@@ -61,6 +61,12 @@ Exemplo: `/revisar confere se o F1 foi corrigido e olha o teste novo`.
   Ele é cortado em 2000 caracteres, com a marca `[texto cortado pelo limite do router]`. Sem texto, o campo não existe.
 - O comentário do comando não é enviado ao worker que implementa.
 - A nova revisão usa o commit entregue mais recente e a configuração de `[review]`.
+- Se a última revisão concluída tem thread registrada, o núcleo consulta seu estado no BB.
+  Ele reutiliza a thread quando ela existe, está ociosa, está desarquivada e usa o provedor e o modelo de `[review]`.
+  Nos demais casos, cria uma thread. A revisão da abertura do PR sempre cria uma thread.
+- Para reutilizar a thread, o núcleo executa `git fetch origin` e `git checkout --detach <commit entregue>` pelo terminal do BB.
+  Depois, envia o pedido à mesma thread e usa o marcador do efeito para identificar o turno.
+  O núcleo considera somente o resultado desse turno.
 - A revisão anterior é a última concluída com resultado válido. Quando ela existe, o pedido leva `previous`,
   com o commit em `head` e os `findings`. O revisor confere primeiro esses achados no commit atual:
   o achado que continua valendo mantém o mesmo id, e o achado corrigido sai da lista.
@@ -143,7 +149,10 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
   Máquina desconectada ou bloqueio de taxa já conhecido só adiam o disparo, sem registro em `tasks_failed`.
   Depois dele, o prazo conta até o instante em que o turno concluiu, mesmo que a coleta atrase.
 - **Disparo sem recibo.** O disparo tem registro antes do envio, chave de deduplicação e recibo com o id da thread.
-  Se a resposta se perder, o núcleo procura o id do efeito no título da thread, sem disparar outra.
+  Se a resposta da criação se perder, o núcleo procura o id do efeito no título da thread.
+  Na thread reutilizada, o núcleo procura o marcador do pedido na fila ou no histórico da thread registrada.
+  Se a preparação da pasta ou o envio falhar, vale a política de falhas do disparo.
+  O núcleo não abre outra thread para repetir o pedido.
   Um disparo sem recibo continua sujeito à reconciliação e ao prazo. O comando `retry` não recria threads de leitura.
 - **A revisão não interfere na tarefa.** Ela não cria eventos novos. Comentário pendente ou falha da revisão
   não bloqueia entregas, acompanhamento de CI nem encerramento. O disparo e o comentário da revisão não geram
@@ -151,7 +160,7 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
   inclusive os avisos do vigia para efeitos incertos.
 - **Contadores.** `dispatch` informa `reviews_dispatched`, `reviews_completed` e `reviews_failed`, com as transições daquele ciclo, e não totais acumulados.
 - **Arquivamento.** Quando a tarefa encerra, `sync` arquiva as threads de leitura pela mesma rotina do worker,
-  dentro do limite de cinco arquivamentos por ciclo.
+  dentro do limite de cinco arquivamentos por ciclo. Revisões na mesma thread compartilham um único arquivamento.
 
 ## Onde está no código
 
