@@ -182,11 +182,14 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
                 state_path.write_text(json.dumps(state))
         else:
             raise SystemExit(f"Comando inesperado: {command}")
-        response = {"exitCode": 0, "output": output + "\n", "status": "exited"}
+        response = {"exitCode": behavior.get("exit", 0), "output": output + "\n", "status": "exited"}
     if behavior.get("kill_parent"):
         os.kill(os.getppid(), signal.SIGKILL)
     time.sleep(behavior.get("delay", 0))
-    print(behavior["raw"] if "raw" in behavior else json.dumps(behavior.get("response", response)))
+    response = behavior.get("response", response)
+    print(behavior["raw"] if "raw" in behavior else json.dumps(response))
+    if args[:2] == ["terminal", "run"] and isinstance(response, dict) and "exitCode" in response:
+        raise SystemExit(response["exitCode"])
     raise SystemExit(behavior.get("exit", 0))
 elif args[:2] == ["thread", "spawn"]:
     behavior = state.get("spawn", {})

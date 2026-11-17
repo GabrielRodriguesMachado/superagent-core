@@ -487,7 +487,7 @@ def test_at_pr_failed_evaluation_retries_next_cycle(autonomous, database, fake_b
     seq = next_completed(fake_bb)
     fake_bb.configure(head={'exit': 1})
     (failure,) = dispatch(autonomous, database)['tasks_failed']
-    assert 'código 1' in failure['error']
+    assert failure['error'] == 'Comando no terminal do BB não concluiu com sucesso.'
     assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] is None
     assert effects(database) == []
     fake_bb.configure(head={})

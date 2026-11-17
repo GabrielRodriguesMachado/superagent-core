@@ -590,7 +590,7 @@ def test_adopted_pr_push_rejected(config, database, run_cycle, fake_bb, fake_git
         'response': {
             'status': 'exited',
             'exitCode': 1,
-            'output': '!\tHEAD:refs/heads/feature/update\t[rejected] (fetch first)\nDone\n',
+            'output': '!\tHEAD:refs/heads/feature/update\t[rejected] (non-fast-forward)\nDone\n',
         },
     }
     fake_bb.configure(commit='d' * 40, push=rejected)
