@@ -1354,6 +1354,12 @@ def test_thread_write_protection(page_api, database, monkeypatch, action):
 @pytest.mark.parametrize('page_task', ['page', 'github'], indirect=True)
 def test_conversation_join_and_follow(page_task, page_api, person_session, database, message_route, config, fake_bb):
     _, request = page_api
+    with closing(connect(database)) as db, db:
+        db.execute(
+            """INSERT INTO plan_revisions (task_id, revision, turn_seq, plan, approval_state)
+               VALUES (?, 1, 1, 'Plano anterior', 'accepted')""",
+            (page_task,),
+        )
     bob = person_session('Davi')
     assert request('/api/me/threads', session=bob)[1] == []
     assert (
@@ -1364,6 +1370,7 @@ def test_conversation_join_and_follow(page_task, page_api, person_session, datab
     messages = [row for row in rows(database, 'triggers') if row['kind'] == 'page_message']
     assert len(messages) == 1
     task = next(row for row in rows(database, 'tasks') if row['id'] == page_task)
+    assert task['approval'] == 'before_code'
     assert messages[0]['conversation_url'] == task['conversation_url']
     assert messages[0]['body'] == 'Detalhe para o worker' and messages[0]['author'] == 'davi'
     assert messages[0]['decision'] == 'candidate'
@@ -1371,6 +1378,8 @@ def test_conversation_join_and_follow(page_task, page_api, person_session, datab
     tells = fake_bb.calls(['thread', 'tell'])
     assert len(tells) == 1 and 'Detalhe para o worker' in tells[0]['stdin']
     effect = next(row for row in rows(database, 'effects') if row['kind'] == 'tell')
+    assert effect['tell_plan'] == 1
+    assert '--plan' in tells[0]['args']
     assert effect['state'] == 'accepted' and effect['receipt']
     assert [item['id'] for item in request('/api/me/threads', session=bob)[1]] == [page_task]
     assert rows(database, 'task_follows') == []

@@ -61,11 +61,11 @@ def respond(db, message, text, state, now):
     )
 
 
-def fail(db, message, error, now):
+def fail(db, message, now):
     with db:
         db.execute(
-            "UPDATE conversation_messages SET state = 'failed', error = ? WHERE id = ?",
-            (error, message['id']),
+            "UPDATE conversation_messages SET state = 'failed' WHERE id = ?",
+            (message['id'],),
         )
         respond(db, message, FAILURE_NOTICE, 'failed', now)
 
@@ -117,7 +117,7 @@ def apply_decision(db, message, decision, now):
                 created_at=now,
                 channel=task['channel'],
             )
-            save_event(db, event, 'candidate', None, task_id)
+            save_event(db, event, 'candidate', None)
         else:
             db.execute(
                 '''INSERT INTO task_follows (task_id, login, following) VALUES (?, ?, 1)
@@ -137,7 +137,7 @@ def route_messages(db, config, result, calls, decide, clock):
     if config.repository.casefold() != config.repository_names[0]:
         return calls
     for message in db.execute("SELECT * FROM conversation_messages WHERE state = 'running'").fetchall():
-        fail(db, message, 'Chamada interrompida; não será repetida.', clock().astimezone(UTC).isoformat())
+        fail(db, message, clock().astimezone(UTC).isoformat())
     pending = db.execute(
         "SELECT rowid AS position, * FROM conversation_messages WHERE state = 'pending' ORDER BY created_at, rowid"
     ).fetchall()
@@ -194,8 +194,8 @@ def route_messages(db, config, result, calls, decide, clock):
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 apply_decision(db, message, decision, clock().astimezone(UTC).isoformat())
-        except Exception as error:
-            fail(db, message, f'Falha na decisão: {type(error).__name__}.', clock().astimezone(UTC).isoformat())
+        except Exception:
+            fail(db, message, clock().astimezone(UTC).isoformat())
     return calls
 
 

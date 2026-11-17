@@ -929,8 +929,7 @@ CREATE TABLE conversation_messages (
     response_to TEXT UNIQUE REFERENCES conversation_messages(id),
     attempted_at TEXT,
     budget_repository TEXT,
-    decision TEXT,
-    error TEXT
+    decision TEXT
 );
 CREATE INDEX conversation_messages_login ON conversation_messages(login, created_at);
 CREATE TABLE conversation_links (

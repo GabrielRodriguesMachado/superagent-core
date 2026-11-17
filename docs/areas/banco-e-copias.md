@@ -14,7 +14,7 @@ SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, 
 `repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records`, `subject_versions`, `sessions`,
 `page_comments`, `task_follows`, `task_visits`, `conversation_messages` e `conversation_links`.
 
-- `conversation_messages` guarda mensagens e respostas por login, com data, estado, decisão e eventual erro.
+- `conversation_messages` guarda mensagens e respostas por login, com data, estado e decisão.
   `response_to` identifica a mensagem respondida e é único, para impedir respostas duplicadas.
   `attempted_at` e `budget_repository` registram a tentativa antes da chamada e permitem contabilizar o limite diário.
   Chamadas em `running` que não concluíram viram falha; não são executadas novamente.
