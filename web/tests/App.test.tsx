@@ -49,6 +49,7 @@ test("Entrada: 401 mostra apenas o acesso pelo GitHub", async () => {
 });
 
 test("Lista: conta as abas, traduz os cinco estados e prioriza o plano pendente", async () => {
+  window.history.replaceState(null, "", "/app/#/tarefas");
   mockApi([
     {
       ...task,
@@ -227,6 +228,7 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
 });
 
 test("Falha de leitura: o botão repete a consulta de tarefas", async () => {
+  window.history.replaceState(null, "", "/app/#/tarefas");
   const fetch = mockApi([task]);
   fetch.mockImplementationOnce(async () => response({ login: "ana" }));
   fetch.mockImplementationOnce(async () => response({}, 500));

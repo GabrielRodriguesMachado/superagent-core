@@ -9,6 +9,9 @@ import {
   type TaskDetail,
 } from "./api";
 
+import { date, Repository, taskLink, ReadError } from "./presentation";
+import { Home, Subjects, Part, Records, RecordPage, Search } from "./Memory";
+
 const labels: Record<Stage, string> = {
   plan_pending: "plano à espera de aprovação",
   pr_open: "PR aberto",
@@ -16,41 +19,6 @@ const labels: Record<Stage, string> = {
   merged: "entrou no código",
   closed: "encerrada sem merge",
 };
-const date = (value: string) => {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("pt-BR", {
-      day: "numeric",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    })
-      .formatToParts(new Date(value))
-      .map(({ type, value }) => [type, value]),
-  );
-  return `${parts.day} ${parts.month.replace(/\.$/, "")}, ${parts.hour}:${parts.minute}`;
-};
-
-function Repository({ name }: { name: string }) {
-  return (
-    <span className="repository" title={name}>
-      {name.split("/")[1]}
-    </span>
-  );
-}
-
-const taskLink = (task: Task) => `#/t/${encodeURIComponent(task.id)}`;
-
-function ReadError({ retry }: { retry: () => void }) {
-  return (
-    <div role="alert">
-      <p>Não foi possível ler os dados.</p>
-      <button className="button" onClick={retry}>
-        Tentar de novo
-      </button>
-    </div>
-  );
-}
-
 function Status({ stage }: { stage: Stage }) {
   return <span className={`status ${stage}`}>{labels[stage]}</span>;
 }
@@ -346,6 +314,14 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
   );
 }
 
+function decodeSegment(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function Workspace({
   login,
   onUnauthorized,
@@ -358,7 +334,7 @@ function Workspace({
   useEffect(() => {
     const changed = () => setHash(window.location.hash);
     window.addEventListener("hashchange", changed);
-    if (!window.location.hash) window.location.replace("#/tarefas");
+    if (!window.location.hash) window.location.replace("#/");
     return () => window.removeEventListener("hashchange", changed);
   }, []);
   async function signOut() {
@@ -372,6 +348,19 @@ function Workspace({
     }
   }
   const task = /^#\/t\/([^/]+)$/.exec(hash);
+  const part = /^#\/a\/([^/]+)\/([^/]+)$/.exec(hash);
+  const record = /^#\/f\/([^/]+)\/([^/]+)\/([1-9][0-9]*)$/.exec(hash);
+  const search = /^#\/busca\/(.*)$/.exec(hash);
+  const page =
+    task || hash === "#/tarefas"
+      ? "tarefas"
+      : part || hash === "#/assuntos"
+        ? "assuntos"
+        : record || hash === "#/fichas"
+          ? "fichas"
+          : search
+            ? "busca"
+            : "";
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -379,10 +368,40 @@ function Workspace({
           superagent <span>· time</span>
         </div>
         <nav aria-label="Navegação">
-          <a href="#/tarefas" aria-current="page">
-            Tarefas
-          </a>
+          {[
+            ["", "Início"],
+            ["tarefas", "Tarefas"],
+            ["assuntos", "Assuntos"],
+            ["fichas", "Fichas"],
+          ].map(([route, label]) => (
+            <a
+              key={route}
+              href={`#/${route}`}
+              aria-current={page === route ? "page" : undefined}
+            >
+              {label}
+            </a>
+          ))}
         </nav>
+        <form
+          className="search-form"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const query = new FormData(event.currentTarget).get("q") as string;
+            window.location.hash = `/busca/${encodeURIComponent(query.trim())}`;
+          }}
+        >
+          <input
+            type="search"
+            name="q"
+            aria-label="Buscar no time"
+            placeholder="Buscar no time"
+          />
+          <button className="button" type="submit">
+            Buscar
+          </button>
+        </form>
         <div className="account">
           <span>{login}</span>
           <button onClick={signOut} disabled={logout === "pending"}>
@@ -391,7 +410,7 @@ function Workspace({
           {logout === "error" && <p role="alert">Não foi possível sair.</p>}
         </div>
       </aside>
-      <main className={task ? "" : "wide"}>
+      <main className={task || part || record ? "" : "wide"}>
         {task ? (
           <Thread
             key={task[1]}
@@ -399,8 +418,34 @@ function Workspace({
             login={login}
             onUnauthorized={onUnauthorized}
           />
-        ) : (
+        ) : part ? (
+          <Part
+            key={hash}
+            slug={decodeSegment(part[1])}
+            repository={decodeSegment(part[2])}
+            onUnauthorized={onUnauthorized}
+          />
+        ) : record ? (
+          <RecordPage
+            key={hash}
+            repository={`${decodeSegment(record[1])}/${decodeSegment(record[2])}`}
+            issue={Number(record[3])}
+            onUnauthorized={onUnauthorized}
+          />
+        ) : search ? (
+          <Search
+            key={hash}
+            query={decodeSegment(search[1])}
+            onUnauthorized={onUnauthorized}
+          />
+        ) : page === "tarefas" ? (
           <Tasks onUnauthorized={onUnauthorized} />
+        ) : page === "assuntos" ? (
+          <Subjects onUnauthorized={onUnauthorized} />
+        ) : page === "fichas" ? (
+          <Records onUnauthorized={onUnauthorized} />
+        ) : (
+          <Home onUnauthorized={onUnauthorized} />
         )}
       </main>
     </div>
