@@ -54,4 +54,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --all-groups
       - name: Run tests
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: uv run --frozen --all-groups python -m pytest -q
