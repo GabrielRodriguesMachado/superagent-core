@@ -412,9 +412,9 @@ Sem versão, `done` mostra “concluído: o agente não alterou a parte”.
 A frase final aparece abaixo. Acima de quatro linhas, fica recolhida, com “Mostrar tudo” e “Mostrar menos”.
 Pedidos de memória não desabilitam as opções das mensagens anteriores.
 
-Com a aba visível e algum pedido de memória `queued` ou `running`, a conversa relê os dados a cada quinze segundos.
-Sem esses pedidos, relê a cada cinco segundos enquanto houver mensagens `pending` ou `running`.
-Nos demais casos, relê a cada quinze segundos. A releitura preserva o rascunho e não força a rolagem.
+Com a aba visível, a conversa relê os dados a cada cinco segundos enquanto houver mensagens `pending` ou `running`.
+Nos demais casos, relê a cada quinze segundos, inclusive quando há pedidos de memória `queued` ou `running`.
+A releitura preserva o rascunho e não força a rolagem.
 Falhas de leitura mantêm os dados e interrompem a releitura até a repetição manual.
 
 ### Tarefas e fio

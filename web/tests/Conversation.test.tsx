@@ -328,7 +328,7 @@ test("Falha: mantém aviso do agente e Enviar de novo só recoloca o texto na ca
 
 test("Releitura: pendência usa cinco segundos, conclusão usa quinze e preserva o rascunho com a aba visível", async () => {
   const data: ConversationData = {
-    items: [message()],
+    items: [message(), memoryRequest()],
     daily_limit_reached: false,
   };
   const fetch = mockApi(data);
@@ -365,6 +365,7 @@ test("Releitura: pendência usa cinco segundos, conclusão usa quinze e preserva
     expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(field);
     expect(field).toHaveValue("Ainda escrevendo");
     data.items[0].state = "running";
+    data.items[1].state = "running";
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });

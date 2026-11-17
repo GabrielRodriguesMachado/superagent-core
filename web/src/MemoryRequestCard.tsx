@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { MemoryRequest } from "./api";
-import { date, Repository } from "./presentation";
+import { date, partLink, Repository } from "./presentation";
 
 export function MemoryRequestCard({ item }: { item: MemoryRequest }) {
   const [expanded, setExpanded] = useState(false);
@@ -41,9 +41,7 @@ export function MemoryRequestCard({ item }: { item: MemoryRequest }) {
       <p role="status">{state}</p>
       {item.state === "failed" && <p>{item.error}</p>}
       {item.state === "done" && item.version !== null && (
-        <a
-          href={`#/a/${encodeURIComponent(item.slug)}/${encodeURIComponent(item.repository)}`}
-        >
+        <a href={partLink(item)}>
           Ver a versão nova
         </a>
       )}

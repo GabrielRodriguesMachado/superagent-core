@@ -12,21 +12,14 @@ import { MessageBox } from "./MessageBox";
 import { MessageOptions } from "./MessageOptions";
 import { MemoryRequestCard } from "./MemoryRequestCard";
 
-const interval = (data: ConversationData) => {
-  if (
-    data.items.some(
-      (item) =>
-        item.type === "memory_request" &&
-        (item.state === "queued" || item.state === "running"),
-    )
-  )
-    return 15_000;
-  return data.items.some(
-    (item) => item.state === "pending" || item.state === "running",
+const interval = (data: ConversationData) =>
+  data.items.some(
+    (item) =>
+      item.type !== "memory_request" &&
+      (item.state === "pending" || item.state === "running"),
   )
     ? 5_000
     : 15_000;
-};
 
 export function Conversation({
   onUnauthorized,
