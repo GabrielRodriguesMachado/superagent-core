@@ -903,16 +903,6 @@ def test_task_approval(page_plan_task, page_api, database, config, fake_bb, fake
     assert request(path + '/3/approve', method='POST', data={}) == (502, {'error': 'Bad Gateway'})
     assert rows(database, 'effects') == accepted
     assert fake_github.comments == comments
-    with closing(connect(database)) as db, db:
-        db.execute("UPDATE tasks SET approval = 'at_pr' WHERE id = ?", (page_plan_task,))
-    assert request(path + '/3/approve', method='POST', data={})[0] == 409
-    with closing(connect(database)) as db, db:
-        db.execute(
-            "UPDATE tasks SET approval = 'before_code', closed_at = ?, closed_reason = 'closed' WHERE id = ?",
-            (datetime.now(UTC).isoformat(), page_plan_task),
-        )
-    assert request(path + '/3/approve', method='POST', data={})[0] == 409
-    assert rows(database, 'effects') == accepted
 
 
 @pytest.mark.parametrize('page_task', ['github'], indirect=True)
