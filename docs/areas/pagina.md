@@ -371,7 +371,7 @@ O fio mostra “Seguir” quando `following` é falso e “Deixar de seguir” q
 Os botões enviam `{}` para `POST /api/tasks/<id>/follow` ou `/unfollow` e atualizam o fio e o painel após sucesso.
 Abrir o fio envia `{}` para `POST /api/tasks/<id>/seen`, mesmo quando não há novidade.
 Se uma releitura trouxer `unseen` verdadeiro enquanto o fio permanece aberto, a tela marca como visto novamente.
-Após sucesso, o fio e o painel são relidos para atualizar os indicadores e a contagem da aba.
+Após marcar como visto, somente o painel é relido para atualizar os indicadores e a contagem da aba.
 Falhas mostram um aviso; a pessoa pode repetir a ação, sem repetição automática da escrita.
 
 Com `can_act` verdadeiro, a caixa de mensagem aparece embaixo, sem seletor de repositório, nos canais `page` e `github`.

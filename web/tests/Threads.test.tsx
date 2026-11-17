@@ -74,11 +74,12 @@ const tick = (ms = 0) =>
     await vi.advanceTimersByTimeAsync(ms);
   });
 
-test("Painel: prioriza needs_you, mostra novidade e relê somente com a aba visível", async () => {
+test("Painel: preserva a ordem da API, mostra novidade e relê somente com a aba visível", async () => {
   navigate("#/tarefas");
   const state = {
     detail: task,
     threads: [
+      { ...followed, unseen: true },
       {
         ...followed,
         id: "t2",
@@ -87,7 +88,6 @@ test("Painel: prioriza needs_you, mostra novidade e relê somente com a aba vis�
         unseen: false,
         stage: "working" as const,
       },
-      { ...followed, unseen: true },
     ],
   };
   const fetch = mockApi(state);
@@ -202,6 +202,9 @@ test("Visto: abrir chama seen, releitura sem novidade não grava e novidade aber
   try {
     const view = render(<App />);
     await tick();
+    const reads = () =>
+      fetch.mock.calls.filter(([url]) => url === "/api/tasks/t1").length;
+    expect(reads()).toBe(1);
     const writes = () =>
       fetch.mock.calls.filter(
         ([url, init]) =>
@@ -217,16 +220,19 @@ test("Visto: abrir chama seen, releitura sem novidade não grava e novidade aber
       },
     ]);
     await tick(15_000);
+    expect(reads()).toBe(2);
     expect(writes()).toHaveLength(1);
     state.detail = { ...state.detail, unseen: true };
     state.threads = [{ ...followed, unseen: true }];
     await tick(15_000);
+    expect(reads()).toBe(3);
     expect(writes()).toHaveLength(2);
     const panel = within(
       screen.getByRole("complementary", { name: "Os meus fios" }),
     );
     expect(panel.queryByRole("img")).not.toBeInTheDocument();
     await tick(15_000);
+    expect(reads()).toBe(4);
     expect(writes()).toHaveLength(2);
     view.unmount();
   } finally {

@@ -38,9 +38,7 @@ function MyThreads({
 }: ReturnType<typeof useRead<FollowedTask[]>>) {
   if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
-  const tasks = [...reading.data].sort(
-    (a, b) => Number(b.needs_you) - Number(a.needs_you),
-  );
+  const tasks = reading.data;
   return (
     <>
       <ul className="followed-list" aria-label="Tarefas seguidas">
@@ -149,15 +147,12 @@ function Thread({
     opened.current = true;
     markingSeen.current = true;
     void post(`/api/tasks/${id}/seen`, {}, onUnauthorized)
-      .then(() => {
-        retry();
-        onThreadsChanged();
-      })
+      .then(onThreadsChanged)
       .catch(() => setSeenError(true))
       .finally(() => {
         markingSeen.current = false;
       });
-  }, [reading, seenError, id, onUnauthorized, retry, onThreadsChanged]);
+  }, [reading, seenError, id, onUnauthorized, onThreadsChanged]);
   useEffect(() => {
     setApproving((revision) =>
       refreshError ||
