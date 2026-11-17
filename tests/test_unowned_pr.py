@@ -12,7 +12,7 @@ from test_pr_followup import PR_URL, check, inline, review
 
 from superagent import store
 from superagent.config import ReviewConfig, RouterConfig, SuperagentError
-from superagent.dispatch import dispatch
+from superagent.dispatch import dispatch, recover
 from superagent.github import normalize
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
@@ -89,11 +89,17 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     assert dispatch(config, database)['tasks_failed']
     assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'spawn']) == []
     existing_pr(7)
+    machines = fake_bb.state()['machines']
+    fake_bb.configure(machines=[])
     assert dispatch(config, database)['tasks_created'] == 1
+    assert not fake_bb.calls(['thread', 'spawn'])
+    head = 'e' * 40
+    existing_pr(7, head=head)
+    fake_bb.configure(machines=machines)
+    dispatch(config, database)
     (task,) = rows(database, 'tasks')
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
     (effect,) = rows(database, 'effects')
-    head = 'c' * 40
     assert task['pr_number'] == 7
     assert json.loads(effect['payload']) == {
         'branch': 'feature/update',
@@ -101,7 +107,8 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
         'start_commit': head,
         'context': {'reviews': []},
     }
-    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == head
+    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == 'origin/feature/update'
+    assert any(call['suffix'] == f'/commits/{head}/check-runs' for call in fake_github.calls)
     assert (
         'Você está trabalhando em um PR que já existe: #7, branch feature/update. Seus commits vão para essa branch. '
         'Não faça rebase, não reescreva nem remova commits existentes. Para atualizar com a base, faça merge de origin/main.'
@@ -144,6 +151,21 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     ]
     assert 'd' * 40 in fake_github.posts('/issues/7/comments')[-1]['body']['body']
     assert fake_github.posts('/pulls') == [] and fake_bb.calls(['thread', 'tell']) == []
+
+
+def test_recover_adopted_pr_uses_spawn_base(config, database, run_cycle, fake_bb, existing_pr):
+    existing_pr(7)
+    run_cycle([issue(pull_request={})])
+    dispatch(config, database)
+    (task,) = rows(database, 'tasks')
+    fake_bb.configure(thread_status='error')
+    recovery = recover(config, database, task['id'], 'alice')
+    dispatch(config, database)
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == 'origin/feature/update'
+    assert tell['args'][2] == task['thread_id']
+    assert tell['stdin'] == f"superagent-effect: {recovery['id']}\n" + spawn['stdin']
 
 
 @pytest.mark.parametrize(

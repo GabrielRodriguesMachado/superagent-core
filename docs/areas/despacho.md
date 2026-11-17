@@ -67,8 +67,10 @@ Um comentário do worker com a conta do agente recebe `ignored/self`. O conteúd
 Antes de criar a tarefa, o despacho consulta o PR no GitHub. Se o tipo da conversa ainda for desconhecido, consulta primeiro a issue.
 Se a leitura falhar, o candidato continua disponível e o núcleo segue com as outras conversas.
 Para um PR elegível, a mesma transação grava o número em `tasks.pr_number` e reserva o efeito de spawn.
-Esse efeito guarda a branch de destino, a base e o SHA da ponta consultada.
-O BB usa esse SHA em `--base-branch`, inclusive quando precisa aguardar a máquina.
+Esse efeito guarda a branch do PR e a branch de destino do merge.
+Quando a máquina está disponível, o despacho lê a ponta do PR e grava esse SHA em `start_commit` junto com o contexto.
+O BB recebe `--base-branch origin/<branch do PR>` e busca a branch para criar a worktree.
+Se a branch avançar entre a leitura do PR e a busca do BB, a worktree pode começar à frente de `start_commit`.
 O pedido ao worker identifica o PR e a branch, proíbe rebase e reescrita e orienta incorporar a base por merge.
 
 Antes do spawn, o núcleo lê as conversas de revisão não resolvidas por GraphQL, com paginação de conversas e comentários.
@@ -79,7 +81,7 @@ Ao disparar o worker, o despacho consulta o estado de conflito do PR.
 Se o GitHub responder `mergeable: null`, o spawn permanece pendente até o próximo ciclo, sem registrar falha.
 Se o GitHub responder `mergeable: false`, o pedido identifica os commits da branch do PR e da base nessa leitura.
 Se a consulta do contexto falhar, o efeito permanece pendente com o erro. O despacho segue para as outras tarefas.
-O efeito guarda o contexto para que `recover` possa usar a mesma leitura.
+O comando `recover` usa o contexto gravado e retoma a mesma thread, com a base do spawn.
 O teto de 64.000 caracteres inclui as regras e a reserva do marcador de recuperação.
 Se o pedido exceder o teto, saem primeiro as conversas e revisões mais antigas, pela data da última contribuição de cada entrada.
 

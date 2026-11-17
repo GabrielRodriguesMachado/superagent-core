@@ -226,7 +226,7 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
 @pytest.fixture
 def existing_pr(fake_github):
-    def configure(number):
+    def configure(number, *, head='c' * 40):
         url = f'https://api.github.com/repos/owner/project/issues/{number}'
         fake_github.failures['GET', f'/issues/{number}'] = httpx.Response(
             200, json=issue(number=number, url=url, pull_request={})
@@ -238,7 +238,7 @@ def existing_pr(fake_github):
                 'merged': False,
                 'mergeable': True,
                 'base': {'ref': 'main'},
-                'head': {'ref': 'feature/update', 'sha': 'c' * 40, 'repo': {'full_name': 'owner/project'}},
+                'head': {'ref': 'feature/update', 'sha': head, 'repo': {'full_name': 'owner/project'}},
             },
         )
 
