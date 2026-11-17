@@ -1,7 +1,6 @@
 import json
 import os
 import re
-from datetime import UTC, datetime
 from uuid import uuid4
 
 from . import publication
@@ -250,14 +249,13 @@ def write_subject(db, reading, repository, slug, subject, *, remove=False):
         ):
             raise ValueError('Formato de página inválido.')
     db.execute(
-        'INSERT INTO subject_versions (repository, slug, effect_id, data, reason, written_at) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO subject_versions (repository, slug, effect_id, data, reason) VALUES (?, ?, ?, ?, ?)',
         (
             repository,
             slug,
             reading['effect_id'],
             None if remove else json.dumps(subject | {'slug': slug}, ensure_ascii=False),
             f"A pedido de {request['login']}: {request['instruction']}"[:200] if request is not None else None,
-            datetime.now(UTC).isoformat() if request is not None else None,
         ),
     )
     if request is not None:
