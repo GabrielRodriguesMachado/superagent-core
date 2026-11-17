@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, expect, test, vi } from "vitest";
 import App from "../src/App";
-import type { ConversationData, ConversationItem } from "../src/api";
+import type {
+  ConversationData,
+  ConversationItem,
+  MemoryRequest,
+} from "../src/api";
 
 const scroll = vi.fn();
 Element.prototype.scrollIntoView = scroll;
@@ -17,6 +21,22 @@ const message = (
   ...changes,
 });
 const response = (data: unknown) => new Response(JSON.stringify(data));
+const memoryRequest = (
+  changes: Partial<MemoryRequest> = {},
+): MemoryRequest => ({
+  id: "request-1",
+  type: "memory_request",
+  repository: "time/projeto",
+  slug: "servicos",
+  title: "Mapa do serviço",
+  instruction: "Confira as interfaces.",
+  state: "queued",
+  version: null,
+  result: null,
+  error: null,
+  created_at: "2026-11-17T12:01:00Z",
+  ...changes,
+});
 function mockApi(data: ConversationData) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/me") return response({ login: "ana" });
@@ -47,6 +67,74 @@ function mockApi(data: ConversationData) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+test.each([
+  ["queued", null, "na fila"],
+  ["running", null, "em andamento"],
+  ["done", 5, "concluído"],
+  ["done", null, "concluído: o agente não alterou a parte"],
+  ["failed", null, "falhou"],
+] as const)(
+  "Pedido ao agente de notas: %s, versão %s",
+  async (state, version, text) => {
+    mockApi({
+      items: [
+        memoryRequest({
+          state,
+          version,
+          error: state === "failed" ? "Prazo excedido." : null,
+        }),
+      ],
+      daily_limit_reached: false,
+    });
+    render(<App />);
+    const card = (await screen.findByText("Pedido ao agente de notas")).closest(
+      "article",
+    )!;
+    expect(within(card).getByRole("status").textContent).toBe(text);
+    expect(within(card).getByText("Mapa do serviço")).toBeInTheDocument();
+    expect(within(card).getByTitle("time/projeto")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Confira as interfaces."),
+    ).toBeInTheDocument();
+    if (state === "failed")
+      expect(within(card).getByText("Prazo excedido.")).toBeInTheDocument();
+    if (version !== null) {
+      expect(
+        within(card).getByRole("link", { name: "Ver a versão nova" }),
+      ).toHaveAttribute("href", "#/a/servicos/time%2Fprojeto");
+    } else {
+      expect(
+        within(card).queryByRole("link", { name: "Ver a versão nova" }),
+      ).not.toBeInTheDocument();
+    }
+  },
+);
+
+test("Ordem: pedido de memória aparece entre duas mensagens pela data", async () => {
+  mockApi({
+    items: [
+      message({ id: "before", text: "Mensagem anterior", state: "decided" }),
+      memoryRequest(),
+      message({
+        id: "after",
+        text: "Mensagem posterior",
+        state: "decided",
+        created_at: "2026-11-17T12:02:00Z",
+      }),
+    ],
+    daily_limit_reached: false,
+  });
+  render(<App />);
+  await screen.findByText("Pedido ao agente de notas");
+  const cards = within(
+    screen.getByLabelText("Mensagens da conversa"),
+  ).getAllByRole("article");
+  expect(cards).toHaveLength(3);
+  expect(cards[0]).toHaveTextContent("Mensagem anterior");
+  expect(cards[1]).toHaveTextContent("Pedido ao agente de notas");
+  expect(cards[2]).toHaveTextContent("Mensagem posterior");
+});
 
 test("Enviar: Automático omite repository; a escolha inclui repository e a mensagem fica decidindo", async () => {
   const fetch = mockApi({ items: [], daily_limit_reached: false });
@@ -240,7 +328,7 @@ test("Falha: mantém aviso do agente e Enviar de novo só recoloca o texto na ca
 
 test("Releitura: pendência usa cinco segundos, conclusão usa quinze e preserva o rascunho com a aba visível", async () => {
   const data: ConversationData = {
-    items: [message()],
+    items: [message(), memoryRequest()],
     daily_limit_reached: false,
   };
   const fetch = mockApi(data);
@@ -277,6 +365,7 @@ test("Releitura: pendência usa cinco segundos, conclusão usa quinze e preserva
     expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(field);
     expect(field).toHaveValue("Ainda escrevendo");
     data.items[0].state = "running";
+    data.items[1].state = "running";
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
@@ -287,8 +376,7 @@ test("Releitura: pendência usa cinco segundos, conclusão usa quinze e preserva
         "O limite de hoje do agente foi atingido. A mensagem fica na fila.",
       ),
     ).not.toBeInTheDocument();
-    data.items[0].state = "decided";
-    data.items[0].action = "none";
+    data.items[0] = message({ state: "decided", action: "none" });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });

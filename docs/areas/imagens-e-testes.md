@@ -17,6 +17,8 @@ Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.
 Defina `CI_RUNNER` como `superagent-ci` para usar a etiqueta do executor próprio.
 Apagar a variável devolve o CI às máquinas do GitHub, sem alterar o workflow.
 A ação oficial `astral-sh/setup-uv` instala uv 0.12.19, que fornece Python 3.12 sem depender do Python do sistema.
+O passo de testes define `TMPDIR` como `runner.temp`, a pasta temporária fornecida pelo executor do Actions.
+Assim, a suíte usa essa pasta para bancos e arquivos temporários, sem depender do espaço no `/tmp` compartilhado da máquina.
 O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.
 Esse workflow continua em `ubuntu-latest`, independentemente de `CI_RUNNER`.
 Ele constrói `app-core`, `app` e `tests`, verifica `--help` nas duas imagens de aplicação e executa a suíte completa na imagem `tests`.
