@@ -339,6 +339,13 @@ def terminal(environment: str, command: list[str]) -> str:
     return result["output"].strip()
 
 
+def commit_count(environment, start):
+    count = terminal(environment, ["git", "rev-list", "--count", f"{start or 'origin/HEAD'}..HEAD"])
+    if not count.isdecimal():
+        raise BBError("Quantidade de commits retornada pelo BB inválida.")
+    return int(count)
+
+
 def head_commit(environment: str) -> str:
     commit = terminal(environment, ["git", "rev-parse", "HEAD"])
     if not re.fullmatch(r"[0-9a-f]{40}", commit):

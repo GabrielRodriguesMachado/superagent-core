@@ -13,7 +13,7 @@ from helpers import CYCLE, TOKEN, completed, interaction
 
 from superagent import bb, cli
 from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.github import RateLimited
+from superagent.github import PublicationAPI, RateLimited
 from superagent.plans import approve, sync
 from superagent.store import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION, connect, list_tasks
 
@@ -87,6 +87,8 @@ def test_plan_and_publication_effect_are_atomic(worker, database, fake_bb):
 
 
 def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, fake_github):
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == 'origin/main'
     result = dispatch(config, database)
     assert result['effects_by_kind'] == {
         'spawn': {'accepted': 1, 'pending': 0, 'uncertain': 0},
@@ -248,7 +250,6 @@ def test_dependency_failure_blocks_following_effects(ready, database, config, fa
 
 def test_crash_after_push_reconciles_once(ready, database, config, config_file, fake_bb, fake_github):
     # Prepara a entrega sem enviar: as consultas externas permanecem simuladas neste processo.
-    from superagent.github import PublicationAPI
     from superagent.publication import create_deliveries
 
     db = connect(database)
@@ -541,7 +542,7 @@ def test_delivery_preparation_failure_does_not_block_other_tasks(
     )
     run_cycle([issue(id=125, number=9, url='https://api.github.com/repos/owner/project/issues/9')])
     db = connect(database)
-    assert create_tasks(db, config) == 1
+    assert create_tasks(db, config, PublicationAPI(db, config), failures=[]) == 1
     db.close()
     third = rows(database, 'tasks')[-1]
     (third_effect,) = [effect for effect in rows(database, 'effects') if effect['task_id'] == third['id']]

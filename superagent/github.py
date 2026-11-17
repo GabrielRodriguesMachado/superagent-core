@@ -198,16 +198,20 @@ def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) 
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
 
 
+def issue_is_pull_request(item, repository, number):
+    event = normalize("issue", item)
+    if event.repository.casefold() != repository.casefold() or event.number != number:
+        raise ValueError("Conversa diferente da solicitada")
+    return event.is_pull_request
+
+
 def fetch_is_pull_request(client, repository, number, clock):
     try:
         response = client.get(
             f"https://api.github.com/repos/{repository}/issues/{number}", timeout=30, follow_redirects=False
         )
         check_response(response, clock())
-        event = normalize("issue", response.json())
-        if event.repository.casefold() != repository.casefold() or event.number != number:
-            raise ValueError("Conversa diferente da solicitada")
-        return event.is_pull_request
+        return issue_is_pull_request(response.json(), repository, number)
     except httpx.HTTPError:
         raise SuperagentError("Falha de comunicação com o GitHub; ciclo não gravado.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
@@ -481,6 +485,34 @@ class PublicationAPI:
         if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:
             raise SuperagentError("Branch padrão do GitHub inválida.")
         return item["default_branch"]
+
+    def adoption_target(self, number, is_pull_request):
+        try:
+            if is_pull_request is None:
+                issue, _ = self.request("GET", f"/issues/{number}")
+                if not issue_is_pull_request(issue, self.config.repository, number):
+                    return None, None
+            pr, _ = self.request("GET", f"/pulls/{number}")
+            if pr["state"] == "closed":
+                return None, "o PR está fechado"
+            if pr["state"] != "open":
+                raise ValueError
+            head = pr["head"]
+            repository = head["repo"]
+            if repository is not None and not (isinstance(repository["full_name"], str) and repository["full_name"]):
+                raise ValueError
+            if repository is None or repository["full_name"].casefold() != self.config.repository.casefold():
+                return None, "a branch do PR fica em outro repositório (fork)"
+            base = pr["base"]["ref"]
+            if not all(isinstance(ref, str) and ref for ref in (base, head["ref"])):
+                raise ValueError
+            if not re.fullmatch(r"[0-9a-f]{40}", head["sha"]):
+                raise ValueError
+            if base != self.default_branch():
+                return None, "a base do PR não é a branch padrão"
+            return {"branch": head["ref"], "start_commit": head["sha"], "base": base}, None
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
 
     def push_receipt(self, payload):
         item, _ = self.request("GET", "/branches/" + quote(payload["branch"], safe=""), missing=True)

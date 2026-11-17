@@ -19,7 +19,10 @@ Nas políticas `explicit` e `router`, eventos de PR sem tarefa do Superagent e s
 A regra cobre abertura, comentários, revisões recebidas e comentários de revisão, antes de encaminhar eventos ao router ou criar tarefas.
 A ingestão considera a tarefa dona pelo repositório e `tasks.pr_number`, ou a tarefa originada na conversa do PR.
 Se a tarefa estiver aberta, comentários e revisões sem menção continuam chegando ao worker; se estiver encerrada, recebem `ignored/closed`.
-Menções explícitas preservam o comportamento anterior, inclusive o descarte de comentários de revisão em linha sem tarefa dona.
+Se uma menção iniciar uma tarefa na conversa de um PR elegível, a tarefa assume esse PR desde a criação.
+Os comentários seguintes, o plano e a entrega usam o próprio PR.
+Comentários de revisão em linha com menção continuam exigindo uma tarefa dona.
+Com revisão automática configurada, o primeiro push da tarefa para o PR assumido dispara a revisão.
 A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
 Os tipos são `pr_comment`, `review_comment`, `review`, `ci_failure` e `pr_conflict`.

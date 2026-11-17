@@ -153,7 +153,7 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         if command == ["git", "rev-parse", "HEAD"]:
             behavior = state.get("head", {})
             output = state.get("commits", {}).get(args[3], state.get("commit", "a" * 40))
-        elif command == ["git", "rev-list", "--count", "origin/HEAD..HEAD"]:
+        elif command[:3] == ["git", "rev-list", "--count"] and command[3].endswith("..HEAD"):
             behavior = state.get("count", {})
             output = str(state.get("commit_count", 1))
         elif command in (["git", "status", "--porcelain"], ["git", "status", "--porcelain", "--untracked-files=no"]):
@@ -171,7 +171,9 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
             if not behavior:
                 state["commit"] = command[3]
                 state_path.write_text(json.dumps(state))
-        elif command == ["git", "push", "-u", "origin", "HEAD"]:
+        elif command[:4] == ["git", "push", "-u", "origin"] and (
+            command[4] == "HEAD" or command[4].startswith("HEAD:refs/heads/")
+        ):
             behavior = state.get("push", {})
             output = "branch 'bb/worker' set up to track 'origin/bb/worker'."
             if behavior.get("deliver", True):

@@ -318,7 +318,7 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
             if reused and effect_id != reading['effect_id']:
                 continue
             if event['data'].get('status') != 'completed':
-                error = 'Primeiro turno da revisão não concluiu com sucesso.'
+                error = 'O turno da revisão não concluiu com sucesso.'
             elif not isinstance(event.get('createdAt'), (int, float)):
                 error = 'Turno da revisão sem instante de conclusão válido.'
             elif event['createdAt'] > deadline.timestamp() * 1000:

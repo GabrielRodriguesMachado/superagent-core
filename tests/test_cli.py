@@ -12,6 +12,7 @@ from helpers import CYCLE, TOKEN, issue
 from superagent import cli
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import create_tasks
+from superagent.github import PublicationAPI
 from superagent.ingest import ingest
 from superagent.store import connect, list_tasks
 
@@ -128,7 +129,7 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
     run_cycle(issues)
     db = connect(database)
     try:
-        create_tasks(db, config)
+        create_tasks(db, config, PublicationAPI(db, config), failures=[])
     finally:
         db.close()
     active, stopped, closed = rows(database, 'tasks')
@@ -259,7 +260,7 @@ def test_cli_tasks_text_issue_title_for_comment_task(title, database, config, ru
     run_cycle([issue(title=title, body='Sem menção ao agente')] if title is not None else [], [comment()])
     db = connect(database)
     try:
-        create_tasks(db, config)
+        create_tasks(db, config, PublicationAPI(db, config), failures=[])
     finally:
         db.close()
     (task,) = rows(database, 'tasks')

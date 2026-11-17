@@ -25,6 +25,7 @@ from helpers import (
 
 from superagent.config import BBConfig, Config, RouterConfig
 from superagent.dispatch import create_tasks, dispatch
+from superagent.github import PublicationAPI
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
 from superagent.route import route
@@ -213,8 +214,6 @@ permission_mode = "accept-edits"
 def fake_github(fake_bb, tmp_path, monkeypatch):
     from fake_github import FakeGitHub
 
-    from superagent.github import PublicationAPI
-
     fake = FakeGitHub(fake_bb, tmp_path / "state.sqlite3")
     original = PublicationAPI.__init__
 
@@ -223,6 +222,26 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
     monkeypatch.setattr(PublicationAPI, '__init__', initialize)
     return fake
+
+
+@pytest.fixture
+def existing_pr(fake_github):
+    def configure(number):
+        url = f'https://api.github.com/repos/owner/project/issues/{number}'
+        fake_github.failures['GET', f'/issues/{number}'] = httpx.Response(
+            200, json=issue(number=number, url=url, pull_request={})
+        )
+        fake_github.failures['GET', f'/pulls/{number}'] = httpx.Response(
+            200,
+            json={
+                'state': 'open',
+                'merged': False,
+                'base': {'ref': 'main'},
+                'head': {'ref': 'feature/update', 'sha': 'c' * 40, 'repo': {'full_name': 'owner/project'}},
+            },
+        )
+
+    return configure
 
 
 @pytest.fixture
@@ -295,7 +314,7 @@ def candidate(database, run_cycle, monkeypatch):
 def pending_task(candidate, config):
     db = connect(candidate)
     try:
-        assert create_tasks(db, config) == 1
+        assert create_tasks(db, config, PublicationAPI(db, config), failures=[]) == 1
     finally:
         db.close()
     return candidate

@@ -11,6 +11,7 @@ from helpers import issue
 from superagent import bb, cli
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch, recover, retry_effect
+from superagent.github import PublicationAPI
 from superagent.store import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION, connect, list_triggers
 
 
@@ -589,7 +590,7 @@ def test_dispatch_isolates_repository_effects(repository_issues, multi_config, d
     second = multi_config.for_repository('acme/other')
     with connect(database) as db:
         for config in (first, second):
-            assert create_tasks(db, config) == 1
+            assert create_tasks(db, config, PublicationAPI(db, config), failures=[]) == 1
         tasks = db.execute('SELECT * FROM tasks ORDER BY rowid').fetchall()
         for task in tasks:
             enqueue(db, task['id'], 'comment', 'pending-comment', {'number': 5, 'body': 'Resposta'})
@@ -632,7 +633,8 @@ def test_retry_selects_effect_repository(
     from superagent.publication import enqueue
 
     with connect(database) as db:
-        assert create_tasks(db, multi_config.for_repository('acme/other')) == 1
+        config = multi_config.for_repository('acme/other')
+        assert create_tasks(db, config, PublicationAPI(db, config), failures=[]) == 1
         task = db.execute('SELECT * FROM tasks').fetchone()
         spawn = db.execute("SELECT id FROM effects WHERE kind = 'spawn'").fetchone()[0]
         comment_effect = enqueue(db, task['id'], 'comment', 'retry-comment', {'number': 5, 'body': 'Resposta'})

@@ -28,9 +28,12 @@ def task(config, database, run_cycle):
 
 @pytest.fixture
 def pr_task(config, database, run_cycle):
-    run_cycle([issue(pull_request={}, user={'login': 'Bob'}, body='Mudança de outra pessoa.')], comments=[comment()])
+    # Tarefa legada criada antes de a conversa de PR assumir o PR.
+    run_cycle([issue(user={'login': 'Bob'}, body='Mudança de outra pessoa.')], comments=[comment()])
     dispatch(config, database)
     (task,) = rows(database, 'tasks')
+    with store.connect(database) as db:
+        db.execute('UPDATE conversations SET is_pull_request = 1 WHERE url = ?', (task['conversation_url'],))
     (origin,) = [event for event in rows(database, 'triggers') if event['identity'] == task['trigger_id']]
     assert origin['kind'] == 'comment' and origin['author'] == 'Alice'
     assert task['pr_number'] is None and task['closed_at'] is None

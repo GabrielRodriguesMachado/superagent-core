@@ -46,8 +46,8 @@ A máquina alvo fica gravada no efeito. Alterar `bb.machine` afeta somente taref
 Uma máquina ausente ou sem estado `connected` mantém o efeito `pending`.
 O núcleo grava `inflight` antes de chamar `bb thread spawn`; nenhuma chamada ao BB mantém uma transação de escrita aberta.
 O spawn usa worktree, o `permission_mode` configurado para a máquina gravada no efeito e o prompt pela entrada padrão.
-O spawn informa `--base-branch origin/<branch padrão>`, com a branch padrão consultada no GitHub.
-Para os spawns, o núcleo consulta essa branch no máximo uma vez por ciclo, somente quando houver spawn para enviar.
+Para pedidos de issue ou da página, o spawn informa `--base-branch origin/<branch padrão>`.
+Para esses spawns, o núcleo consulta essa branch no máximo uma vez por ciclo, somente quando houver spawn para enviar.
 Se essa consulta falhar, os spawns permanecem `pending`, com o erro gravado. Os demais efeitos mantêm a política existente.
 Em limite da API, o núcleo respeita `next_poll_at`, sem nova consulta antes do prazo.
 Se essa máquina não existir mais em `[machines]`, o efeito permanece `pending`, com erro que identifica a máquina, sem spawn.
@@ -61,6 +61,20 @@ Em `auto` e `accept-edits`, a máquina não dá rede ao worker; o Superagent pub
 O merge do pull request é decisão humana, conforme o pedido inicial e as mensagens seguintes.
 O núcleo adota o PR existente da branch e publica seu comentário de entrega uma vez.
 Um comentário do worker com a conta do agente recebe `ignored/self`. O conteúdo do pedido é dado externo e não pode contrariar as regras do worker.
+
+### Tarefa criada na conversa de um PR
+
+Antes de criar a tarefa, o despacho consulta o PR no GitHub. Se o tipo da conversa ainda for desconhecido, consulta primeiro a issue.
+Se a leitura falhar, o candidato continua disponível e o núcleo segue com as outras conversas.
+Para um PR elegível, a mesma transação grava o número em `tasks.pr_number` e reserva o efeito de spawn.
+Esse efeito guarda a branch de destino, a base e o SHA da ponta consultada.
+O BB usa esse SHA em `--base-branch`, inclusive quando precisa aguardar a máquina.
+O pedido ao worker identifica o PR e a branch, proíbe rebase e reescrita e orienta incorporar a base por merge.
+
+O plano e a primeira entrega usam o SHA inicial como referência. Os commits anteriores do PR não contam como trabalho do worker.
+Se houver commits novos, o núcleo envia `HEAD` para a branch gravada por push sem força.
+O recibo do push corresponde a essa branch. A entrega preserva o título e a descrição e publica o comentário no PR assumido.
+Sem commit novo, o núcleo segue a entrega sem alteração. Se a branch recusar o push, aplica a política de falhas da entrega.
 
 ### Pedido ao worker
 
