@@ -10,13 +10,23 @@ import {
 } from "./presentation";
 import { MessageBox } from "./MessageBox";
 import { MessageOptions } from "./MessageOptions";
+import { MemoryRequestCard } from "./MemoryRequestCard";
 
-const interval = (data: ConversationData) =>
-  data.items.some(
+const interval = (data: ConversationData) => {
+  if (
+    data.items.some(
+      (item) =>
+        item.type === "memory_request" &&
+        (item.state === "queued" || item.state === "running"),
+    )
+  )
+    return 15_000;
+  return data.items.some(
     (item) => item.state === "pending" || item.state === "running",
   )
     ? 5_000
     : 15_000;
+};
 
 export function Conversation({
   onUnauthorized,
@@ -67,81 +77,92 @@ export function Conversation({
     <>
       <h1>Conversa</h1>
       <div className="conversation" aria-label="Mensagens da conversa">
-        {items.map((item, index) => (
-          <article
-            className={`message${item.speaker === "person" ? " own" : ""}`}
-            key={item.id}
-          >
-            <header>
-              <b>{item.speaker === "person" ? "Você" : "Agente"}</b>
-              <time dateTime={item.created_at}>{date(item.created_at)}</time>
-            </header>
-            <div className="message-body">
-              <Body text={item.text} />
-            </div>
-            {item.speaker === "person" && (
-              <div className="conversation-result">
-                {(item.state === "pending" || item.state === "running") && (
-                  <p className="muted" role="status">
-                    {item.state === "pending" && daily_limit_reached
-                      ? "O limite de hoje do agente foi atingido. A mensagem fica na fila."
-                      : "Decidindo…"}
-                  </p>
-                )}
-                {item.action === "join" && <p>Juntei à tarefa</p>}
-                {item.action === "follow" && (
-                  <p>Já existe esta tarefa. Você passou a seguir.</p>
-                )}
-                {item.action === "none" && (
-                  <p className="muted">
-                    Sem pedido de trabalho nesta mensagem.
-                  </p>
-                )}
-                {item.tasks?.map((task, taskIndex) => {
-                  const content = (
-                    <>
-                      <strong>{task.title}</strong>
-                      <Repository name={task.repository} />
-                      <Status stage={task.stage} />
-                    </>
-                  );
-                  return task.id === null ? (
-                    <div className="conversation-task" key={taskIndex}>
-                      {content}
-                    </div>
-                  ) : (
-                    <a
-                      className="conversation-task"
-                      key={task.id}
-                      href={taskLink(task)}
-                    >
-                      {content}
-                    </a>
-                  );
-                })}
-                {item.state === "failed" && (
-                  <button className="button" onClick={() => setBody(item.text)}>
-                    Enviar de novo
-                  </button>
-                )}
+        {items.map((item, index) =>
+          item.type === "memory_request" ? (
+            <MemoryRequestCard key={item.id} item={item} />
+          ) : (
+            <article
+              className={`message${item.speaker === "person" ? " own" : ""}`}
+              key={item.id}
+            >
+              <header>
+                <b>{item.speaker === "person" ? "Você" : "Agente"}</b>
+                <time dateTime={item.created_at}>{date(item.created_at)}</time>
+              </header>
+              <div className="message-body">
+                <Body text={item.text} />
               </div>
-            )}
-            {item.speaker === "agent" &&
-              item.action === "ask" &&
-              item.options && (
-                <MessageOptions
-                  options={item.options}
-                  disabled={
-                    sendingOption ||
-                    items
-                      .slice(index + 1)
-                      .some((next) => next.speaker === "person")
-                  }
-                  onSelect={(text) => void selectOption(text)}
-                />
+              {item.speaker === "person" && (
+                <div className="conversation-result">
+                  {(item.state === "pending" || item.state === "running") && (
+                    <p className="muted" role="status">
+                      {item.state === "pending" && daily_limit_reached
+                        ? "O limite de hoje do agente foi atingido. A mensagem fica na fila."
+                        : "Decidindo…"}
+                    </p>
+                  )}
+                  {item.action === "join" && <p>Juntei à tarefa</p>}
+                  {item.action === "follow" && (
+                    <p>Já existe esta tarefa. Você passou a seguir.</p>
+                  )}
+                  {item.action === "none" && (
+                    <p className="muted">
+                      Sem pedido de trabalho nesta mensagem.
+                    </p>
+                  )}
+                  {item.tasks?.map((task, taskIndex) => {
+                    const content = (
+                      <>
+                        <strong>{task.title}</strong>
+                        <Repository name={task.repository} />
+                        <Status stage={task.stage} />
+                      </>
+                    );
+                    return task.id === null ? (
+                      <div className="conversation-task" key={taskIndex}>
+                        {content}
+                      </div>
+                    ) : (
+                      <a
+                        className="conversation-task"
+                        key={task.id}
+                        href={taskLink(task)}
+                      >
+                        {content}
+                      </a>
+                    );
+                  })}
+                  {item.state === "failed" && (
+                    <button
+                      className="button"
+                      onClick={() => setBody(item.text)}
+                    >
+                      Enviar de novo
+                    </button>
+                  )}
+                </div>
               )}
-          </article>
-        ))}
+              {item.speaker === "agent" &&
+                item.action === "ask" &&
+                item.options && (
+                  <MessageOptions
+                    options={item.options}
+                    disabled={
+                      sendingOption ||
+                      items
+                        .slice(index + 1)
+                        .some(
+                          (next) =>
+                            next.type !== "memory_request" &&
+                            next.speaker === "person",
+                        )
+                    }
+                    onSelect={(text) => void selectOption(text)}
+                  />
+                )}
+            </article>
+          ),
+        )}
       </div>
       {optionError && (
         <p role="alert">

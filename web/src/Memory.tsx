@@ -14,6 +14,7 @@ import {
 import { date, ReadError, Repository, taskLink } from "./presentation";
 import { Differences, sentences } from "./Differences";
 import { PartAction, type MemoryAction } from "./PartAction";
+import { PartRequest } from "./PartRequest";
 
 type SessionProps = { onUnauthorized: () => void };
 const repositoryPath = (repository: string) =>
@@ -412,6 +413,7 @@ function PartView({
         >
           Editar
         </button>
+        <PartRequest url={url} onUnauthorized={onUnauthorized} />
         <button
           className="button"
           disabled={actionsDisabled}

@@ -826,6 +826,24 @@ nav .threads-nav {
 .conversation-result {
   max-width: 100%;
 }
+.part-request {
+  flex-basis: 100%;
+  order: 1;
+}
+.memory-request {
+  overflow-wrap: anywhere;
+}
+.memory-instruction,
+.memory-request-result {
+  white-space: pre-wrap;
+}
+.memory-request-result {
+  line-height: 1.5;
+}
+.memory-request-result:not(.expanded) {
+  max-height: 6em;
+  overflow: hidden;
+}
 .conversation-task {
   display: flex;
   flex-direction: column;

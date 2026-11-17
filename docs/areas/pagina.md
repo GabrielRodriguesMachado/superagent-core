@@ -404,7 +404,16 @@ Se existe uma mensagem da pessoa depois da pergunta, os botões ficam desabilita
 O componente dos botões fica separado; o fio não usa esses botões.
 Uma mensagem com falha mantém o aviso do agente e oferece “Enviar de novo”, que recoloca o texto na caixa sem enviar.
 
-Com a aba visível, a conversa relê os dados a cada cinco segundos enquanto houver mensagens `pending` ou `running`.
+Pedidos de memória aparecem entre as mensagens, na ordem cronológica fornecida pela API.
+Cada cartão mostra “Pedido ao agente de notas”, título da parte, repositório, instrução e estado.
+`queued` aparece como “na fila”; `running`, como “em andamento”; `failed`, como “falhou”, com o motivo.
+`done` com versão mostra “concluído” e “Ver a versão nova”, que abre a parte.
+Sem versão, `done` mostra “concluído: o agente não alterou a parte”.
+A frase final aparece abaixo. Acima de quatro linhas, fica recolhida, com “Mostrar tudo” e “Mostrar menos”.
+Pedidos de memória não desabilitam as opções das mensagens anteriores.
+
+Com a aba visível e algum pedido de memória `queued` ou `running`, a conversa relê os dados a cada quinze segundos.
+Sem esses pedidos, relê a cada cinco segundos enquanto houver mensagens `pending` ou `running`.
 Nos demais casos, relê a cada quinze segundos. A releitura preserva o rascunho e não força a rolagem.
 Falhas de leitura mantêm os dados e interrompem a releitura até a repetição manual.
 
@@ -501,6 +510,15 @@ A numeração segue a ordem de gravação, incluindo remoções; a exibição co
 Cada versão abre a comparação com a anterior. A primeira apresenta seu texto inicial.
 Cada versão mostra o login do autor, ou “agente de notas” quando `author` é nulo.
 Quando existe, o motivo aparece abaixo. Versões com `removed` aparecem como “removida”.
+
+“Pedir ao agente”, ao lado de “Editar”, abre uma instrução com contador e limite de 2.000 caracteres.
+A caixa informa: “O agente de notas confere esta parte contra o código e grava uma versão nova. Leva alguns minutos.”
+O envio chama `POST /api/memory/subjects/<dono>/<repositório>/<slug>/requests`, com `instruction`.
+O botão de envio fica desabilitado com instrução vazia, acima do limite ou durante o envio.
+Após sucesso, mostra “Pedido enviado. Acompanhe na Conversa.”, com link para `#/conversa`.
+Nas falhas, preserva a instrução e mostra “Não foi possível enviar.” com “Tentar de novo”, sem repetição automática.
+Com 409, mostra “Não dá para pedir agora: a parte foi removida ou o agente de notas não está configurado.”
+Com 401, volta à entrada. Partes removidas não oferecem “Pedir ao agente”.
 
 “Editar” abre Título, Descrição, Estado e Motivo, com contadores e limites de 80, 200, 1.000 e 200 caracteres.
 Estado contém o texto atual inteiro. A prévia usa a mesma comparação do histórico, antes do envio.

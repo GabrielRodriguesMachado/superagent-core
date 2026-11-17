@@ -44,6 +44,7 @@ export type FollowedTask = Task & {
 };
 
 export type ConversationItem = {
+  type?: undefined;
   id: string;
   speaker: "person" | "agent";
   text: string;
@@ -53,8 +54,21 @@ export type ConversationItem = {
   options?: string[];
   tasks?: Pick<Task, "id" | "title" | "repository" | "stage">[];
 };
+export type MemoryRequest = {
+  id: string;
+  type: "memory_request";
+  repository: string;
+  slug: string;
+  title: string;
+  instruction: string;
+  state: "queued" | "running" | "done" | "failed";
+  version: number | null;
+  result: string | null;
+  error: string | null;
+  created_at: string;
+};
 export type ConversationData = {
-  items: ConversationItem[];
+  items: (ConversationItem | MemoryRequest)[];
   daily_limit_reached: boolean;
 };
 
