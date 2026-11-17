@@ -173,6 +173,7 @@ def last_round(db, repositories):
     reading = db.execute(
         """SELECT effect_id, dispatched_at FROM read_threads
            WHERE type = 'notes' AND state = 'completed' AND repository IN (SELECT value FROM json_each(?))
+             AND NOT EXISTS (SELECT 1 FROM memory_requests WHERE effect_id = read_threads.effect_id)
            ORDER BY dispatched_at DESC, rowid DESC LIMIT 1""",
         (json.dumps(repositories),),
     ).fetchone()
@@ -500,6 +501,53 @@ def write_conversation(handler):
     handler.respond_json(201, {'ok': True})
 
 
+def write_memory_request(handler, subject):
+    repository = (subject[1] + '/' + subject[2]).casefold()
+    slug = subject[3]
+    try:
+        with closing(connect(handler.server.database)) as db, db:
+            request = write_request(db, handler)
+            if request is None:
+                return
+            login, data = request
+            instruction = data.get('instruction')
+            if not isinstance(instruction, str) or not 1 <= len(instruction) <= 2000:
+                handler.respond_json(400)
+                return
+            if repository not in handler.server.repositories:
+                handler.respond_json(404)
+                return
+            db.execute('BEGIN IMMEDIATE')
+            part = db.execute(
+                'SELECT data FROM subject_versions WHERE repository = ? AND slug = ? ORDER BY rowid DESC LIMIT 1',
+                (repository, slug),
+            ).fetchone()
+            if part is None:
+                handler.respond_json(404)
+                return
+            if part['data'] is None or handler.server.notes is None:
+                handler.respond_json(409)
+                return
+            db.execute(
+                '''INSERT INTO memory_requests (id, login, repository, slug, title, instruction, created_at, state)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')''',
+                (
+                    str(uuid4()),
+                    login,
+                    repository,
+                    slug,
+                    json.loads(part['data'])['title'],
+                    instruction,
+                    datetime.now(UTC).isoformat(),
+                ),
+            )
+    except sqlite3.Error:
+        handler.respond_json(500)
+        return
+    handler.server.wake.set()
+    handler.respond_json(201, {'ok': True})
+
+
 def write(handler):
     path = unquote(urlsplit(handler.path).path)
     thread_action = re.fullmatch(r'/api/tasks/([^/]+)/(follow|unfollow|seen)', path)
@@ -512,6 +560,10 @@ def write(handler):
         return
     if handler.command == 'POST' and task_action:
         write_task(handler, task_action)
+        return
+    memory_request = re.fullmatch(r'/api/memory/subjects/([^/]+)/([^/]+)/([a-z0-9-]+)/requests', path)
+    if handler.command == 'POST' and memory_request:
+        write_memory_request(handler, memory_request)
         return
     subject = re.fullmatch(r'/api/memory/subjects/([^/]+)/([^/]+)/([a-z0-9-]+)(/restore)?', path)
     if subject is None or handler.command not in (('POST',) if subject[4] else ('PUT', 'DELETE')):
@@ -534,6 +586,9 @@ def write(handler):
                 (repository, slug),
             ).fetchall()
             if not versions:
+                handler.respond_json(404)
+                return
+            if handler.command == 'DELETE' and versions[-1]['data'] is None:
                 handler.respond_json(404)
                 return
             reason = data.get('reason')

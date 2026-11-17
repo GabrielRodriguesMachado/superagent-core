@@ -247,6 +247,10 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
             ),
         ).rowcount
         if changed and reading['type'] == 'notes':
+            db.execute(
+                '''UPDATE memory_requests SET state = ?, result = ?, error = ? WHERE effect_id = ?''',
+                ('failed' if error else 'done', result, error[:200] if error else None, reading['effect_id']),
+            )
             return 'failed' if error else 'completed'
         if changed:
             model = json.loads(reading['payload'])['model']
@@ -325,7 +329,13 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                 elif event['createdAt'] > deadline.timestamp() * 1000:
                     error = 'Prazo da revisão vencido.'
                 elif kind == 'notes':
-                    return finish(db, reading)
+                    return finish(
+                        db,
+                        reading,
+                        result=final[:2000]
+                        if final is not None and notes.memory_request(db, reading['effect_id']) is not None
+                        else None,
+                    )
                 else:
                     try:
                         result = validate(final)
@@ -427,6 +437,10 @@ def dispatch(db, config, api, clock, failures):
                 )
                 if kind == 'notes':
                     db.execute(
+                        "UPDATE memory_requests SET state = 'running' WHERE effect_id = ?",
+                        (reading['effect_id'],),
+                    )
+                    db.execute(
                         'UPDATE read_threads SET write_token_hash = ? WHERE effect_id = ?',
                         (hashlib.sha256(write_token.encode()).hexdigest(), reading['effect_id']),
                     )
@@ -451,6 +465,10 @@ def dispatch(db, config, api, clock, failures):
                     with db:
                         db.execute(
                             "UPDATE read_threads SET state = 'pending', dispatched_at = NULL WHERE effect_id = ?",
+                            (reading['effect_id'],),
+                        )
+                        db.execute(
+                            "UPDATE memory_requests SET state = 'queued' WHERE effect_id = ?",
                             (reading['effect_id'],),
                         )
                     totals['dispatched'] -= 1

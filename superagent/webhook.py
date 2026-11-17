@@ -34,6 +34,7 @@ class WebhookServer(ThreadingHTTPServer):
         *,
         policy='explicit',
         router=None,
+        notes=None,
     ):
         self.database = database
         self.repositories = tuple(name.casefold() for name in repositories)
@@ -47,6 +48,7 @@ class WebhookServer(ThreadingHTTPServer):
         self.wake = wake
         self.policy = policy
         self.router = router
+        self.notes = notes
         db = connect(database)
         db.close()
         super().__init__(("", port), WebhookHandler)

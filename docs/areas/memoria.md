@@ -5,13 +5,14 @@
 A memória guarda o que o time já fez no grupo de repositórios, para a triagem e os workers decidirem com contexto.
 Ela guarda uma ficha por tarefa mesclada e um índice dos assuntos.
 Cada assunto tem uma parte por repositório, com seu estado atual.
-Só a rodada de notas escreve as fichas e as páginas de assunto. O router, o worker que implementa e o revisor leem.
+A rodada de notas escreve fichas e partes. Pessoas também corrigem partes ou pedem uma revisão ao agente de notas.
+O router, o worker que implementa e o revisor leem.
 
 ## Como funciona hoje
 
 Todos os repositórios configurados formam um grupo com uma única memória.
 A API, o índice e as consultas de assuntos e tarefas do router usam esse grupo.
-O grupo tem uma única rodada de notas pendente ou em andamento, reservada e despachada pelo repositório responsável.
+O grupo executa uma rodada normal ou um pedido dirigido de notas por vez, pelo repositório responsável.
 O comando `forget` exige `--repository NOME` quando há vários repositórios configurados.
 
 ### Rodadas de notas
@@ -28,7 +29,7 @@ O núcleo nunca publica conteúdo dessa thread nem aprova suas interações.
 
 Com a API habilitada, uma rodada exige as três condições:
 
-- Nenhuma rodada de qualquer repositório configurado está pendente ou em andamento.
+- Nenhuma execução de notas do grupo está pendente, em andamento ou aguardando parada. Pedidos dirigidos na fila precedem uma nova rodada.
 - A soma das tarefas encerradas com `closed_reason = 'merged'` e sem ficha no grupo alcança `every_merged_tasks`.
 - Nunca houve rodada no grupo, ou a última gravou pelo menos uma ficha, ou houve merge posterior à criação da última rodada.
 
@@ -65,6 +66,38 @@ O valor entra em `write_token` no pedido enviado à thread; não fica no banco d
 O worker fornece esse valor em `MEMORIA_WRITE_TOKEN` para os três comandos de escrita.
 A credencial só autoriza escritas enquanto a rodada está em andamento. Um novo disparo da mesma rodada substitui a credencial.
 A transição para andamento e o resumo são gravados antes do envio, pelo efeito `read_spawn` existente.
+
+### Revisão de uma parte a pedido de uma pessoa
+
+`POST /api/memory/subjects/<dono>/<repositório>/<slug>/requests` registra uma instrução de 1 a 2.000 caracteres para uma parte existente.
+O pedido guarda login, repositório, slug, título, instrução e data. Ele começa em `queued` e desperta o laço.
+A rota exige sessão e as proteções de escrita da página. Sem `[notes]`, responde 409.
+Repositório não configurado ou parte sem versões responde 404; parte removida responde 409.
+
+Os pedidos seguem a ordem de chegada no grupo, com desempate pela ordem de gravação.
+Uma rodada já reservada termina antes dos pedidos posteriores. Um pedido em andamento impede outra execução de notas.
+A reserva e o disparo usam `read_threads` e `effects`, com deduplicação, recibo e prazo comuns às notas.
+Se houver uma parada pendente, a fila espera sua confirmação.
+O provedor, o modelo e o esforço vêm de `[notes]`; a máquina vem de `[bb]`.
+O projeto e a branch padrão são os do repositório da parte solicitada.
+A API de memória precisa estar habilitada para o despacho e para as escritas do agente.
+
+O agente recebe um texto próprio em português e um JSON com `repository`, `slug`, `instruction` e `write_token`.
+A instrução da pessoa é dado externo e não altera as regras do agente.
+Ele confere a parte contra o código atual, sem alterar arquivos versionados, fazer commit ou publicar.
+Se precisar corrigir, grava a versão completa com `memoria put-subject`. Se a parte estiver correta, não grava nada.
+A credencial só permite gravar a parte solicitada enquanto a execução está em andamento.
+Outra parte, `put-record` e `remove-subject` são recusados com 422.
+A versão tem `author` nulo e `reason` igual a `A pedido de LOGIN: ` seguido da instrução, limitado a 200 caracteres.
+
+No disparo, o pedido passa a `running`. Ao concluir, passa a `done` e guarda a frase final do agente.
+O texto final fica limitado aos primeiros 2.000 caracteres.
+Também guarda o número da última versão escrita pela execução, ou nulo quando não houve escrita.
+Interrupção, erro, interação pendente ou prazo vencido encerram o pedido em `failed`, com motivo de até 200 caracteres.
+A execução encerrada não se repete automaticamente. Escritas já aceitas permanecem no histórico.
+`GET /api/conversation` mostra o pedido somente à pessoa que o criou, junto com suas mensagens.
+Os pedidos dirigidos não alteram a contagem, o progresso, o texto ou as permissões da rodada normal.
+A consulta da última rodada continua mostrando somente rodadas normais.
 
 ### Fichas e páginas de assunto
 
@@ -237,6 +270,7 @@ As pessoas corrigem partes existentes com a sessão da página do time, sem usar
   O motivo gravado é `Restaurada a versão N: ` seguido do motivo informado.
   Uma versão de remoção não pode ser restaurada.
 - `DELETE /api/memory/subjects/<dono>/<repositório>/<slug>` recebe `reason` e `base` e grava uma versão de remoção.
+  Se a versão atual já for uma remoção, responde 404 sem gravar outra versão.
   Restaurar uma versão anterior traz a parte de volta.
 
 Cada operação acrescenta uma versão com login, data e motivo, sem alterar o histórico.

@@ -81,8 +81,8 @@ Devolve uma lista dos nomes completos dos repositórios configurados, na ordem d
 
 Devolve `items` e `daily_limit_reached`. A consulta usa somente o login da sessão, sem aceitar outro login como filtro.
 `items` contém os últimos 100 itens da pessoa, em ordem de criação, do mais antigo para o mais novo.
-A ordem de gravação desempata itens com a mesma data.
-Cada item contém `id`, `speaker` (`person` ou `agent`), `text`, `created_at` e `state`.
+Para mensagens com a mesma data, a ordem de gravação define a posição.
+Cada mensagem contém `id`, `speaker` (`person` ou `agent`), `text`, `created_at` e `state`.
 O estado pode ser `pending`, `running`, `decided` ou `failed`.
 Uma decisão concluída acrescenta `action`. Em `ask`, inclui `options` quando a decisão fornece opções válidas.
 Em `new`, `join` e `follow`, `tasks` contém `id`, `title`, `repository` e `stage` de cada tarefa ligada.
@@ -90,6 +90,13 @@ Antes do despacho, um pedido novo tem `id = null` e `stage = queued`.
 Depois do despacho, a leitura resolve o vínculo para a tarefa e seu estágio atual.
 `daily_limit_reached` informa se o orçamento diário do repositório principal foi consumido.
 A contagem usa o dia UTC, compartilhado com as outras chamadas do router desse repositório.
+
+Pedidos de revisão da memória também entram em `items`, intercalados pela data e restritos ao login da sessão e aos repositórios configurados.
+Cada pedido contém `type: memory_request`, `id`, `repository`, `slug`, `title`, `instruction`, `state`, `version`, `result`, `error` e `created_at`.
+O título registra a parte no momento do pedido. O estado vale `queued`, `running`, `done` ou `failed`.
+Em `done`, `version` identifica a última versão escrita pela execução, ou é nulo quando não houve escrita.
+`result` contém o texto final do agente, limitado aos primeiros 2.000 caracteres.
+Em `failed`, `error` contém o motivo curto. Pedidos não passam pela triagem de mensagens.
 
 ### GET /api/tasks
 
@@ -306,6 +313,7 @@ Uma posição inexistente ou uma versão de remoção retorna 400.
 ### DELETE /api/memory/subjects/<dono>/<repositório>/<slug>
 
 Recebe `reason` e `base`. Acrescenta uma versão de remoção, preservando as anteriores.
+Se a versão atual já for uma remoção, responde 404 sem gravar outra versão.
 Restaurar uma versão anterior traz a parte de volta.
 
 ### Campos e concorrência
@@ -320,6 +328,20 @@ Parte sem histórico ou repositório não configurado retorna 404. As rotas não
 Índice, assunto e ficha usam as mesmas funções de montagem que `/memory`, com os campos adicionais da página.
 A rodada de notas deve preservar correções humanas, salvo quando uma tarefa sua mudar aquele ponto no código.
 Nesse caso, deve citar a tarefa em `evidence`. O motivo da correção está em `reason`.
+
+## Pedidos de revisão da memória
+
+### POST /api/memory/subjects/<dono>/<repositório>/<slug>/requests
+
+Recebe um objeto JSON com `instruction`, texto de 1 a 2.000 caracteres.
+Reutiliza as proteções de escrita: OAuth, sessão válida, origem com o mesmo host, `application/json` e corpo de até 20.000 bytes.
+Sem OAuth, responde 404; sem sessão, 401; origem inválida, 403; tipo de conteúdo inválido, 415.
+Corpo acima do limite responde 413; JSON ou instrução inválidos respondem 400.
+Repositório não configurado ou parte sem versões responde 404. Parte removida ou ausência de `[notes]` responde 409.
+O login vem da sessão. A gravação guarda a parte, seu título, a instrução, a data e o estado `queued`.
+Depois de confirmar a gravação, aciona `wake` e responde 201 com `{"ok": true}`.
+O agente de notas processa a fila compartilhada do grupo. O resultado aparece em `GET /api/conversation` somente para quem pediu.
+Não há tela para esse pedido nem criação de parte nova por essa rota.
 
 ## Front
 

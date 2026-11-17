@@ -136,6 +136,7 @@ def run(
                     config.agent_login,
                     policy=config.policy,
                     router=config.router,
+                    notes=config.notes,
                 )
                 thread = server.start()
             except (OSError, sqlite3.Error):
