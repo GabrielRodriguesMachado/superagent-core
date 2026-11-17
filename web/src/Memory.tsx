@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { date, ReadError, Repository, taskLink } from "./presentation";
 import { Differences, sentences } from "./Differences";
+import { PartAction, type MemoryAction } from "./PartAction";
 
 type SessionProps = { onUnauthorized: () => void };
 const repositoryPath = (repository: string) =>
@@ -54,7 +55,7 @@ function HomeBlock<T>({
   const { reading, retry } = useRead<T>(url, onUnauthorized);
   const content =
     reading.status === "loading" ? (
-      <p role="status">A carregar…</p>
+      <p role="status">Carregando…</p>
     ) : reading.status === "error" ? (
       reading.code === 404 && notFound !== undefined ? (
         notFound
@@ -134,6 +135,11 @@ export function Home({ onUnauthorized }: SessionProps) {
                       </small>
                     </a>
                   )}
+                  {part.overwrote_person && (
+                    <span className="version-status">
+                      reescreveu uma correção de pessoa
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -211,7 +217,7 @@ export function Subjects({ onUnauthorized }: SessionProps) {
     onUnauthorized,
   );
   const [repository, setRepository] = useState("");
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const groups = new Map<string, SubjectItem[]>();
   for (const part of reading.data) {
@@ -256,59 +262,170 @@ export function Subjects({ onUnauthorized }: SessionProps) {
 }
 
 function Versions({
-  slug,
-  repository,
+  url,
   onUnauthorized,
-}: SessionProps & { slug: string; repository: string }) {
+  onAction,
+  actionsDisabled,
+  removedOnly = false,
+}: SessionProps & {
+  url: string;
+  onAction: (action: MemoryAction) => void;
+  actionsDisabled: boolean;
+  removedOnly?: boolean;
+}) {
   const { reading, retry } = useRead<SubjectVersion[]>(
-    `/api/memory/subjects/${repositoryPath(repository)}/${encodeURIComponent(slug)}/versions`,
+    `${url}/versions`,
     onUnauthorized,
   );
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
-  if (reading.status === "error") return <ReadError retry={retry} />;
-  return reading.data
-    .map((version, index) => ({ version, index }))
-    .reverse()
-    .map(({ version, index }) => (
-      <details className="version" key={index}>
-        <summary>
-          <b>Versão {index + 1}</b>
-          {version.removed && <span>removida</span>}
-          <time dateTime={version.written_at}>{date(version.written_at)}</time>
-        </summary>
-        <Differences before={reading.data[index - 1]} after={version} />
-      </details>
-    ));
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
+  if (reading.status === "error")
+    return removedOnly && reading.code === 404 ? (
+      <p>Parte não encontrada.</p>
+    ) : (
+      <ReadError retry={retry} />
+    );
+  const latest = reading.data[reading.data.length - 1];
+  if (removedOnly && !latest.removed) return <p>Parte não encontrada.</p>;
+  return (
+    <>
+      {removedOnly && (
+        <section>
+          <h1>
+            Esta parte foi removida por {latest.author ?? "agente de notas"}
+          </h1>
+          <time dateTime={latest.written_at}>{date(latest.written_at)}</time>
+          {latest.reason && <p>{latest.reason}</p>}
+          <h2>Histórico</h2>
+        </section>
+      )}
+      {reading.data
+        .map((version, index) => ({ version, index }))
+        .reverse()
+        .map(({ version, index }) => (
+          <details className="version" key={index}>
+            <summary>
+              <b>Versão {index + 1}</b>
+              {version.removed && <span>removida</span>}
+              <time dateTime={version.written_at}>
+                {date(version.written_at)}
+              </time>
+              <span>{version.author ?? "agente de notas"}</span>
+            </summary>
+            {version.reason && <p>{version.reason}</p>}
+            <Differences before={reading.data[index - 1]} after={version} />
+            {index < reading.data.length - 1 && !version.removed && (
+              <button
+                className="button"
+                disabled={actionsDisabled}
+                onClick={() =>
+                  onAction({
+                    kind: "restore",
+                    version: index + 1,
+                    base: reading.data.length,
+                  })
+                }
+              >
+                {removedOnly ? "Restaurar" : "Restaurar esta versão"}
+              </button>
+            )}
+          </details>
+        ))}
+    </>
+  );
 }
 
-export function Part({
-  slug,
-  repository,
-  onUnauthorized,
-}: SessionProps & { slug: string; repository: string }) {
-  const { reading, retry } = useRead<SubjectPart[]>(
-    `/api/memory/subjects/${encodeURIComponent(slug)}`,
-    onUnauthorized,
-  );
-  const [versionsOpen, setVersionsOpen] = useState(false);
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
-  if (reading.status === "error") return <ReadError retry={retry} />;
-  const part = reading.data.find((part) => part.repository === repository);
-  if (!part) return <p>Parte não encontrada.</p>;
+export function Part(
+  props: SessionProps & { slug: string; repository: string },
+) {
+  const [action, setAction] = useState<MemoryAction | null>(null);
+  const [revision, setRevision] = useState(0);
+  const url = `/api/memory/subjects/${repositoryPath(props.repository)}/${encodeURIComponent(props.slug)}`;
   return (
     <>
       <a className="back" href="#/assuntos">
         ‹ Assuntos
       </a>
+      {action && (
+        <PartAction
+          action={action}
+          url={url}
+          onUnauthorized={props.onUnauthorized}
+          onClose={() => setAction(null)}
+          onRefresh={() => setRevision((value) => value + 1)}
+        />
+      )}
+      <PartView
+        key={revision}
+        {...props}
+        url={url}
+        onAction={setAction}
+        actionsDisabled={action !== null}
+      />
+    </>
+  );
+}
+
+function PartView({
+  slug,
+  repository,
+  onUnauthorized,
+  url,
+  onAction,
+  actionsDisabled,
+}: SessionProps & {
+  slug: string;
+  repository: string;
+  url: string;
+  onAction: (action: MemoryAction) => void;
+  actionsDisabled: boolean;
+}) {
+  const { reading, retry } = useRead<SubjectPart[]>(
+    `/api/memory/subjects/${encodeURIComponent(slug)}`,
+    onUnauthorized,
+  );
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
+  if (reading.status === "error" && reading.code !== 404)
+    return <ReadError retry={retry} />;
+  const parts = reading.status === "ready" ? reading.data : [];
+  const part = parts.find((part) => part.repository === repository);
+  if (!part)
+    return (
+      <Versions
+        url={url}
+        onUnauthorized={onUnauthorized}
+        onAction={onAction}
+        actionsDisabled={actionsDisabled}
+        removedOnly
+      />
+    );
+  return (
+    <>
       <h1>{part.title}</h1>
       <p className="muted">{part.description}</p>
-      {reading.data.length > 1 && (
+      <div className="part-actions">
+        <button
+          className="button"
+          disabled={actionsDisabled}
+          onClick={() => onAction({ kind: "edit", part, base: part.versions })}
+        >
+          Editar
+        </button>
+        <button
+          className="button"
+          disabled={actionsDisabled}
+          onClick={() => onAction({ kind: "remove", base: part.versions })}
+        >
+          Remover parte
+        </button>
+      </div>
+      {parts.length > 1 && (
         <div
           className="filters part-tabs"
           role="tablist"
           aria-label="Repositório"
         >
-          {reading.data.map((item) => (
+          {parts.map((item) => (
             <a
               role="tab"
               aria-selected={item.repository === repository}
@@ -345,8 +462,9 @@ export function Part({
         <summary>Versões ({part.versions})</summary>
         {versionsOpen && (
           <Versions
-            slug={slug}
-            repository={repository}
+            url={url}
+            onAction={onAction}
+            actionsDisabled={actionsDisabled}
             onUnauthorized={onUnauthorized}
           />
         )}
@@ -369,7 +487,7 @@ export function Records({ onUnauthorized }: SessionProps) {
     onUnauthorized,
   );
   const [repository, setRepository] = useState("");
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const records = reading.data.filter(
     (record) => !repository || record.repository === repository,
@@ -447,7 +565,7 @@ export function RecordPage({
     `/api/memory/records/${repositoryPath(repository)}/${issue}`,
     onUnauthorized,
   );
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const record = reading.data;
   const github = `https://github.com/${record.repository}`;
@@ -524,7 +642,7 @@ function SearchResults({
     `/api/search?q=${encodeURIComponent(query)}`,
     onUnauthorized,
   );
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const { tasks, parts, records } = reading.data;
   if (!tasks.length && !parts.length && !records.length)

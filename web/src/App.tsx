@@ -62,7 +62,7 @@ function Thread({
     `/api/tasks/${id}`,
     onUnauthorized,
   );
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const task = reading.data;
   const github = `https://github.com/${task.repository}`;
@@ -194,7 +194,7 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
     key: "created_at",
     direction: -1,
   });
-  if (reading.status === "loading") return <p role="status">A carregar…</p>;
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const isClosed = (task: Task) =>
     task.stage === "merged" || task.stage === "closed";
@@ -469,7 +469,7 @@ export default function App() {
   if (reading.status === "loading")
     return (
       <main className="entry">
-        <p role="status">A carregar…</p>
+        <p role="status">Carregando…</p>
       </main>
     );
   if (reading.status === "error")

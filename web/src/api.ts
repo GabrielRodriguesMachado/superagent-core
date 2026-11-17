@@ -65,6 +65,8 @@ export type SubjectVersion = {
   evidence: string | null;
   written_at: string;
   removed: boolean;
+  author: string | null;
+  reason: string | null;
 };
 export type LastRound = {
   at: string;
@@ -74,6 +76,7 @@ export type LastRound = {
     slug: string;
     title: string | null;
     new: boolean;
+    overwrote_person: boolean;
   }[];
 };
 export type SearchResult = {
