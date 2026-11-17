@@ -252,7 +252,8 @@ nav a[aria-current="page"] {
   min-width: 0;
   max-width: 100%;
 }
-.message-form button:disabled {
+.message-form button:disabled,
+.message-options button:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -817,4 +818,35 @@ nav .threads-nav {
   nav .threads-nav {
     display: none;
   }
+}
+
+.conversation .message-body {
+  overflow-wrap: anywhere;
+}
+.conversation-result {
+  max-width: 100%;
+}
+.conversation-task {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+a.conversation-task:hover {
+  background: var(--soft);
+}
+.message-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.message-options button {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }

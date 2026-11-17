@@ -1,4 +1,6 @@
-import type { Task } from "./api";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { Task, Stage } from "./api";
 
 export const date = (value: string) => {
   const parts = Object.fromEntries(
@@ -22,7 +24,7 @@ export function Repository({ name }: { name: string }) {
   );
 }
 
-export const taskLink = (task: Task) =>
+export const taskLink = (task: Pick<Task, "id">) =>
   task.id === null ? undefined : `#/t/${encodeURIComponent(task.id)}`;
 
 export function ReadError({ retry }: { retry: () => void }) {
@@ -32,6 +34,29 @@ export function ReadError({ retry }: { retry: () => void }) {
       <button className="button" onClick={retry}>
         Tentar de novo
       </button>
+    </div>
+  );
+}
+
+export const labels: Record<Stage, string> = {
+  queued: "na fila",
+  plan_pending: "plano à espera de aprovação",
+  pr_open: "PR aberto",
+  working: "em andamento",
+  merged: "entrou no código",
+  closed: "encerrada sem merge",
+};
+
+export function Status({ stage }: { stage: Stage }) {
+  return <span className={`status ${stage}`}>{labels[stage]}</span>;
+}
+
+export function Body({ text }: { text: string }) {
+  return (
+    <div className="markdown">
+      <Markdown remarkPlugins={[remarkGfm]}>
+        {text.replace(/<!--[\s\S]*?-->/g, "")}
+      </Markdown>
     </div>
   );
 }

@@ -77,6 +77,7 @@ function openDetails(details: HTMLDetailsElement) {
 }
 
 test("Início: leituras independentes, planos, rodada, mapa e quatro fichas", async () => {
+  navigate("#/inicio");
   const replies = {
     "/api/tasks": {
       body: [
@@ -135,7 +136,14 @@ test("Início: leituras independentes, planos, rodada, mapa e quatro fichas", as
   const navigation = within(screen.getByRole("navigation"));
   expect(
     navigation.getAllByRole("link").map((link) => link.textContent),
-  ).toEqual(["Início", "Tarefas", "Assuntos", "Fichas", "Meus fios"]);
+  ).toEqual([
+    "Conversa",
+    "Início",
+    "Tarefas",
+    "Assuntos",
+    "Fichas",
+    "Meus fios",
+  ]);
   expect(navigation.getByRole("link", { name: "Início" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -819,6 +827,7 @@ test("Remover: confirmação, motivo, histórico e acesso direto à parte removi
 });
 
 test("Início: marca somente partes que reescreveram uma correção de pessoa", async () => {
+  navigate("#/inicio");
   mockApi({
     "/api/tasks": { body: [] },
     "/api/memory/rounds/last": {
@@ -878,7 +887,7 @@ test("Início: marca somente partes que reescreveram uma correção de pessoa", 
 
 test("Textos: telas carregam em português do Brasil", async () => {
   for (const [hash, endpoint] of [
-    ["#/", "/api/memory/rounds/last"],
+    ["#/inicio", "/api/memory/rounds/last"],
     ["#/tarefas", "/api/tasks"],
     ["#/t/t1", "/api/tasks/t1"],
     ["#/assuntos", "/api/memory/index"],

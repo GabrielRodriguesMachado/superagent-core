@@ -3,12 +3,11 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import App from "../src/App";
-import type { Task, TaskDetail } from "../src/api";
+import type { TaskDetail } from "../src/api";
 
 const task: TaskDetail = {
   id: "page1",
@@ -50,53 +49,10 @@ function mockApi(
   return fetch;
 }
 
-test("Pedido: exige repositório, preserva texto na falha e mostra o pedido enviado na fila", async () => {
+test("Tarefas: oferece a Conversa sem caixa de pedido e mantém pedidos na fila sem link", async () => {
   window.history.replaceState(null, "", "/app/#/tarefas");
-  let tasks: Task[] = [task];
-  let finish!: (value: Response) => void;
-  const fetch = mockApi(
-    () => tasks,
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  render(<App />);
-  const body = await screen.findByRole("textbox", { name: "Pedido" });
-  const send = screen.getByRole("button", { name: "Enviar" });
-  await screen.findByRole("option", { name: "time/projeto" });
-  expect(send).toBeDisabled();
-  fireEvent.change(body, { target: { value: "Preparar resumo" } });
-  expect(send).toBeDisabled();
-  fireEvent.change(screen.getByRole("combobox", { name: "Repositório" }), {
-    target: { value: "time/projeto" },
-  });
-  expect(send).toBeEnabled();
-  fireEvent.change(body, { target: { value: " " } });
-  expect(send).toBeDisabled();
-  fireEvent.change(body, {
-    target: { value: "Preparar resumo\nCom detalhes" },
-  });
-  expect(fireEvent.keyDown(body, { key: "Enter", shiftKey: true })).toBe(true);
-  expect(
-    fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
-  ).toHaveLength(0);
-  fireEvent.keyDown(body, { key: "Enter" });
-  expect(screen.getByRole("button", { name: "Enviando…" })).toBeDisabled();
-  expect(fetch).toHaveBeenCalledWith("/api/requests", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      repository: "time/projeto",
-      body: "Preparar resumo\nCom detalhes",
-    }),
-  });
-  await act(async () => finish(response({}, 500)));
-  expect(screen.getByText("Não foi possível enviar.")).toBeInTheDocument();
-  expect(body).toHaveValue("Preparar resumo\nCom detalhes");
-  fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-  tasks = [
-    ...tasks,
+  const fetch = mockApi(() => [
+    task,
     {
       ...task,
       id: null,
@@ -104,9 +60,17 @@ test("Pedido: exige repositório, preserva texto na falha e mostra o pedido envi
       stage: "queued",
       pr_number: null,
     },
-  ];
-  await act(async () => finish(response({ ok: true }, 201)));
-  await waitFor(() => expect(body).toHaveValue(""));
+  ]);
+  render(<App />);
+  expect(
+    await screen.findByRole("link", { name: "Pedir pela Conversa" }),
+  ).toHaveAttribute("href", "#/conversa");
+  expect(
+    screen.queryByRole("textbox", { name: /Pedido|Mensagem/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Enviar" }),
+  ).not.toBeInTheDocument();
   for (const container of [
     screen.getByRole("table"),
     screen.getByRole("list", { name: "Tarefas" }),
@@ -126,7 +90,7 @@ test("Pedido: exige repositório, preserva texto na falha e mostra o pedido envi
   }
   expect(
     fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
-  ).toHaveLength(2);
+  ).toHaveLength(0);
 });
 
 test("Fio: envia mensagem com can_act e mantém tarefa de issue somente para leitura", async () => {
@@ -401,18 +365,18 @@ test("Encerrar: cancelar não envia e confirmar encerra sem remover o link do PR
 });
 
 test("Releitura: consulta após 15 segundos visíveis e preserva o rascunho", async () => {
-  window.history.replaceState(null, "", "/app/#/tarefas");
+  window.history.replaceState(null, "", "/app/#/t/page1");
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
     .mockReturnValue("visible");
   let delayRead = false;
-  let finishRead!: (value: Task[]) => void;
+  let finishRead!: (value: TaskDetail) => void;
   const fetch = mockApi(() =>
     delayRead
-      ? new Promise<Task[]>((resolve) => {
+      ? new Promise<TaskDetail>((resolve) => {
           finishRead = resolve;
         })
-      : [task],
+      : task,
   );
   vi.useFakeTimers();
   try {
@@ -420,10 +384,10 @@ test("Releitura: consulta após 15 segundos visíveis e preserva o rascunho", as
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    const body = screen.getByRole("textbox", { name: "Pedido" });
+    const body = screen.getByRole("textbox", { name: "Mensagem" });
     fireEvent.change(body, { target: { value: "Ainda escrevendo" } });
     const reads = () =>
-      fetch.mock.calls.filter(([url]) => url === "/api/tasks").length;
+      fetch.mock.calls.filter(([url]) => url === "/api/tasks/page1").length;
     expect(reads()).toBe(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(14_999);
@@ -434,13 +398,13 @@ test("Releitura: consulta após 15 segundos visíveis e preserva o rascunho", as
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(reads()).toBe(2);
-    expect(screen.getByRole("textbox", { name: "Pedido" })).toBe(body);
+    expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(body);
     expect(body).toHaveValue("Ainda escrevendo");
     await act(async () =>
-      finishRead([{ ...task, title: "Relatório atualizado" }]),
+      finishRead({ ...task, title: "Relatório atualizado" }),
     );
-    expect(screen.getAllByText("Relatório atualizado")).toHaveLength(2);
-    expect(screen.getByRole("textbox", { name: "Pedido" })).toBe(body);
+    expect(screen.getAllByText("Relatório atualizado")).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(body);
     expect(body).toHaveValue("Ainda escrevendo");
     delayRead = false;
     visibility.mockReturnValue("hidden");

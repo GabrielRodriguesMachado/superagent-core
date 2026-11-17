@@ -4,25 +4,27 @@ import { post } from "./api";
 export function MessageBox({
   url,
   repositories,
+  body,
+  setBody,
+  repository = "",
+  setRepository,
   onSent,
   onUnauthorized,
 }: {
   url: string;
   repositories?: string[];
+  body: string;
+  setBody: (body: string) => void;
+  repository?: string;
+  setRepository?: (repository: string) => void;
   onSent: () => void;
   onUnauthorized: () => void;
 }) {
-  const [body, setBody] = useState("");
-  const [repository, setRepository] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const length = [...body].length;
-  const disabled =
-    pending ||
-    !body.trim() ||
-    length > 10_000 ||
-    (repositories !== undefined && !repository);
+  const disabled = pending || !body.trim() || length > 10_000;
 
   useLayoutEffect(() => {
     const field = textarea.current!;
@@ -37,7 +39,7 @@ export function MessageBox({
     try {
       await post(
         url,
-        repositories ? { repository, body } : { body },
+        repository ? { repository, body } : { body },
         onUnauthorized,
       );
       setBody("");
@@ -52,7 +54,7 @@ export function MessageBox({
   return (
     <form
       className="message-form"
-      aria-label={repositories ? "Novo pedido" : "Escrever no fio"}
+      aria-label={repositories ? "Escrever na conversa" : "Escrever no fio"}
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -61,9 +63,9 @@ export function MessageBox({
       <div className="message-box">
         <textarea
           ref={textarea}
-          aria-label={repositories ? "Pedido" : "Mensagem"}
+          aria-label="Mensagem"
           placeholder={
-            repositories ? "Peça um trabalho ao time…" : "Escreva no fio…"
+            repositories ? "Escreva para o agente…" : "Escreva no fio…"
           }
           rows={2}
           value={body}
@@ -86,9 +88,9 @@ export function MessageBox({
               aria-label="Repositório"
               value={repository}
               disabled={pending}
-              onChange={(event) => setRepository(event.target.value)}
+              onChange={(event) => setRepository?.(event.target.value)}
             >
-              <option value="">Selecione o repositório</option>
+              <option value="">Automático</option>
               {repositories.map((name) => (
                 <option key={name} value={name}>
                   {name}
