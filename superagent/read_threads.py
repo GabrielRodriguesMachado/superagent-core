@@ -162,10 +162,10 @@ def reserve(db, task_id, kind, payload, pr_number, *, requester=None, focus=None
     return effect_id
 
 
-def prompt(db, reading, config, base):
+def prompt(db, reading, config, base, marker=''):
     from .dispatch import WORKER_REQUEST_LIMIT, worker_request
 
-    rules = REVIEW_RULES
+    rules = marker + REVIEW_RULES
     if os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         rules = rules.replace('além de consultas do git.', 'além de consultas do git e do comando memoria.')
         rules = rules.replace('Dados (JSON):\n', MEMORY_READ_RULE + '\nDados (JSON):\n')
@@ -313,35 +313,30 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
     elif interactions:
         error = 'Thread de leitura com interação pendente.'
     else:
-        final = None
-        for event in bb.log_events(thread_id):
-            if event['type'] == 'turn/started':
-                final = None
-            elif event['type'] == 'item/completed':
-                item = event['data'].get('item', {})
-                if item.get('type') == 'agentMessage':
-                    final = item.get('text')
-            elif event['type'] == 'turn/completed':
-                if event['data'].get('status') != 'completed':
-                    error = 'Primeiro turno da revisão não concluiu com sucesso.'
-                elif not isinstance(event.get('createdAt'), (int, float)):
-                    error = 'Turno da revisão sem instante de conclusão válido.'
-                elif event['createdAt'] > deadline.timestamp() * 1000:
-                    error = 'Prazo da revisão vencido.'
-                elif kind == 'notes':
-                    return finish(
-                        db,
-                        reading,
-                        result=final[:2000]
-                        if final is not None and notes.memory_request(db, reading['effect_id']) is not None
-                        else None,
-                    )
-                else:
-                    try:
-                        result = validate(final)
-                    except (ValueError, RecursionError):
-                        error = 'Resultado da revisão inválido.'
-                break
+        reused = thread_id == reading['previous_thread_id']
+        for event, final, effect_id in bb.turn_events(thread_id):
+            if reused and effect_id != reading['effect_id']:
+                continue
+            if event['data'].get('status') != 'completed':
+                error = 'O turno da revisão não concluiu com sucesso.'
+            elif not isinstance(event.get('createdAt'), (int, float)):
+                error = 'Turno da revisão sem instante de conclusão válido.'
+            elif event['createdAt'] > deadline.timestamp() * 1000:
+                error = 'Prazo da revisão vencido.'
+            elif kind == 'notes':
+                return finish(
+                    db,
+                    reading,
+                    result=final[:2000]
+                    if final is not None and notes.memory_request(db, reading['effect_id']) is not None
+                    else None,
+                )
+            else:
+                try:
+                    result = validate(final)
+                except (ValueError, RecursionError):
+                    error = 'Resultado da revisão inválido.'
+            break
         if result is None and error is None and now >= deadline:
             error = 'Prazo da revisão vencido.'
     if result is not None or error is not None:
@@ -356,15 +351,42 @@ def stop(db, reading):
         db.execute('UPDATE read_threads SET stop_pending = 0 WHERE effect_id = ?', (reading['effect_id'],))
 
 
+def review_environment(thread_id, settings, previous_model):
+    try:
+        details = bb.show_thread(thread_id)
+    except bb.ThreadNotFound:
+        return None
+    thread = details['thread']
+    if (
+        thread['status'] != 'idle'
+        or thread.get('archivedAt') is not None
+        or thread.get('providerId') != settings.provider
+    ):
+        return None
+    # O BB informa o modelo de execução no pedido do turno.
+    model = previous_model
+    for event in bb.log_events(thread_id):
+        if event['type'] == 'client/turn/requested':
+            model = (event['data'].get('execution') or {}).get('model') or model
+    if model == settings.model:
+        env = details.get('environment')
+        if not isinstance(env, dict) or not env.get('id'):
+            raise bb.BBError('Ambiente da thread inválido.')
+        return env['id']
+    return None
+
+
 def dispatch(db, config, api, clock, failures):
     from .dispatch import accept, record_failure
 
     counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in ('review', 'notes')}
     readings = db.execute(
         '''SELECT read_threads.*, effects.payload,
-                                   previous.commit_sha AS previous_commit, previous.result AS previous_result
+                                   previous.commit_sha AS previous_commit, previous.result AS previous_result,
+                                   previous.thread_id AS previous_thread_id, previous_effect.payload AS previous_payload
                             FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
                             LEFT JOIN read_threads AS previous ON previous.effect_id = read_threads.previous_id
+                            LEFT JOIN effects AS previous_effect ON previous_effect.id = previous.effect_id
                             LEFT JOIN tasks ON tasks.id = read_threads.task_id
                             LEFT JOIN conversations ON conversations.url = tasks.conversation_url
                             WHERE tasks.closed_at IS NULL
@@ -394,7 +416,10 @@ def dispatch(db, config, api, clock, failures):
                 continue
             if (config.notes if kind == 'notes' else config.review) is None:
                 continue
-            settings = BBConfig(**json.loads(reading['payload']))
+            payload = json.loads(reading['payload'])
+            target = payload.pop('reuse_thread_id', None)
+            settings = BBConfig(**payload)
+            environment = None
             if not any(m['name'] == settings.machine and m['status'] == 'connected' for m in bb.machines()):
                 continue
             if api.blocked_until():
@@ -419,15 +444,26 @@ def dispatch(db, config, api, clock, failures):
                         totals['failed'] += 1
                     continue
                 base = f'origin/{base}'
-                request = prompt(db, reading, config, base)
+                marker = ''
+                if reading['requester'] and reading['previous_thread_id']:
+                    candidate = reading['previous_thread_id']
+                    environment = review_environment(
+                        candidate, settings, json.loads(reading['previous_payload'])['model']
+                    )
+                    if environment is not None:
+                        target = candidate
+                    if target:
+                        payload['reuse_thread_id'] = target
+                        marker = f"superagent-effect: {reading['effect_id']}\n"
+                request = prompt(db, reading, config, base, marker)
                 head = reading['commit_sha']
                 title = f"Review PR #{reading['pr_number']} · {reading['effect_id']}"
             with db:
                 claimed = db.execute(
-                    '''UPDATE effects SET state = 'inflight', updated_at = ?
+                    '''UPDATE effects SET state = 'inflight', updated_at = ?, payload = ?
                                         WHERE id = ? AND state = 'pending'
                                         AND (task_id IS NULL OR EXISTS (SELECT 1 FROM tasks WHERE id = ? AND closed_at IS NULL))''',
-                    (clock().isoformat(), reading['effect_id'], reading['task_id']),
+                    (clock().isoformat(), json.dumps(payload), reading['effect_id'], reading['task_id']),
                 ).rowcount
                 if not claimed:
                     continue
@@ -447,15 +483,29 @@ def dispatch(db, config, api, clock, failures):
             totals['dispatched'] += 1
             effect = db.execute('SELECT * FROM effects WHERE id = ?', (reading['effect_id'],)).fetchone()
             try:
-                thread_id = bb.spawn(
-                    settings,
-                    settings.machine,
-                    title,
-                    request,
-                    base_branch=head,
-                    permission_mode=config.machines[settings.machine],
-                    plan=False,
-                )
+                if target:
+                    if environment is None:
+                        raise bb.BBError('Thread da revisão anterior indisponível para o envio.')
+                    bb.terminal(environment, ['git', 'fetch', 'origin'])
+                    bb.terminal(environment, ['git', 'checkout', '--detach', head])
+                    bb.tell(
+                        target,
+                        request,
+                        plan=False,
+                        settings=settings,
+                        permission_mode=config.machines[settings.machine],
+                    )
+                    thread_id = target
+                else:
+                    thread_id = bb.spawn(
+                        settings,
+                        settings.machine,
+                        title,
+                        request,
+                        base_branch=head,
+                        permission_mode=config.machines[settings.machine],
+                        plan=False,
+                    )
             except bb.BBError as failure:
                 if kind == 'notes':
                     failure.args = (str(failure).replace(write_token, '[credencial omitida]'),)

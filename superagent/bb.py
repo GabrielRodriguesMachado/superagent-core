@@ -11,6 +11,10 @@ class BBError(SuperagentError):
     pass
 
 
+class ThreadNotFound(BBError):
+    pass
+
+
 class HostDisconnected(BBError):
     pass
 
@@ -33,6 +37,8 @@ def call(args: list[str], *, prompt: str | None = None):
         error = payload.get("error")
         if isinstance(error, dict) and "code" in error and isinstance(error.get("message"), str):
             detail = f"BB {error['code']}: {error['message'][:300]}"
+            if error["code"] == "thread_not_found":
+                raise ThreadNotFound(detail)
             if "Host is not connected" in error["message"]:
                 raise HostDisconnected(detail)
             raise BBError(detail)
@@ -164,9 +170,23 @@ def archive(thread_id: str):
         raise BBError("Recibo do arquivamento inválido.")
 
 
-def tell(thread_id: str, message: str, *, plan: bool) -> dict:
+def tell(
+    thread_id: str, message: str, *, plan: bool, settings: BBConfig | None = None, permission_mode: str | None = None
+) -> dict:
     result = call(
-        ["thread", "tell", thread_id, "--mode", "queue", *(["--plan"] if plan else []), "--message-file", "-"],
+        [
+            "thread",
+            "tell",
+            thread_id,
+            "--mode",
+            "queue",
+            *(["--model", settings.model] if settings else []),
+            *(["--reasoning-level", settings.reasoning_level] if settings and settings.reasoning_level else []),
+            *(["--permission-mode", permission_mode] if permission_mode else []),
+            *(["--plan"] if plan else []),
+            "--message-file",
+            "-",
+        ],
         prompt=message,
     )
     if not isinstance(result, dict) or result.get("ok") is not True or result.get("delivery") not in ("sent", "queued"):
@@ -268,6 +288,16 @@ def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=
 
 
 def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, include_active=False):
+    for event, final, effect_id in turn_events(
+        thread_id, after, initial_effect_id=initial_effect_id, include_active=include_active
+    ):
+        if event is None:
+            yield None, None, final, effect_id
+        else:
+            yield event["seq"], event["data"].get("status"), final, effect_id
+
+
+def turn_events(thread_id: str, after: int | None = None, *, initial_effect_id=None, include_active=False):
     final = request_effect_id = None
     active = False
     # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
@@ -291,10 +321,10 @@ def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, i
                 final = item.get("text")
         elif event["type"] == "turn/completed":
             active = False
-            yield event["seq"], event["data"].get("status"), final, request_effect_id
+            yield event, final, request_effect_id
             final = request_effect_id = None
     if include_active and active:
-        yield None, None, final, request_effect_id
+        yield None, final, request_effect_id
 
 
 class BranchAdvanced(BBError):
