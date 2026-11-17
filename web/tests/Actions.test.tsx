@@ -22,7 +22,9 @@ const task: TaskDetail = {
   closed_reason: null,
   pr_number: 15,
   stage: "working",
+  unseen: false,
   can_act: true,
+  following: false,
   events: [],
   plans: [],
 };
@@ -34,6 +36,8 @@ function mockApi(
   write?: (url: string, init: RequestInit) => Promise<Response> | Response,
 ) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/me/threads") return response([]);
+    if (url === "/api/tasks/page1/seen") return response({ ok: true });
     if (init?.method === "POST" && write) return write(url, init);
     if (url === "/api/me") return response({ login: "ana" });
     if (url === "/api/repositories")
@@ -296,7 +300,9 @@ test("Aprovar: somente a revisão mais recente à espera pode ser aprovada", asy
     screen.queryByRole("button", { name: "Aprovar" }),
   ).not.toBeInTheDocument();
   expect(
-    fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
+    fetch.mock.calls.filter(
+      ([url, init]) => init?.method === "POST" && url !== "/api/tasks/page1/seen",
+    ),
   ).toEqual([
     [
       "/api/tasks/page1/plans/3/approve",
@@ -359,7 +365,9 @@ test("Encerrar: cancelar não envia e confirmar encerra sem remover o link do PR
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
   expect(
-    fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
+    fetch.mock.calls.filter(
+      ([url, init]) => init?.method === "POST" && url !== "/api/tasks/page1/seen",
+    ),
   ).toHaveLength(0);
   expect(
     screen.queryByRole("region", { name: "Confirmar encerramento" }),
@@ -370,7 +378,9 @@ test("Encerrar: cancelar não envia e confirmar encerra sem remover o link do PR
   );
   expect(await screen.findByText("encerrada sem merge")).toBeInTheDocument();
   expect(
-    fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
+    fetch.mock.calls.filter(
+      ([url, init]) => init?.method === "POST" && url !== "/api/tasks/page1/seen",
+    ),
   ).toEqual([
     [
       "/api/tasks/page1/close",
