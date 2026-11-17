@@ -511,6 +511,7 @@ small {
   padding: 12px 20px 0;
 }
 input,
+textarea,
 select {
   font: inherit;
   color: var(--fg);
@@ -691,4 +692,23 @@ summary {
     color: var(--mut);
     font-size: 12.5px;
   }
+}
+
+.part-form {
+  display: grid;
+  gap: 16px;
+  margin-block: 24px;
+}
+.part-form .form-field {
+  display: grid;
+  gap: 6px;
+}
+.part-form textarea {
+  width: 100%;
+  resize: vertical;
+}
+.part-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }

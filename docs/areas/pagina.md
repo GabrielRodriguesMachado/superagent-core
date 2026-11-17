@@ -196,11 +196,11 @@ O projeto `web/` usa React, TypeScript e Vite. A navegação oferece Início, Ta
 A tela inicial é `#/`. As tarefas usam `#/tarefas` e `#/t/<id>`; recarregar a página mantém a tela.
 O tema segue a preferência do sistema, com cores da maquete e fonte Inter Variable local.
 Até 899 px, a navegação fica no topo. Desde 900 px, fica na barra lateral com fundo próprio.
-A barra mostra o login e “Sair”, que chama `POST /auth/logout`. Essa é a única escrita da interface.
+A barra mostra o login e “Sair”, que chama `POST /auth/logout`. A interface também permite editar, restaurar e remover partes da memória.
 
 Antes de mostrar dados, o front consulta `/api/me`. Com 401, mostra somente “Entrar com o GitHub”, ligado a `/auth/login`.
 Com 404 nessa consulta, mostra “A entrada de pessoas não está configurada neste núcleo.”
-Qualquer leitura com 401 volta à entrada. Durante leituras, aparece “A carregar…”.
+Qualquer leitura com 401 volta à entrada. Durante leituras, aparece “Carregando…”.
 Nas falhas, aparece “Não foi possível ler os dados.” e “Tentar de novo”. O botão repete a leitura, sem repetição automática.
 
 ### Tarefas e fio
@@ -235,6 +235,7 @@ Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da
   Sem tarefas nesse estágio, o bloco não aparece.
 - “Última rodada do agente de notas” consulta `/api/memory/rounds/last` e mostra data, quantidade de fichas e quantidade de partes.
   Cada parte tem link e marca “nova” ou “alterada”. Título nulo aparece pelo slug, como “removida”, sem link.
+  Se `overwrote_person` for verdadeiro, a parte mostra “reescreveu uma correção de pessoa”, inclusive nas remoções.
   Com 404, mostra “Nenhuma rodada concluída ainda.”
 - “Mapa do time” consulta `/api/memory/subjects/servicos` e mostra repositório e primeira frase do estado, com link para a parte.
   Com 404, o bloco não aparece.
@@ -255,7 +256,32 @@ A tela mostra título, descrição e estado com uma frase por linha, além das f
 Ao abrir “Versões”, a tela consulta `/api/memory/subjects/<dono>/<repositório>/<slug>/versions`.
 A numeração segue a ordem de gravação, incluindo remoções; a exibição começa pela mais nova.
 Cada versão abre a comparação com a anterior. A primeira apresenta seu texto inicial.
-Versões com `removed` aparecem como “removida”.
+Cada versão mostra o login do autor, ou “agente de notas” quando `author` é nulo.
+Quando existe, o motivo aparece abaixo. Versões com `removed` aparecem como “removida”.
+
+“Editar” abre Título, Descrição, Estado e Motivo, com contadores e limites de 80, 200, 1.000 e 200 caracteres.
+Estado contém o texto atual inteiro. A prévia usa a mesma comparação do histórico, antes do envio.
+“Salvar” fica desabilitado sem mudança, sem motivo, com conteúdo obrigatório vazio ou acima dos limites.
+O envio usa `PUT /api/memory/subjects/<dono>/<repositório>/<slug>`, com os textos, `reason` e `base` igual ao `versions` lido.
+Após sucesso, a tela consulta novamente a parte; abrir o histórico consulta suas versões atualizadas.
+
+Com 409, aparece “A parte mudou enquanto você editava.” e “Ver a versão nova”.
+Essa ação consulta o histórico, atualiza a base e a prévia, e recarrega a parte, preservando os campos do formulário.
+Nenhuma escrita é repetida automaticamente. Se outra pessoa removeu a parte, a edição fica bloqueada; a recuperação usa o histórico.
+Nas outras falhas de escrita, aparece “Não foi possível salvar.” e “Tentar de novo”, sem perder o formulário.
+Com 401, a interface volta à entrada.
+
+Cada versão anterior sem remoção oferece “Restaurar esta versão”. A versão atual não oferece essa ação.
+A restauração pede motivo e envia `POST .../restore` com `version`, `reason` e `base`.
+“Remover parte” abre uma confirmação com motivo e envia `DELETE` com `reason` e `base`.
+Os motivos são obrigatórios, com até 200 caracteres. Durante o envio, os controles do formulário ficam desabilitados.
+
+Se a parte não constar na leitura atual, inclusive quando o assunto responder 404, a tela consulta a rota de versões.
+Se a última versão for uma remoção, mostra “Esta parte foi removida por LOGIN”, data, motivo e histórico.
+Nas remoções feitas pela rodada, o autor aparece como “agente de notas”.
+As versões anteriores sem remoção oferecem “Restaurar”. A quantidade de versões, incluindo remoções, fornece o `base`.
+O endereço direto da parte removida abre essa mesma tela. O índice não lista partes removidas.
+Após restaurar, a tela volta a mostrar o conteúdo atual.
 
 A divisão de frases segue a maquete: ponto seguido de espaço separa as frases.
 A comparação alinha frases iguais, mostra novas com `+`, retiradas com `−` e recolhe sequências iguais em “N frases iguais”.
