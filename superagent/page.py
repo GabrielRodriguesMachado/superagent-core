@@ -444,5 +444,4 @@ def write(handler):
     except sqlite3.Error:
         handler.respond_json(500)
         return
-    handler.server.wake.set()
     handler.respond_json(200, {'ok': True})

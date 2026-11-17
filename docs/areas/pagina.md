@@ -176,7 +176,7 @@ Sem OAuth configurado, a resposta é 404; sem sessão válida, 401; com `Origin`
 Tipo de conteúdo diferente de `application/json` retorna 415; JSON inválido retorna 400.
 O limite do corpo HTTP destas rotas é 128.000 bytes, para comportar 10.000 caracteres, inclusive com escapes Unicode do JSON.
 Acima desse limite, a resposta é 413. O limite do campo `body` continua sendo 10.000 caracteres.
-Cada escrita aceita aciona o `wake` após a persistência, inclusive repetições válidas e escritas de memória.
+Cada escrita aceita aciona o `wake` após a persistência, inclusive repetições válidas.
 Escritas recusadas não acionam o `wake`.
 
 ### POST /api/requests

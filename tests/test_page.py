@@ -818,7 +818,7 @@ def test_task_close(page_task, page_api, database, fake_github):
     assert fake_github.calls == github_calls
 
 
-@pytest.mark.parametrize('action', ['request', 'messages', 'approve', 'close', 'edit', 'restore', 'remove'])
+@pytest.mark.parametrize('action', ['request', 'messages', 'approve', 'close'])
 def test_page_writes_wake(page_plan_task, page_api, monkeypatch, action):
     server, request = page_api
     path, method, data = {
@@ -826,9 +826,6 @@ def test_page_writes_wake(page_plan_task, page_api, monkeypatch, action):
         'messages': (f'/api/tasks/{page_plan_task}/messages', 'POST', {'body': 'Mais detalhes'}),
         'approve': (f'/api/tasks/{page_plan_task}/plans/2/approve', 'POST', {}),
         'close': (f'/api/tasks/{page_plan_task}/close', 'POST', {}),
-        'edit': (PART_PATH, 'PUT', EDIT),
-        'restore': (PART_PATH + '/restore', 'POST', {'base': 2, 'version': 1, 'reason': 'Restaurar'}),
-        'remove': (PART_PATH, 'DELETE', {'base': 2, 'reason': 'Remover'}),
     }[action]
     wake = Mock(wraps=server.wake)
     monkeypatch.setattr(server, 'wake', wake)
