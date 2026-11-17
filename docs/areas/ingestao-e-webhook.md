@@ -43,6 +43,12 @@ Nas políticas `explicit` e `router`, comentários de autores permitidos sem men
 A ingestão usa os metadados do lote ou do banco; se faltarem, consulta a issue no GitHub.
 Falhas nessa consulta preservam o cursor e os eventos anteriores; limites da API mantêm o adiamento existente.
 
+Quando uma conversa de PR gera um candidato, o despacho confere o PR no GitHub antes de criar a tarefa.
+A regra vale para eventos admitidos por consulta periódica e por webhook.
+O PR deve estar aberto, com a branch no mesmo repositório e a base na branch padrão.
+Se uma condição falhar, o núcleo registra a recusa e comenta o motivo no PR. Reler o evento não repete o comentário.
+Uma falha na consulta mantém o candidato pendente. O limite de taxa continua respeitando `next_poll_at`.
+
 ### Consulta da API
 
 Cada consulta usa prazo de 30 segundos e páginas de até 100 itens.

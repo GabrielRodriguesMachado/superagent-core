@@ -10,6 +10,12 @@ Abra uma issue ou comente em uma issue de um repositório configurado. A políti
 - `router`: um pedido com menção segue como em `explicit`. Um pedido sem menção passa pela [triagem](areas/triagem.md), que inicia a tarefa, publica uma pergunta na conversa ou ignora.
 - `candidate`: todo pedido de autor permitido vira candidato, sem menção.
 
+Para pedir trabalho em um PR aberto, mencione o agente em um comentário na conversa do PR.
+Por exemplo, escreva `@conta-do-agente corrija o CI deste PR`.
+A branch do PR precisa estar no mesmo repositório, e a base precisa ser a branch padrão.
+Se o PR cumprir essas condições, o worker parte dos commits existentes e entrega na mesma branch.
+Se o PR estiver fechado, vier de um fork ou tiver outra base, o agente comenta o motivo da recusa.
+
 Os comentários seguintes na mesma conversa vão para o mesmo worker. Detalhes em [ingestão e webhook](areas/ingestao-e-webhook.md#políticas).
 
 ## 2. Aprovar o plano
@@ -29,7 +35,8 @@ Comentários e revisões no PR da tarefa voltam ao worker. Falhas de CI e confli
 
 ## 4. Revisão automática
 
-Com a seção `[review]`, um segundo agente revisa o PR quando ele abre e comenta os achados.
+Com a seção `[review]`, a abertura do PR dispara a revisão automática.
+Se a tarefa assumiu um PR existente, a primeira entrega com commits dispara essa revisão.
 Para pedir outra revisão, comente no PR `/revisar`, com um foco opcional depois do comando ([revisão automática](areas/revisao-automatica.md)).
 
 ## 5. Merge e encerramento

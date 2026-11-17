@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 
 
 SCHEMA_V1 = """
@@ -983,6 +983,39 @@ COMMIT;
 """
 
 
+MIGRATION_V44 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v44 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    CHECK (task_id IS NOT NULL OR kind = 'read_spawn' OR
+           (kind = 'comment' AND json_type(payload, '$.refused_conversation') IS 'text')),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v44 (rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
+    retry_requested_by, retry_requested_at, payload, dedupe_key, depends_on, tell_plan)
+    SELECT rowid, * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v44 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+PRAGMA user_version = 44;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1141,6 +1174,11 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 42
         if version == 42:
             db.executescript(MIGRATION_V43)
+            version = 43
+        if version == 43:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V44)
+            db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

@@ -226,6 +226,26 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def existing_pr(fake_github):
+    def configure(number):
+        url = f'https://api.github.com/repos/owner/project/issues/{number}'
+        fake_github.failures['GET', f'/issues/{number}'] = httpx.Response(
+            200, json=issue(number=number, url=url, pull_request={})
+        )
+        fake_github.failures['GET', f'/pulls/{number}'] = httpx.Response(
+            200,
+            json={
+                'state': 'open',
+                'merged': False,
+                'base': {'ref': 'main'},
+                'head': {'ref': 'feature/update', 'sha': 'c' * 40, 'repo': {'full_name': 'owner/project'}},
+            },
+        )
+
+    return configure
+
+
+@pytest.fixture
 def multi_config(config_file):
     config_file.write_text(config_file.read_text() + '\n[repositories."acme/other"]\nproject = "proj_other"\n')
     return Config.load(config_file)

@@ -7,14 +7,15 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import BASELINE, comment, rows
-from helpers import CYCLE, TOKEN, PRFeed, issue
+from helpers import CYCLE, TOKEN, PRFeed, completed, interaction, issue
 from test_pr_followup import PR_URL, check, inline, review
 
 from superagent import store
-from superagent.config import RouterConfig, SuperagentError
+from superagent.config import ReviewConfig, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.github import normalize
 from superagent.ingest import ingest
+from superagent.plans import sync
 from superagent.route import route
 
 
@@ -52,7 +53,8 @@ def test_unowned_events_never_reach_router_or_worker(
 
 
 @pytest.mark.parametrize('kind', ['issue', 'comment', 'review', 'review_comment'])
-def test_explicit_mention_preserves_admission(policy_config, database, fake_bb, monkeypatch, kind):
+def test_explicit_mention_preserves_admission(policy_config, database, fake_bb, monkeypatch, kind, existing_pr):
+    existing_pr(7 if kind == 'issue' else 12)
     feed = PRFeed()
     if kind == 'issue':
         feed.issues = [issue(title='@RoBoT revise', body='corrija', pull_request={})]
@@ -76,6 +78,91 @@ def test_explicit_mention_preserves_admission(policy_config, database, fake_bb, 
     assert len(fake_bb.calls(['thread', 'spawn'])) == int(kind != 'review_comment')
     assert rows(database, 'router_decisions') == []
     assert not any(path.startswith('/issues/') for path in feed.paths() if path != '/issues/comments')
+
+
+def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_github, fake_bb, existing_pr):
+    config = replace(config, review=ReviewConfig("codex", "reviewer"))
+    origin = comment()
+    existing_pr(7)
+    run_cycle(comments=[origin])
+    fake_github.failures['GET', '/pulls/7'] = httpx.Response(503)
+    assert dispatch(config, database)['tasks_failed']
+    assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'spawn']) == []
+    existing_pr(7)
+    assert dispatch(config, database)['tasks_created'] == 1
+    (task,) = rows(database, 'tasks')
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    (effect,) = rows(database, 'effects')
+    head = 'c' * 40
+    assert task['pr_number'] == 7
+    assert json.loads(effect['payload']) == {'branch': 'feature/update', 'base': 'main', 'start_commit': head}
+    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == head
+    assert (
+        'Você está trabalhando em um PR que já existe: #7, branch feature/update. Seus commits vão para essa branch. '
+        'Não faça rebase, não reescreva nem remova commits existentes. Para atualizar com a base, faça merge de origin/main.'
+    ) in spawn['stdin']
+    fake_bb.configure(interactions=[interaction()])
+    sync(database)
+    dispatch(config, database)
+    (plan,) = fake_github.posts('/issues/7/comments')
+    assert 'Plano' in plan['body']['body']
+    run_cycle(comments=[origin, comment(id=457, body='/aprovar')])
+    assert sync(database)['approvals_accepted'] == 1
+
+    fake_bb.configure(commit=head, commit_count=0)
+    completed(fake_bb)
+    dispatch(config, database)
+    assert 'sem alteração' in fake_github.comments[-1]['body']
+    assert not any(call['args'][8:10] == ['git', 'push'] for call in fake_bb.calls(['terminal', 'run']))
+    assert any(
+        call['args'][8:] == ['git', 'rev-list', '--count', head + '..HEAD']
+        for call in fake_bb.calls(['terminal', 'run'])
+    )
+
+    fake_bb.configure(commit='d' * 40, commit_count=1)
+    completed(fake_bb, seq=2)
+    assert dispatch(config, database)['reviews_dispatched'] == 1
+    (review,) = rows(database, 'read_threads')
+    assert (review['pr_number'], review['commit_sha']) == (7, 'd' * 40)
+    commands = [call['args'][8:] for call in fake_bb.calls(['terminal', 'run'])]
+    assert [cmd for cmd in commands if cmd[:2] == ['git', 'push']] == [
+        ['git', 'push', '-u', 'origin', 'HEAD:refs/heads/feature/update']
+    ]
+    assert 'd' * 40 in fake_github.posts('/issues/7/comments')[-1]['body']['body']
+    assert fake_github.posts('/pulls') == [] and fake_bb.calls(['thread', 'tell']) == []
+
+
+@pytest.mark.parametrize(
+    ('pr', 'reason'),
+    [
+        ({'state': 'closed'}, 'o PR está fechado'),
+        (
+            {'state': 'open', 'head': {'repo': {'full_name': 'other/project'}}},
+            'a branch do PR fica em outro repositório (fork)',
+        ),
+        (
+            {
+                'state': 'open',
+                'head': {'repo': {'full_name': 'OWNER/project'}, 'ref': 'feature', 'sha': 'f' * 40},
+                'base': {'ref': 'release'},
+            },
+            'a base do PR não é a branch padrão',
+        ),
+    ],
+)
+def test_refused_pr_is_reported_once(policy_config, database, run_cycle, fake_github, fake_bb, pr, reason):
+    fake_github.failures['GET', '/pulls/7'] = httpx.Response(200, json=pr)
+    for _ in range(2):
+        run_cycle([issue(pull_request={}, body='sem menção')], [comment()], selected_config=policy_config)
+        assert dispatch(policy_config, database)['tasks_created'] == 0
+    assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'spawn']) == []
+    (effect,) = rows(database, 'effects')
+    (notice,) = fake_github.posts('/issues/7/comments')
+    assert notice['states'][effect['id']] == 'inflight'
+    assert (
+        notice['body']['body'] == f"Não posso assumir este PR: {reason}.\n\n<!-- superagent-effect: {effect['id']} -->"
+    )
+    assert json.loads(effect['receipt'])['id'] == fake_github.comments[0]['id']
 
 
 @pytest.mark.parametrize('metadata', ['batch', 'database', 'lookup'])
@@ -121,13 +208,14 @@ def test_owned_events_still_reach_worker(delivered, policy_config, database, fee
 @pytest.mark.parametrize('kind', ['comment', 'review'])
 @pytest.mark.parametrize('closed', [False, True])
 def test_task_in_pr_conversation_keeps_followups(
-    policy_config, database, run_cycle, fake_bb, monkeypatch, kind, closed
+    policy_config, database, run_cycle, fake_bb, monkeypatch, kind, closed, existing_pr
 ):
+    existing_pr(7)
     origin = issue(pull_request={})
     run_cycle([origin], selected_config=policy_config)
     dispatch(policy_config, database)
     (task,) = rows(database, 'tasks')
-    assert task['pr_number'] is None
+    assert task['pr_number'] == origin['number']
     assert task['conversation_url'] == origin['url']
     assert task['thread_id'] is not None
     if closed:
@@ -143,7 +231,8 @@ def test_task_in_pr_conversation_keeps_followups(
         run_cycle(selected_config=policy_config)
     else:
         run_cycle(comments=[comment(body='corrija')], selected_config=policy_config)
-    (trigger,) = [event for event in rows(database, 'triggers') if event['kind'] == kind]
+    expected_kind = 'pr_comment' if kind == 'comment' else kind
+    (trigger,) = [event for event in rows(database, 'triggers') if event['kind'] == expected_kind]
     assert (trigger['decision'], trigger['reason']) == (('ignored', 'closed') if closed else ('candidate', None))
     result = dispatch(policy_config, database)
     assert result['tasks_created'] == 0
@@ -156,7 +245,7 @@ def test_task_in_pr_conversation_keeps_followups(
         (tell,) = fake_bb.calls(['thread', 'tell'])
         assert tell['args'][2] == task['thread_id']
         payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
-        assert [(event['kind'], event['body']) for event in payload] == [(kind, 'corrija')]
+        assert [(event['kind'], event['body']) for event in payload] == [(expected_kind, 'corrija')]
 
 
 @pytest.mark.parametrize(
@@ -283,3 +372,29 @@ def test_v18_preserves_rows_order_and_references(tmp_path):
     with store.connect(path) as db:
         db.execute("UPDATE triggers SET decision = 'ignored', reason = 'unowned_pr' WHERE identity = 'origin'")
     assert rows(path, 'triggers')[0]['reason'] == 'unowned_pr'
+
+
+def test_v44_preserves_tasks_and_effects(tmp_path):
+    path = tmp_path / 'v43.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 44):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.row_factory = sqlite3.Row
+        event = normalize('issue', issue())
+        store.save_event(db, event, 'candidate', None)
+        db.execute(
+            "INSERT INTO tasks (id, conversation_url, trigger_id, created_at, pr_number) VALUES ('old', ?, ?, 'now', 12)",
+            (event.conversation_url, event.identity),
+        )
+        db.execute(
+            "INSERT INTO effects (rowid, id, task_id, kind, state, machine, created_at, updated_at, receipt) VALUES (8, 'spawn', 'old', 'spawn', 'accepted', 'dev', 'now', 'now', 'worker')"
+        )
+        db.execute("INSERT INTO effect_triggers VALUES (?, 'spawn')", (event.identity,))
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 43
+    before = {table: rows(path, table) for table in ('tasks', 'effects', 'effect_triggers')}
+    with store.connect(path) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert db.execute("SELECT rowid FROM effects WHERE id = 'spawn'").fetchone()[0] == 8
+    assert {table: rows(path, table) for table in before} == before

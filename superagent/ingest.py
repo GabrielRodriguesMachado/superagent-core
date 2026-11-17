@@ -69,6 +69,12 @@ def apply_events(db, config, events, baseline, started_at):
         ):
             continue
         if owner is not None and event.kind == "comment":
+            # O comentário que originou a adoção já foi gravado antes de existir uma tarefa dona.
+            if (
+                owner["conversation_url"] == event.conversation_url
+                and db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone()
+            ):
+                continue
             event = replace(
                 event,
                 kind="pr_comment",

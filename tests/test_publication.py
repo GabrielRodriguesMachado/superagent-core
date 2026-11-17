@@ -87,6 +87,8 @@ def test_plan_and_publication_effect_are_atomic(worker, database, fake_bb):
 
 
 def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, fake_github):
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    assert spawn['args'][spawn['args'].index('--base-branch') + 1] == 'origin/main'
     result = dispatch(config, database)
     assert result['effects_by_kind'] == {
         'spawn': {'accepted': 1, 'pending': 0, 'uncertain': 0},
