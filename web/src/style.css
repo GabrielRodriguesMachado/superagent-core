@@ -848,9 +848,6 @@ main.conversation-page {
   padding: 16px 0;
   background: var(--bg);
 }
-.conversation-page > .message-form ~ :last-child {
-  order: 1;
-}
 .conversation .message-body {
   overflow-wrap: anywhere;
 }
