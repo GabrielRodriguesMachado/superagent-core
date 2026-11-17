@@ -55,5 +55,9 @@ jobs:
         run: uv sync --frozen --all-groups
       - name: Run tests
         env:
-          TMPDIR: ${{ runner.temp }}
-        run: uv run --frozen --all-groups python -m pytest -q
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '8'
+        run: |
+          TMPDIR=$(mktemp -d /dev/shm/pytest.XXXXXX)
+          export TMPDIR
+          trap 'rm -rf -- "$TMPDIR"' EXIT
+          uv run --frozen --all-groups python -m pytest -q

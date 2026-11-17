@@ -9,16 +9,17 @@ Esta área descreve como o repositório é testado, no CI e na máquina de quem 
 ### CI
 
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
-O passo de testes define `TMPDIR` como `runner.temp`, a pasta temporária da execução mantida pelo GitHub Actions.
-Os temporários do pytest ficam nessa pasta, sem depender do espaço disponível no `/tmp` compartilhado da máquina.
+O passo `Run tests` cria uma pasta exclusiva em `/dev/shm` a cada execução e exporta seu caminho como `TMPDIR`.
+Os temporários do pytest ficam em memória, fora do `/tmp` compartilhado da máquina.
+Um `trap` remove essa pasta ao encerrar o passo, que é o último do job, inclusive quando os testes falham.
+O executor precisa permitir escrita e execução em `/dev/shm`, pois a suíte executa arquivos temporários.
+Somente nesse passo, `PYTEST_XDIST_AUTO_NUM_WORKERS=8` limita o pytest a oito processos, sem alterar a configuração local em `pyproject.toml`.
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
 Os jobs `pytest` e `ruff` usam a variável do repositório `CI_RUNNER` para escolher o executor.
 Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.
 Defina `CI_RUNNER` como `superagent-ci` para usar a etiqueta do executor próprio.
 Apagar a variável devolve o CI às máquinas do GitHub, sem alterar o workflow.
 A ação oficial `astral-sh/setup-uv` instala uv 0.12.19, que fornece Python 3.12 sem depender do Python do sistema.
-O passo de testes define `TMPDIR` como `runner.temp`, a pasta temporária fornecida pelo executor do Actions.
-Assim, a suíte usa essa pasta para bancos e arquivos temporários, sem depender do espaço no `/tmp` compartilhado da máquina.
 O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.
 Esse workflow continua em `ubuntu-latest`, independentemente de `CI_RUNNER`.
 Ele constrói `app-core`, `app` e `tests`, verifica `--help` nas duas imagens de aplicação e executa a suíte completa na imagem `tests`.
