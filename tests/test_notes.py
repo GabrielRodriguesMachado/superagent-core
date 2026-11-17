@@ -98,6 +98,51 @@ def subject(**changes):
     }
 
 
+def test_page_task_round_and_put_record(
+    history, page_history, config, database, fake_bb, memory_api, monkeypatch, tmp_path
+):
+    history(1)
+    history(2)
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    task_id = page_history()
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'spawn'])[0]['stdin']
+    assert 'Numa tarefa pedida pela página do time não existe issue: o número da tarefa é o número do PR.' in sent
+    data = json.loads(sent[len(notes.RULES) :])
+    assert {(task['repository'], task['issue']) for task in data['tasks']} == {
+        ('owner/project', 1),
+        ('owner/project', 2),
+        ('owner/project', 120),
+    }
+    assert next(task for task in data['tasks'] if task['issue'] == 120) == {
+        'repository': 'owner/project',
+        'issue': 120,
+        'pr': 120,
+        'title': 'Exportação nativa',
+        'request': 'Gerar relatório mensal.',
+        'summary': '',
+    }
+    monkeypatch.setenv('SUPERAGENT_MEMORY_URL', f'http://127.0.0.1:{memory_api.port}')
+    monkeypatch.setenv('MEMORIA_WRITE_TOKEN', data['write_token'])
+    result = subprocess.run(
+        [str(Path(__file__).resolve().parents[1] / 'deploy/worker/memoria'), 'put-record', 'owner/project', '120'],
+        input=json.dumps(record()),
+        text=True,
+        capture_output=True,
+        timeout=10,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {'ok': True}
+    assert rows(database, 'task_records') == [
+        {
+            'task_id': task_id,
+            'effect_id': rows(database, 'read_threads')[0]['effect_id'],
+            'data': json.dumps(record() | {'issue': 120}, ensure_ascii=False),
+        }
+    ]
+
+
 @pytest.mark.parametrize('count_b', [5, 6])
 def test_group_threshold_selects_one_round_and_home(history, config, database, fake_bb, fake_github, count_b):
     config = replace(

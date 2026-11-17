@@ -22,7 +22,7 @@ A pasta de trabalho está no commit atual da branch principal do repositório in
 - `memoria remove-subject REPOSITÓRIO SLUG`: remove a parte daquele repositório.
 Os três comandos de gravação exigem a credencial desta rodada na variável de ambiente MEMORIA_WRITE_TOKEN. O valor está em `write_token`, no JSON abaixo, e vale só nesta rodada. Se uma gravação devolver erro, leia o motivo, corrija e grave de novo.
 
-FICHAS. Grave uma ficha para cada tarefa de `tasks`, com o repositório da tarefa. Leia o PR no histórico do git do repositório da tarefa antes de escrever: o commit de merge cita o número do PR. Campos do JSON:
+FICHAS. Numa tarefa pedida pela página do time não existe issue: o número da tarefa é o número do PR. Grave uma ficha para cada tarefa de `tasks`, com o repositório da tarefa. Leia o PR no histórico do git do repositório da tarefa antes de escrever: o commit de merge cita o número do PR. Campos do JSON:
 - `request`: o que foi pedido ou o sintoma, em uma ou duas frases.
 - `cause`: a causa do problema, quando a tarefa corrigiu um defeito. Senão, texto vazio.
 - `change`: o que mudou no código, em até três frases.
@@ -72,7 +72,7 @@ def reserve(db, config, now):
             and not previous['has_records']
             and not db.execute(
                 """SELECT 1 FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND conversations.channel = 'github' AND tasks.closed_reason = 'merged'
+               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND tasks.closed_reason = 'merged'
                  AND tasks.closed_at > ?""",
                 (repositories, previous['created_at']),
             ).fetchone()
@@ -81,13 +81,14 @@ def reserve(db, config, now):
         tasks = [
             dict(row)
             for row in db.execute(
-                '''SELECT tasks.id AS task_id, lower(conversations.repository) AS repository, conversations.number AS issue,
+                '''SELECT tasks.id AS task_id, lower(conversations.repository) AS repository,
+                          COALESCE(conversations.number, tasks.pr_number) AS issue,
                           COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
                                     AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
                           tasks.pr_number AS pr, origin.body AS request
                    FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                    JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-                   WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND conversations.channel = 'github' AND tasks.closed_reason = 'merged'
+                   WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND tasks.closed_reason = 'merged'
                      AND tasks.closed_at IS NOT NULL
                      AND NOT EXISTS (SELECT 1 FROM task_records WHERE task_id = tasks.id)
                    ORDER BY tasks.closed_at, tasks.rowid''',
@@ -170,7 +171,7 @@ def write_record(db, reading, repository, issue, record):
     db.execute(
         """INSERT INTO task_records (task_id, effect_id, data)
            SELECT tasks.id, ?, ? FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-           WHERE lower(conversations.repository) = ? AND conversations.number = ?
+           WHERE lower(conversations.repository) = ? AND COALESCE(conversations.number, tasks.pr_number) = ?
            ON CONFLICT(task_id) DO UPDATE SET data = excluded.data, effect_id = excluded.effect_id""",
         (reading['effect_id'], json.dumps(record | {'issue': issue}, ensure_ascii=False), repository, issue),
     )

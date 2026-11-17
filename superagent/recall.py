@@ -98,7 +98,8 @@ def memory_document(db, repositories, id):
         return {'subject': key, 'parts': parts} if parts else None
     if kind == 'task':
         row = db.execute(
-            '''SELECT task_records.data, conversations.repository, conversations.number, tasks.pr_number,
+            '''SELECT task_records.data, conversations.repository,
+                      COALESCE(conversations.number, tasks.pr_number) AS number, tasks.pr_number,
                       COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
                                 AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
                FROM task_records JOIN tasks ON tasks.id = task_records.task_id
@@ -121,7 +122,8 @@ def issue_record(db, repository, number):
     row = db.execute(
         '''SELECT tasks.id FROM tasks JOIN task_records ON task_records.task_id = tasks.id
            JOIN conversations ON conversations.url = tasks.conversation_url
-           WHERE lower(conversations.repository) = ? AND conversations.number = ?''',
+           WHERE lower(conversations.repository) = ?
+             AND COALESCE(conversations.number, tasks.pr_number) = CAST(? AS INTEGER)''',
         (repository.casefold(), number),
     ).fetchone()
     if row:
@@ -182,13 +184,14 @@ class RepositoryObjects:
                     records = [
                         dict(row)
                         for row in db.execute(
-                            '''SELECT 'task:' || tasks.id AS id, conversations.number,
+                            '''SELECT 'task:' || tasks.id AS id,
+                                      COALESCE(conversations.number, tasks.pr_number) AS number,
                                       COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
                                                 AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
                                FROM tasks JOIN task_records ON task_records.task_id = tasks.id
                                JOIN conversations ON conversations.url = tasks.conversation_url
                                JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-                               WHERE lower(conversations.repository) || '#' || conversations.number
+                               WHERE lower(conversations.repository) || '#' || COALESCE(conversations.number, tasks.pr_number)
                                  IN (SELECT value FROM json_each(?))
                                  AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
                                ORDER BY tasks.rowid''',
@@ -271,6 +274,7 @@ class RepositoryObjects:
         if task is None:
             return None
         same_repository = task['repository'].casefold() == self.repository
+        origin_available = same_repository and task['number'] is not None
         summary = task_summary(db, task_id)
         record = db.execute('SELECT data FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
         return {
@@ -281,8 +285,8 @@ class RepositoryObjects:
             'closed_reason': task['closed_reason'] if task['closed_at'] else None,
             'created_at': task['created_at'],
             'closed_at': task['closed_at'],
-            'origin_conversation': f"conversation:{task['number']}" if same_repository else None,
-            'origin_event': f"event:{task['kind']}:{task['external_id']}" if same_repository else None,
+            'origin_conversation': f"conversation:{task['number']}" if origin_available else None,
+            'origin_event': f"event:{task['kind']}:{task['external_id']}" if origin_available else None,
             'request': limited(visible_text(task['body']).strip(), 300),
             'pr_number': task['pr_number'],
             'pr_conversation': f"conversation:{task['pr_number']}" if same_repository and task['known_pr'] else None,
