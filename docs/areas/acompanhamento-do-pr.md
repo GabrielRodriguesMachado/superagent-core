@@ -108,6 +108,11 @@ O núcleo usa o push normal na entrega seguinte.
 
 ### Limite de tentativas de correção
 
+Em um PR assumido com `before_code`, os três avisos de correção aguardam o aceite da revisão mais recente do plano.
+Durante a espera, os avisos não reservam tentativa.
+Após o aceite, se houver tentativa disponível, o despacho envia o aviso por `tell` direto, sem `--plan`.
+Em `at_pr`, o despacho aplica o limite assim que recebe os avisos.
+
 `[github].ci_fix_attempts` é obrigatório, inteiro maior que zero, sem valor padrão. O exemplo usa `ci_fix_attempts = 3`.
 Uma tentativa é um aviso `tell` com falha de CI, conflito ou avanço da branch do PR, mesmo quando o lote contém vários desses eventos.
 O núcleo conta esses efeitos por tarefa, usando `effects` e `effect_triggers`; reiniciar o processo não zera a contagem.

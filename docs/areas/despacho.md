@@ -178,7 +178,10 @@ Enquanto o turno iniciado por um `tell_plan` estiver ativo, o núcleo usa `--mod
 A captura da revisão por interação mantém essa regra até `turn/completed`.
 Assim, um lote do PR aguarda seu próprio turno e recebe resposta depois do plano.
 Fora desse intervalo, os envios diretos usam `--mode auto`.
-Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
+Em um PR assumido com `before_code`, enquanto a revisão mais recente do plano não estiver aceita, os avisos automáticos ficam pendentes.
+Isso vale para `ci_failure`, `pr_conflict` e `pr_branch_advanced`. Se só houver esses avisos, o núcleo não cria um `tell`.
+Se também houver comentários, revisões ou comentários em linha de pessoas, o núcleo envia apenas esses eventos e pede plano revisado.
+Nos demais lotes de `before_code`, um evento da origem ou a falta de plano atual aceito exige plano revisado antes de alterar arquivos.
 O pedido de plano revisado também instrui o worker a não descrever como a aprovação acontece.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
 O `tell` direto pede correção e commit na branch atual, sem plano. O merge do pull request é decisão humana.
