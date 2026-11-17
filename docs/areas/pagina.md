@@ -380,7 +380,12 @@ Sem novidades, o prefixo não aparece.
 Ao abrir, a tela rola até o fim. Mensagens da pessoa ficam à direita, com fundo; respostas e avisos do agente ficam à esquerda.
 O título da aba é “Conversa · Superagent”, com o contador de novidades dos fios quando houver.
 
-A caixa fica embaixo e usa os repositórios de `GET /api/repositories`.
+A caixa fica presa ao fim da janela, com 16 px abaixo, inclusive com poucas mensagens ou nenhuma.
+A página inteira rola; o fundo da área da caixa impede que as mensagens apareçam atrás ou abaixo dela.
+Ao abrir, a última mensagem fica acima da caixa. Os avisos de erro continuam acessíveis junto dela.
+Esse posicionamento vale nas duas larguras da página e com o painel “Os meus fios” visível.
+As outras telas, inclusive o fio de uma tarefa, mantêm 60 px de espaço inferior.
+A caixa usa os repositórios de `GET /api/repositories`.
 A primeira opção, “Automático”, envia somente `body` para `POST /api/conversation/messages`.
 Quando a pessoa escolhe um repositório, o envio inclui `repository`.
 Texto vazio, somente espaços ou acima de 10.000 caracteres desabilita o envio.

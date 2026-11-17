@@ -779,7 +779,13 @@ function Workspace({
         </div>
       </aside>
       <main
-        className={task || part || record || page === "conversa" ? "" : "wide"}
+        className={
+          page === "conversa"
+            ? "conversation-page"
+            : task || part || record
+              ? ""
+              : "wide"
+        }
       >
         {task ? (
           <Thread
