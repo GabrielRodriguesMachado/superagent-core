@@ -333,6 +333,7 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         db.execute('DROP TABLE task_visits')
         db.execute('DROP TABLE conversation_links')
         db.execute('DROP TABLE conversation_messages')
+        db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
         db.execute('PRAGMA user_version = 28')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]

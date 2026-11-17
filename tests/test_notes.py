@@ -1129,6 +1129,7 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         db.execute('DROP TABLE task_visits')
         db.execute('DROP TABLE conversation_links')
         db.execute('DROP TABLE conversation_messages')
+        db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
         db.execute('PRAGMA user_version = 34')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -1164,6 +1165,7 @@ def test_v36_migration_preserves_subject_versions(reading, database):
         db.execute('DROP TABLE task_visits')
         db.execute('DROP TABLE conversation_links')
         db.execute('DROP TABLE conversation_messages')
+        db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
         db.execute('PRAGMA user_version = 35')
     before = rows(database, 'subject_versions')

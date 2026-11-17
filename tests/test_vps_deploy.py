@@ -101,7 +101,9 @@ def test_vps_bb_version_is_a_build_argument_with_existing_default():
     assert 'RUN npm install -g "bb-app@${BB_APP_VERSION}"\n' in bb_build
 
 
-@pytest.mark.parametrize('secret', ['SUPERAGENT_MEMORY_READ_TOKEN', 'SUPERAGENT_OAUTH_CLIENT_SECRET'])
+@pytest.mark.parametrize(
+    'secret', ['SUPERAGENT_MEMORY_READ_TOKEN', 'SUPERAGENT_OAUTH_CLIENT_SECRET', 'SUPERAGENT_LINEAR_API_KEY']
+)
 def test_vps_daemon_does_not_inherit_secret_but_parent_keeps_it(tmp_path, secret):
     bb_app = tmp_path / 'bb-app'
     bb_app.write_text(f'#!/bin/sh\nprintf "daemon:%s\\n" "${{{secret}-ausente}}"\n')

@@ -31,6 +31,7 @@ O contêiner espera estas variáveis:
 - `SUPERAGENT_RUN`
 - `SUPERAGENT_COMMIT`
 - `SUPERAGENT_GITHUB_TOKEN`: token da conta do agente, usado pelo núcleo para ler e escrever nos repositórios atendidos.
+- `SUPERAGENT_LINEAR_API_KEY`: chave de leitura do Linear, com padrão vazio; habilita cards citados em mensagens da página.
 - `ANTHROPIC_API_KEY`
 - `SUPERAGENT_WEBHOOK_SECRET`
 - `SUPERAGENT_MEMORY_READ_TOKEN`: token de leitura da API de memória, com padrão vazio.
@@ -70,7 +71,7 @@ O endereço público deve usar HTTPS, pois os cookies da entrada de pessoas têm
 Se `auth.json` ainda não existir em `BB_DATA_DIR`, o script usa `BB_BOOTSTRAP_B64` para parear a máquina com o BB.
 Sem essa credencial, o contêiner aguarda. O volume preserva o pareamento nas próximas partidas.
 Depois do pareamento, o script remove `BB_BOOTSTRAP_B64` do ambiente e inicia o daemon sem os segredos do núcleo.
-Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN` e `SUPERAGENT_OAUTH_CLIENT_SECRET`, que permanecem disponíveis para o núcleo.
+Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN`, `SUPERAGENT_OAUTH_CLIENT_SECRET` e `SUPERAGENT_LINEAR_API_KEY`, que permanecem disponíveis para o núcleo.
 
 O núcleo chama `bb`, mas uma máquina remota precisa do CLI de máquina e da porta local de autenticação do daemon.
 Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda seu número em `/run/bb-proxy-port` e encaminha os argumentos.

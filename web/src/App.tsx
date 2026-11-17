@@ -21,6 +21,7 @@ import { Home, Subjects, Part, Records, RecordPage, Search } from "./Memory";
 import { MessageBox } from "./MessageBox";
 import { MessageOptions } from "./MessageOptions";
 import { Conversation } from "./Conversation";
+import { LinearCards } from "./LinearCards";
 
 function Unseen() {
   return <span className="unseen" role="img" aria-label="Novidade não vista" />;
@@ -366,6 +367,9 @@ function Thread({
                 >
                   {expanded ? "Mostrar menos" : "Mostrar tudo"}
                 </button>
+                {event.kind === "page_request" && (
+                  <LinearCards cards={event.cards} />
+                )}
               </section>
             );
           }
@@ -410,6 +414,9 @@ function Thread({
               <div className="message-body">
                 <Body text={event.body} />
               </div>
+              {event.kind === "page_message" && (
+                <LinearCards cards={event.cards} />
+              )}
             </article>
           );
         })}

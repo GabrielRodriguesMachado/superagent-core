@@ -16,6 +16,13 @@ export type Task = {
   stage: Stage;
   unseen: boolean;
 };
+export type LinearCard = {
+  identifier: string;
+  url: string;
+} & (
+  | { read: true; title: string; state: string }
+  | { read: false }
+);
 export type TaskEvent = {
   plan_approval: boolean;
   kind: string;
@@ -23,6 +30,7 @@ export type TaskEvent = {
   title: string;
   body: string;
   created_at: string;
+  cards?: LinearCard[];
 };
 export type Plan = {
   revision: number;
@@ -52,6 +60,7 @@ export type ConversationItem = {
   state: "pending" | "running" | "decided" | "failed";
   action?: "new" | "join" | "follow" | "none" | "answer" | "ask";
   options?: string[];
+  cards?: LinearCard[];
   tasks?: Pick<Task, "id" | "title" | "repository" | "stage">[];
 };
 export type MemoryRequest = {
