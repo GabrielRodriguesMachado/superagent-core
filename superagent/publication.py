@@ -153,6 +153,7 @@ def create_deliveries(db, api):
         """
         SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number, conversations.channel,
                origin.author AS requester, origin.body AS request_body,
+               json_extract(spawn.payload, '$.branch') AS pr_branch, json_extract(spawn.payload, '$.start_commit') AS pr_start_commit,
                EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                        AND dedupe_key = 'delivery:' || plan.revision) AS revision_delivered,
                (SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind IN ('issue', 'page_request')
@@ -160,6 +161,7 @@ def create_deliveries(db, api):
         FROM tasks LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
             AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
         JOIN conversations ON conversations.url = tasks.conversation_url
+        LEFT JOIN effects AS spawn ON spawn.task_id = tasks.id AND spawn.kind = 'spawn'
         JOIN triggers AS origin ON origin.identity = tasks.trigger_id
         WHERE lower(conversations.repository) = ? AND tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
@@ -235,10 +237,8 @@ def create_deliveries(db, api):
                 if turn_seq is None:
                     continue
             commit = bb.head_commit(env["id"])
-            count = bb.terminal(env["id"], ["git", "rev-list", "--count", "origin/HEAD..HEAD"])
-            if not count.isdecimal():
-                raise bb.BBError("Quantidade de commits retornada pelo BB inválida.")
-            no_change = int(count) == 0 and task["last_delivered_commit"] is None
+            count = bb.commit_count(env["id"], task["pr_start_commit"])
+            no_change = count == 0 and task["last_delivered_commit"] is None
             if not no_change and task["pr_number"] is None and task["title"] is None:
                 raise SuperagentError("A ingestão ainda não registrou o título da issue para abrir o PR.")
             base = api.default_branch() if not no_change and task["pr_number"] is None else None
@@ -254,7 +254,7 @@ def create_deliveries(db, api):
                 "revision": task["revision"],
                 "commit": commit,
                 "environment": env["id"],
-                "branch": env["branchName"],
+                "branch": task["pr_branch"] or env["branchName"],
             }
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -302,7 +302,12 @@ def create_deliveries(db, api):
                         ),
                     }
                 else:
-                    dependency = enqueue(db, task["id"], "push", f"push:{delivery_key}", payload)
+                    push_payload = payload
+                    if task["pr_branch"]:
+                        push_payload = {**payload, "pr_number": task["pr_number"]}
+                        if task["last_delivered_commit"] is None and api.config.review is not None:
+                            push_payload["review"] = read_payload(api.config, api.config.review)
+                    dependency = enqueue(db, task["id"], "push", f"push:{delivery_key}", push_payload)
                     if task["pr_number"] is None:
                         dependency = enqueue(
                             db,
@@ -383,7 +388,8 @@ def send(db, api, effect):
         # HEAD é mutável entre a preparação e o envio; não publique outro commit como recibo deste efeito.
         if bb.head_commit(payload["environment"]) != payload["commit"]:
             raise bb.BBError("HEAD mudou desde a preparação da entrega.")
-        bb.terminal(payload["environment"], ["git", "push", "-u", "origin", "HEAD"])
+        destination = f"HEAD:refs/heads/{payload['branch']}" if "pr_number" in payload else "HEAD"
+        bb.terminal(payload["environment"], ["git", "push", "-u", "origin", destination])
         return {"commit": payload["commit"]}
     if effect["kind"] == "pr":
         receipt = api.pr_receipt(payload)

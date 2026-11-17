@@ -161,7 +161,8 @@ def test_inline_pagination_overlap_and_location(delivered, database, poll, feed,
 
 
 @pytest.mark.parametrize('mention', [False, True])
-def test_unowned_pr_keeps_policy(database, config, poll, feed, fake_bb, mention):
+def test_unowned_pr_keeps_policy(database, config, poll, feed, fake_bb, mention, existing_pr):
+    existing_pr(12)
     feed.comments = [comment(issue_url=PR_URL, body='@robot corrija' if mention else 'corrija')]
     poll()
     (trigger,) = rows(database, 'triggers')
@@ -173,6 +174,8 @@ def test_unowned_pr_keeps_policy(database, config, poll, feed, fake_bb, mention)
     assert trigger['task_id'] is None
     result = dispatch(config, database)
     assert result['tasks_created'] == len(fake_bb.calls(['thread', 'spawn'])) == int(mention)
+    if mention:
+        assert rows(database, 'tasks')[0]['pr_number'] == 12
     assert not any(path.startswith('/pulls/12') for path in feed.paths())
 
 

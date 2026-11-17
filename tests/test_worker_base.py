@@ -10,6 +10,7 @@ from helpers import CYCLE, interaction, issue
 
 from superagent import cli
 from superagent.dispatch import create_tasks, dispatch
+from superagent.github import PublicationAPI
 from superagent.plans import sync
 from superagent.store import connect
 
@@ -62,7 +63,8 @@ def test_default_branch_read_once_for_two_machines(pending_task, config, run_cyc
     run_cycle([issue(id=456, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
     db = connect(pending_task)
     try:
-        assert create_tasks(db, replace(config, bb=replace(config.bb, machine='dev-linux'))) == 1
+        linux_config = replace(config, bb=replace(config.bb, machine='dev-linux'))
+        assert create_tasks(db, linux_config, PublicationAPI(db, linux_config), failures=[]) == 1
     finally:
         db.close()
     config = replace(config, machines={**config.machines, 'dev-linux': 'full'})
