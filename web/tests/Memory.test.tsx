@@ -76,6 +76,90 @@ function openDetails(details: HTMLDetailsElement) {
   fireEvent.click(details.querySelector("summary")!);
 }
 
+test("Pedir ao agente: envia a instrução e mostra o link da Conversa", async () => {
+  navigate("#/a/servicos/time%2Fprojeto");
+  const fetch = mockApi({
+    "/api/memory/subjects/servicos": { body: [part] },
+    "POST /api/memory/subjects/time/projeto/servicos/requests": {
+      body: { ok: true },
+      status: 201,
+    },
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Pedir ao agente" }),
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Instrução" }), {
+    target: { value: "Confira as interfaces contra o código." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Pedido enviado. Acompanhe na Conversa.",
+  );
+  expect(
+    screen.getByRole("link", { name: "Acompanhe na Conversa." }),
+  ).toHaveAttribute("href", "#/conversa");
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(
+    "/api/memory/subjects/time/projeto/servicos/requests",
+  );
+  expect(JSON.parse(writes[0][1]!.body as string)).toEqual({
+    instruction: "Confira as interfaces contra o código.",
+  });
+});
+
+test("Pedir ao agente: 409 explica a indisponibilidade", async () => {
+  navigate("#/a/servicos/time%2Fprojeto");
+  mockApi({
+    "/api/memory/subjects/servicos": { body: [part] },
+    "POST /api/memory/subjects/time/projeto/servicos/requests": {
+      body: {},
+      status: 409,
+    },
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Pedir ao agente" }),
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Instrução" }), {
+    target: { value: "Confira as interfaces." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Não dá para pedir agora: a parte foi removida ou o agente de notas não está configurado.",
+  );
+  expect(screen.queryByText("Pedido enviado.")).not.toBeInTheDocument();
+});
+
+test("Pedir ao agente: parte removida não oferece o botão", async () => {
+  navigate("#/a/servicos/time%2Fprojeto");
+  mockApi({
+    "/api/memory/subjects/servicos": { body: [], status: 404 },
+    "/api/memory/subjects/time/projeto/servicos/versions": {
+      body: [
+        {
+          title: null,
+          description: null,
+          state: null,
+          evidence: null,
+          written_at: part.written_at,
+          removed: true,
+          author: "ana",
+          reason: "Obsoleta",
+        },
+      ],
+    },
+  });
+  render(<App />);
+  await screen.findByRole("heading", {
+    name: "Esta parte foi removida por ana",
+  });
+  expect(
+    screen.queryByRole("button", { name: "Pedir ao agente" }),
+  ).not.toBeInTheDocument();
+});
+
 test("Início: leituras independentes, planos, rodada, mapa e quatro fichas", async () => {
   navigate("#/inicio");
   const replies = {

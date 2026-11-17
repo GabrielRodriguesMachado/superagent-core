@@ -27,6 +27,9 @@ export function Repository({ name }: { name: string }) {
 export const taskLink = (task: Pick<Task, "id">) =>
   task.id === null ? undefined : `#/t/${encodeURIComponent(task.id)}`;
 
+export const partLink = (part: { slug: string; repository: string }) =>
+  `#/a/${encodeURIComponent(part.slug)}/${encodeURIComponent(part.repository)}`;
+
 export function ReadError({ retry }: { retry: () => void }) {
   return (
     <div role="alert">

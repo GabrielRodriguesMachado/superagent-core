@@ -11,15 +11,14 @@ import {
   type MemoryRecord,
   type SearchResult,
 } from "./api";
-import { date, ReadError, Repository, taskLink } from "./presentation";
+import { date, partLink, ReadError, Repository, taskLink } from "./presentation";
 import { Differences, sentences } from "./Differences";
 import { PartAction, type MemoryAction } from "./PartAction";
+import { PartRequest } from "./PartRequest";
 
 type SessionProps = { onUnauthorized: () => void };
 const repositoryPath = (repository: string) =>
   repository.split("/").map(encodeURIComponent).join("/");
-const partLink = (part: { slug: string; repository: string }) =>
-  `#/a/${encodeURIComponent(part.slug)}/${encodeURIComponent(part.repository)}`;
 const recordLink = (record: RecordLink) =>
   `#/f/${repositoryPath(record.repository)}/${record.issue}`;
 
@@ -412,6 +411,7 @@ function PartView({
         >
           Editar
         </button>
+        <PartRequest url={url} onUnauthorized={onUnauthorized} />
         <button
           className="button"
           disabled={actionsDisabled}
