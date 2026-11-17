@@ -11,6 +11,7 @@ from test_pr_followup import PR_URL, inline, review
 from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
 
+from superagent import bb
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
@@ -58,6 +59,8 @@ def followup(config, database, feed, kind):
 def test_response_uses_conversations_of_turn(reply_task, database, fake_bb, fake_github, feed, kind, new_commit):
     before = len(fake_github.calls)
     tell = followup(reply_task, database, feed, kind)
+    (call,) = fake_bb.calls(['thread', 'tell'])
+    assert call['args'][3:5] == ['--mode', 'auto']
     assert len(effects(database, 'tell')) == 1
     finish(fake_bb, 'Resposta ao lote', request_effect=tell['id'])
     if new_commit:
@@ -115,17 +118,77 @@ def test_lost_receipt_is_reconciled_in_each_destination(router_worker, database,
         assert call['states'][effect['id']] == 'inflight'
 
 
+def test_two_tells_in_one_turn_share_delivery_and_summary(router_worker, database, run_cycle, fake_bb, fake_github):
+    fake_bb.configure(commit_count=0)
+    finish(fake_bb, 'Análise inicial')
+    publish(router_worker, database)
+    before = len(fake_github.comments)
+
+    for seq, body, created_at in [(5, 'Primeiro pedido', '13:05'), (7, 'Segundo pedido', '13:00')]:
+        run_cycle(
+            comments=[comment(id=700 + seq, body=body, created_at=f'2026-01-01T{created_at}:00Z')],
+            selected_config=router_worker,
+        )
+        fake_bb.configure(tell={'response': {'ok': True, 'delivery': 'sent', 'seq': seq}})
+        assert dispatch(router_worker, database)['tasks_failed'] == []
+        logs = fake_bb.state()['logs']
+        event = logs['thr_test_1'][-1]
+        assert (event['seq'], event['type']) == (seq, 'client/turn/requested')
+        if seq == 5:
+            logs['thr_test_1'].append({'seq': 6, 'type': 'turn/started', 'data': {}})
+            fake_bb.configure(logs=logs, thread_status='running')
+
+    logs['thr_test_1'].extend(
+        [
+            {
+                'seq': 8,
+                'type': 'item/completed',
+                'data': {'item': {'type': 'agentMessage', 'text': 'Corrigi os dois casos.'}},
+            },
+            {'seq': 9, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+        ]
+    )
+    fake_bb.configure(logs=logs, thread_status='idle', commit_count=1)
+    assert dispatch(router_worker, database)['tasks_failed'] == []
+    contexts = []
+    result = route_summary(router_worker, database, lambda model, ctx: contexts.append(ctx) or summary(model, ctx))
+    assert result['summaries_written'] == 1
+    (context,) = contexts
+    assert [event['body'] for event in json.loads(context['conversation_request'])] == [
+        'Primeiro pedido',
+        'Segundo pedido',
+    ]
+    publish(router_worker, database)
+    assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
+    (reply,) = fake_github.comments[before:]
+    assert reply['issue_url'].endswith('/issues/7') and 'Corrigi os dois casos.' in reply['body']
+    tells = {effect['id']: effect for effect in effects(database, 'tell')}
+    assert len(tells) == 2
+    for seq in (5, 7):
+        request = logs['thr_test_1'][seq - 1]['data']['input'][0]['text']
+        effect = tells[request.splitlines()[0].removeprefix('superagent-effect: ')]
+        assert effect['state'] == 'accepted' and json.loads(effect['receipt']) == {'delivery': 'sent', 'seq': seq}
+
+
 @pytest.mark.parametrize('queued', [False, True])
 def test_newer_issue_message_cannot_redirect_pr_response(reply_task, database, fake_bb, fake_github, feed, queued):
     fake_bb.configure(tell={'delivery': 'queued' if queued else 'sent'})
     tell = followup(reply_task, database, feed, 'pr')
-    finish(fake_bb, 'Resposta anterior ao PR', request_effect=tell['id'])
-    fake_bb.configure(commit='b' * 40, tell={'delivery': 'queued'})
-    followup(reply_task, database, feed, 'issue')
+    previous_seq = finish(fake_bb, 'Resposta anterior ao PR', request_effect=tell['id'])
+    fake_bb.configure(commit='b' * 40, tell={'delivery': 'queued' if queued else 'sent'})
+    next_tell = followup(reply_task, database, feed, 'issue')
     assert len(effects(database, 'tell')) == 2
     publish(reply_task, database)
     assert len(fake_github.posts('/issues/12/comments')) == 1
     assert len(fake_github.posts('/issues/7/comments')) == 1
+    if not queued:
+        final = 'Resposta ao pedido seguinte'
+        next_seq = finish(fake_bb, final)
+        assert bb.next_completed_turn('thr_test_1', previous_seq) == (next_seq, final, [next_tell['id']])
+        fake_bb.configure(commit='c' * 40)
+        publish(reply_task, database)
+        assert len(fake_github.posts('/issues/7/comments')) == 2
+        assert len(fake_github.posts('/issues/12/comments')) == 1
 
 
 @pytest.mark.parametrize('legacy', [False, True])
@@ -147,7 +210,7 @@ def test_missing_origin_and_existing_payload_keep_issue(reply_task, database, fa
                 if effect['state'] == 'pending':
                     payload = json.loads(effect['payload'])
                     payload['number'] = 7
-                    payload.pop('request_effect_id', None)
+                    payload.pop('request_effect_ids', None)
                     db.execute('UPDATE effects SET payload = ? WHERE id = ?', (json.dumps(payload), effect['id']))
         db.close()
     publish(reply_task, database)

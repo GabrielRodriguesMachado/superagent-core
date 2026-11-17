@@ -51,7 +51,7 @@ def test_reasoning_level_only_changes_spawn(config_file, database, run_cycle, fa
         'tell',
         'thr_test_1',
         '--mode',
-        'queue',
+        'queue' if approval == 'before_code' else 'auto',
         *(['--plan'] if approval == 'before_code' else []),
         '--message-file',
         '-',

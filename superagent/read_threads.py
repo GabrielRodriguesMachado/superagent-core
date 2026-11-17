@@ -314,8 +314,8 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
         error = 'Thread de leitura com interação pendente.'
     else:
         reused = thread_id == reading['previous_thread_id']
-        for event, final, effect_id in bb.turn_events(thread_id):
-            if reused and effect_id != reading['effect_id']:
+        for event, final, effect_ids in bb.turn_events(thread_id):
+            if reused and effect_ids[0] != reading['effect_id']:
                 continue
             if event['data'].get('status') != 'completed':
                 error = 'O turno da revisão não concluiu com sucesso.'

@@ -171,7 +171,13 @@ def archive(thread_id: str):
 
 
 def tell(
-    thread_id: str, message: str, *, plan: bool, settings: BBConfig | None = None, permission_mode: str | None = None
+    thread_id: str,
+    message: str,
+    *,
+    plan: bool,
+    mode: str = "queue",
+    settings: BBConfig | None = None,
+    permission_mode: str | None = None,
 ) -> dict:
     result = call(
         [
@@ -179,7 +185,7 @@ def tell(
             "tell",
             thread_id,
             "--mode",
-            "queue",
+            mode,
             *(["--model", settings.model] if settings else []),
             *(["--reasoning-level", settings.reasoning_level] if settings and settings.reasoning_level else []),
             *(["--permission-mode", permission_mode] if permission_mode else []),
@@ -197,6 +203,8 @@ def tell(
         if not isinstance(queued, dict) or not isinstance(queued.get("id"), str) or not queued["id"]:
             raise BBError("Recibo do tell sem id da fila válido.")
         receipt["queue_id"] = queued["id"]
+    elif isinstance(result.get("seq"), int):
+        receipt["seq"] = result["seq"]
     return receipt
 
 
@@ -273,58 +281,59 @@ def thread_environment(thread_id: str, *, require_idle=True):
 def completed_turn_requests(thread_id: str, after: int | None, *, initial_effect_id=None):
     completed = None
     request_effect_ids = []
-    for seq, status, _, effect_id in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
+    for seq, status, _, effect_ids in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
         completed = seq if status == "completed" else None
         if status == "completed":
-            request_effect_ids.append(effect_id)
+            request_effect_ids.extend(effect_ids)
     return completed, request_effect_ids
 
 
 def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):
-    for seq, status, final, request_effect_id in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
+    for seq, status, final, request_effect_ids in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
         if status == "completed":
-            return seq, final, request_effect_id
+            return seq, final, request_effect_ids
     return None, None, None
 
 
 def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, include_active=False):
-    for event, final, effect_id in turn_events(
+    for event, final, effect_ids in turn_events(
         thread_id, after, initial_effect_id=initial_effect_id, include_active=include_active
     ):
         if event is None:
-            yield None, None, final, effect_id
+            yield None, None, final, effect_ids
         else:
-            yield event["seq"], event["data"].get("status"), final, effect_id
+            yield event["seq"], event["data"].get("status"), final, effect_ids
 
 
 def turn_events(thread_id: str, after: int | None = None, *, initial_effect_id=None, include_active=False):
-    final = request_effect_id = None
-    active = False
+    final = active_requests = None
     # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
     next_request = initial_effect_id
     for event in log_events(thread_id, after or 0):
         if event["type"] == "client/turn/requested":
-            next_request, initial_effect_id = initial_effect_id, None
+            request_id, initial_effect_id = initial_effect_id, None
             for block in event["data"].get("input", []):
                 if block.get("type") == "text":
                     line = block["text"].removeprefix("/plan ").partition("\n")[0]
                     if line.startswith("superagent-effect: "):
-                        next_request = line.removeprefix("superagent-effect: ")
+                        request_id = line.removeprefix("superagent-effect: ")
+            if active_requests is None:
+                next_request = request_id
+            elif request_id is not None:
+                active_requests.append(request_id)
         elif event["type"] == "turn/started":
-            active = True
             final = None
-            request_effect_id, next_request = next_request, None
+            active_requests, next_request = [next_request], None
             initial_effect_id = None
         elif event["type"] == "item/completed":
             item = event["data"].get("item", {})
             if item.get("type") == "agentMessage":
                 final = item.get("text")
         elif event["type"] == "turn/completed":
-            active = False
-            yield event, final, request_effect_id
-            final = request_effect_id = None
-    if include_active and active:
-        yield None, final, request_effect_id
+            yield event, final, active_requests or [None]
+            final = active_requests = None
+    if include_active and active_requests is not None:
+        yield None, final, active_requests
 
 
 class BranchAdvanced(BBError):

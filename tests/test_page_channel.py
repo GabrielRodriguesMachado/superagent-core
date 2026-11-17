@@ -228,6 +228,7 @@ def test_page_delivery_and_pr_closure(database, config_file, fake_bb, fake_githu
         )
         assert dispatch(config, database)['tasks_failed'] == []
         (call,) = fake_bb.calls(['thread', 'tell'])
+        assert call['args'][3:5] == ['--mode', 'auto']
         assert 'Ajuste pela página.' in call['stdin'] and 'Ajuste pelo PR.' in call['stdin']
         fake_bb.configure(commit='b' * 40)
         finish(fake_bb, 'Ajustes concluídos')

@@ -375,6 +375,21 @@ def tell_message(db, effect) -> str:
     return header + json.dumps(events, ensure_ascii=False)
 
 
+def plan_turn_active(db, effect):
+    plan_requests = {
+        row[0]
+        for row in db.execute(
+            "SELECT id FROM effects WHERE task_id = ? AND kind = 'tell' AND tell_plan = 1", (effect["task_id"],)
+        )
+    }
+    if not plan_requests:
+        return False
+    return any(
+        seq is None and effect_ids[0] in plan_requests
+        for seq, _, _, effect_ids in bb.turn_results(effect["thread_id"], None, include_active=True)
+    )
+
+
 def send_tell(db, effect):
     try:
         if (
@@ -390,6 +405,11 @@ def send_tell(db, effect):
                 for item in interactions
             ):
                 bb.stop(effect["thread_id"])
+        queued = (
+            effect["tell_plan"]
+            or (effect["dedupe_key"] or "").startswith(("approve:", "recover:"))
+            or plan_turn_active(db, effect)
+        )
     except bb.BBError as failure:
         record_failure(db, effect, "pending", str(failure))
         return
@@ -405,7 +425,12 @@ def send_tell(db, effect):
         except bb.BBError as failure:
             fetch_error = f"Falha no git fetch: {failure}"
     try:
-        receipt = bb.tell(effect["thread_id"], tell_message(db, effect), plan=bool(effect["tell_plan"]))
+        receipt = bb.tell(
+            effect["thread_id"],
+            tell_message(db, effect),
+            plan=bool(effect["tell_plan"]),
+            mode="queue" if queued else "auto",
+        )
     except bb.BBError as failure:
         record_failure(db, effect, "uncertain", str(failure))
     else:

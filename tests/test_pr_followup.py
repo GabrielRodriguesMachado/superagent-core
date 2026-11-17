@@ -872,8 +872,8 @@ def test_closure_before_pending_claim_blocks_send(delivered, database, poll, fee
     poll()
     original = bb.tell
 
-    def close_during_dispatch(thread_id, message, *, plan):
-        receipt = original(thread_id, message, plan=plan)
+    def close_during_dispatch(thread_id, message, *, plan, mode):
+        receipt = original(thread_id, message, plan=plan, mode=mode)
         if thread_id == first['thread_id']:
             feed.states[13] = {'state': 'closed', 'merged': True}
             poll()
@@ -1298,6 +1298,7 @@ def test_fetch_before_fix_tell(delivered, database, poll, feed, fake_bb, kinds, 
     (fetch,) = fetches(fake_bb)
     (tell,) = fake_bb.calls(['thread', 'tell'])
     calls = fake_bb.calls()
+    assert tell['args'][3:5] == ['--mode', 'auto']
     assert calls.index(fetch) < calls.index(tell)
     (effect,) = effects(database, 'tell')
     assert fetch['effects'][effect['id']] == 'inflight'

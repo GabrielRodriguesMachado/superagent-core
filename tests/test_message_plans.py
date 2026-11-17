@@ -169,6 +169,7 @@ def test_message_approval_uses_one_persisted_tell(
         dispatch(config, database)
         sync(database)
     (sent,) = fake_bb.calls(['thread', 'tell'])
+    assert sent['args'][3:5] == ['--mode', 'queue']
     assert '--plan' not in sent['args']
     assert sent['stdin'] == (
         f"superagent-effect: {effect['id']}\n"
@@ -308,7 +309,7 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
     assert bb.next_completed_turn('thr_test_1', message_plan['turn_seq']) == (
         implemented1,
         'Primeira implementação',
-        approval1['id'],
+        [approval1['id']],
     )
     assert sync(database)['revisions_created'] == 0
     dispatch(config, database)
@@ -329,7 +330,7 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
     if plan_commit:
         fake_bb.configure(commit='b' * 40, commit_count=2)
     plan_seq = finish(fake_bb, 'Segundo plano')
-    assert bb.next_completed_turn('thr_test_1', implemented1) == (plan_seq, 'Segundo plano', plan_tell['id'])
+    assert bb.next_completed_turn('thr_test_1', implemented1) == (plan_seq, 'Segundo plano', [plan_tell['id']])
     if plan_after_sync:
         before_effects = rows(database, 'effects')
         before_terminal = fake_bb.calls(['terminal', 'run'])
@@ -373,7 +374,7 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
 
     fake_bb.configure(commit='b' * 40, commit_count=2)
     implemented2 = finish(fake_bb, 'Segunda implementação')
-    assert bb.next_completed_turn('thr_test_1', plan_seq) == (implemented2, 'Segunda implementação', approval2['id'])
+    assert bb.next_completed_turn('thr_test_1', plan_seq) == (implemented2, 'Segunda implementação', [approval2['id']])
     assert sync(database)['revisions_created'] == 0
     dispatch(config, database)
     if policy == 'router':
@@ -400,9 +401,69 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
     direct = effects(database, 'tell')[-1]
     assert direct['tell_plan'] == 0 and direct['id'] != approval2['id']
     direct_seq = finish(fake_bb, 'Resposta ao PR')
-    assert bb.next_completed_turn('thr_test_1', implemented2) == (direct_seq, 'Resposta ao PR', direct['id'])
+    assert bb.next_completed_turn('thr_test_1', implemented2) == (direct_seq, 'Resposta ao PR', [direct['id']])
     assert sync(database)['revisions_created'] == 0
     assert len(rows(database, 'plan_revisions')) == 2
+
+
+def test_pr_batch_waits_for_its_own_turn_during_revised_plan(
+    message_plan, router_config, database, run_cycle, fake_bb, fake_github
+):
+    task = message_plan['task_id']
+    approve(router_config, database, task, 1, 'alice')
+    dispatch(router_config, database)
+    fake_bb.configure(commit_count=1)
+    finish(fake_bb, 'Entrega inicial')
+    dispatch(router_config, database)
+    route_summary(router_config, database, summary)
+    dispatch(router_config, database)
+    assert rows(database, 'tasks')[0]['pr_number'] == 12
+
+    run_cycle(comments=[comment(body='Revise o plano.')], selected_config=router_config)
+    dispatch(router_config, database)
+    plan = effects(database, 'tell')[-1]
+    assert plan['tell_plan'] and plan['state'] == 'accepted'
+    logs = fake_bb.state()['logs']
+    events = logs['thr_test_1']
+    seq = events[-1]['seq'] + 1
+    events.append({'seq': seq, 'type': 'turn/started', 'data': {}})
+    fake_bb.configure(logs=logs, thread_status='running', tell={'delivery': 'queued'})
+    pr_url = 'https://api.github.com/repos/owner/project/issues/12'
+    run_cycle(comments=[comment(id=501, issue_url=pr_url, body='Explique o ajuste.')], selected_config=router_config)
+    dispatch(router_config, database)
+    direct = effects(database, 'tell')[-1]
+    assert direct['tell_plan'] == 0 and direct['state'] == 'accepted'
+    assert fake_bb.calls(['thread', 'tell'])[-1]['args'][3:5] == ['--mode', 'queue']
+    (queued,) = fake_bb.state()['queues']['thr_test_1']
+    assert json.loads(direct['receipt']) == {'delivery': 'queued', 'queue_id': queued['id']}
+
+    events.extend(
+        [
+            {
+                'seq': seq + 1,
+                'type': 'item/completed',
+                'data': {'item': {'type': 'agentMessage', 'text': 'Plano revisado'}},
+            },
+            {'seq': seq + 2, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+            {'seq': seq + 3, 'type': 'client/turn/requested', 'data': {'input': queued['content']}},
+        ]
+    )
+    fake_bb.configure(logs=logs, queues={'thr_test_1': []}, thread_status='idle', tell={})
+    pr_seq = finish(fake_bb, 'Explicação do ajuste')
+    assert sync(database)['revisions_created'] == 1
+    assert rows(database, 'plan_revisions')[-1]['plan'] == 'Plano revisado'
+    approve(router_config, database, task, 2, 'alice')
+    dispatch(router_config, database)
+    dispatch(router_config, database)
+    assert route_summary(router_config, database, summary)['summaries_written'] == 1
+    dispatch(router_config, database)
+    assert rows(database, 'worker_summaries')[-1]['turn_seq'] == pr_seq
+    (reply,) = fake_github.posts('/issues/12/comments')
+    assert 'Explicação do ajuste' in reply['body']['body']
+
+    run_cycle(comments=[comment(id=502, issue_url=pr_url, body='Outro ajuste.')], selected_config=router_config)
+    dispatch(router_config, database)
+    assert fake_bb.calls(['thread', 'tell'])[-1]['args'][3:5] == ['--mode', 'auto']
 
 
 def test_plan_revision_can_arrive_while_previous_approval_is_inflight(
@@ -418,7 +479,7 @@ def test_plan_revision_can_arrive_while_previous_approval_is_inflight(
     assert bb.next_completed_turn('thr_test_1', message_plan['turn_seq']) == (
         seq,
         'Plano com alteração nova',
-        plan_tell['id'],
+        [plan_tell['id']],
     )
     assert sync(database)['revisions_created'] == 1
     first, second = rows(database, 'plan_revisions')
@@ -438,7 +499,7 @@ def test_plan_revision_can_arrive_while_previous_approval_is_inflight(
     assert pushes(fake_bb) == []
     approval = effects(database, 'tell')[-1]
     implemented = finish(fake_bb, 'Implementação aprovada')
-    assert bb.next_completed_turn('thr_test_1', seq) == (implemented, 'Implementação aprovada', approval['id'])
+    assert bb.next_completed_turn('thr_test_1', seq) == (implemented, 'Implementação aprovada', [approval['id']])
     assert sync(database)['revisions_created'] == 0
     dispatch(config, database)
     assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
@@ -584,7 +645,7 @@ def test_accepted_interaction_plan_does_not_capture_spawn_final(
     assert approve(config, database, worker['id'], 1, 'alice')['approval_state'] == 'accepted'
     (spawn,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'spawn']
     seq = finish(fake_bb, 'Implementação após a interação', request_effect=spawn['id'])
-    assert bb.next_completed_turn('thr_test_1', None) == (seq, 'Implementação após a interação', spawn['id'])
+    assert bb.next_completed_turn('thr_test_1', None) == (seq, 'Implementação após a interação', [spawn['id']])
     before = rows(database, 'plan_revisions')
     assert before[0]['interaction_id'] == 'plan-1' and before[0]['approval_state'] == 'accepted'
     assert sync(database)['revisions_created'] == 0
