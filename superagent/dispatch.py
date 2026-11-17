@@ -334,6 +334,31 @@ def tell_message(db, effect) -> str:
     return header + json.dumps(events, ensure_ascii=False)
 
 
+def awaiting_plan_revision(db, effect):
+    task_id = effect["task_id"]
+    requests = {
+        row[0]
+        for row in db.execute(
+            """SELECT id FROM effects WHERE task_id = ? AND kind = 'tell' AND tell_plan = 1 AND state = 'accepted'
+               EXCEPT SELECT json_extract(payload, '$.request_effect_id') FROM effects
+               WHERE task_id = ? AND dedupe_key LIKE 'plan:%'""",
+            (task_id, task_id),
+        )
+    }
+    if not requests:
+        return False
+    revisions = db.execute(
+        "SELECT turn_seq, interaction_id FROM plan_revisions WHERE task_id = ?", (task_id,)
+    ).fetchall()
+    captured_turns = {revision["turn_seq"] for revision in revisions}
+    interactions = {revision["interaction_id"] for revision in revisions if revision["interaction_id"] is not None}
+    # Revisões sem vínculo no comentário ainda identificam o turno pelo seq ou pela interação registrada no BB.
+    for event, final, ids in bb.turn_events(effect["thread_id"], interaction_ids=interactions):
+        if interactions or event["seq"] in captured_turns or event["data"].get("status") != "completed" or not final:
+            requests.discard(ids[0])
+    return bool(requests)
+
+
 def send_tell(db, effect):
     try:
         if (
@@ -349,6 +374,11 @@ def send_tell(db, effect):
                 for item in interactions
             ):
                 bb.stop(effect["thread_id"])
+        queued = (
+            effect["tell_plan"]
+            or (effect["dedupe_key"] or "").startswith(("approve:", "recover:"))
+            or awaiting_plan_revision(db, effect)
+        )
     except bb.BBError as failure:
         record_failure(db, effect, "pending", str(failure))
         return
@@ -364,7 +394,6 @@ def send_tell(db, effect):
         except bb.BBError as failure:
             fetch_error = f"Falha no git fetch: {failure}"
     try:
-        queued = effect["tell_plan"] or (effect["dedupe_key"] or "").startswith(("approve:", "recover:"))
         receipt = bb.tell(
             effect["thread_id"],
             tell_message(db, effect),

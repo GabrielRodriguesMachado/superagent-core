@@ -129,7 +129,7 @@ Quando o comentário contém apenas `request_effect_id`, o resumo lê os eventos
 Comentários adicionais do lote guardam `summary_effect_id`, apontando para o efeito associado ao único registro de resumo daquele turno.
 Se o comentário não identificar pedidos ou seus marcadores não corresponderem a efeitos da tarefa, o contexto fica vazio.
 O contexto serializa tipo, autor, título e corpo em ordem, com limite total de 8000 caracteres e corte marcado.
-O contexto do resumo contém somente a resposta final do worker e o pedido daquele turno, sem o fato `delivery`.
+O contexto do resumo contém somente a resposta final do worker e os pedidos atendidos pelo turno, sem o fato `delivery`.
 O prompt declara os eventos e a resposta do worker como dados externos.
 O router resume somente ações, conclusões e motivos relatados pelo worker, no idioma do pedido daquele turno.
 Ele não avalia o cumprimento do pedido original nem afirma ou nega push, pull request ou publicação, pois o núcleo publica depois do turno.

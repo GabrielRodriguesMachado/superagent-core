@@ -157,7 +157,11 @@ Em `before_code`, quando o efeito exige plano e existe plano pendente, chama `bb
 Em `at_pr`, os lotes de eventos usam `bb thread tell <thread> --mode auto --message-file - --json`, sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
-Esse `tell` usa `--mode auto`, sem `--plan`, consulta de interações ou parada.
+O lote direto segue sem `--plan`, consulta de interações ou parada.
+Depois de aceitar um `tell_plan`, o núcleo usa `--mode queue` nos envios diretos da tarefa até capturar a revisão desse pedido.
+Se o turno terminar sem produzir um plano, ele também libera os envios diretos.
+Assim, um lote do PR aguarda seu próprio turno e recebe resposta depois do plano.
+Fora desse intervalo, os envios diretos usam `--mode auto`.
 Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
 O pedido de plano revisado também instrui o worker a não descrever como a aprovação acontece.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
@@ -172,11 +176,10 @@ Sem evento `turn/started`, mantém o efeito `pending` e orienta executar `recove
 O envio de recuperação passa pelo fluxo existente, sem essa consulta.
 Depois da recuperação, quando a thread sai desse estado, o próximo ciclo envia os eventos pendentes na ordem existente.
 Se a thread em `error` já iniciou um turno, o envio comum continua.
-Em `idle`, essa verificação não lê o log.
+Em `idle`, a verificação de erro da thread dispensa o log.
 
 Com `--mode auto`, o BB incorpora o pedido ao turno ativo. Se a thread estiver parada, o BB inicia outro turno.
-Esse modo vale para lotes sem pedido de plano, inclusive mensagens da página, eventos do PR, falhas de CI e conflitos.
-Os achados da revisão automática também usam `auto` ao seguir para o worker.
+A regra dos envios diretos vale para mensagens da página, eventos de conversa e do PR, falhas de CI, conflitos e achados da revisão automática.
 O envio de `/revisar` à thread do revisor usa `queue`, assim como a recuperação do worker.
 
 O envio dispensa a consulta a máquinas. Com `sent` ou `queued`, o núcleo marca o efeito como `accepted`.

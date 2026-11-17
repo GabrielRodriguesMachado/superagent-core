@@ -126,7 +126,11 @@ def plan_comment(db, plan, *, request_effect_id=None, changed_before_approval=Fa
             plan["task_id"],
             "comment",
             f"plan:{plan['revision']}" + (f":destination:{number}" if index else ""),
-            {"number": number, "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}{footer}"},
+            {
+                "number": number,
+                "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}{footer}",
+                "request_effect_id": request_effect_id,
+            },
         )
 
 

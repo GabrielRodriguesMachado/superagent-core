@@ -406,6 +406,66 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
     assert len(rows(database, 'plan_revisions')) == 2
 
 
+def test_pr_batch_waits_for_its_own_turn_during_revised_plan(
+    message_plan, router_config, database, run_cycle, fake_bb, fake_github
+):
+    task = message_plan['task_id']
+    approve(router_config, database, task, 1, 'alice')
+    dispatch(router_config, database)
+    fake_bb.configure(commit_count=1)
+    finish(fake_bb, 'Entrega inicial')
+    dispatch(router_config, database)
+    route_summary(router_config, database, summary)
+    dispatch(router_config, database)
+    assert rows(database, 'tasks')[0]['pr_number'] == 12
+
+    run_cycle(comments=[comment(body='Revise o plano.')], selected_config=router_config)
+    dispatch(router_config, database)
+    plan = effects(database, 'tell')[-1]
+    assert plan['tell_plan'] and plan['state'] == 'accepted'
+    logs = fake_bb.state()['logs']
+    events = logs['thr_test_1']
+    seq = events[-1]['seq'] + 1
+    events.append({'seq': seq, 'type': 'turn/started', 'data': {}})
+    fake_bb.configure(logs=logs, thread_status='running', tell={'delivery': 'queued'})
+    pr_url = 'https://api.github.com/repos/owner/project/issues/12'
+    run_cycle(comments=[comment(id=501, issue_url=pr_url, body='Explique o ajuste.')], selected_config=router_config)
+    dispatch(router_config, database)
+    direct = effects(database, 'tell')[-1]
+    assert direct['tell_plan'] == 0 and direct['state'] == 'accepted'
+    assert fake_bb.calls(['thread', 'tell'])[-1]['args'][3:5] == ['--mode', 'queue']
+    (queued,) = fake_bb.state()['queues']['thr_test_1']
+    assert json.loads(direct['receipt']) == {'delivery': 'queued', 'queue_id': queued['id']}
+
+    events.extend(
+        [
+            {
+                'seq': seq + 1,
+                'type': 'item/completed',
+                'data': {'item': {'type': 'agentMessage', 'text': 'Plano revisado'}},
+            },
+            {'seq': seq + 2, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+            {'seq': seq + 3, 'type': 'client/turn/requested', 'data': {'input': queued['content']}},
+        ]
+    )
+    fake_bb.configure(logs=logs, queues={'thr_test_1': []}, thread_status='idle', tell={})
+    pr_seq = finish(fake_bb, 'Explicação do ajuste')
+    assert sync(database)['revisions_created'] == 1
+    assert rows(database, 'plan_revisions')[-1]['plan'] == 'Plano revisado'
+    approve(router_config, database, task, 2, 'alice')
+    dispatch(router_config, database)
+    dispatch(router_config, database)
+    assert route_summary(router_config, database, summary)['summaries_written'] == 1
+    dispatch(router_config, database)
+    assert rows(database, 'worker_summaries')[-1]['turn_seq'] == pr_seq
+    (reply,) = fake_github.posts('/issues/12/comments')
+    assert 'Explicação do ajuste' in reply['body']['body']
+
+    run_cycle(comments=[comment(id=502, issue_url=pr_url, body='Outro ajuste.')], selected_config=router_config)
+    dispatch(router_config, database)
+    assert fake_bb.calls(['thread', 'tell'])[-1]['args'][3:5] == ['--mode', 'auto']
+
+
 def test_plan_revision_can_arrive_while_previous_approval_is_inflight(
     message_plan, config, database, run_cycle, fake_bb, fake_github
 ):
