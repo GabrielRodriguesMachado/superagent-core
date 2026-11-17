@@ -14,6 +14,7 @@ const task: Task = {
   title: "Corrigir entrada",
   repository: "time/projeto",
   issue: 12,
+  channel: "github",
   requester: "ana",
   created_at: new Date(2026, 10, 16, 20, 17).toISOString(),
   closed_at: null,
@@ -27,6 +28,7 @@ const response = (body: unknown, status = 200) =>
 function mockApi(data: unknown) {
   const fetch = vi.fn(async (url: string) => {
     if (url === "/api/me") return response({ login: "ana" });
+    if (url === "/api/repositories") return response(["time/projeto"]);
     if (url === "/api/tasks" || url === "/api/tasks/t1") return response(data);
     throw new Error(`Leitura inesperada: ${url}`);
   });
@@ -118,6 +120,8 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
   };
   const detail: TaskDetail = {
     ...task,
+    id: "t1",
+    can_act: false,
     events: [
       {
         ...event,
