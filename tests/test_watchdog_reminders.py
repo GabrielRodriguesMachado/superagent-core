@@ -283,6 +283,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         db.execute('DROP TABLE read_threads')
         db.execute('ALTER TABLE tasks DROP COLUMN thread_archived_at')
         db.execute('DROP TABLE sessions')
+        db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 18')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}

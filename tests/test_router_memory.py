@@ -56,7 +56,10 @@ def memory_data(database):
             (12, 'acme/api', True),
         ]:
             url = f'https://api.github.com/repos/{repository}/issues/{number}'
-            db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, repository, number))
+            db.execute(
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, 0)',
+                (url, repository, number),
+            )
             db.execute(
                 '''INSERT INTO triggers
                           (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)
@@ -447,6 +450,7 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
             page['issues'] = [int(issue.split('#')[1]) for issue in page['issues']]
             db.execute('UPDATE subject_versions SET data = ? WHERE rowid = ?', (json.dumps(page), row['rowid']))
         db.execute('DROP TABLE sessions')
+        db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 33')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}

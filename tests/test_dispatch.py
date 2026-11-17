@@ -386,6 +386,7 @@ def test_migration_from_v1_preserves_triggers_and_creates_tasks(tmp_path, config
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
     before = {table: rows(path, table) for table in ("source_state", "conversations", "triggers")}
     before['triggers'][0].update(task_id=None, path=None, line=None)
+    before['conversations'][0]['channel'] = 'github'
     db = connect(path)
     assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     db.close()

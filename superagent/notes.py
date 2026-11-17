@@ -72,7 +72,7 @@ def reserve(db, config, now):
             and not previous['has_records']
             and not db.execute(
                 """SELECT 1 FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND tasks.closed_reason = 'merged'
+               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND conversations.channel = 'github' AND tasks.closed_reason = 'merged'
                  AND tasks.closed_at > ?""",
                 (repositories, previous['created_at']),
             ).fetchone()
@@ -87,7 +87,7 @@ def reserve(db, config, now):
                           tasks.pr_number AS pr, origin.body AS request
                    FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                    JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-                   WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND tasks.closed_reason = 'merged'
+                   WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND conversations.channel = 'github' AND tasks.closed_reason = 'merged'
                      AND tasks.closed_at IS NOT NULL
                      AND NOT EXISTS (SELECT 1 FROM task_records WHERE task_id = tasks.id)
                    ORDER BY tasks.closed_at, tasks.rowid''',

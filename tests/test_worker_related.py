@@ -29,7 +29,10 @@ def history(database):
         task_id = f'history-{number}'
         url = f'https://api.github.com/repos/{repository}/issues/{number}'
         with closing(connect(database)) as db, db:
-            db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, repository, number))
+            db.execute(
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, 0)',
+                (url, repository, number),
+            )
             for kind in ['issue', 'comment'] if comment_origin else ['issue']:
                 origin = f'{task_id}-{kind}'
                 db.execute(

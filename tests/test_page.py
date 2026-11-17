@@ -37,7 +37,10 @@ RECORD = {'request': 'Pedido', 'cause': 'Causa', 'change': 'Mudança', 'files': 
 def add_task(db, number, repository='owner/project', *, pr=None, closed=None, reason=None):
     task_id = f't{number}'
     url = f'https://api.github.com/repos/{repository}/issues/{number}'
-    db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, repository, number))
+    db.execute(
+        'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, 0)',
+        (url, repository, number),
+    )
     db.execute(
         '''INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
            VALUES (?, 'issue', ?, ?, 'Alice', ?, 'Pedido original', ?, 'candidate')''',
@@ -87,7 +90,10 @@ def page_api(database, monkeypatch):
                 (task_id, revision, f'{task_id}-{revision}', f'Plano {revision}', state, approver),
             )
         pr_url = 'https://api.github.com/repos/acme/other/issues/22'
-        db.execute('INSERT INTO conversations VALUES (?, ?, 22, 1)', (pr_url, 'acme/other'))
+        db.execute(
+            'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 22, 1)',
+            (pr_url, 'acme/other'),
+        )
         for identity, kind, number, url, author, title, body, at in (
             ('pr', 'pr_comment', 101, pr_url, 'Bob', 'PR', 'Revisão humana', '2026-01-03T12:00:00+00:00'),
             (
@@ -187,6 +193,7 @@ def test_task_list(page_api, database):
     assert tasks == [
         {
             'id': 't5',
+            'channel': 'github',
             'repository': 'acme/other',
             'issue': 5,
             'title': 'Correção 5',
@@ -199,6 +206,7 @@ def test_task_list(page_api, database):
         },
         {
             'id': 't4',
+            'channel': 'github',
             'repository': 'owner/project',
             'issue': 4,
             'title': 'Correção 4',
@@ -211,6 +219,7 @@ def test_task_list(page_api, database):
         },
         {
             'id': 't3',
+            'channel': 'github',
             'repository': 'owner/project',
             'issue': 3,
             'title': 'Correção 3',
@@ -223,6 +232,7 @@ def test_task_list(page_api, database):
         },
         {
             'id': 't2',
+            'channel': 'github',
             'repository': 'acme/other',
             'issue': 2,
             'title': 'Correção 2',
@@ -235,6 +245,7 @@ def test_task_list(page_api, database):
         },
         {
             'id': 't1',
+            'channel': 'github',
             'repository': 'owner/project',
             'issue': 1,
             'title': 'Correção 1',
@@ -627,6 +638,7 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
             INSERT INTO subject_versions (rowid, repository, slug, effect_id, data)
                 SELECT rowid, repository, slug, effect_id, data FROM subject_versions_current;
             DROP TABLE subject_versions_current;
+            DROP TABLE page_comments;
             PRAGMA user_version = 37;
         ''')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]

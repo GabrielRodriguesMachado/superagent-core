@@ -36,7 +36,10 @@ def history(database):
         url = f'https://api.github.com/repos/{repository}/issues/{number}'
         task_id = f'{repository}:{number}'
         with store.connect(database) as db:
-            db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, repository, number))
+            db.execute(
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, 0)',
+                (url, repository, number),
+            )
             db.execute(
                 '''INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body,
                                          created_at, decision)
@@ -598,6 +601,8 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
             name: [dict(row) for row in db.execute(f'SELECT * FROM {name} ORDER BY rowid')]
             for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
         }
+        for conversation in before['conversations']:
+            conversation['channel'] = 'github'
     with store.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -1074,6 +1079,7 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         )
         db.execute('ALTER TABLE read_threads DROP COLUMN write_token_hash')
         db.execute('DROP TABLE sessions')
+        db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 34')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
@@ -1103,6 +1109,7 @@ def test_v36_migration_preserves_subject_versions(reading, database):
             ('Acme/API', 'ci', reading['effect_id']),
         )
         db.execute('DROP TABLE sessions')
+        db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 35')
     before = rows(database, 'subject_versions')
     with store.connect(database) as db:

@@ -3,6 +3,7 @@ import re
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 class SuperagentError(Exception):
@@ -60,6 +61,7 @@ class Config:
     review: ReviewConfig | None = None
     notes: NotesConfig | None = None
     repositories: tuple[tuple[str, str], ...] = ()
+    page_public_url: str | None = None
 
     @property
     def repository_projects(self):
@@ -99,6 +101,7 @@ class Config:
             review = data.get("review")
             notes = data.get("notes")
             repositories = data.get("repositories", {})
+            page_public_url = data.get("page_public_url")
             if policy == "router":
                 if (
                     not isinstance(router, dict)
@@ -125,6 +128,14 @@ class Config:
             valid = (
                 isinstance(repository, str)
                 and re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository)
+                and (
+                    page_public_url is None
+                    or isinstance(page_public_url, str)
+                    and urlsplit(page_public_url).scheme in ('http', 'https')
+                    and bool(urlsplit(page_public_url).netloc)
+                    and not urlsplit(page_public_url).query
+                    and not urlsplit(page_public_url).fragment
+                )
                 and isinstance(repositories, dict)
                 and all(
                     re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
@@ -146,6 +157,7 @@ class Config:
                     | ({"router"} if policy == "router" else set())
                     | ({"review"} if "review" in data else set())
                     | ({"notes"} if "notes" in data else set())
+                    | ({"page_public_url"} if "page_public_url" in data else set())
                     | ({"repositories"} if "repositories" in data else set())
                 )
                 and (
@@ -218,6 +230,7 @@ class Config:
                     )
                     if repositories
                     else (),
+                    page_public_url,
                 )
         except (OSError, ValueError, KeyError, TypeError):
             pass

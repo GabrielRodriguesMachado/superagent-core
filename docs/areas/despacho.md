@@ -16,7 +16,7 @@ Com vários repositórios configurados, o comando individual exige `--repository
 
 Cada execução de `dispatch` realiza um ciclo:
 
-1. Cria uma tarefa por conversa sem tarefa, usando o `candidate` mais antigo por `created_at`.
+1. No canal `github`, cria uma tarefa por conversa sem tarefa, usando o `candidate` mais antigo por `created_at`.
    Em empate, prevalece a ordem de gravação. A tarefa e o efeito `pending` são gravados na mesma transação.
 2. Confere os recibos de efeitos `inflight` e `uncertain`.
    Para `spawn`, busca o id completo do efeito no título, incluindo threads arquivadas do projeto configurado.
@@ -28,6 +28,17 @@ Cada execução de `dispatch` realiza um ciclo:
 6. Se houver `spawn` pendente, consulta as máquinas uma vez e despacha esses efeitos na ordem de criação.
 
 Se um `spawn` gravar a thread neste ciclo, os eventos seguintes dessa tarefa serão agrupados no próximo ciclo.
+
+### Canal da página
+
+Uma conversa `page` pertence a um repositório configurado e não tem número de issue.
+Somente um `page_request` candidato inicia sua tarefa; um `page_message` isolado não inicia trabalho.
+A tarefa usa `approval` e o projeto BB do repositório.
+Mensagens `page_message` candidatas entram no agrupamento normal de `tell`, com os demais eventos da tarefa.
+Os eventos da página têm o login da pessoa como autor; sua criação ocorre somente nos testes.
+O router não faz triagem desses eventos.
+`route`, `sync`, `dispatch` e as listagens aceitam tarefas dos dois canais no mesmo banco.
+O número de issue permanece nulo nas consultas de tarefas `page`; a listagem textual usa `Página`.
 
 ### Disparo do worker
 
@@ -66,6 +77,9 @@ As regras de `related` e `memory` também saem quando seus respectivos campos s�
 `omitted_events` informa quantos eventos saíram.
 A primeira issue de autor permitido e o evento de origem permanecem. O marcador é `[texto cortado pelo limite do worker]`.
 Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `title` e `body`, com a origem implícita.
+Para `page`, spawn e `recover` recebem `title`, `body` e `events`, sem `url` de issue.
+O título da thread usa `Página` no lugar de `GitHub #N`.
+Tarefas da página não entram na busca de tarefas relacionadas nem nas rodadas de memória.
 
 ### Memória e tarefas relacionadas no pedido
 

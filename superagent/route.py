@@ -197,7 +197,7 @@ def route(
             pending = db.execute(
                 """
                 SELECT triggers.* FROM triggers JOIN conversations ON conversation_url = url
-                WHERE decision = 'router_pending' AND lower(repository) = ? ORDER BY created_at, triggers.rowid
+                WHERE conversations.channel = 'github' AND decision = 'router_pending' AND lower(repository) = ? ORDER BY created_at, triggers.rowid
             """,
                 (repository,),
             ).fetchall()

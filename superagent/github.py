@@ -22,7 +22,7 @@ class Event:
     kind: str
     external_id: int
     repository: str
-    number: int
+    number: int | None
     conversation_url: str
     is_pull_request: bool | None
     author: str
@@ -32,6 +32,7 @@ class Event:
     path: str | None = None
     line: int | None = None
     closed_at: datetime | None = None
+    channel: str = "github"
 
 
 def identity(kind: str, item: dict) -> str:

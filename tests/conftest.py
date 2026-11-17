@@ -375,7 +375,9 @@ def usage_data(router_worker, database, fake_bb, run_cycle):
         clock=lambda: CYCLE + timedelta(days=1),
     )
     with sqlite3.connect(database) as db:
-        db.execute("INSERT INTO conversations VALUES ('other', 'other/repository', 1, 0)")
+        db.execute(
+            "INSERT INTO conversations (url, repository, number, is_pull_request) VALUES ('other', 'other/repository', 1, 0)"
+        )
         db.execute(
             """INSERT INTO router_decisions (id, conversation_url, action, reason, model, created_at, input_tokens, output_tokens)
                       VALUES ('other', 'other', 'ignore', 'Ruído', 'model', ?, 90000, 80000)""",

@@ -23,6 +23,12 @@ def read_payload(config, section):
 
 
 def enqueue(db, task_id, kind, key, payload, depends_on=None):
+    if kind == 'comment' and payload['number'] is None:
+        conversation = db.execute(
+            "SELECT conversation_url FROM tasks JOIN conversations ON conversation_url = url WHERE tasks.id = ? AND channel = 'page'",
+            (task_id,),
+        ).fetchone()
+        payload = {**payload, 'conversation_url': conversation['conversation_url']}
     effect_id = str(uuid4())
     now = datetime.now(UTC).isoformat()
     db.execute(
@@ -106,33 +112,55 @@ def plan_comment(db, plan, *, request_effect_id=None, changed_before_approval=Fa
         if changed_before_approval
         else ""
     )
-    enqueue_comments(
-        db,
-        plan["task_id"],
-        f"plan:{plan['revision']}",
-        {
-            "body": (
-                f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}"
-                "A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. "
-                "Depois disso, o Superagent envia a aprovação ao worker. "
-                "Qualquer outro comentário é tratado como pedido de revisão do plano."
-            ),
-        },
-        comment_numbers(db, plan["task_id"], request_effect_id),
+    for index, number in enumerate(comment_numbers(db, plan["task_id"], request_effect_id)):
+        footer = (
+            "A execução aguarda aprovação. Um autor permitido aprova pelo botão Aprovar, na página do time. "
+            "Qualquer mensagem no fio é tratada como pedido de revisão do plano."
+            if number is None
+            else "A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. "
+            "Depois disso, o Superagent envia a aprovação ao worker. "
+            "Qualquer outro comentário é tratado como pedido de revisão do plano."
+        )
+        enqueue(
+            db,
+            plan["task_id"],
+            "comment",
+            f"plan:{plan['revision']}" + (f":destination:{number}" if index else ""),
+            {"number": number, "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}{footer}"},
+        )
+
+
+def pr_body(task, config):
+    plan = (
+        task['plan']
+        if task['approval'] == 'before_code'
+        else 'PR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação.'
     )
+    if task['channel'] == 'github':
+        return f"Closes #{task['number']}\n\n" + (
+            f"{plan}\n\nPR aberto pelo Superagent." if task['approval'] == 'before_code' else plan
+        )
+    request = '\n'.join('> ' + line for line in task['request_body'][:2000].split('\n'))
+    parts = [f"Pedido de @{task['requester']} pela página do time:", request, plan]
+    if config.page_public_url:
+        parts.append(f"Fio: {config.page_public_url.rstrip('/')}/app/#/t/{task['id']}")
+    parts.append('PR aberto pelo Superagent.')
+    return '\n\n'.join(parts)
 
 
 def create_deliveries(db, api):
     tasks = db.execute(
         """
-        SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number,
+        SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number, conversations.channel,
+               origin.author AS requester, origin.body AS request_body,
                EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                        AND dedupe_key = 'delivery:' || plan.revision) AS revision_delivered,
-               (SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
+               (SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url AND kind IN ('issue', 'page_request')
                 ORDER BY rowid DESC LIMIT 1) AS title
         FROM tasks LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
             AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
         JOIN conversations ON conversations.url = tasks.conversation_url
+        JOIN triggers AS origin ON origin.identity = tasks.trigger_id
         WHERE lower(conversations.repository) = ? AND tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
@@ -290,14 +318,7 @@ def create_deliveries(db, api):
                                     if api.config.review is not None
                                     else {}
                                 ),
-                                "body": (
-                                    f"Closes #{task['number']}\n\n"
-                                    + (
-                                        f"{task['plan']}\n\nPR aberto pelo Superagent."
-                                        if task["approval"] == "before_code"
-                                        else "PR aberto pelo Superagent sem aprovação prévia de plano; a revisão do PR é a aprovação."
-                                    )
-                                ),
+                                "body": pr_body(task, api.config),
                             },
                             dependency,
                         )
@@ -314,7 +335,8 @@ def create_deliveries(db, api):
                             number
                             for effect_id in request_effect_ids
                             for number in comment_numbers(db, task["id"], effect_id)
-                        }
+                        },
+                        key=lambda number: (number is not None, number),
                     ),
                     dependency,
                     share_summary=router,
@@ -344,6 +366,11 @@ def marker(effect):
 def find_receipt(api, effect):
     payload = json.loads(effect["payload"])
     if effect["kind"] == "comment":
+        if 'conversation_url' in payload:
+            row = api.db.execute(
+                'SELECT effect_id AS id FROM page_comments WHERE effect_id = ?', (effect['id'],)
+            ).fetchone()
+            return dict(row) if row is not None else None
         return api.comment_receipt(payload, marker(effect))
     if effect["kind"] == "push":
         return api.push_receipt(payload)
@@ -385,6 +412,20 @@ def send(db, api, effect):
         ).fetchone()
         if summary is not None and summary["summary"]:
             body = body + "\n\n" + summary["summary"] if "commit" in payload else summary["summary"]
+    if 'conversation_url' in payload:
+        with db:
+            db.execute(
+                """INSERT INTO page_comments (effect_id, conversation_url, author, body, created_at)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(effect_id) DO NOTHING""",
+                (
+                    effect['id'],
+                    payload['conversation_url'],
+                    api.config.agent_login,
+                    body,
+                    datetime.now(UTC).isoformat(),
+                ),
+            )
+        return {'id': effect['id']}
     item, _ = api.request(
         "POST", f"/issues/{payload['number']}/comments", body={"body": body + "\n\n" + marker(effect)}
     )

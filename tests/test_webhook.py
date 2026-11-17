@@ -585,6 +585,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
+        before['conversations'] = [(*row, 'github') for row in before['conversations']]
     db = store.connect(path)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
@@ -999,6 +1000,7 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
         )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        before['conversations'] = [(*row, 'github') for row in before['conversations']]
     for _ in range(2):
         with store.connect(path) as db:
             assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION

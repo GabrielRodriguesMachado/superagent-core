@@ -17,7 +17,7 @@ def task_items(db, repositories, task_id=None):
     return [
         dict(row)
         for row in db.execute(
-            """SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue,
+            """SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue, conversations.channel,
                       COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
                                 AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
                       origin.author AS requester, tasks.created_at, tasks.closed_at, tasks.closed_reason,
@@ -45,15 +45,20 @@ def task_detail(db, repositories, task_id):
     if not items:
         return None
     task = items[0]
+    conversation = db.execute("SELECT conversation_url FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
     task['events'] = [
-        dict(row) | {'plan_approval': bool(row['plan_approval'])}
+        {key: row[key] for key in ('kind', 'author', 'title', 'body', 'created_at')}
+        | {'plan_approval': bool(row['plan_approval'])}
         for row in db.execute(
             '''SELECT triggers.kind, triggers.author, triggers.title, triggers.body, triggers.created_at,
-                      triggers.reason IS 'plan_approval' AS plan_approval
+                      triggers.reason IS 'plan_approval' AS plan_approval, 0 AS source, triggers.rowid AS position
                FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
-               WHERE lower(conversations.repository) = ? AND conversations.number IN (?, ?)
-               ORDER BY triggers.created_at, triggers.rowid''',
-            (task['repository'], task['issue'], task['pr_number']),
+               WHERE lower(conversations.repository) = ? AND (conversations.url = ? OR conversations.number = ?)
+               UNION ALL
+               SELECT 'agent_comment', author, '', body, created_at, 0, 1, rowid
+               FROM page_comments WHERE conversation_url = ?
+               ORDER BY created_at, source, position''',
+            (task['repository'], conversation, task['pr_number'], conversation),
         )
     ]
     task['plans'] = [

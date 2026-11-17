@@ -353,6 +353,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "task_records",
             "subject_versions",
             "sessions",
+            "page_comments",
         }
 
 

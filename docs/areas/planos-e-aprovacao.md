@@ -48,9 +48,21 @@ Os pedidos de plano do spawn e dos tells incluem:
 >
 > Não descreva no plano como a aprovação acontece. O Superagent inclui essa orientação no comentário publicado.
 
-Planos por interação e por mensagem usam o mesmo texto final, depois do aviso de alteração quando existir:
+No GitHub, planos por interação e por mensagem usam o texto final abaixo, depois do aviso de alteração quando existir:
 
 > A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. Depois disso, o Superagent envia a aprovação ao worker. Qualquer outro comentário é tratado como pedido de revisão do plano.
+
+### Planos no fio da página
+
+Quando o destino é uma conversa `page`, o efeito grava o plano no fio local e recebe um recibo local.
+O envio e a reconciliação desse comentário não chamam o GitHub. Reenviar o mesmo efeito não repete o texto.
+O plano termina com este texto:
+
+> A execução aguarda aprovação. Um autor permitido aprova pelo botão Aprovar, na página do time. Qualquer mensagem no fio é tratada como pedido de revisão do plano.
+
+O comando `approve` mantém as verificações e o envio da aprovação ao worker.
+Um `page_message` com `/aprovar` é uma mensagem comum e não aprova o plano.
+A API não oferece rota de aprovação; o botão citado no texto não faz parte desta implementação do núcleo.
 
 ### Revisões e comentário do plano
 

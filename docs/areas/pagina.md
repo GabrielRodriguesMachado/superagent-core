@@ -5,6 +5,18 @@ O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no 
 A API permite ler tarefas, conversas e memória dos repositórios configurados, além de corrigir partes existentes da memória.
 O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca, somente para leitura.
 
+## Canal nativo
+
+Conversas `page` pertencem a um repositório configurado e não têm número de issue.
+Um `page_request` candidato inicia a tarefa; um `page_message` candidato envia uma mensagem à thread do worker.
+Ambos têm o login de uma pessoa como autor. Somente os testes criam esses eventos.
+Planos e respostas destinados ao fio ficam no núcleo, com efeito persistido, recibo local e deduplicação por efeito.
+O comando `approve` pode aprovar o plano; `/aprovar` no fio é uma mensagem comum.
+O PR permanece no GitHub, sem `Closes #N`, e encerra a tarefa quando sofre merge ou fechamento.
+Não há rotas para criar pedidos, escrever mensagens, aprovar ou encerrar tarefas.
+Não há telas de escrita, acompanhamento de tarefas ou triagem de mensagens pelo router.
+Fichas e busca de memória de tarefas `page` não estão disponíveis.
+
 ## Configuração
 
 O servidor HTTP é iniciado com as opções existentes de webhook, descritas em [ingestão e webhook](ingestao-e-webhook.md).
@@ -59,7 +71,8 @@ Não há paginação, filtros adicionais, ordenação configurável ou cache.
 ### GET /api/tasks
 
 Lista tarefas da criação mais recente para a mais antiga.
-Cada item contém `id`, `repository`, `issue`, `title`, `requester`, `created_at`, `closed_at`, `closed_reason`, `pr_number` e `stage`.
+Cada item contém `id`, `repository`, `channel`, `issue`, `title`, `requester`, `created_at`, `closed_at`, `closed_reason`, `pr_number` e `stage`.
+`channel` vale `github` ou `page`. No canal `page`, `issue` é nulo.
 `requester` é o autor do evento que originou a tarefa.
 `title` usa o último título de issue gravado; na ausência dele, usa o título do evento de origem.
 
@@ -79,6 +92,9 @@ Devolve os campos da lista e acrescenta `events` e `plans`.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
 `events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
+No canal `page`, o fio reúne `page_request`, `page_message` e os textos do agente com `kind = agent_comment`.
+Inclui também os eventos gravados do PR da tarefa.
+A ordenação usa data, origem do registro e ordem de gravação para desempate.
 Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_approval`.
 `plan_approval` é booleano: vale verdadeiro somente quando o núcleo gravou `reason = plan_approval` no evento.
 `plans` contém `revision`, `plan`, `approval_state` e `approver`, por revisão crescente.

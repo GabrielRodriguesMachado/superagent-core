@@ -29,7 +29,10 @@ def group_memory(database, multi_config, monkeypatch):
             effect_id = f'notes-{index}'
             url = f'https://api.github.com/repos/{repository}/issues/1'
             tokens[repository] = secrets.token_urlsafe()
-            db.execute('INSERT INTO conversations VALUES (?, ?, 1, 0)', (url, repository))
+            db.execute(
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 1, 0)',
+                (url, repository),
+            )
             db.execute(
                 '''INSERT INTO triggers
                    (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
@@ -249,7 +252,7 @@ def test_recall_accepts_tasks_only_from_group(group_memory, database, multi_conf
     with connect(database) as db:
         for repository in ('owner/project', 'acme/other'):
             db.execute(
-                'INSERT INTO conversations VALUES (?, ?, 12, 1)',
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 12, 1)',
                 (f'https://api.github.com/repos/{repository}/issues/12', repository),
             )
         db.execute("UPDATE tasks SET pr_number = 12 WHERE id IN ('history-0', 'history-1')")

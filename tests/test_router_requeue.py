@@ -459,6 +459,8 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
         table: rows(database, table)
         for table in ('source_state', 'conversations', 'triggers', 'router_decision_events')
     }
+    for conversation in before['conversations']:
+        conversation['channel'] = 'github'
     old_decisions = rows(database, 'router_decisions')
     db = store.connect(database)
     try:
