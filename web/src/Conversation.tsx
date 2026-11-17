@@ -83,7 +83,7 @@ export function Conversation({
               <div className="conversation-result">
                 {(item.state === "pending" || item.state === "running") && (
                   <p className="muted" role="status">
-                    {daily_limit_reached
+                    {item.state === "pending" && daily_limit_reached
                       ? "O limite de hoje do agente foi atingido. A mensagem fica na fila."
                       : "Decidindo…"}
                   </p>

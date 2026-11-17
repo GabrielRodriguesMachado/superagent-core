@@ -368,7 +368,8 @@ Após sucesso, a caixa limpa o texto e a conversa relê os dados.
 Em falhas, preserva o texto e mostra “Não foi possível enviar.” e “Tentar de novo”. Nenhuma escrita é repetida automaticamente.
 
 Mensagens `pending` e `running` mostram “Decidindo…” embaixo.
-Com `daily_limit_reached` verdadeiro, mostram “O limite de hoje do agente foi atingido. A mensagem fica na fila.”
+Com `daily_limit_reached` verdadeiro, somente mensagens `pending` mostram “O limite de hoje do agente foi atingido. A mensagem fica na fila.”
+Mensagens `running` continuam mostrando “Decidindo…”, mesmo com o limite atingido.
 Uma decisão `new` mostra um cartão por tarefa, com título, repositório e estado, ligado ao fio.
 Pedidos com `id` nulo mostram “na fila”, sem link.
 `join` mostra “Juntei à tarefa”; `follow` mostra “Já existe esta tarefa. Você passou a seguir.”, com o cartão correspondente.

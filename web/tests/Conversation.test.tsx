@@ -277,12 +277,16 @@ test("Releitura: pendência usa cinco segundos, conclusão usa quinze e preserva
     expect(screen.getByRole("textbox", { name: "Mensagem" })).toBe(field);
     expect(field).toHaveValue("Ainda escrevendo");
     data.items[0].state = "running";
-    data.daily_limit_reached = false;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
     expect(reads()).toBe(3);
     expect(screen.getByText("Decidindo…")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "O limite de hoje do agente foi atingido. A mensagem fica na fila.",
+      ),
+    ).not.toBeInTheDocument();
     data.items[0].state = "decided";
     data.items[0].action = "none";
     await act(async () => {
