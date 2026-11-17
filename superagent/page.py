@@ -5,17 +5,21 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import uuid4
 
 from .auth import session_login
+from .config import SuperagentError
+from .github import Event
 from .notes import SUBJECT_LIMITS
+from .plans import approve_revision
 from .recall import index_item, issue_record, memory_index, subject_detail, subject_parts
-from .store import connect
+from .store import connect, save_event
 from .task_search import search_tasks, task_documents
 
 
 def task_items(db, repositories, task_id=None):
     return [
-        dict(row)
+        {key: row[key] for key in row.keys() if key != 'position'}
         for row in db.execute(
             """SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue, conversations.channel,
                       COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
@@ -27,15 +31,23 @@ def task_items(db, repositories, task_id=None):
                            WHEN tasks.approval = 'before_code' AND plan.revision IS NOT NULL
                                AND plan.approval_state IS NOT 'accepted' THEN 'plan_pending'
                            WHEN tasks.pr_number IS NOT NULL THEN 'pr_open'
-                           ELSE 'working' END AS stage
+                           ELSE 'working' END AS stage, tasks.rowid AS position
                FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                JOIN triggers AS origin ON origin.identity = tasks.trigger_id
                LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
                    AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
                WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?))
                    AND (? IS NULL OR tasks.id = ?)
-               ORDER BY tasks.created_at DESC, tasks.rowid DESC""",
-            (json.dumps(repositories), task_id, task_id),
+               UNION ALL
+               SELECT NULL, lower(conversations.repository), NULL, conversations.channel,
+                      triggers.title, triggers.author, triggers.created_at, NULL, NULL, NULL, 'queued', triggers.rowid
+               FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
+               WHERE ? IS NULL AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
+                   AND conversations.channel = 'page' AND triggers.kind = 'page_request'
+                   AND triggers.decision = 'candidate' AND NOT EXISTS (
+                       SELECT 1 FROM tasks WHERE tasks.conversation_url = conversations.url)
+               ORDER BY created_at DESC, position DESC""",
+            (json.dumps(repositories), task_id, task_id, task_id, json.dumps(repositories)),
         )
     ]
 
@@ -45,6 +57,7 @@ def task_detail(db, repositories, task_id):
     if not items:
         return None
     task = items[0]
+    task['can_act'] = task['channel'] == 'page' and task['closed_at'] is None
     conversation = db.execute("SELECT conversation_url FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
     task['events'] = [
         {key: row[key] for key in ('kind', 'author', 'title', 'body', 'created_at')}
@@ -178,7 +191,15 @@ def handle(handler):
         not server.oauth_client_id
         or not server.oauth_client_secret
         or not (
-            path in ('/api/tasks', '/api/memory/index', '/api/memory/records', '/api/memory/rounds/last', '/api/search')
+            path
+            in (
+                '/api/repositories',
+                '/api/tasks',
+                '/api/memory/index',
+                '/api/memory/records',
+                '/api/memory/rounds/last',
+                '/api/search',
+            )
             or task
             or subject
             or versions
@@ -194,7 +215,9 @@ def handle(handler):
             if session_login(db, handler) is None:
                 handler.respond_json(401)
                 return
-            if path == '/api/tasks':
+            if path == '/api/repositories':
+                data = repositories
+            elif path == '/api/tasks':
                 data = task_items(db, repositories)
             elif task:
                 data = task_detail(db, repositories, task[1])
@@ -220,7 +243,7 @@ def handle(handler):
     handler.respond_json(404 if data is None else 200, data)
 
 
-def write_request(db, handler):
+def write_request(db, handler, *, body_limit=20_000):
     server = handler.server
     if not server.oauth_client_id or not server.oauth_client_secret:
         handler.respond_json(404)
@@ -248,7 +271,7 @@ def write_request(db, handler):
         length = int(handler.headers.get('Content-Length', ''))
         if length < 0 or handler.headers.get('Transfer-Encoding'):
             raise ValueError
-        if length > 20_000:
+        if length > body_limit:
             handler.respond_json(413)
             return None
         body = handler.rfile.read(length)
@@ -263,8 +286,88 @@ def write_request(db, handler):
     return login, data
 
 
+def write_task(handler, task_action):
+    try:
+        with closing(connect(handler.server.database)) as db, db:
+            request = write_request(db, handler, body_limit=128_000)
+            if request is None:
+                return
+            login, data = request
+            action = ('approve' if task_action[3] else task_action[2]) if task_action else 'request'
+            if action != 'approve':
+                db.execute('BEGIN IMMEDIATE')
+            if task_action:
+                task = db.execute(
+                    '''SELECT tasks.*, conversations.repository, conversations.channel
+                       FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+                       WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
+                    (task_action[1], json.dumps(handler.server.repositories)),
+                ).fetchone()
+                if task is None:
+                    handler.respond_json(404)
+                    return
+                if task['channel'] != 'page' or (action != 'close' and task['closed_at'] is not None):
+                    handler.respond_json(409)
+                    return
+                repository = task['repository']
+                conversation = task['conversation_url']
+            else:
+                repository = data.get('repository')
+                if not isinstance(repository, str) or repository.casefold() not in handler.server.repositories:
+                    handler.respond_json(400)
+                    return
+                repository = repository.casefold()
+                conversation = f'page:{uuid4()}'
+            if action == 'approve':
+                if task['approval'] == 'at_pr':
+                    handler.respond_json(409)
+                    return
+                approve_revision(db, task['id'], int(task_action[3]), login)
+            elif action == 'close':
+                db.execute(
+                    """UPDATE tasks SET closed_at = ?, closed_reason = 'closed', pr_read_pending = 0
+                       WHERE id = ? AND closed_at IS NULL""",
+                    (datetime.now(UTC).isoformat(), task['id']),
+                )
+            else:
+                body = data.get('body')
+                if not isinstance(body, str) or not body.strip() or len(body) > 10_000:
+                    handler.respond_json(400)
+                    return
+                title = (
+                    next(line.strip() for line in body.splitlines() if line.strip())[:80] if action == 'request' else ''
+                )
+                event = Event(
+                    identity=f'page:{uuid4()}',
+                    kind='page_request' if action == 'request' else 'page_message',
+                    external_id=0,
+                    repository=repository,
+                    number=None,
+                    conversation_url=conversation,
+                    is_pull_request=None,
+                    author=login,
+                    title=title,
+                    body=body,
+                    created_at=datetime.now(UTC).isoformat(),
+                    channel='page',
+                )
+                save_event(db, event, 'candidate', None)
+    except SuperagentError:
+        handler.respond_json(409)
+        return
+    except sqlite3.Error:
+        handler.respond_json(500)
+        return
+    handler.server.wake.set()
+    handler.respond_json(201 if action == 'request' else 200, {'ok': True})
+
+
 def write(handler):
     path = unquote(urlsplit(handler.path).path)
+    task_action = re.fullmatch(r'/api/tasks/([^/]+)/(messages|close|plans/([1-9][0-9]*)/approve)', path)
+    if handler.command == 'POST' and (path == '/api/requests' or task_action):
+        write_task(handler, task_action)
+        return
     subject = re.fullmatch(r'/api/memory/subjects/([^/]+)/([^/]+)/([a-z0-9-]+)(/restore)?', path)
     if subject is None or handler.command not in (('POST',) if subject[4] else ('PUT', 'DELETE')):
         handler.respond_json(404)
@@ -341,4 +444,5 @@ def write(handler):
     except sqlite3.Error:
         handler.respond_json(500)
         return
+    handler.server.wake.set()
     handler.respond_json(200, {'ok': True})

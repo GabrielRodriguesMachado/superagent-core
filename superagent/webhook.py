@@ -203,10 +203,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.respond_json(200, {'ok': True})
 
     def do_POST(self):
-        if self.path.startswith('/api/memory/'):
+        if self.path.startswith('/api/'):
             write_page(self)
             return
-        if self.path.startswith(('/auth/', '/api/')):
+        if self.path.startswith('/auth/'):
             auth.handle(self)
             return
         if self.path != "/github":
