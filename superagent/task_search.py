@@ -26,7 +26,8 @@ def task_summary(db, task_id):
 def task_documents(db, repository):
     documents = []
     for row in db.execute(
-        """SELECT tasks.id AS task_id, 'task:' || tasks.id AS id, conversations.number, tasks.pr_number,
+        """SELECT tasks.id AS task_id, 'task:' || tasks.id AS id,
+        COALESCE(conversations.number, tasks.pr_number) AS number, tasks.pr_number,
         CASE WHEN tasks.closed_at IS NULL THEN 'open' ELSE 'closed' END AS state,
         CASE WHEN tasks.closed_at IS NOT NULL THEN tasks.closed_reason END AS closed_reason,
         COALESCE((SELECT title FROM triggers
@@ -35,7 +36,7 @@ def task_documents(db, repository):
         origin.body AS request
         FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
         JOIN triggers AS origin ON tasks.trigger_id = origin.identity
-        WHERE lower(conversations.repository) = ? AND conversations.channel = 'github' ORDER BY tasks.rowid""",
+        WHERE lower(conversations.repository) = ? ORDER BY tasks.rowid""",
         (repository.casefold(),),
     ):
         document = dict(row)

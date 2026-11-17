@@ -85,6 +85,32 @@ def database(tmp_path, config):
 
 
 @pytest.fixture
+def page_history(database):
+    def add():
+        with connect(database) as db:
+            db.execute(
+                """INSERT INTO conversations (url, repository, channel)
+                   VALUES ('page:request', 'owner/project', 'page')"""
+            )
+            db.execute(
+                """INSERT INTO triggers
+                   (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
+                   VALUES ('page:request', 'page_request', 1, 'page:request', 'alice',
+                           'Exportação nativa', 'Gerar relatório mensal.', ?, 'candidate')""",
+                (BASELINE.isoformat(),),
+            )
+            db.execute(
+                """INSERT INTO tasks
+                   (id, conversation_url, trigger_id, created_at, pr_number, closed_at, closed_reason)
+                   VALUES ('page-task', 'page:request', 'page:request', ?, 120, ?, 'merged')""",
+                (BASELINE.isoformat(), (CYCLE - timedelta(minutes=1)).isoformat()),
+            )
+        return 'page-task'
+
+    return add
+
+
+@pytest.fixture
 def memory_subject(database):
     page = {
         'slug': 'ci',

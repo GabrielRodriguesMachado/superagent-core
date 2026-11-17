@@ -9,6 +9,8 @@ from threading import Event
 
 import pytest
 
+from superagent.dispatch import related_tasks
+from superagent.recall import RepositoryObjects
 from superagent.store import SCHEMA_VERSION, connect
 from superagent.webhook import WebhookServer
 
@@ -429,7 +431,62 @@ def test_records(page_api):
     path = '/memory/records/owner/project/4'
     expected = RECORD | {'repository': 'owner/project', 'issue': 4, 'title': 'Correção 4', 'pr_number': 24}
     assert request('/api' + path) == request(path, bearer=True) == (200, expected)
+    assert request('/api/memory/records/owner/project/24')[0] == 404
+    assert request('/memory/records/owner/project/24', bearer=True)[0] == 404
     assert request('/api/memory/records/outside/project/6')[0] == 404
+
+
+def test_page_record_and_subject(page_api, database, page_history, config):
+    _, request = page_api
+    task_id = page_history()
+    with closing(connect(database)) as db, db:
+        db.execute('INSERT INTO task_records VALUES (?, ?, ?)', (task_id, 'n2', json.dumps(RECORD | {'issue': 120})))
+        db.execute(
+            'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
+            ('owner/project', 'ci', 'n2', json.dumps(PAGE | {'issues': ['owner/project#120']})),
+        )
+    expected = RECORD | {'repository': 'owner/project', 'issue': 120, 'title': 'Exportação nativa', 'pr_number': 120}
+    assert request('/api/memory/records/owner/project/120') == (200, expected)
+    assert request('/memory/records/owner/project/120', bearer=True) == (200, expected)
+    status, records = request('/api/memory/records')
+    assert status == 200
+    assert sorted(item['issue'] for item in records if item['repository'] == 'owner/project') == [4, 120]
+    linked = [{'repository': 'owner/project', 'issue': 120, 'title': 'Exportação nativa'}]
+    for prefix, bearer in [('/api', False), ('', True)]:
+        status, parts = request(prefix + '/memory/subjects/ci', bearer=bearer)
+        assert status == 200
+        assert parts[0]['records'] == linked
+    objects = RepositoryObjects(database, config)
+    assert objects.get('subject:ci')['parts'][0]['records'] == [
+        {'id': 'task:page-task', 'number': 120, 'title': 'Exportação nativa'}
+    ]
+    recalled = objects.get('task:page-task')
+    assert recalled['record'] == RECORD | {'issue': 120}
+    assert recalled['request'] == 'Gerar relatório mensal.'
+    assert recalled['origin_conversation'] is None
+    assert recalled['origin_event'] is None
+
+
+def test_search_page_task(page_api, database, page_history, config):
+    _, request = page_api
+    page_history()
+    objects = RepositoryObjects(database, config)
+    assert [task['id'] for task in objects.search_tasks('Exportação')] == ['task:page-task']
+    assert [task['id'] for task in objects.search_tasks('mensal')] == ['task:page-task']
+    assert objects.search_tasks('ausente') == []
+    status, result = request('/api/search?q=Exporta%C3%A7%C3%A3o')
+    assert status == 200
+    assert [task['id'] for task in result['tasks']] == ['page-task']
+    with closing(connect(database)) as db:
+        assert related_tasks(db, 't1', 'owner/project', 'mensal') == [
+            {
+                'number': 120,
+                'title': 'Exportação nativa',
+                'pr_number': 120,
+                'closed_reason': 'merged',
+                'summary': None,
+            }
+        ]
 
 
 def test_last_round(page_api, database):

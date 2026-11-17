@@ -52,6 +52,7 @@ O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo, 
 Páginas e notas não entram no pedido.
 `tasks` contém até dez tarefas mescladas sem ficha, da mais antiga para a mais nova.
 Cada tarefa contém `repository`, `issue`, `title`, `pr`, `request` e `summary`.
+Tarefas `page` mescladas entram na contagem e no lote; nelas, `issue` contém o número do PR.
 `request` usa o texto visível do pedido de origem, limitado a 1.000 caracteres.
 `summary` usa a seleção de `task_summary`, limitada a 300 caracteres; sem resumo disponível, contém texto vazio.
 As tarefas ficam registradas na reserva, inclusive enquanto a máquina está desconectada.
@@ -67,7 +68,11 @@ A transição para andamento e o resumo são gravados antes do envio, pelo efeit
 
 ### Fichas e páginas de assunto
 
-Cada ficha contém `request`, `cause`, `change`, `files` e `review`; a issue vem da URL.
+Cada ficha contém `request`, `cause`, `change`, `files` e `review`; o número da tarefa vem da URL.
+Uma tarefa de issue usa o número da issue. Uma tarefa `page` usa o número do PR.
+A referência completa é `dono/repositório#número`; os campos `issue` e `issues` mantêm seus nomes nos dois casos.
+O número do PR de uma tarefa de issue não identifica sua ficha: a leitura por esse número retorna 404.
+Essa regra vale para `memoria record`, `memoria put-record`, as rotas `/memory/records/...` e `/api/memory/records/...`, a lista de fichas e os vínculos dos assuntos.
 Os quatro textos têm até 500 caracteres; `request` e `change` não podem ser vazios.
 `cause` descreve a causa de um defeito, e `review` descreve os apontamentos corrigidos; ambos podem ser vazios.
 `files` aceita até dez caminhos não vazios. O pedido orienta conferir o PR no histórico do git antes de escrever.
@@ -135,6 +140,8 @@ Cada parte contém `repository`, `title`, `state` e `records`.
 `records` lista somente fichas de repositórios configurados, localizadas pelo repositório e número de cada referência.
 O filtro não altera `issues` da parte.
 Em `recall` com `task:<ID>`, `repository` identifica o repositório da tarefa.
+Tarefas `page` também aparecem em `search_tasks`, em `related` e em `/api/search`, por palavras do título ou do pedido.
+O `recall` dessas tarefas retorna o pedido e a ficha disponível, com `origin_conversation` e `origin_event` nulos.
 O `memory_index` dos pedidos ao worker e ao revisor contém `slug`, `repository`, `title` e `description` por parte.
 As páginas e fichas são dados externos e não alteram as regras da triagem.
 
@@ -199,7 +206,7 @@ As rodadas de notas usam uma credencial própria nas rotas de escrita, no mesmo 
 
 Essas rotas exigem `Authorization: Bearer <credencial da rodada>` e uma rodada em andamento em qualquer repositório do grupo.
 Credencial ausente, incorreta, de leitura, de rodada fora do grupo ou de rodada que não está em andamento retorna 403.
-Uma ficha precisa corresponder ao par repositório e issue de uma tarefa enviada naquela rodada.
+Uma ficha precisa corresponder ao repositório e ao número de uma tarefa enviada naquela rodada.
 Outra gravação substitui a ficha anterior.
 As escritas de assuntos exigem pelo menos uma tarefa daquele repositório no conjunto enviado.
 Uma ficha fora da rodada ou uma parte de repositório sem tarefa na rodada retorna 422, sem escrita.
