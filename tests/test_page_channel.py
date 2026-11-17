@@ -130,6 +130,17 @@ def test_page_plan_is_local_and_retry_does_not_duplicate(page_worker, database, 
             db.execute("UPDATE effects SET state = 'uncertain', receipt = NULL WHERE id = ?", (effect['id'],))
     assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'accepted'
     assert rows(database, 'page_comments') == [comment]
+    (occurrence,) = rows(database, 'watchdog_occurrences')
+    deadline = datetime.fromisoformat(occurrence['first_seen_at']) + timedelta(minutes=config.stale_minutes)
+    dispatch(config, database, clock=lambda: deadline - timedelta(seconds=1))
+    assert rows(database, 'page_comments') == [comment]
+    dispatch(config, database, clock=lambda: deadline)
+    original, reminder = rows(database, 'page_comments')
+    assert original == comment
+    assert reminder['body'].endswith(
+        'Aprove pelo botão Aprovar, na página do time, ou escreva no fio para pedir revisão.'
+    )
+    assert '/aprovar' not in reminder['body']
     assert fake_github.calls == calls
 
 

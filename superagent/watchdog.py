@@ -72,7 +72,7 @@ def observe_pr_head(db, task, pr, updated_head, now):
     )
 
 
-def warning(occurrence, thread_id):
+def warning(occurrence, thread_id, *, channel="github"):
     details = json.loads(occurrence["details"])
     since = datetime.fromisoformat(occurrence["first_seen_at"]).astimezone(UTC).strftime("%d/%m/%Y às %H:%M UTC")
     if occurrence["reason"] == "pr_head_diverged":
@@ -88,10 +88,12 @@ def warning(occurrence, thread_id):
             "Confira a branch do PR e a pasta de trabalho do worker."
         )
     if occurrence["reason"] == "pending_plan":
-        return (
-            f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n"
-            "Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão."
+        action = (
+            "Aprove pelo botão Aprovar, na página do time, ou escreva no fio para pedir revisão."
+            if channel == "page"
+            else "Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão."
         )
+        return f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n{action}"
     if occurrence["reason"] == "stale_pr":
         return (
             f"A tarefa do PR #{details['pr_number']} está sem atividade desde {since}.\n\n"
@@ -251,7 +253,7 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
             (now.isoformat(), repository.casefold()),
         )
         tasks = db.execute(
-            """SELECT tasks.id, tasks.thread_id, conversations.number FROM tasks
+            """SELECT tasks.id, tasks.thread_id, conversations.number, conversations.channel FROM tasks
                               JOIN conversations ON conversation_url = url
                               WHERE closed_at IS NULL AND lower(repository) = ?""",
             (repository.casefold(),),
@@ -286,7 +288,7 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
                     key,
                     {
                         "number": task["number"],
-                        "body": warning(occurrence, task["thread_id"]),
+                        "body": warning(occurrence, task["thread_id"], channel=task["channel"]),
                     },
                 )
                 db.execute("UPDATE watchdog_occurrences SET effect_id = ? WHERE id = ?", (effect_id, occurrence["id"]))

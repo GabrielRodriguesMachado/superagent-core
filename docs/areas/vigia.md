@@ -53,7 +53,8 @@ O vigia também acompanha dois motivos de espera por uma pessoa:
 - `pending_plan`: a revisão mais recente de uma tarefa `before_code` tem comentário publicado, sem aprovação pedida.
   O prazo de `stale_minutes` começa quando o efeito desse comentário recebe confirmação de publicação.
   O lembrete sai uma vez por revisão e cita seu número.
-  Ele orienta aprovar com um comentário contendo somente `/aprovar`, ou comentar para pedir revisão.
+  No canal `github`, ele orienta aprovar com um comentário contendo somente `/aprovar`, ou comentar para pedir revisão.
+  No canal `page`, termina com: "Aprove pelo botão Aprovar, na página do time, ou escreva no fio para pedir revisão."
   Uma revisão nova encerra a ocorrência anterior e reinicia o prazo quando seu comentário é publicado.
   Uma aprovação pedida encerra a ocorrência, mesmo enquanto sua entrega ao worker estiver pendente ou incerta.
   A regra vale para planos por interação e por mensagem.
