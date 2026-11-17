@@ -12,8 +12,15 @@ O laço pode fazer cópias agendadas desse arquivo.
 SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`,
 `router_decisions`, `router_failures`, `router_decision_events`, `router_requeues`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`,
 `repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records`, `subject_versions`, `sessions`,
-`page_comments`, `task_follows` e `task_visits`.
+`page_comments`, `task_follows`, `task_visits`, `conversation_messages` e `conversation_links`.
 
+- `conversation_messages` guarda mensagens e respostas por login, com data, estado e decisão.
+  `response_to` identifica a mensagem respondida e é único, para impedir respostas duplicadas.
+  `attempted_at` e `budget_repository` registram a tentativa antes da chamada e permitem contabilizar o limite diário.
+  Chamadas em `running` que não concluíram viram falha; não são executadas novamente.
+- `conversation_links` liga decisões a eventos `page_request` ou tarefas existentes.
+  Cada pedido guarda sua seleção de memória, lida pelo `dispatch` na criação da tarefa.
+  A decisão e seus resultados locais são persistidos na mesma transação.
 - `effects`: um índice único parcial mantém um único `spawn` por tarefa.
   Os efeitos `comment`, `push` e `pr` guardam conteúdo, chave de deduplicação e dependência.
   Os efeitos `tell` guardam `tell_plan`, com a decisão persistida de exigir plano.

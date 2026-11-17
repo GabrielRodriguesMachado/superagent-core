@@ -243,6 +243,8 @@ def test_v22_migration_preserves_existing_rows(router_worker, database):
         db.execute('DROP TABLE page_comments')
         db.execute('DROP TABLE task_follows')
         db.execute('DROP TABLE task_visits')
+        db.execute('DROP TABLE conversation_links')
+        db.execute('DROP TABLE conversation_messages')
         db.execute('PRAGMA user_version = 21')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
@@ -560,6 +562,8 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(router_worker, dat
         db.execute('DROP TABLE page_comments')
         db.execute('DROP TABLE task_follows')
         db.execute('DROP TABLE task_visits')
+        db.execute('DROP TABLE conversation_links')
+        db.execute('DROP TABLE conversation_messages')
         db.execute('PRAGMA user_version = 12')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {

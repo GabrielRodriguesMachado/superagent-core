@@ -242,6 +242,7 @@ def handle(handler):
             path
             in (
                 '/api/repositories',
+                '/api/conversation',
                 '/api/tasks',
                 '/api/me/threads',
                 '/api/memory/index',
@@ -265,7 +266,11 @@ def handle(handler):
             if login is None:
                 handler.respond_json(401)
                 return
-            if path == '/api/repositories':
+            if path == '/api/conversation':
+                from .conversation import read_conversation
+
+                data = read_conversation(db, login, repositories, server.router)
+            elif path == '/api/repositories':
                 data = repositories
             elif path in ('/api/tasks', '/api/me/threads'):
                 data = []
@@ -394,34 +399,26 @@ def write_task(handler, task_action):
             if request is None:
                 return
             login, data = request
-            action = ('approve' if task_action[3] else task_action[2]) if task_action else 'request'
+            action = 'approve' if task_action[3] else task_action[2]
             if action != 'approve':
                 db.execute('BEGIN IMMEDIATE')
-            if task_action:
-                task = db.execute(
-                    '''SELECT tasks.*, conversations.repository, conversations.channel,
-                              conversations.number, conversations.is_pull_request
-                       FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-                       WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
-                    (task_action[1], json.dumps(handler.server.repositories)),
-                ).fetchone()
-                if task is None:
-                    handler.respond_json(404)
-                    return
-                if (action == 'close' and task['channel'] != 'page') or (
-                    action != 'close' and task['closed_at'] is not None
-                ):
-                    handler.respond_json(409)
-                    return
-                repository = task['repository']
-                conversation = task['conversation_url']
-            else:
-                repository = data.get('repository')
-                if not isinstance(repository, str) or repository.casefold() not in handler.server.repositories:
-                    handler.respond_json(400)
-                    return
-                repository = repository.casefold()
-                conversation = f'page:{uuid4()}'
+            task = db.execute(
+                '''SELECT tasks.*, conversations.repository, conversations.channel,
+                          conversations.number, conversations.is_pull_request
+                   FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+                   WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
+                (task_action[1], json.dumps(handler.server.repositories)),
+            ).fetchone()
+            if task is None:
+                handler.respond_json(404)
+                return
+            if (action == 'close' and task['channel'] != 'page') or (
+                action != 'close' and task['closed_at'] is not None
+            ):
+                handler.respond_json(409)
+                return
+            repository = task['repository']
+            conversation = task['conversation_url']
             if action == 'approve':
                 if task['approval'] == 'at_pr':
                     handler.respond_json(409)
@@ -438,22 +435,19 @@ def write_task(handler, task_action):
                 if not isinstance(body, str) or not body.strip() or len(body) > 10_000:
                     handler.respond_json(400)
                     return
-                title = (
-                    next(line.strip() for line in body.splitlines() if line.strip())[:80] if action == 'request' else ''
-                )
                 event = Event(
                     identity=f'page:{uuid4()}',
-                    kind='page_request' if action == 'request' else 'page_message',
+                    kind='page_message',
                     external_id=0,
                     repository=repository,
-                    number=None if action == 'request' else task['number'],
+                    number=task['number'],
                     conversation_url=conversation,
-                    is_pull_request=None if action == 'request' else task['is_pull_request'],
+                    is_pull_request=task['is_pull_request'],
                     author=login,
-                    title=title,
+                    title='',
                     body=body,
                     created_at=datetime.now(UTC).isoformat(),
-                    channel='page' if action == 'request' else task['channel'],
+                    channel=task['channel'],
                 )
                 save_event(db, event, 'candidate', None)
     except BBError:
@@ -466,7 +460,44 @@ def write_task(handler, task_action):
         handler.respond_json(500)
         return
     handler.server.wake.set()
-    handler.respond_json(201 if action == 'request' else 200, {'ok': True})
+    handler.respond_json(200, {'ok': True})
+
+
+def write_conversation(handler):
+    try:
+        with closing(connect(handler.server.database)) as db, db:
+            request = write_request(db, handler, body_limit=128_000)
+            if request is None:
+                return
+            login, data = request
+            body, repository = data.get('body'), data.get('repository')
+            if not isinstance(body, str) or not 1 <= len(body) <= 10_000:
+                handler.respond_json(400)
+                return
+            if repository is not None and (
+                not isinstance(repository, str) or repository.casefold() not in handler.server.repositories
+            ):
+                handler.respond_json(400)
+                return
+            if handler.server.policy != 'router':
+                handler.respond_json(409)
+                return
+            db.execute(
+                """INSERT INTO conversation_messages (id, login, speaker, text, repository, created_at, state)
+                   VALUES (?, ?, 'person', ?, ?, ?, 'pending')""",
+                (
+                    str(uuid4()),
+                    login.casefold(),
+                    body,
+                    repository.casefold() if repository is not None else None,
+                    datetime.now(UTC).isoformat(),
+                ),
+            )
+    except sqlite3.Error:
+        handler.respond_json(500)
+        return
+    handler.server.wake.set()
+    handler.respond_json(201, {'ok': True})
 
 
 def write(handler):
@@ -476,7 +507,10 @@ def write(handler):
         write_thread(handler, thread_action)
         return
     task_action = re.fullmatch(r'/api/tasks/([^/]+)/(messages|close|plans/([1-9][0-9]*)/approve)', path)
-    if handler.command == 'POST' and (path == '/api/requests' or task_action):
+    if handler.command == 'POST' and path == '/api/conversation/messages':
+        write_conversation(handler)
+        return
+    if handler.command == 'POST' and task_action:
         write_task(handler, task_action)
         return
     subject = re.fullmatch(r'/api/memory/subjects/([^/]+)/([^/]+)/([a-z0-9-]+)(/restore)?', path)

@@ -22,7 +22,19 @@ BODY_LIMIT = 5_000_000
 
 
 class WebhookServer(ThreadingHTTPServer):
-    def __init__(self, port, database, repositories, secret, wake, allowed_authors=(), agent_login=''):
+    def __init__(
+        self,
+        port,
+        database,
+        repositories,
+        secret,
+        wake,
+        allowed_authors=(),
+        agent_login='',
+        *,
+        policy='explicit',
+        router=None,
+    ):
         self.database = database
         self.repositories = tuple(name.casefold() for name in repositories)
         self.secret = secret.encode()
@@ -33,6 +45,8 @@ class WebhookServer(ThreadingHTTPServer):
         self.allowed_authors = allowed_authors
         self.agent_login = agent_login
         self.wake = wake
+        self.policy = policy
+        self.router = router
         db = connect(database)
         db.close()
         super().__init__(("", port), WebhookHandler)

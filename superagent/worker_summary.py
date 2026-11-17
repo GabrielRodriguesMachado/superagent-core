@@ -33,8 +33,9 @@ def daily_calls(db, repository, day):
          WHERE lower(repository) = ? AND substr(attempted_at, 1, 10) = ?) +
         (SELECT COUNT(*) FROM memory_calls JOIN tasks ON tasks.id = memory_calls.task_id
          JOIN conversations ON conversation_url = url
-         WHERE lower(repository) = ? AND substr(attempted_at, 1, 10) = ?)""",
-        (repository, day, repository, day, repository, day, repository, day),
+         WHERE lower(repository) = ? AND substr(attempted_at, 1, 10) = ?) +
+        (SELECT COUNT(*) FROM conversation_messages WHERE budget_repository = ? AND substr(attempted_at, 1, 10) = ?)""",
+        (repository, day, repository, day, repository, day, repository, day, repository, day),
     ).fetchone()[0]
 
 

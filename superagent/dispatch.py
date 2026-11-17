@@ -33,8 +33,9 @@ def create_tasks(db, config: Config) -> int:
             decision = db.execute(
                 '''SELECT router_decisions.memory FROM router_decisions
                    JOIN router_decision_events ON decision_id = router_decisions.id
-                   WHERE trigger_id = ? AND action = 'start_task' ''',
-                (trigger['identity'],),
+                   WHERE trigger_id = ? AND action = 'start_task'
+                   UNION ALL SELECT memory FROM conversation_links WHERE trigger_id = ? ''',
+                (trigger['identity'], trigger['identity']),
             ).fetchone()
             memory = []
             if decision:

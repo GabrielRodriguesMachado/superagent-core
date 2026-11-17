@@ -134,6 +134,8 @@ def run(
                     wake,
                     config.allowed_authors,
                     config.agent_login,
+                    policy=config.policy,
+                    router=config.router,
                 )
                 thread = server.start()
             except (OSError, sqlite3.Error):
@@ -328,7 +330,10 @@ def main(argv=None) -> int:
         ):
             return 1
         if args.command == "route" and (
-            result.get("conversations_failed") or result.get("summaries_failed") or result.get("memory_failed")
+            result.get("conversations_failed")
+            or result.get("messages_failed")
+            or result.get("summaries_failed")
+            or result.get("memory_failed")
         ):
             return 1
         return 0
