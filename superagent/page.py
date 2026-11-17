@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .auth import session_login
+from .bb import BBError
 from .config import SuperagentError
 from .github import Event
 from .notes import SUBJECT_LIMITS
@@ -352,6 +353,9 @@ def write_task(handler, task_action):
                     channel='page',
                 )
                 save_event(db, event, 'candidate', None)
+    except BBError:
+        handler.respond_json(502)
+        return
     except SuperagentError:
         handler.respond_json(409)
         return

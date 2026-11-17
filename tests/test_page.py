@@ -794,6 +794,15 @@ def test_task_approval(page_plan_task, page_api, database, config, fake_bb):
     accepted = rows(database, 'effects')
     assert request(path + '/2/approve', method='POST', data={})[0] == 200
     assert rows(database, 'effects') == accepted
+    with closing(connect(database)) as db, db:
+        db.execute(
+            '''INSERT INTO plan_revisions (task_id, revision, interaction_id, plan)
+               VALUES (?, 3, 'plan-3', 'Novo plano')''',
+            (page_plan_task,),
+        )
+    fake_bb.configure(list={'raw': 'unavailable'})
+    assert request(path + '/3/approve', method='POST', data={}) == (502, {'error': 'Bad Gateway'})
+    assert rows(database, 'effects') == accepted
 
 
 def test_task_close(page_task, page_api, database, fake_github):

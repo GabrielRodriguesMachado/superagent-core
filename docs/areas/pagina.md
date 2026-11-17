@@ -200,6 +200,7 @@ Tarefa encerrada ou do canal `github` retorna 409. Texto inválido retorna 400.
 Recebe um objeto JSON, que pode ser vazio. Usa a mesma aprovação do comando `approve`, com o login da sessão como aprovador.
 Somente a revisão mais recente pode ser aprovada. Repetir a chamada responde 200 e não cria outro efeito.
 Revisão antiga, tarefa `at_pr`, encerrada ou do canal `github` retorna 409.
+Se a aprovação lançar `BBError`, a rota responde 502.
 
 ### POST /api/tasks/<id>/close
 
