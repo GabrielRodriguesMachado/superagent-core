@@ -2,8 +2,8 @@
 
 ## Para que serve
 
-Duas avaliações medem o comportamento antes de uma mudança: a da triagem, que chama o modelo e custa dinheiro,
-e a da busca de tarefas relacionadas, que só lê um banco.
+As avaliações de triagem de issues e de decisão de mensagens chamam o modelo e custam dinheiro.
+A avaliação da busca de tarefas relacionadas só lê um banco.
 
 ## Como funciona hoje
 
@@ -95,10 +95,70 @@ O comando abre o banco somente para leitura, sem rede ou modelo, e busca entre t
 A saída é um JSON em uma linha: `cases` conta todos os casos; `hits`, os casos com alguma issue esperada entre os três resultados;
 `skipped`, os casos sem tarefa no banco; `misses` lista `issue`, `expected` e `received` de cada caso avaliado sem acerto.
 
+### Avaliação da decisão de mensagens
+
+`evals/conversa/run.py` chama `router_agent.decide_message` e `message_router.validate_message_decision`.
+Cada chamada avalia uma mensagem com seu contexto, mesmo quando a decisão propõe várias tarefas.
+O executor não executa decisões, não publica conteúdo e não acessa o banco do núcleo.
+A rodada paga fica fora do pytest e do CI. Os testes usam uma decisão simulada e três exemplos sintéticos.
+Não há arquivo de casos reais nesse conjunto.
+
+Cada linha JSONL exige `id` único, `tags`, `context`, `acceptable` e `note`.
+`acceptable` lista ações aceitas entre `new`, `join`, `follow`, `answer`, `ask` e `none`.
+`expected_task`, opcional, identifica a tarefa esperada em `join` ou `follow`.
+`expected_repositories`, opcional, lista os repositórios esperados nas tarefas de `new`.
+
+O contexto segue o contrato da [decisão de mensagens](triagem.md#decisão-de-mensagens-soltas).
+No JSONL, `history` é uma lista de trocas anteriores a `recent`, com `speaker` e `text`.
+`objects` é um dicionário de objetos por ID; cada objeto contém `id` igual à chave.
+O executor adapta esses campos para as interfaces de leitura do agente.
+`recall` também encontra as tarefas de `open_tasks`; objetos explícitos prevalecem quando o ID se repete.
+A busca usa tarefas de `open_tasks` e objetos `task:ID` dos repositórios configurados.
+Ela consulta título, pedido e `last_summary` opcional, usando a busca textual do núcleo, com até cinco resultados.
+Objetos de tarefa exigem `repository` e `state`; campos ausentes usam os dados de `open_tasks`, quando disponíveis.
+Sem título ou pedido em nenhuma fonte, a busca usa texto vazio nesses campos.
+
+Execute com um diretório de saída novo e a credencial do provedor no ambiente:
+
+```sh
+uv run --frozen --all-groups python -m evals.conversa.run \
+  --cases evals/conversa/examples.jsonl --model anthropic:claude-haiku-5-5 \
+  --repetitions 3 --recent 5 --output eval-results/conversa-1
+```
+
+O modelo é informado pelo chamador; o executor não altera a configuração do router.
+`--repetitions` exige inteiro positivo e tem padrão 3.
+`--recent N` aceita de 0 a 20, com padrão 20, e mantém as N trocas mais recentes em ordem.
+As trocas retiradas passam para `history`, antes das trocas mantidas; a ferramenta devolve até 20 anteriores à janela resultante.
+O executor valida os casos antes de chamar o modelo e não sobrescreve resultados existentes.
+O alvo Docker `tests` inclui o executor e os exemplos; `app` não inclui `evals/`.
+
+`results.jsonl` registra caso, repetição, decisão validada, resultado, erro, tokens, duração e indicadores de acerto.
+`summary.json` registra parâmetros, medidas gerais e medidas por tag; uma tag repetida no caso conta apenas uma vez.
+
+| Medida | Significado |
+| --- | --- |
+| `accepted_action` | Chamadas cuja ação válida está em `acceptable`. |
+| `wrong_task` | `join` ou `follow` válido com tarefa diferente de `expected_task`, quando informado. |
+| `wrong_repository` | `new` válido com repositórios diferentes de `expected_repositories`, quando informado. |
+| `invalid` | Saídas recusadas pelo esquema ou pelo validador. |
+| `failed` | Falhas de execução, registradas somente pelo nome da classe da exceção. |
+| `correct` | Ação aceita, sem divergência de tarefa nem de repositório. |
+| `mean_input_tokens`, `mean_output_tokens` | Média dos consumos conhecidos; nulo quando não há consumo disponível. |
+| `mean_duration_seconds` | Duração média das chamadas, incluindo falhas. |
+| `calls_without_usage` | Chamadas sem informação completa de consumo. |
+
+A comparação de repositórios ignora maiúsculas e ordem, mas preserva a quantidade de tarefas por repositório.
+Uma tarefa ausente de `open_tasks` ou um repositório proibido gera `invalid`; divergências entre destinos válidos usam os indicadores específicos.
+Uma ação aceita com tarefa ou repositório divergente continua contando em `accepted_action`, mas não em `correct`.
+Uma rodada completa retorna 0, mesmo com decisões incorretas; erros de arquivo ou argumentos retornam 1.
+Os resultados medem ação e destino, sem julgar a qualidade do texto nem acrescentar um modelo avaliador.
+
 ## Configuração
 
 A avaliação da triagem recebe `--cases`, `--model`, `--repetitions` e `--output`, e lê `ANTHROPIC_API_KEY` do ambiente.
 A avaliação da busca recebe `--database` e `--cases`.
+A avaliação de mensagens recebe `--cases`, `--model`, `--repetitions`, `--recent` e `--output`.
 
 ## Falhas e limites
 
@@ -112,3 +172,5 @@ O executor não calcula dólar, pois não lê a configuração do núcleo.
 - `evals/triagem/run.py`, `evals/triagem/cases.jsonl` e `evals/triagem/examples.jsonl`: avaliação da triagem.
 - `evals/trilha/run.py` e `evals/trilha/cases.jsonl`: avaliação da busca.
 - `tests/test_triage_eval.py` e `tests/test_trilha_eval.py`: testes dos executores.
+- `evals/conversa/run.py` e `evals/conversa/examples.jsonl`: avaliação de mensagens e exemplos sintéticos.
+- `tests/test_message_router.py`: validação de mensagens, executor simulado e contraprova do esquema da triagem.

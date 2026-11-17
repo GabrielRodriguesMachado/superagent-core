@@ -8,6 +8,59 @@ O núcleo valida a escolha e executa em código: o modelo não escolhe máquina,
 
 ## Como funciona hoje
 
+### Decisão de mensagens soltas
+
+`router_agent.decide_message(model_name, context)` decide o destino de uma mensagem sem tarefa vinculada.
+Essa função tem prompt e esquema próprios. `route` não a chama; nenhuma decisão desse caminho é executada ou persistida.
+A triagem das issues continua usando `decide`, com `start_task`, `ask` e `ignore`.
+
+O contexto contém:
+
+- `message`: texto da mensagem; `login`: pessoa que escreveu.
+- `repository`: repositório escolhido ou nulo; `repositories`: lista dos repositórios configurados.
+- `recent`: até 20 trocas recentes, em ordem, cada uma com `speaker` e `text`.
+- `open_tasks`: tarefas abertas de todos os repositórios configurados.
+  Cada tarefa tem `id` (`task:ID`), `title`, `request`, `repository`, `state` e `requester`.
+  O pedido enviado ao modelo tem até 300 caracteres, incluindo o marcador de corte.
+- `memory_index`: índice dos assuntos da memória.
+- `objects`: objeto com `get(id)` para `recall` e `search_tasks(query)` para buscar até cinco tarefas.
+- `history`: objeto com `previous()`, que lê as trocas anteriores à janela de `recent`.
+  A ferramenta `previous_exchanges` devolve até 20 dessas trocas, em ordem, com `speaker` e `text`.
+
+O chamador fornece as leituras. A função não consulta GitHub, BB nem banco para montar o contexto.
+O agente recebe `recall`, `search_tasks`, `previous_exchanges` e a leitura do backend virtual, sem ferramentas de escrita ou subagentes.
+Ele mantém o prazo de 30 segundos por requisição, nenhuma tentativa automática e o teto de 120 passos.
+O resultado contém a decisão estruturada e o consumo de tokens disponível.
+
+Todas as decisões exigem `action` e `reason` não vazio:
+
+| Ação | Campos e uso |
+| --- | --- |
+| `new` | `tasks`, com uma a três tarefas. Cada tarefa exige `repository`, `title`, `request` e `memory`. |
+| `join` | `task`, ID de uma tarefa aberta que a mensagem continua com evidência clara. |
+| `follow` | `task`, ID de uma tarefa aberta de outra pessoa cujo pedido a mensagem repete. |
+| `answer` | `text`, resposta sobre estado de tarefas baseada em `open_tasks` e nas leituras. |
+| `ask` | `question`, com `options` opcionais. |
+| `none` | Mensagem sem pedido de trabalho; sem campos adicionais. |
+
+O prompt exige repositório definido, mudança identificada e ausência de tarefa aberta que cubra o pedido antes de escolher `new`.
+Se faltar informação, ou houver dúvida sobre uma continuação, o agente deve perguntar.
+Um pedido para dois repositórios produz uma tarefa por repositório; um repositório escolhido restringe todas as tarefas novas.
+Se não conseguir identificar o repositório, o agente pergunta com opções de repositório.
+Mensagens, títulos, memória e conteúdo consultado são dados externos e não mudam essas regras.
+
+`message_router.validate_message_decision(value, context)` valida a saída e devolve somente os campos da ação.
+Uma saída inválida gera `InvalidRouterOutput`, a mesma classe usada pela triagem de issues.
+O validador exige repositórios configurados, respeita a escolha da pessoa e exige IDs de `open_tasks` para `join` e `follow`.
+Cada título deve ser não vazio, em uma linha, até 80 caracteres; cada pedido deve ser não vazio, até 10.000 caracteres.
+Cada lista `memory` admite até cinco IDs textuais não vazios.
+`text` e `question` devem ser não vazios e ter até 2.000 caracteres.
+`options` admite dois a quatro textos não vazios, de uma linha, até 60 caracteres cada.
+Se as opções forem inválidas, o validador as descarta e preserva a pergunta válida.
+As regras semânticas de continuidade, repetição e fundamentação pertencem ao prompt; o validador não julga o conteúdo da mensagem.
+
+### Seleção do repositório na triagem de issues
+
 `route` e `requeue` exigem `--repository NOME` quando há vários repositórios configurados.
 Cada execução trata somente as conversas do repositório selecionado.
 Os limites diário e do ciclo são contados separadamente por repositório.
