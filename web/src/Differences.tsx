@@ -154,8 +154,8 @@ export function Differences({
   before,
   after,
 }: {
-  before?: SubjectVersion;
-  after: SubjectVersion;
+  before?: Pick<SubjectVersion, "title" | "description" | "state">;
+  after: Pick<SubjectVersion, "title" | "description" | "state">;
 }) {
   if (!before)
     return (

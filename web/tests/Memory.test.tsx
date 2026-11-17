@@ -49,10 +49,12 @@ const indexItem = (value: SubjectPart) => ({
 type Reply = { body: unknown; status?: number };
 
 function mockApi(replies: Record<string, Reply>) {
-  const fetch = vi.fn(async (url: string) => {
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/me")
       return new Response(JSON.stringify({ login: "ana" }));
-    const reply = replies[url];
+    const reply =
+      replies[`${init?.method ?? "GET"} ${url}`] ??
+      (init?.method ? undefined : replies[url]);
     if (!reply) throw new Error(`Leitura inesperada: ${url}`);
     return new Response(JSON.stringify(reply.body), {
       status: reply.status ?? 200,
@@ -222,6 +224,8 @@ test("Parte e versões: frases, leitura sob demanda, diferenças e remoção", a
     state:
       "Frase mantida. Outra frase igual. O serviço usa tokens antigos. Exclusão definitiva.",
     removed: false,
+    author: null,
+    reason: null,
   };
   const after: SubjectVersion = {
     ...before,
@@ -238,6 +242,8 @@ test("Parte e versões: frases, leitura sob demanda, diferenças e remoção", a
     evidence: null,
     written_at: "2026-11-18T12:00:00Z",
     removed: true,
+    author: "ana",
+    reason: "Parte sem uso.",
   };
   const versionsUrl = "/api/memory/subjects/time/projeto/servicos/versions";
   const fetch = mockApi({
@@ -442,4 +448,440 @@ test("Busca: endereço com porcentagem inválida preserva o texto e consulta a A
       .map(([url]) => url)
       .filter((url) => url.startsWith("/api/search")),
   ).toEqual(["/api/search?q=100%25"]);
+});
+
+const partUrl = "/api/memory/subjects/time/projeto/servicos";
+const currentUrl = "/api/memory/subjects/servicos";
+const versionsUrl = `${partUrl}/versions`;
+const version: SubjectVersion = {
+  title: part.title,
+  description: part.description,
+  state: part.state,
+  evidence: part.evidence,
+  written_at: part.written_at,
+  removed: false,
+  author: null,
+  reason: null,
+};
+const changeField = (name: string, value: string) =>
+  fireEvent.change(screen.getByRole("textbox", { name }), {
+    target: { value },
+  });
+
+async function openEditor() {
+  navigate("#/a/servicos/time%2Fprojeto");
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+}
+
+test("Salvar: motivo, limites, prévia e campos enviados com a base lida", async () => {
+  const replies: Record<string, Reply> = {
+    [currentUrl]: { body: [part] },
+    [`PUT ${partUrl}`]: { body: { ok: true } },
+  };
+  const fetch = mockApi(replies);
+  await openEditor();
+  const save = screen.getByRole("button", { name: "Salvar" });
+  expect(screen.getByRole("textbox", { name: "Estado" })).toHaveValue(
+    part.state,
+  );
+  expect(save).toBeDisabled();
+  changeField("Motivo", "Corrigir a descrição.");
+  expect(save).toBeDisabled();
+  changeField("Título", "Título corrigido");
+  changeField("Motivo", " ");
+  expect(save).toBeDisabled();
+  changeField("Motivo", "Corrigir a descrição.");
+  expect(save).toBeEnabled();
+  for (const [field, limit, valid] of [
+    ["Título", 80, "Título corrigido"],
+    ["Descrição", 200, "Descrição corrigida."],
+    ["Estado", 1000, "Estado corrigido inteiro."],
+    ["Motivo", 200, "Corrigir a descrição."],
+  ] as const) {
+    changeField(field, "a".repeat(limit + 1));
+    expect(screen.getByText(`${limit + 1} / ${limit}`)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    changeField(field, valid);
+  }
+  const preview = within(screen.getByRole("region", { name: "Prévia" }));
+  expect(
+    preview.getByText("Estado corrigido inteiro.").closest(".diff-line"),
+  ).toHaveTextContent("+Estado corrigido inteiro.");
+  replies[currentUrl] = {
+    body: [
+      {
+        ...part,
+        title: "Título corrigido",
+        state: "Estado corrigido inteiro.",
+        versions: 5,
+      },
+    ],
+  };
+  fireEvent.click(save);
+  await screen.findByRole("heading", { name: "Título corrigido" });
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(partUrl);
+  expect(writes[0][1]?.headers).toEqual({ "Content-Type": "application/json" });
+  expect(JSON.parse(writes[0][1]!.body as string)).toEqual({
+    title: "Título corrigido",
+    description: "Descrição corrigida.",
+    state: "Estado corrigido inteiro.",
+    reason: "Corrigir a descrição.",
+    base: 4,
+  });
+  expect(
+    screen.queryByRole("form", { name: "Editar parte" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText("Versões (5)")).toBeInTheDocument();
+});
+
+test("Conflito: preserva o formulário e permite consultar a versão nova", async () => {
+  const replies: Record<string, Reply> = {
+    [currentUrl]: { body: [part] },
+    [`PUT ${partUrl}`]: { status: 409, body: {} },
+    [versionsUrl]: {
+      body: Array.from({ length: 5 }, () => ({
+        ...version,
+        state: "Texto de outra pessoa.",
+      })),
+    },
+  };
+  const fetch = mockApi(replies);
+  await openEditor();
+  changeField("Estado", "Meu rascunho inteiro.");
+  changeField("Motivo", "Corrigir informação.");
+  fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+  await screen.findByText("A parte mudou enquanto você editava.");
+  expect(screen.getByRole("textbox", { name: "Estado" })).toHaveValue(
+    "Meu rascunho inteiro.",
+  );
+  expect(screen.getByRole("textbox", { name: "Motivo" })).toHaveValue(
+    "Corrigir informação.",
+  );
+  replies[currentUrl] = {
+    body: [{ ...part, state: "Texto de outra pessoa.", versions: 5 }],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Ver a versão nova" }));
+  await screen.findByText("Versões (5)");
+  expect(screen.getByRole("textbox", { name: "Estado" })).toHaveValue(
+    "Meu rascunho inteiro.",
+  );
+  const preview = within(screen.getByRole("region", { name: "Prévia" }));
+  expect(preview.getByText("Texto de outra pessoa.")).toBeInTheDocument();
+  expect(preview.getByText("Meu rascunho inteiro.")).toBeInTheDocument();
+  expect(
+    fetch.mock.calls.filter(([, init]) => init?.method === "PUT"),
+  ).toHaveLength(1);
+  replies[`PUT ${partUrl}`] = { body: { ok: true } };
+  replies[currentUrl] = {
+    body: [{ ...part, state: "Meu rascunho inteiro.", versions: 6 }],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+  await screen.findByText("Versões (6)");
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
+  expect(JSON.parse(writes[1][1]!.body as string)).toMatchObject({
+    base: 5,
+    state: "Meu rascunho inteiro.",
+    reason: "Corrigir informação.",
+  });
+});
+
+test("Histórico: mostra login e motivo humanos ou agente de notas", async () => {
+  mockApi({
+    [currentUrl]: { body: [{ ...part, versions: 2 }] },
+    [versionsUrl]: {
+      body: [
+        version,
+        { ...version, author: "bia", reason: "Corrigir o contrato." },
+      ],
+    },
+  });
+  navigate("#/a/servicos/time%2Fprojeto");
+  render(<App />);
+  openDetails((await screen.findByText("Versões (2)")).closest("details")!);
+  const human = (await screen.findByText("Versão 2")).closest("details")!;
+  openDetails(human);
+  expect(within(human).getByText("bia")).toBeInTheDocument();
+  expect(within(human).getByText("Corrigir o contrato.")).toBeInTheDocument();
+  expect(within(human).queryByText("agente de notas")).not.toBeInTheDocument();
+  const agent = screen.getByText("Versão 1").closest("details")!;
+  openDetails(agent);
+  expect(within(agent).getByText("agente de notas")).toBeInTheDocument();
+  expect(
+    within(agent).queryByText("Corrigir o contrato."),
+  ).not.toBeInTheDocument();
+});
+
+test("Restaurar: envia versão, motivo e base; oculta ação na atual e na remoção", async () => {
+  const replies = {
+    [currentUrl]: { body: [{ ...part, versions: 3 }] },
+    [versionsUrl]: {
+      body: [
+        version,
+        {
+          ...version,
+          removed: true,
+          title: null,
+          description: null,
+          state: null,
+        },
+        version,
+      ],
+    },
+    [`POST ${partUrl}/restore`]: { body: { ok: true } },
+  };
+  const fetch = mockApi(replies);
+  navigate("#/a/servicos/time%2Fprojeto");
+  render(<App />);
+  openDetails((await screen.findByText("Versões (3)")).closest("details")!);
+  await screen.findByText("Versão 3");
+  for (const number of [1, 2, 3])
+    openDetails(screen.getByText(`Versão ${number}`).closest("details")!);
+  expect(
+    within(screen.getByText("Versão 3").closest("details")!).queryByRole(
+      "button",
+    ),
+  ).not.toBeInTheDocument();
+  expect(
+    within(screen.getByText("Versão 2").closest("details")!).queryByRole(
+      "button",
+    ),
+  ).not.toBeInTheDocument();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Restaurar esta versão" }),
+  );
+  const restore = screen.getByRole("button", {
+    name: "Restaurar",
+  });
+  expect(restore).toBeDisabled();
+  changeField("Motivo", "Retomar o conteúdo correto.");
+  replies[currentUrl] = { body: [{ ...part, versions: 4 }] };
+  fireEvent.click(restore);
+  await screen.findByText("Versões (4)");
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(`${partUrl}/restore`);
+  expect(JSON.parse(writes[0][1]!.body as string)).toEqual({
+    version: 1,
+    reason: "Retomar o conteúdo correto.",
+    base: 3,
+  });
+});
+
+test("Remover: confirmação, motivo, histórico e acesso direto à parte removida", async () => {
+  const removed = {
+    ...version,
+    removed: true,
+    title: null,
+    description: null,
+    state: null,
+    evidence: null,
+    author: "ana",
+    reason: "Parte duplicada.",
+  };
+  const replies: Record<string, Reply> = {
+    [currentUrl]: { body: [part] },
+    [versionsUrl]: { body: [version, version, version, version, removed] },
+    [`DELETE ${partUrl}`]: { body: { ok: true } },
+  };
+  const fetch = mockApi(replies);
+  navigate("#/a/servicos/time%2Fprojeto");
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remover parte" }));
+  expect(
+    screen.getByText(
+      "Confirma a remoção desta parte? O histórico será preservado.",
+    ),
+  ).toBeInTheDocument();
+  const confirm = screen.getByRole("button", { name: "Confirmar remoção" });
+  expect(confirm).toBeDisabled();
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(
+    false,
+  );
+  changeField("Motivo", "Parte duplicada.");
+  replies[currentUrl] = { status: 404, body: {} };
+  fireEvent.click(confirm);
+  await screen.findByRole("heading", {
+    name: "Esta parte foi removida por ana",
+  });
+  const writes = fetch.mock.calls.filter(
+    ([, init]) => init?.method === "DELETE",
+  );
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(partUrl);
+  expect(JSON.parse(writes[0][1]!.body as string)).toEqual({
+    reason: "Parte duplicada.",
+    base: 4,
+  });
+  const heading = screen.getByRole("heading", {
+    name: "Esta parte foi removida por ana",
+  });
+  expect(
+    within(heading.parentElement!).getByText("Parte duplicada."),
+  ).toBeInTheDocument();
+  expect(heading.parentElement!.querySelector("time")).toHaveAttribute(
+    "datetime",
+    part.written_at,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Editar" }),
+  ).not.toBeInTheDocument();
+  const previous = screen.getByText("Versão 4").closest("details")!;
+  openDetails(previous);
+  expect(
+    within(previous).getByRole("button", { name: "Restaurar" }),
+  ).toBeInTheDocument();
+  for (const response of [
+    { status: 404, body: {} },
+    { body: [{ ...part, repository: "time/outro" }] },
+  ]) {
+    cleanup();
+    navigate("#/a/servicos/time%2Fprojeto");
+    mockApi({ ...replies, [currentUrl]: response });
+    render(<App />);
+    const removedHeading = await screen.findByRole("heading", {
+      name: "Esta parte foi removida por ana",
+    });
+    expect(
+      within(removedHeading.parentElement!).getByText("Parte duplicada."),
+    ).toBeInTheDocument();
+  }
+  cleanup();
+  navigate("#/a/servicos/time%2Fprojeto");
+  replies[currentUrl] = { body: [part] };
+  replies[`DELETE ${partUrl}`] = { status: 409, body: {} };
+  const conflictFetch = mockApi(replies);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remover parte" }));
+  changeField("Motivo", "Parte duplicada.");
+  expect(
+    screen.getByRole("button", { name: "Confirmar remoção" }),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar remoção" }));
+  await screen.findByText("A parte mudou enquanto você editava.");
+  replies[currentUrl] = { status: 404, body: {} };
+  fireEvent.click(screen.getByRole("button", { name: "Ver a versão nova" }));
+  await screen.findByRole("heading", {
+    name: "Esta parte foi removida por ana",
+  });
+  expect(screen.getByRole("textbox", { name: "Motivo" })).toHaveValue(
+    "Parte duplicada.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Confirmar remoção" }),
+  ).toBeDisabled();
+  expect(
+    screen.queryByRole("button", { name: "Remover parte" }),
+  ).not.toBeInTheDocument();
+  fireEvent.submit(screen.getByRole("form", { name: "Remover parte" }));
+  expect(
+    conflictFetch.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+  ).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  const restorable = screen.getByText("Versão 4").closest("details")!;
+  openDetails(restorable);
+  fireEvent.click(
+    within(restorable).getByRole("button", { name: "Restaurar" }),
+  );
+  changeField("Motivo", "Recuperar a parte.");
+  expect(
+    within(screen.getByRole("form", { name: "Restaurar versão" })).getByRole(
+      "button",
+      { name: "Restaurar" },
+    ),
+  ).toBeEnabled();
+});
+
+test("Início: marca somente partes que reescreveram uma correção de pessoa", async () => {
+  mockApi({
+    "/api/tasks": { body: [] },
+    "/api/memory/rounds/last": {
+      body: {
+        at: part.written_at,
+        records: 0,
+        parts: [
+          {
+            repository,
+            slug: "corrigida",
+            title: "Parte corrigida",
+            new: false,
+            overwrote_person: true,
+          },
+          {
+            repository,
+            slug: "nova",
+            title: "Parte nova",
+            new: true,
+            overwrote_person: false,
+          },
+          {
+            repository,
+            slug: "removida",
+            title: null,
+            new: false,
+            overwrote_person: true,
+          },
+        ],
+      },
+    },
+    [currentUrl]: { status: 404, body: {} },
+    "/api/memory/records": { body: [] },
+  });
+  render(<App />);
+  const block = within(
+    await screen.findByRole("region", {
+      name: "Última rodada do agente de notas",
+    }),
+  );
+  const changed = (
+    await block.findByRole("link", { name: /Parte corrigida/ })
+  ).closest("li")!;
+  expect(
+    within(changed).getByText("reescreveu uma correção de pessoa"),
+  ).toBeInTheDocument();
+  const added = block.getByRole("link", { name: /Parte nova/ }).closest("li")!;
+  expect(
+    within(added).queryByText("reescreveu uma correção de pessoa"),
+  ).not.toBeInTheDocument();
+  expect(
+    within(
+      block.getByText("removida", { selector: "div" }).closest("li")!,
+    ).getByText("reescreveu uma correção de pessoa"),
+  ).toBeInTheDocument();
+});
+
+test("Textos: telas carregam em português do Brasil", async () => {
+  for (const [hash, endpoint] of [
+    ["#/", "/api/memory/rounds/last"],
+    ["#/tarefas", "/api/tasks"],
+    ["#/t/t1", "/api/tasks/t1"],
+    ["#/assuntos", "/api/memory/index"],
+    ["#/a/servicos/time%2Fprojeto", currentUrl],
+    ["#/a/servicos/time%2Fprojeto", versionsUrl],
+    ["#/fichas", "/api/memory/records"],
+    ["#/f/time/projeto/12", "/api/memory/records/time/projeto/12"],
+    ["#/busca/contrato", "/api/search?q=contrato"],
+    ["#/", "/api/me"],
+  ]) {
+    cleanup();
+    navigate(hash);
+    const fetch = vi.fn((url: string) =>
+      url === "/api/me" && endpoint !== "/api/me"
+        ? Promise.resolve(new Response(JSON.stringify({ login: "ana" })))
+        : url === currentUrl && endpoint === versionsUrl
+          ? Promise.resolve(new Response("{}", { status: 404 }))
+          : new Promise<Response>(() => {}),
+    );
+    vi.stubGlobal("fetch", fetch);
+    render(<App />);
+    await waitFor(() =>
+      expect(fetch.mock.calls.some(([url]) => url === endpoint)).toBe(true),
+    );
+    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+    for (const status of screen.getAllByRole("status"))
+      expect(status).toHaveTextContent("Carregando…");
+    expect(screen.queryByText("A carregar…")).not.toBeInTheDocument();
+  }
 });
