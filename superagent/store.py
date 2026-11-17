@@ -1,10 +1,11 @@
 import json
+import re
 import sqlite3
 from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 
 
 SCHEMA_V1 = """
@@ -837,6 +838,54 @@ COMMIT;
 """
 
 
+MIGRATION_V39 = """
+BEGIN IMMEDIATE;
+CREATE TABLE conversations_v39 (
+    url TEXT PRIMARY KEY,
+    repository TEXT NOT NULL,
+    number INTEGER,
+    is_pull_request INTEGER CHECK (is_pull_request IN (0, 1)),
+    channel TEXT NOT NULL DEFAULT 'github' CHECK (channel IN ('github', 'page')),
+    CHECK ((channel = 'github' AND number IS NOT NULL) OR
+           (channel = 'page' AND number IS NULL AND is_pull_request IS NULL))
+);
+INSERT INTO conversations_v39 (rowid, url, repository, number, is_pull_request)
+    SELECT rowid, url, repository, number, is_pull_request FROM conversations;
+DROP TABLE conversations;
+ALTER TABLE conversations_v39 RENAME TO conversations;
+CREATE TABLE triggers_v39 (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment', 'pr_comment', 'review_comment', 'review', 'ci_failure', 'pr_conflict', 'page_request', 'page_message')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored', 'router_pending')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline', 'closed', 'plan_approval', 'router_grouped', 'router_ask', 'router_ignore', 'router_invalid', 'unowned_pr')),
+    task_id TEXT REFERENCES tasks(id),
+    path TEXT,
+    line INTEGER,
+    CHECK ((decision IN ('candidate', 'router_pending') AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+INSERT INTO triggers_v39 (rowid, identity, kind, external_id, conversation_url, author, title, body,
+                          created_at, decision, reason, task_id, path, line)
+    SELECT rowid, * FROM triggers ORDER BY rowid;
+DROP TABLE triggers;
+ALTER TABLE triggers_v39 RENAME TO triggers;
+CREATE TABLE page_comments (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id),
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+PRAGMA user_version = 39;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -978,6 +1027,11 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 37
         if version == 37:
             db.executescript(MIGRATION_V38)
+            version = 38
+        if version == 38:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V39)
+            db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db
@@ -987,13 +1041,21 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def save_event(db, event, decision, reason, task_id=None):
-    db.execute(
+    if (event.kind in ('page_request', 'page_message')) != (event.channel == 'page'):
+        raise ValueError('Evento incompatível com o canal da conversa.')
+    if event.channel == 'page' and not re.fullmatch(r'[A-Za-z0-9-]+', event.author):
+        raise ValueError('Evento da página exige login de pessoa.')
+    conversation = db.execute(
         """
-        INSERT INTO conversations VALUES (?, ?, ?, ?)
+        INSERT INTO conversations (url, repository, number, is_pull_request, channel) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(url) DO UPDATE SET is_pull_request = COALESCE(excluded.is_pull_request, conversations.is_pull_request)
+        WHERE conversations.channel = excluded.channel
+        RETURNING channel
     """,
-        (event.conversation_url, event.repository, event.number, event.is_pull_request),
-    )
+        (event.conversation_url, event.repository, event.number, event.is_pull_request, event.channel),
+    ).fetchone()
+    if conversation is None:
+        raise ValueError('Evento incompatível com o canal da conversa.')
     return db.execute(
         """
         INSERT INTO triggers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1064,7 +1126,7 @@ def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
                 task.update(
                     db.execute(
                         """SELECT conversations.number,
-                            (SELECT title FROM triggers WHERE conversation_url = ? AND kind = 'issue'
+                            (SELECT title FROM triggers WHERE conversation_url = ? AND kind IN ('issue', 'page_request')
                              ORDER BY rowid DESC LIMIT 1) AS title
                            FROM conversations WHERE conversations.url = ?""",
                         (task["conversation_url"], task["conversation_url"]),

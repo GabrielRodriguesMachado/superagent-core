@@ -395,6 +395,8 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
         'file_change_approvals',
     )
     expected = {table: rows(path, table) for table in tables}
+    for conversation in expected['conversations']:
+        conversation['channel'] = 'github'
     for plan in expected['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     expected['tasks'][0]['approval'] = 'before_code'

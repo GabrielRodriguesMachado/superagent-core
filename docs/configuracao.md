@@ -11,6 +11,7 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `agent_login` | sim | Conta do agente no GitHub. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `allowed_authors` | sim | Logins que podem entrar pelo GitHub, pedir trabalho, aprovar planos e usar os comandos com `--requester` ou `--approver`. | [Políticas](areas/ingestao-e-webhook.md#políticas) e [página do time](areas/pagina.md) |
 | `approval` | sim | `before_code` ou `at_pr`. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
+| `page_public_url` | não | Endereço público da página, usado no link do fio nos PRs de tarefas `page`. | Abaixo |
 | `[github].policy` | sim | `ignore`, `explicit`, `candidate` ou `router`. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
 | `[watchdog]` | sim | Prazos dos avisos do vigia. | [Vigia](areas/vigia.md#configuração) |
@@ -45,6 +46,14 @@ A API, os índices e as consultas de assuntos e tarefas do router usam esse grup
 ### approval
 
 `approval` é obrigatório, sem valor padrão: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
+
+### page_public_url
+
+A chave opcional `page_public_url` fica na raiz do TOML e aceita um endereço HTTP ou HTTPS, sem query nem fragmento.
+Por exemplo: `page_public_url = "https://time.example"`.
+O núcleo acrescenta `/app/#/t/ID`, usando o identificador da tarefa, e remove a barra final do endereço configurado.
+Sem essa chave, o PR da tarefa `page` não inclui a linha `Fio:`.
+Essa configuração não cria rotas nem altera a autenticação da página.
 
 ### [machines.<nome>]
 

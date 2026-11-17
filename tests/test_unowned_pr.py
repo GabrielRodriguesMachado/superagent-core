@@ -85,7 +85,10 @@ def test_comment_type_is_resolved_once(policy_config, database, metadata):
         feed.issues = [issue(number=12, url=PR_URL, body='corrija', pull_request={})]
     elif metadata == 'database':
         with store.connect(database) as db:
-            db.execute('INSERT INTO conversations VALUES (?, ?, ?, ?)', (PR_URL, 'owner/project', 12, 1))
+            db.execute(
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, ?)',
+                (PR_URL, 'owner/project', 12, 1),
+            )
     feed.comments = [comment(id=i, issue_url=PR_URL, body='corrija') for i in (456, 457)]
     ingest(policy_config, database, clock=lambda: CYCLE, transport=feed.transport)
     assert len(rows(database, 'triggers')) == (3 if metadata == 'batch' else 2)
@@ -259,6 +262,8 @@ def test_v18_preserves_rows_order_and_references(tmp_path):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         assert db.execute('PRAGMA user_version').fetchone()[0] == 17
     before = {table: rows(path, table) for table in tables}
+    for conversation in before['conversations']:
+        conversation['channel'] = 'github'
     for record in before['router_decisions']:
         record['memory'] = '[]'
     for task in before['tasks']:

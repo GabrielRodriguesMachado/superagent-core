@@ -147,6 +147,8 @@ def test_migration_v5_preserves_existing_data(tmp_path):
         )
     tables = ('conversations', 'triggers', 'tasks', 'plan_revisions')
     before = {table: rows(path, table) for table in tables}
+    for conversation in before['conversations']:
+        conversation['channel'] = 'github'
     for revision in before['plan_revisions']:
         revision.update(turn_seq=None, approval_effect_id=None)
     before['tasks'][0]['approval'] = 'before_code'

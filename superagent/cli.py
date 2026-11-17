@@ -65,8 +65,9 @@ def format_tasks(tasks, now):
             details.insert(0, f"aberta há {elapsed(task['created_at'])}; sem parada registrada")
         url = task["conversation_url"].replace("https://api.github.com/repos/", "https://github.com/", 1)
         title = " ".join((task["title"] or "").split()) or "Título não registrado"
+        reference = "Página" if task["number"] is None else f"#{task['number']}"
         groups["Paradas ou aguardando" if stopped else "Em andamento"].append(
-            f"{task['repository']} #{task['number']} — {title} — {'; '.join(details)}\n  {url}"
+            f"{task['repository']} {reference} — {title} — {'; '.join(details)}\n  {url}"
         )
     return "\n\n".join(f"{heading}\n" + "\n".join(lines or ["Nenhuma tarefa."]) for heading, lines in groups.items())
 

@@ -757,6 +757,8 @@ def test_migration_v7_preserves_all_tables(tmp_path):
         'file_change_approvals',
     )
     expected = {table: rows(path, table) for table in tables}
+    for conversation in expected['conversations']:
+        conversation['channel'] = 'github'
     for plan in expected['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     expected['tasks'][0].update(
@@ -1474,6 +1476,7 @@ def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
         assert db.execute('PRAGMA user_version').fetchone()[0] == 22
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
+        before['conversations'] = [(*row, 'github') for row in before['conversations']]
     for _ in range(2):
         with store.connect(path) as db:
             assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION

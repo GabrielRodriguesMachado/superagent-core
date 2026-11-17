@@ -239,6 +239,8 @@ def test_v9_preserves_populated_v8_database(tmp_path):
         'file_change_approvals',
     )
     before = {table: rows(path, table) for table in tables}
+    for conversation in before['conversations']:
+        conversation['channel'] = 'github'
     for task in before['tasks']:
         task['pr_read_pending'] = 0
         task['thread_archived_at'] = None

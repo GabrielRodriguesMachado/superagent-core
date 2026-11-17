@@ -374,6 +374,7 @@ def test_v16_migration_preserves_populated_v15(usage_data, database):
         for table in tables_with_usage:
             db.execute(f'ALTER TABLE {table} DROP COLUMN input_tokens')
             db.execute(f'ALTER TABLE {table} DROP COLUMN output_tokens')
+        db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 15')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {

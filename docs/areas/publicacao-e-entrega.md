@@ -50,8 +50,8 @@ O BB fornece a autenticação dedicada; o núcleo não coloca o token no comando
 Se HEAD mudou desde a preparação, o efeito fica `uncertain` antes do push.
 O prazo local das chamadas ao BB permanece em 30 segundos; um prazo esgotado exige conferência.
 
-O PR usa a branch da worktree como `head`, a branch padrão como `base` e o título da issue.
-Seu corpo contém `Closes #<n>` e a identificação do Superagent.
+O PR usa a branch da worktree como `head`, a branch padrão como `base` e o título do pedido.
+No canal `github`, seu corpo contém `Closes #<n>` e a identificação do Superagent.
 Em `before_code`, também contém o plano aprovado.
 Em `at_pr`, informa que o Superagent abriu o PR sem aprovação prévia de plano e que a revisão do PR é a aprovação.
 Se a tarefa começou por comentário, a ingestão precisa registrar o título da issue antes da entrega.
@@ -66,6 +66,22 @@ Cada efeito posterior espera o anterior ficar `accepted`.
 O número do PR é gravado com seu recibo. O último commit entregue é gravado com o recibo do comentário final.
 O núcleo não mantém transação de escrita durante chamadas externas.
 Falhas e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
+
+### Entrega do canal da página
+
+O PR de uma tarefa `page` não contém `Closes #N`.
+Sua descrição contém, nesta ordem:
+
+1. `Pedido de @LOGIN pela página do time:`, com o autor do pedido original.
+2. O corpo original, limitado aos primeiros 2.000 caracteres e formatado como citação.
+3. O plano aprovado; em `at_pr`, a frase sobre abertura sem aprovação prévia e aprovação pela revisão do PR.
+4. `Fio: ENDEREÇO`, somente quando `page_public_url` está configurado.
+5. `PR aberto pelo Superagent.`
+
+O endereço do fio combina `page_public_url`, sem a barra final, com `/app/#/t/ID`, usando o identificador da tarefa.
+A publicação do PR continua usando efeito persistido e recibo do GitHub.
+Revisões, comentários, falhas de CI e conflitos do PR seguem o processamento existente.
+O merge encerra a tarefa com `merged`; o fechamento sem merge encerra com `closed`.
 
 ### Destino das respostas
 
@@ -82,10 +98,16 @@ O tell de aprovação de um plano por mensagem conserva os destinos registrados 
 Sem origem identificável, o núcleo mantém a conversa original da tarefa como destino.
 Avisos automáticos sem pedido do usuário mantêm seus destinos existentes.
 
-Cada comentário guarda seu destino em `effects.payload.number`, antes do envio, com marcador e recibo próprios.
+Para destinos GitHub, cada comentário guarda seu destino em `effects.payload.number`, antes do envio, com marcador e recibo próprios.
+Para destinos `page`, `number` é nulo e `conversation_url` identifica o fio local.
+Planos, entregas, resumos e avisos do vigia destinados a esse fio são gravados em `page_comments`.
+Cada texto guarda autor, corpo, data e uma referência única ao efeito, usada como recibo local.
+Reenvio e reconciliação consultam essa referência e não duplicam o texto nem chamam o GitHub.
+O prazo de bloqueio da API do GitHub não bloqueia comentários locais; as dependências entre efeitos continuam válidas.
+Um lote com mensagens da página e do PR recebe uma resposta em cada destino, com um único push e PR.
 O primeiro efeito mantém a chave de turno, entrega ou plano; os demais acrescentam `:destination:<número>` à chave.
 Todos os comentários de uma entrega dependem do mesmo push ou PR, sem duplicar essas operações.
-A reconciliação procura o marcador no destino registrado, inclusive quando outra publicação do mesmo lote já terminou.
+No GitHub, a reconciliação procura o marcador no destino registrado, inclusive quando outra publicação do mesmo lote já terminou.
 
 ### Resumo do worker com router
 

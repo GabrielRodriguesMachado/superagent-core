@@ -15,7 +15,10 @@ def test_command_hit_miss_and_exclusion_of_later_closed_task(database, tmp_path,
         ]:
             url = f'https://api.github.com/repos/owner/project/issues/{number}'
             identity = f'issue:{number}'
-            db.execute('INSERT INTO conversations VALUES (?, ?, ?, 0)', (url, 'owner/project', number))
+            db.execute(
+                'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, 0)',
+                (url, 'owner/project', number),
+            )
             db.execute(
                 '''INSERT INTO triggers
                 (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)

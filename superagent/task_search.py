@@ -35,7 +35,7 @@ def task_documents(db, repository):
         origin.body AS request
         FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
         JOIN triggers AS origin ON tasks.trigger_id = origin.identity
-        WHERE lower(conversations.repository) = ? ORDER BY tasks.rowid""",
+        WHERE lower(conversations.repository) = ? AND conversations.channel = 'github' ORDER BY tasks.rowid""",
         (repository.casefold(),),
     ):
         document = dict(row)

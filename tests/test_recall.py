@@ -18,7 +18,10 @@ DATE = '2026-01-02T00:00:00+00:00'
 
 def add_conversation(db, number, kind=0, repository='owner/project'):
     url = f'https://api.github.com/repos/{repository}/issues/{number}'
-    db.execute('INSERT INTO conversations VALUES (?, ?, ?, ?)', (url, repository, number, kind))
+    db.execute(
+        'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, ?, ?)',
+        (url, repository, number, kind),
+    )
     return url
 
 

@@ -1,10 +1,19 @@
 # Arquitetura
 
 O núcleo recebe issues, comentários, revisões de PR e falhas de CI do GitHub. Ele registra Triggers e decide quais são candidatos.
-O primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
+No canal `github`, o primeiro candidato de cada conversa cria uma tarefa e um efeito `spawn` para iniciar um worker no BB.
 Os candidatos seguintes geram efeitos `tell` na mesma thread.
 O núcleo exige aprovação de plano em `before_code` ou entrega a implementação para revisão do PR em `at_pr`.
 O núcleo valida e executa decisões em código. A política opcional `router` consulta um modelo externo para triar pedidos sem menção.
+
+Cada conversa tem canal `github` ou `page` e pertence a um repositório configurado.
+No canal `page`, a conversa não tem número de issue nem cria uma issue no GitHub.
+Um `page_request` candidato cria a tarefa; mensagens `page_message` candidatas seguem para o worker.
+Ambos registram o login da pessoa como autor. Somente os testes criam esses eventos.
+O núcleo guarda planos e respostas destinados à página no fio local, com efeitos, deduplicação e recibos.
+O PR permanece no GitHub e seu merge ou fechamento encerra a tarefa.
+Não há rotas para criar pedidos, escrever no fio, aprovar ou encerrar tarefas da página.
+A triagem de mensagens pelo router e a ficha e busca dessas tarefas ficam fora deste canal.
 
 ## Princípios
 

@@ -20,7 +20,8 @@ def create_tasks(db, config: Config) -> int:
         candidates = db.execute(
             """
             SELECT triggers.* FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
-            WHERE lower(conversations.repository) = ? AND decision = 'candidate' AND task_id IS NULL AND NOT EXISTS (
+            WHERE lower(conversations.repository) = ?
+            AND (conversations.channel = 'github' OR triggers.kind = 'page_request') AND decision = 'candidate' AND task_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM tasks WHERE tasks.conversation_url = triggers.conversation_url
             ) ORDER BY created_at, triggers.rowid
         """,
@@ -419,7 +420,11 @@ def worker_prompt(effect, permission_mode: str, events, network: bool, related, 
     data_header = "\nDados do pedido (JSON):\n"
     origin = next(event for event in events if event["origin"])
     request = {
-        "url": f"https://github.com/{effect['repository']}/issues/{effect['number']}",
+        **(
+            {"url": f"https://github.com/{effect['repository']}/issues/{effect['number']}"}
+            if effect['number'] is not None
+            else {}
+        ),
         "title": origin["title"],
         "body": origin["body"],
     }
@@ -474,7 +479,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         failures = publication.create_deliveries(db, api)
         pending = db.execute(
             """
-            SELECT effects.*, tasks.thread_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, triggers.title, triggers.body
+            SELECT effects.*, tasks.thread_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
             FROM effects JOIN tasks ON tasks.id = effects.task_id
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id
@@ -496,7 +501,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                         ).fetchone()
                     ):
                         continue
-                    if api.blocked_until():
+                    if json.loads(effect["payload"]).get("conversation_url") is None and api.blocked_until():
                         continue
                     if (
                         effect["depends_on"]
@@ -562,7 +567,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     thread_id = bb.spawn(
                         config.bb,
                         effect["machine"],
-                        f"GitHub #{effect['number']} · {effect['id']}",
+                        ("Página" if effect["channel"] == "page" else f"GitHub #{effect['number']}")
+                        + f" · {effect['id']}",
                         worker_prompt(
                             effect,
                             permission_mode,

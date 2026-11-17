@@ -328,6 +328,7 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE read_threads')
         db.execute('DROP TABLE sessions')
+        db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 28')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
