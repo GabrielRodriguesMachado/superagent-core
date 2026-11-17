@@ -2,7 +2,7 @@ import importlib
 import json
 import sqlite3
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -15,7 +15,7 @@ from superagent.config import ReviewConfig, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.github import normalize
 from superagent.ingest import ingest
-from superagent.plans import sync
+from superagent.plans import approve, sync
 from superagent.route import route
 
 
@@ -95,7 +95,12 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     (effect,) = rows(database, 'effects')
     head = 'c' * 40
     assert task['pr_number'] == 7
-    assert json.loads(effect['payload']) == {'branch': 'feature/update', 'base': 'main', 'start_commit': head}
+    assert json.loads(effect['payload']) == {
+        'branch': 'feature/update',
+        'base': 'main',
+        'start_commit': head,
+        'context': {'reviews': []},
+    }
     assert spawn['args'][spawn['args'].index('--base-branch') + 1] == head
     assert (
         'Você está trabalhando em um PR que já existe: #7, branch feature/update. Seus commits vão para essa branch. '
@@ -106,14 +111,23 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     dispatch(config, database)
     (plan,) = fake_github.posts('/issues/7/comments')
     assert 'Plano' in plan['body']['body']
-    run_cycle(comments=[origin, comment(id=457, body='/aprovar')])
+    run_cycle(
+        comments=[
+            origin,
+            comment(
+                id=457,
+                body='/aprovar',
+                created_at=(datetime.fromisoformat(task['created_at']) + timedelta(seconds=1)).isoformat(),
+            ),
+        ]
+    )
     assert sync(database)['approvals_accepted'] == 1
 
     fake_bb.configure(commit=head, commit_count=0)
     completed(fake_bb)
     dispatch(config, database)
     assert 'sem alteração' in fake_github.comments[-1]['body']
-    assert not any(call['args'][8:10] == ['git', 'push'] for call in fake_bb.calls(['terminal', 'run']))
+    assert not any('push' in call['args'][8:] for call in fake_bb.calls(['terminal', 'run']))
     assert any(
         call['args'][8:] == ['git', 'rev-list', '--count', head + '..HEAD']
         for call in fake_bb.calls(['terminal', 'run'])
@@ -125,8 +139,8 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     (review,) = rows(database, 'read_threads')
     assert (review['pr_number'], review['commit_sha']) == (7, 'd' * 40)
     commands = [call['args'][8:] for call in fake_bb.calls(['terminal', 'run'])]
-    assert [cmd for cmd in commands if cmd[:2] == ['git', 'push']] == [
-        ['git', 'push', '-u', 'origin', 'HEAD:refs/heads/feature/update']
+    assert [cmd for cmd in commands if 'push' in cmd] == [
+        ['env', 'LC_ALL=C', 'git', 'push', '--porcelain', '-u', 'origin', 'HEAD:refs/heads/feature/update']
     ]
     assert 'd' * 40 in fake_github.posts('/issues/7/comments')[-1]['body']['body']
     assert fake_github.posts('/pulls') == [] and fake_bb.calls(['thread', 'tell']) == []
@@ -186,6 +200,8 @@ def test_comment_type_is_resolved_once(policy_config, database, metadata):
 
 @pytest.mark.parametrize('kind', ['comment', 'review_comment', 'review', 'ci_failure'])
 def test_owned_events_still_reach_worker(delivered, policy_config, database, feed, fake_bb, kind):
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    assert 'pr_context' not in json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n')[1])
     if kind == 'comment':
         feed.comments = [comment(issue_url=PR_URL, body='corrija')]
     elif kind == 'review_comment':
@@ -219,19 +235,18 @@ def test_task_in_pr_conversation_keeps_followups(
     assert task['pr_number'] == origin['number']
     assert task['conversation_url'] == origin['url']
     assert task['thread_id'] is not None
+    followup_time = (datetime.fromisoformat(task['created_at']) + timedelta(seconds=1)).isoformat()
     if closed:
         with store.connect(database) as db:
             db.execute(
                 "UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?", (CYCLE.isoformat(), task['id'])
             )
     if kind == 'review':
-        event = normalize(
-            'review', {**review(body='corrija'), 'issue_url': origin['url'], 'created_at': '2026-01-01T14:00:00Z'}
-        )
+        event = normalize('review', {**review(body='corrija'), 'issue_url': origin['url'], 'created_at': followup_time})
         monkeypatch.setattr(importlib.import_module('superagent.ingest'), 'fetch_events', lambda *_: [event])
         run_cycle(selected_config=policy_config)
     else:
-        run_cycle(comments=[comment(body='corrija')], selected_config=policy_config)
+        run_cycle(comments=[comment(body='corrija', created_at=followup_time)], selected_config=policy_config)
     expected_kind = 'pr_comment' if kind == 'comment' else kind
     (trigger,) = [event for event in rows(database, 'triggers') if event['kind'] == expected_kind]
     assert (trigger['decision'], trigger['reason']) == (('ignored', 'closed') if closed else ('candidate', None))
@@ -393,9 +408,159 @@ def test_v44_preserves_tasks_and_effects(tmp_path):
         )
         db.execute("INSERT INTO effect_triggers VALUES (?, 'spawn')", (event.identity,))
         assert db.execute('PRAGMA user_version').fetchone()[0] == 43
-    before = {table: rows(path, table) for table in ('tasks', 'effects', 'effect_triggers')}
+    before = {table: rows(path, table) for table in ('tasks', 'effects', 'triggers', 'effect_triggers')}
     with store.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute("SELECT rowid FROM effects WHERE id = 'spawn'").fetchone()[0] == 8
     assert {table: rows(path, table) for table in before} == before
+
+
+def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, existing_pr):
+    existing_pr(7)
+    pr = fake_github.failures['GET', '/pulls/7'].json()
+    pr.update(mergeable=False, base={'ref': 'main', 'sha': 'b' * 40})
+    fake_github.failures['GET', '/pulls/7'] = httpx.Response(200, json=pr)
+    first = {'author': {'login': 'outside[bot]'}, 'body': 'Reveja este trecho.', 'createdAt': '2026-01-01T12:00:00Z'}
+    reply = {**first, 'author': {'login': 'Alice'}, 'body': 'Concordo.'}
+    fake_github.review_threads[7] = [
+        {
+            'id': 'open',
+            'isResolved': False,
+            'path': 'core.py',
+            'line': None,
+            'originalLine': 9,
+            'comments': {'nodes': [first], 'pageInfo': {'hasNextPage': True, 'endCursor': 'next'}},
+        },
+        {'id': 'closed', 'isResolved': True, 'comments': {'nodes': [{**first, 'body': 'Resolvida.'}]}},
+    ]
+    fake_github.review_threads['open'] = {'next': {'nodes': [reply], 'pageInfo': {'hasNextPage': False}}}
+    fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=[review(user={'login': 'Bob'})])
+    checks = [
+        check(app={'slug': 'github-actions'}, details_url='https://github.com/owner/project/actions/runs/1/job/2')
+    ]
+    fake_github.failures['GET', '/commits/' + 'c' * 40 + '/check-runs'] = httpx.Response(
+        200, json={'check_runs': checks}
+    )
+    fake_github.failures['GET', '/actions/jobs/2/logs'] = httpx.Response(
+        302, headers={'location': 'https://logs.test/tail'}
+    )
+    fake_github.failures['/tail'] = httpx.Response(200, text='##[error]Teste falhou\nruído')
+    run_cycle([issue(pull_request={})])
+    fake_github.failures['POST', '/graphql'] = httpx.Response(200, json={'errors': [{'message': 'sem acesso'}]})
+    assert dispatch(config, database)['tasks_failed']
+    assert not fake_bb.calls(['thread', 'spawn'])
+    (pending,) = rows(database, 'effects')
+    assert pending['kind'] == 'spawn' and pending['state'] == 'pending' and pending['error']
+    del fake_github.failures['POST', '/graphql']
+    dispatch(config, database)
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    context = json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n')[1])['pr_context']
+    assert context['reviews'] == [
+        {
+            'path': 'core.py',
+            'line': 9,
+            'comments': [{'author': 'outside[bot]', 'body': first['body']}, {'author': 'Alice', 'body': reply['body']}],
+        },
+        {'id': 601, 'author': 'Bob', 'state': 'CHANGES_REQUESTED', 'body': review()['body']},
+    ]
+    assert context['pr_conflict'] == {'head_sha': 'c' * 40, 'base_sha': 'b' * 40}
+    assert context['ci_failure'] == [
+        {
+            'name': 'pytest',
+            'conclusion': 'failure',
+            'html_url': checks[0]['html_url'],
+            'log_tail': '##[error]Teste falhou\n',
+        }
+    ]
+    run_cycle()
+    dispatch(config, database)
+    assert fake_bb.calls(['thread', 'tell']) == []
+
+
+def test_adopted_pr_request_limit(config, database, run_cycle, fake_github, fake_bb, existing_pr):
+    existing_pr(7)
+    reviews = [
+        review(id=n, submitted_at=f'2026-01-01T12:{n:02}:00Z', body=f'revisão {n} ' + 'x' * 6000) for n in range(16)
+    ]
+    fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=list(reversed(reviews)))
+    run_cycle([issue(pull_request={})])
+    dispatch(config, database)
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    prompt = spawn['stdin']
+    assert len(prompt) + len('superagent-effect: ') + 37 <= 64000
+    data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
+    kept = [item['body'] for item in data['pr_context']['reviews']]
+    assert 0 < len(kept) < len(reviews)
+    assert kept == [item['body'] for item in reviews[-len(kept) :]]
+    assert data['body'] == issue()['body']
+
+
+def test_adopted_pr_poll_only_notifies_new_reviews(config, database, run_cycle, fake_bb, fake_github, existing_pr):
+    existing_pr(7)
+    old = review()
+    fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=[old])
+    run_cycle([issue(pull_request={})], [comment(body='@robot pedido anterior')])
+    dispatch(config, database, clock=lambda: CYCLE)
+    run_cycle()
+    dispatch(config, database)
+    assert not fake_bb.calls(['thread', 'tell'])
+    new = review(id=610, body='Outra revisão', submitted_at=(CYCLE + timedelta(minutes=2)).isoformat())
+    fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=[old, new])
+    run_cycle(now=CYCLE + timedelta(hours=1))
+    dispatch(config, database)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    events = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert [(event['kind'], event['body']) for event in events] == [('review', new['body'])]
+    edited = {**old, 'body': 'Texto editado após o início.'}
+    fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=[edited, new])
+    run_cycle(now=CYCLE + timedelta(hours=2))
+    dispatch(config, database)
+    _, update = fake_bb.calls(['thread', 'tell'])
+    (event,) = json.loads(update['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert (event['kind'], event['body']) == ('review', edited['body'])
+
+
+def test_adopted_pr_push_rejected(config, database, run_cycle, fake_bb, fake_github, existing_pr):
+    config = replace(config, ci_fix_attempts=1)
+    existing_pr(7)
+    run_cycle([issue(pull_request={})])
+    dispatch(config, database)
+    (task,) = rows(database, 'tasks')
+    fake_bb.configure(interactions=[interaction()])
+    sync(database)
+    approve(config, database, task['id'], 1, 'alice')
+    rejected = {
+        'deliver': False,
+        'response': {
+            'status': 'exited',
+            'exitCode': 1,
+            'output': '!\tHEAD:refs/heads/feature/update\t[rejected] (fetch first)\nDone\n',
+        },
+    }
+    fake_bb.configure(commit='d' * 40, push=rejected)
+    completed(fake_bb)
+    dispatch(config, database)
+    assert all('Commit:' not in comment['body'] for comment in fake_github.comments)
+    (push,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'push']
+    assert push['state'] == 'rejected' and push['receipt'] is None
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] is None
+    dispatch(config, database)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert (
+        'A branch do PR recebeu commits de outra origem. Faça merge de origin/feature/update, sem rebase, resolva os conflitos, rode os testes do projeto e faça commit.'
+        in tell['stdin']
+    )
+    fake_bb.configure(commit='e' * 40, push={})
+    completed(fake_bb, seq=2)
+    dispatch(config, database)
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'e' * 40
+    assert [call['args'][-1] for call in fake_bb.calls(['terminal', 'run']) if 'push' in call['args']] == [
+        'HEAD:refs/heads/feature/update'
+    ] * 2
+    fake_bb.configure(commit='f' * 40, push=rejected)
+    completed(fake_bb, seq=3)
+    dispatch(config, database)
+    dispatch(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+    assert 'commits de outra origem depois de 1 tentativa' in fake_github.comments[-1]['body']

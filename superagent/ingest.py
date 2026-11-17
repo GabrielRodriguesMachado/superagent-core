@@ -40,6 +40,24 @@ def close_conversation(db, event, started_at):
         )
 
 
+def before_pr_task(db, event, task):
+    birth = datetime.fromisoformat(task["created_at"])
+    if datetime.fromisoformat(event.created_at) >= birth or (
+        event.updated_at and datetime.fromisoformat(event.updated_at) >= birth
+    ):
+        return False
+    if event.kind == "review":
+        # REST fornece submitted_at mesmo quando o texto de uma revisão publicada muda.
+        initial = db.execute(
+            """SELECT item.value FROM effects, json_each(payload, '$.context.reviews') AS item
+               WHERE effects.task_id = ? AND kind = 'spawn' AND json_extract(item.value, '$.id') = ?""",
+            (task["id"], event.external_id),
+        ).fetchone()
+        if initial and identity("review", json.loads(initial[0])) != event.identity:
+            return False
+    return True
+
+
 def apply_events(db, config, events, baseline, started_at):
     repository = config.repository.casefold()
     count = 0
@@ -90,6 +108,13 @@ def apply_events(db, config, events, baseline, started_at):
         )
         if task is not None and task["closed_at"]:
             decision, reason = "ignored", "closed"
+        elif (
+            owner is not None
+            and owner["conversation_url"] == event.conversation_url
+            and event.kind in ("pr_comment", "review", "review_comment")
+            and before_pr_task(db, event, owner)
+        ):
+            decision, reason = "ignored", "baseline"
         elif event.kind in ("ci_failure", "pr_conflict"):
             decision, reason = "candidate", None
         else:
@@ -125,7 +150,11 @@ def mark_task_reads(db, repository, event_type, payload):
         commit = payload[event_type]["head_sha"]
         if not isinstance(commit, str) or not commit:
             raise ValueError("Commit da entrega inválido")
-        condition, parameters = "last_delivered_commit = ?", (commit,)
+        condition, parameters = (
+            """COALESCE(last_delivered_commit, (SELECT json_extract(payload, '$.start_commit')
+            FROM effects WHERE task_id = tasks.id AND kind = 'spawn')) = ?""",
+            (commit,),
+        )
     elif event_type == "push":
         branch = payload["repository"]["default_branch"]
         ref = payload["ref"]
@@ -310,7 +339,9 @@ def ingest(
                         clock,
                     )
                 tasks = db.execute(
-                    """SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
+                    """SELECT tasks.*, json_extract(spawn.payload, '$.start_commit') AS start_commit FROM tasks
+                                      JOIN conversations ON conversation_url = url
+                                      LEFT JOIN effects AS spawn ON spawn.task_id = tasks.id AND spawn.kind = 'spawn'
                                       WHERE closed_at IS NULL AND pr_number IS NOT NULL
                                       AND lower(repository) = ? AND (? OR pr_read_pending = 1)
                                       ORDER BY tasks.rowid""",
@@ -336,14 +367,19 @@ def ingest(
                         with db:
                             db.execute("BEGIN IMMEDIATE")
                             watchdog.observe_pr_head(db, task, pr, updated_head, clock())
-                        ci_id = identity(
-                            "ci_failure", {"id": task["pr_number"], "body": [task["id"], task["last_delivered_commit"]]}
-                        )
+                        ci_commit = task["last_delivered_commit"] or task["start_commit"]
+                        ci_id = identity("ci_failure", {"id": task["pr_number"], "body": [task["id"], ci_commit]})
                         include_ci_logs = (
                             db.execute("SELECT 1 FROM triggers WHERE identity = ?", (ci_id,)).fetchone() is None
                         )
                         reason, task_events, merge_known = fetch_task_events(
-                            client, config.repository, task, pr, clock, include_ci_logs=include_ci_logs
+                            client,
+                            config.repository,
+                            task,
+                            pr,
+                            clock,
+                            commit=ci_commit,
+                            include_ci_logs=include_ci_logs,
                         )
                     except RateLimited:
                         raise

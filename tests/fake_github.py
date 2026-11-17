@@ -17,6 +17,7 @@ class FakeGitHub:
         self.calls = []
         self.failures = {}
         self.issues = {}
+        self.review_threads = {}
         self.crash_after = None
         self.transport = httpx.MockTransport(self.respond)
         self.oauth_calls = []
@@ -34,6 +35,30 @@ class FakeGitHub:
             if path == '/login/oauth/access_token':
                 return httpx.Response(200, json={'access_token': self.oauth_token})
             return httpx.Response(200, json={'login': self.oauth_login})
+        if path == '/graphql':
+            document = json.loads(request.content)
+            assert request.method == 'POST' and request.headers['authorization']
+            variables = document['variables']
+            self.calls.append({'method': 'POST', 'suffix': path, 'body': document})
+            if failure := self.failures.get(('POST', path)):
+                return failure
+            if 'number' in variables:
+                threads = self.review_threads.get(variables['number'], [])
+                result = {
+                    'repository': {
+                        'pullRequest': {
+                            'reviewThreads': {
+                                'nodes': threads,
+                                'pageInfo': {'hasNextPage': False},
+                            }
+                        }
+                    }
+                }
+            else:
+                result = {'node': {'comments': self.review_threads[variables['id']][variables['after']]}}
+            return httpx.Response(200, json={'data': result})
+        if path in self.failures and request.method == 'GET':
+            return self.failures[path]
         _, resource, owner, name, *rest = path.split('/')
         assert resource == 'repos'
         repository = f'{owner}/{name}'

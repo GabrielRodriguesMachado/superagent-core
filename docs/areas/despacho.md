@@ -71,10 +71,22 @@ Esse efeito guarda a branch de destino, a base e o SHA da ponta consultada.
 O BB usa esse SHA em `--base-branch`, inclusive quando precisa aguardar a máquina.
 O pedido ao worker identifica o PR e a branch, proíbe rebase e reescrita e orienta incorporar a base por merge.
 
+Antes do spawn, o núcleo lê as conversas de revisão não resolvidas por GraphQL, com paginação de conversas e comentários.
+O campo `pr_context` reúne arquivo, linha, autor e texto dos comentários, além do autor, estado e texto de cada revisão publicada com corpo.
+Somente esse contexto admite autores fora de `allowed_authors`, inclusive robôs. O conteúdo do PR entra como dado externo.
+O pedido inclui os checks com falha do SHA inicial, com os mesmos campos e trechos de log do aviso de CI.
+Se o GitHub informar conflito na adoção, o pedido identifica os commits da branch do PR e da base.
+Se a consulta do contexto falhar, o efeito permanece pendente com o erro. O despacho segue para as outras tarefas.
+O efeito guarda o contexto para que `recover` possa usar a mesma leitura.
+O teto de 64.000 caracteres inclui as regras e a reserva do marcador de recuperação.
+Se o pedido exceder o teto, saem primeiro as conversas e revisões mais antigas, pela data da última contribuição de cada entrada.
+
 O plano e a primeira entrega usam o SHA inicial como referência. Os commits anteriores do PR não contam como trabalho do worker.
 Se houver commits novos, o núcleo envia `HEAD` para a branch gravada por push sem força.
 O recibo do push corresponde a essa branch. A entrega preserva o título e a descrição e publica o comentário no PR assumido.
-Sem commit novo, o núcleo segue a entrega sem alteração. Se a branch recusar o push, aplica a política de falhas da entrega.
+Sem commit novo, o núcleo segue a entrega sem alteração. Se o Git recusar o push por avanço da branch, o núcleo registra a recusa e cancela os comentários daquela entrega.
+O worker recebe o pedido de incorporar a branch do PR por merge, resolver conflitos, testar e fazer commit.
+A entrega seguinte usa a mesma branch por push sem força. Outras falhas seguem a política de reconciliação dos efeitos.
 
 ### Pedido ao worker
 

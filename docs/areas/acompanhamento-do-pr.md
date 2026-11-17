@@ -21,11 +21,15 @@ A ingestão considera a tarefa dona pelo repositório e `tasks.pr_number`, ou a 
 Se a tarefa estiver aberta, comentários e revisões sem menção continuam chegando ao worker; se estiver encerrada, recebem `ignored/closed`.
 Se uma menção iniciar uma tarefa na conversa de um PR elegível, a tarefa assume esse PR desde a criação.
 Os comentários seguintes, o plano e a entrega usam o próprio PR.
+O pedido inicial concentra o histórico de revisão, a falha de CI do SHA inicial e o conflito conhecido na adoção.
+Comentários e revisões anteriores à criação da tarefa não geram avisos, mesmo quando chegam depois por consulta ou webhook.
+O núcleo identifica a falha inicial pelo commit e o conflito inicial pelo par head/base. Esses dados não consomem tentativas.
+Antes da primeira entrega, o acompanhamento consulta o CI do SHA inicial. Novos eventos seguem os filtros normais.
 Comentários de revisão em linha com menção continuam exigindo uma tarefa dona.
 Com revisão automática configurada, o primeiro push da tarefa para o PR assumido dispara a revisão.
 A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
-Os tipos são `pr_comment`, `review_comment`, `review`, `ci_failure` e `pr_conflict`.
+Os tipos são `pr_comment`, `review_comment`, `review`, `ci_failure`, `pr_conflict` e `pr_branch_advanced`.
 Comentários em linha usam somente `id` e corpo na identidade, além da fonte e do tipo.
 Mudanças de localização não geram outro Trigger. Uma edição do corpo gera outro Trigger.
 A mensagem inclui `path` e a linha: `line` quando for número, ou `original_line` caso contrário.
@@ -93,16 +97,24 @@ O fetch usa o terminal do BB, pelo mesmo caminho do push, uma vez por aviso, inc
 Se o fetch falhar, o aviso sai mesmo assim e `tasks_failed` registra a falha da tarefa no ciclo de `dispatch`.
 PR sem conflito e com CI verde não gera esses eventos nem fetch.
 
+### Avanço da branch de um PR assumido
+
+Se o Git recusar a entrega porque a branch remota contém commits ausentes no worker, o núcleo registra `pr_branch_advanced`.
+Como nos avisos de CI e conflito, o núcleo executa `git fetch origin` antes de enviar o lote.
+O worker deve incorporar `origin/<branch do PR>` por merge, resolver conflitos, rodar os testes do projeto e fazer commit.
+O núcleo usa o push normal na entrega seguinte.
+
 ### Limite de tentativas de correção
 
 `[github].ci_fix_attempts` é obrigatório, inteiro maior que zero, sem valor padrão. O exemplo usa `ci_fix_attempts = 3`.
-Uma tentativa é um aviso `tell` com falha de CI ou conflito, mesmo quando o lote contém vários desses eventos.
+Uma tentativa é um aviso `tell` com falha de CI, conflito ou avanço da branch do PR, mesmo quando o lote contém vários desses eventos.
 O núcleo conta esses efeitos por tarefa, usando `effects` e `effect_triggers`; reiniciar o processo não zera a contagem.
 Efeitos pendentes ou sem recibo reservam tentativas para impedir envios além do limite, inclusive com comandos concorrentes.
 Enquanto falta confirmar esses avisos, novas falhas de CI e conflitos aguardam; a política existente de reconciliação e `retry` permanece.
 
 Após confirmar N avisos, uma falha de CI ou conflito novo gera um único comentário na issue de origem:
 “O CI continuou falhando depois de N tentativas. A tarefa aguarda um humano.”
+Se o lote contiver avanço da branch, o comentário identifica os commits de outra origem e informa quantas tentativas foram consumidas.
 O núcleo não envia esse evento ao worker nem executa fetch para ele.
 Falhas de CI e conflitos seguintes ficam vinculados ao mesmo comentário, sem novo aviso ou comentário.
 O comentário usa efeito, marcador, recibo e reconciliação comuns.

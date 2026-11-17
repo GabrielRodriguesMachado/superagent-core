@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 
 
 SCHEMA_V1 = """
@@ -1016,6 +1016,60 @@ COMMIT;
 """
 
 
+MIGRATION_V45 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v45 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain', 'rejected')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    CHECK (task_id IS NOT NULL OR kind = 'read_spawn' OR
+           (kind = 'comment' AND json_type(payload, '$.refused_conversation') IS 'text')),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v45 (rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
+    retry_requested_by, retry_requested_at, payload, dedupe_key, depends_on, tell_plan)
+    SELECT rowid, * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v45 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE TABLE triggers_v45 (
+    identity TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'comment', 'pr_comment', 'review_comment', 'review', 'ci_failure', 'pr_conflict', 'pr_branch_advanced', 'page_request', 'page_message')),
+    external_id INTEGER NOT NULL,
+    conversation_url TEXT NOT NULL REFERENCES conversations(url),
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('candidate', 'ignored', 'router_pending')),
+    reason TEXT CHECK (reason IN ('repository', 'self', 'author', 'mention', 'baseline', 'closed', 'plan_approval', 'router_grouped', 'router_ask', 'router_ignore', 'router_invalid', 'unowned_pr')),
+    task_id TEXT REFERENCES tasks(id),
+    path TEXT,
+    line INTEGER,
+    CHECK ((decision IN ('candidate', 'router_pending') AND reason IS NULL) OR (decision = 'ignored' AND reason IS NOT NULL))
+);
+INSERT INTO triggers_v45 (rowid, identity, kind, external_id, conversation_url, author, title, body,
+                          created_at, decision, reason, task_id, path, line)
+    SELECT rowid, * FROM triggers ORDER BY rowid;
+DROP TABLE triggers;
+ALTER TABLE triggers_v45 RENAME TO triggers;
+PRAGMA user_version = 45;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1178,6 +1232,11 @@ def connect(path: Path) -> sqlite3.Connection:
         if version == 43:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V44)
+            db.execute("PRAGMA foreign_keys = ON")
+            version = 44
+        if version == 44:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V45)
             db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
