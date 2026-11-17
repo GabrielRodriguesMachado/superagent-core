@@ -12,12 +12,20 @@ O laço pode fazer cópias agendadas desse arquivo.
 SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, `effect_triggers`, `plan_revisions`, `file_change_approvals`,
 `router_decisions`, `router_failures`, `router_decision_events`, `router_requeues`, `watchdog_occurrences`, `worker_summaries`, `memory_calls`,
 `repository_notes`, `note_deletions`, `webhook_deliveries`, `read_threads`, `task_records`, `subject_versions`, `sessions`,
-`page_comments`, `task_follows`, `task_visits`, `conversation_messages` e `conversation_links`.
+`page_comments`, `task_follows`, `task_visits`, `conversation_messages`, `conversation_links` e `linear_cards`.
 
 - `conversation_messages` guarda mensagens e respostas por login, com data, estado e decisão.
   `response_to` identifica a mensagem respondida e é único, para impedir respostas duplicadas.
   `attempted_at` e `budget_repository` registram a tentativa antes da chamada e permitem contabilizar o limite diário.
   Chamadas em `running` que não concluíram viram falha; não são executadas novamente.
+- `linear_cards` guarda as tentativas e cópias dos cards por mensagem da Conversa ou evento da página.
+  Cada vínculo contém identificador e endereço; `data` nulo significa card não lido.
+  Uma cópia lida contém identificador, título, descrição, estado, etiquetas e endereço; `read_at` registra a hora UTC.
+  A descrição tem até 8.000 caracteres, incluindo o marcador de corte do router.
+  A unicidade por mensagem e identificador impede outra tentativa, inclusive após reiniciar o processo.
+  O registro antecede a chamada HTTP; nenhuma transação de escrita permanece aberta durante a rede.
+  Decisões `new` e `join` copiam esses registros para seus eventos na mesma transação da decisão.
+  A chave e os detalhes de erros do Linear não são gravados.
 - `conversation_links` liga decisões a eventos `page_request` ou tarefas existentes.
   Cada pedido guarda sua seleção de memória, lida pelo `dispatch` na criação da tarefa.
   A decisão e seus resultados locais são persistidos na mesma transação.

@@ -60,6 +60,7 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", forbidden)
     monkeypatch.setenv("SUPERAGENT_GITHUB_TOKEN", TOKEN)
+    monkeypatch.delenv("SUPERAGENT_LINEAR_API_KEY", raising=False)
 
 
 @pytest.fixture
@@ -410,3 +411,16 @@ def usage_data(router_worker, database, fake_bb, run_cycle):
             (CYCLE.isoformat(),),
         )
     return router_worker
+
+
+@pytest.fixture
+def fake_linear(database, monkeypatch):
+    import secrets
+
+    from fake_linear import FakeLinear
+
+    fake = FakeLinear(database)
+    fake.key = secrets.token_urlsafe()
+    monkeypatch.setenv('SUPERAGENT_LINEAR_API_KEY', fake.key)
+    monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', lambda self, request: fake.respond(request))
+    return fake

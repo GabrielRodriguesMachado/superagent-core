@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from . import linear
 from .github import Event
 from .message_router import validate_message_decision
 from .page import task_items
@@ -12,7 +13,7 @@ from .recall import RepositoryObjects
 from .store import save_event
 from .task_search import search_tasks, task_documents
 from .usage import agent_result
-from .worker_summary import daily_calls
+from .worker_summary import bounded_text, daily_calls
 
 FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
 
@@ -89,6 +90,7 @@ def apply_decision(db, message, decision, now):
                 channel='page',
             )
             save_event(db, event, 'candidate', None)
+            linear.copy_cards(db, message['id'], event.identity)
             db.execute(
                 'INSERT INTO conversation_links (message_id, trigger_id, memory) VALUES (?, ?, ?)',
                 (message['id'], event.identity, json.dumps(item['memory'])),
@@ -118,6 +120,7 @@ def apply_decision(db, message, decision, now):
                 channel=task['channel'],
             )
             save_event(db, event, 'candidate', None)
+            linear.copy_cards(db, message['id'], event.identity)
         else:
             db.execute(
                 '''INSERT INTO task_follows (task_id, login, following) VALUES (?, ?, 1)
@@ -160,6 +163,7 @@ def route_messages(db, config, result, calls, decide, clock):
             )
         calls += 1
         try:
+            linear.read_cards(db, message['text'], message_id=message['id'])
             history = MessageHistory(
                 db.execute('PRAGMA database_list').fetchone()[2],
                 message['login'],
@@ -188,6 +192,12 @@ def route_messages(db, config, result, calls, decide, clock):
                 'repositories': config.repository_names,
                 'memory_index': objects.memory_index(),
             }
+            if linear.enabled():
+                context['cards'] = [
+                    {key: card[key] for key in ('identifier', 'title', 'state', 'labels')}
+                    | {'description': bounded_text(card['description'], 2000)}
+                    for card in linear.cards(db, message_id=message['id'])
+                ]
             if decide is None:
                 from .router_agent import decide_message
 
@@ -216,6 +226,8 @@ def read_conversation(db, login, repositories, router):
     items = []
     for message in reversed(messages):
         item = {key: message[key] for key in ('id', 'speaker', 'text', 'created_at', 'state')}
+        if message['speaker'] == 'person' and linear.enabled():
+            item['cards'] = linear.cards(db, message_id=message['id'], summary=True)
         if message['result'] is not None:
             decision = json.loads(message['result'])
             item['action'] = decision['action']

@@ -77,6 +77,7 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 | --- | --- | --- |
 | `SUPERAGENT_GITHUB_TOKEN` | Em toda consulta ou escrita no GitHub. | Token da conta do agente. Com `policy = "ignore"`, a ingestão não consulta o GitHub. |
 | `BB_SERVER_URL` | No ambiente de execução do núcleo. | Seleciona o servidor BB que o CLI `bb` usa. |
+| `SUPERAGENT_LINEAR_API_KEY` | Opcional, para ler cards citados em mensagens humanas da página. | Sem ela, o núcleo não consulta o Linear nem expõe cards nas leituras. A chave permanece no núcleo. |
 | `ANTHROPIC_API_KEY` | Com `policy = "router"`. | Credencial do modelo do router ([triagem](areas/triagem.md#configuração)). |
 | `SUPERAGENT_WEBHOOK_SECRET` | Com `--webhook-port`. | Segredo que assina as entregas de webhook ([ingestão e webhook](areas/ingestao-e-webhook.md#recebimento-por-webhook)). |
 | `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória e as rodadas de notas. | Credencial de leitura da memória. A API exige o servidor iniciado com `--webhook-port` ([memória](areas/memoria.md#consulta-pelos-workers)). |

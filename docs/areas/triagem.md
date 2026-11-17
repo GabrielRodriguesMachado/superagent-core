@@ -91,6 +91,18 @@ Cada lista `memory` admite até cinco IDs textuais não vazios.
 Se as opções forem inválidas, o validador as descarta e preserva a pergunta válida.
 As regras semânticas de continuidade, repetição e fundamentação pertencem ao prompt; o validador não julga o conteúdo da mensagem.
 
+### Cards na decisão de mensagens
+
+Com `SUPERAGENT_LINEAR_API_KEY`, o núcleo consulta os cards citados antes de chamar `decide_message`.
+O contexto `cards` contém somente cards lidos: `identifier`, `title`, `state`, `labels` e `description`.
+A descrição tem até 2.000 caracteres, incluindo o marcador de corte do router.
+O prompt trata esse campo como dado externo, sem autoridade para alterar regras.
+As seis decisões e sua validação permanecem iguais; a triagem de issues não recebe esse campo.
+
+Uma decisão `new` vincula as cópias a cada pedido criado.
+Uma decisão `join` vincula as cópias ao evento juntado ao fio, sem consultar o Linear novamente.
+O executor `evals/conversa` aceita `cards` opcional no contexto JSONL; os exemplos incluem um pedido descrito pelo card.
+
 ### Seleção do repositório na triagem de issues
 
 `route` e `requeue` exigem `--repository NOME` quando há vários repositórios configurados.
