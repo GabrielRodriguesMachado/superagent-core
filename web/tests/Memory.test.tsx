@@ -815,6 +815,7 @@ test("Textos: telas carregam em português do Brasil", async () => {
     ["#/t/t1", "/api/tasks/t1"],
     ["#/assuntos", "/api/memory/index"],
     ["#/a/servicos/time%2Fprojeto", currentUrl],
+    ["#/a/servicos/time%2Fprojeto", versionsUrl],
     ["#/fichas", "/api/memory/records"],
     ["#/f/time/projeto/12", "/api/memory/records/time/projeto/12"],
     ["#/busca/contrato", "/api/search?q=contrato"],
@@ -825,7 +826,9 @@ test("Textos: telas carregam em português do Brasil", async () => {
     const fetch = vi.fn((url: string) =>
       url === "/api/me" && endpoint !== "/api/me"
         ? Promise.resolve(new Response(JSON.stringify({ login: "ana" })))
-        : new Promise<Response>(() => {}),
+        : url === currentUrl && endpoint === versionsUrl
+          ? Promise.resolve(new Response("{}", { status: 404 }))
+          : new Promise<Response>(() => {}),
     );
     vi.stubGlobal("fetch", fetch);
     render(<App />);
