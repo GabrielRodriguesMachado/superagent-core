@@ -571,42 +571,50 @@ class PublicationAPI:
                 return None
             if not isinstance(mergeable, bool):
                 raise ValueError("Estado de conflito do PR inválido")
+            start_commit = pr["head"]["sha"]
+            if not re.fullmatch(r"[0-9a-f]{40}", start_commit):
+                raise ValueError("SHA da ponta do PR inválido")
             context = dict(target.get("context", {}))
             if mergeable:
                 context.pop("pr_conflict", None)
             else:
                 context["pr_conflict"] = conflict_commits(pr)
             if "context" in target:
-                return context
-            reviews = list(fetch_review_threads(client, self.config.repository, number, self.clock, cutoff))
-            for review in fetch_list(client, f"{self.endpoint}/pulls/{number}/reviews", {"per_page": 100}, self.clock):
-                if review["state"].upper() == "PENDING" or not review.get("body"):
-                    continue
-                date = datetime.fromisoformat(review["submitted_at"])
-                if date < cutoff:
-                    reviews.append(
-                        (
-                            date,
-                            {
-                                "id": review["id"],
-                                "author": (review["user"] or {}).get("login"),
-                                "state": review["state"].upper(),
-                                "body": review["body"],
-                            },
+                if start_commit == target["start_commit"]:
+                    return start_commit, context
+                context.pop("ci_failure", None)
+            else:
+                reviews = list(fetch_review_threads(client, self.config.repository, number, self.clock, cutoff))
+                for review in fetch_list(
+                    client, f"{self.endpoint}/pulls/{number}/reviews", {"per_page": 100}, self.clock
+                ):
+                    if review["state"].upper() == "PENDING" or not review.get("body"):
+                        continue
+                    date = datetime.fromisoformat(review["submitted_at"])
+                    if date < cutoff:
+                        reviews.append(
+                            (
+                                date,
+                                {
+                                    "id": review["id"],
+                                    "author": (review["user"] or {}).get("login"),
+                                    "state": review["state"].upper(),
+                                    "body": review["body"],
+                                },
+                            )
                         )
-                    )
-            context["reviews"] = [item for _, item in sorted(reviews, key=lambda pair: pair[0])]
+                context["reviews"] = [item for _, item in sorted(reviews, key=lambda pair: pair[0])]
             failure = fetch_failed_checks(
                 client,
                 self.config.repository,
-                target["start_commit"],
+                start_commit,
                 self.clock,
                 include_ci_logs=True,
                 require_all_completed=False,
             )
             if failure:
                 context["ci_failure"] = json.loads(failure)
-            return context
+            return start_commit, context
 
     def adoption_target(self, number, is_pull_request):
         try:
@@ -632,7 +640,7 @@ class PublicationAPI:
                 raise ValueError
             if base != self.default_branch():
                 return None, "a base do PR não é a branch padrão"
-            return {"branch": head["ref"], "start_commit": head["sha"], "base": base}, None
+            return {"branch": head["ref"], "base": base}, None
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 

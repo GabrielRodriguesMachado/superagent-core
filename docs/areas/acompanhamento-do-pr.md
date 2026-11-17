@@ -23,7 +23,8 @@ Se uma menção iniciar uma tarefa na conversa de um PR elegível, a tarefa assu
 Os comentários seguintes, o plano e a entrega usam o próprio PR.
 O pedido inicial concentra o histórico de revisão, a falha de CI do SHA inicial e o conflito informado pelo GitHub no momento do spawn.
 Comentários e revisões anteriores à criação da tarefa não geram avisos, mesmo quando chegam depois por consulta ou webhook.
-O despacho consulta os checks do SHA inicial para compor o pedido ao worker.
+No spawn, o despacho grava a ponta da branch do PR em `start_commit` e consulta os checks desse SHA para compor o pedido.
+O plano e a primeira entrega contam os commits do worker a partir desse mesmo SHA.
 O acompanhamento consulta o CI somente de `last_delivered_commit` e identifica o conflito inicial pelo par head/base.
 A falha de CI e o conflito incluídos no pedido inicial não consomem tentativas.
 Comentários de revisão em linha com menção continuam exigindo uma tarefa dona.

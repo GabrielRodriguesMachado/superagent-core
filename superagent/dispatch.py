@@ -668,7 +668,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             base_branch = None
             base_error = None
             for effect in pending:
-                pr_context = None
+                pr_snapshot = None
                 if effect["kind"] in publication.KINDS:
                     if (
                         config.policy == "router"
@@ -706,12 +706,12 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     adopted_pr = json.loads(effect["payload"]) if effect["payload"] else None
                     if adopted_pr:
                         try:
-                            pr_context = api.pr_context(
+                            pr_snapshot = api.pr_context(
                                 effect["number"],
                                 adopted_pr,
                                 datetime.fromisoformat(effect["task_created_at"]),
                             )
-                            if pr_context is None:
+                            if pr_snapshot is None:
                                 continue
                         except SuperagentError as failure:
                             failures.append({"task_id": effect["task_id"], "error": str(failure)})
@@ -749,7 +749,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     """,
                         (datetime.now(UTC).isoformat(), effect["id"], effect["payload"]),
                     ).rowcount
-                    if claimed and pr_context is not None:
+                    if claimed and pr_snapshot is not None:
+                        adopted_pr["start_commit"], pr_context = pr_snapshot
                         adopted_pr["context"] = pr_context
                         adopted_pr.pop("pr_conflict", None)
                         db.execute(
@@ -821,7 +822,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                             cards=linear.cards(db, trigger_id=effect['trigger_id']),
                             adopted_pr=adopted_pr,
                         ),
-                        base_branch=adopted_pr["start_commit"] if adopted_pr else base_branch,
+                        base_branch="origin/" + adopted_pr["branch"] if adopted_pr else base_branch,
                         permission_mode=permission_mode,
                         plan=effect["approval"] == "before_code",
                     )
