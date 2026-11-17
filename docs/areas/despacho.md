@@ -78,6 +78,9 @@ As regras de `related` e `memory` também saem quando seus respectivos campos s�
 A primeira issue de autor permitido e o evento de origem permanecem. O marcador é `[texto cortado pelo limite do worker]`.
 Quando a própria issue inicia a tarefa sem histórico, o JSON mantém `url`, `title` e `body`, com a origem implícita.
 Para `page`, spawn e `recover` recebem `title`, `body` e `events`, sem `url` de issue.
+Somente nesse canal, o pedido inclui esta instrução:
+“Quando fizer uma pergunta com respostas fechadas, termine a mensagem com um bloco de código marcado como `opcoes`,
+com uma opção por linha, de 2 a 4 opções, cada uma com até 60 caracteres. A pessoa responde com um clique.”
 O título da thread usa `Página` no lugar de `GitHub #N`.
 Tarefas da página não entram na busca de tarefas relacionadas nem nas rodadas de memória.
 

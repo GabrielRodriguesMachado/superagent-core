@@ -30,6 +30,37 @@ const task: TaskDetail = {
 const response = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status });
 
+const optionTask: TaskDetail = {
+  ...task,
+  stage: "plan_pending",
+  plans: [
+    {
+      revision: 1,
+      plan: "Qual caminho?\n\n```opcoes\nSim\nNão\n/aprovar\n```",
+      approval_state: null,
+      approver: null,
+    },
+  ],
+  events: [
+    {
+      kind: "page_message",
+      author: "bia",
+      title: "",
+      body: "Escolha um caminho",
+      created_at: task.created_at,
+      plan_approval: false,
+    },
+    {
+      kind: "agent_comment",
+      author: "robot",
+      title: "",
+      body: "Plano — revisão 1",
+      created_at: task.created_at,
+      plan_approval: false,
+    },
+  ],
+};
+
 function mockApi(
   read: () => unknown,
   write?: (url: string, init: RequestInit) => Promise<Response> | Response,
@@ -48,6 +79,146 @@ function mockApi(
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+test("Fio: mostra três opções e retira o bloco apenas do texto exibido", async () => {
+  window.history.replaceState(null, "", "/app/#/t/page1");
+  mockApi(() => optionTask);
+  render(<App />);
+  const plan = await screen.findByRole("region", { name: "Plano — revisão 1" });
+  expect(within(plan).getByText("Qual caminho?")).toBeInTheDocument();
+  expect(plan.querySelector(".markdown")).toHaveTextContent("Qual caminho?");
+  expect(plan.querySelector(".markdown")).not.toHaveTextContent(
+    /opcoes|Sim|Não/,
+  );
+  expect(plan.querySelector("code")).toBeNull();
+  const options = within(plan)
+    .getAllByRole("button")
+    .filter((button) => button.textContent !== "Aprovar");
+  expect(options.map((button) => button.textContent)).toEqual([
+    "Sim",
+    "Não",
+    "/aprovar",
+  ]);
+  for (const option of options) expect(option).toBeEnabled();
+});
+
+test("Fio: clicar em /aprovar envia somente uma mensagem com o texto da opção", async () => {
+  window.history.replaceState(null, "", "/app/#/t/page1");
+  let detail = optionTask;
+  const fetch = mockApi(
+    () => detail,
+    (_url, init) => {
+      detail = {
+        ...detail,
+        events: [
+          ...detail.events,
+          {
+            kind: "page_message",
+            author: "ana",
+            title: "",
+            body: JSON.parse(init.body as string).body,
+            created_at: task.created_at,
+            plan_approval: false,
+          },
+        ],
+      };
+      return response({ ok: true });
+    },
+  );
+  render(<App />);
+  const option = await screen.findByRole("button", {
+    name: "/aprovar",
+  });
+  const draft = screen.getByRole("textbox", { name: "Mensagem" });
+  fireEvent.change(draft, { target: { value: "Meu rascunho" } });
+  fireEvent.click(option);
+  expect(
+    await screen.findByText("/aprovar", { selector: ".message-body p" }),
+  ).toBeInTheDocument();
+  expect(
+    fetch.mock.calls.filter(
+      ([url, init]) => init?.method === "POST" && !url.endsWith("/seen"),
+    ),
+  ).toEqual([
+    [
+      "/api/tasks/page1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: "/aprovar" }),
+      },
+    ],
+  ]);
+  expect(option).toBeDisabled();
+  expect(draft).toHaveValue("Meu rascunho");
+  expect(screen.queryByText(/aprovado por/)).not.toBeInTheDocument();
+});
+
+test.each(["revisão antiga", "sem can_act", "mensagem posterior"])(
+  "Fio: desabilita as opções com %s",
+  async (condition) => {
+    window.history.replaceState(null, "", "/app/#/t/page1");
+    let detail = optionTask;
+    mockApi(() => detail);
+    const view = render(<App />);
+    expect(
+      await screen.findByRole("button", { name: "Sim" }),
+    ).toBeEnabled();
+    view.unmount();
+    detail = {
+      ...optionTask,
+      can_act: condition !== "sem can_act",
+      plans:
+        condition === "revisão antiga"
+          ? [
+              ...optionTask.plans,
+              { ...optionTask.plans[0], revision: 2, plan: "Plano novo" },
+            ]
+          : optionTask.plans,
+      events:
+        condition === "mensagem posterior"
+          ? [
+              ...optionTask.events,
+              { ...optionTask.events[0], body: "Já escolhi" },
+            ]
+          : optionTask.events,
+    };
+    render(<App />);
+    for (const name of ["Sim", "Não", "/aprovar"]) {
+      expect(
+        await screen.findByRole("button", { name }),
+      ).toBeDisabled();
+    }
+  },
+);
+
+test("Fio: mantém bloco de uma linha como código e mostra HTML como texto na opção", async () => {
+  window.history.replaceState(null, "", "/app/#/t/page1");
+  mockApi(() => ({
+    ...optionTask,
+    plans: [
+      { ...optionTask.plans[0], plan: "```opcoes\nSozinha\n```" },
+      {
+        ...optionTask.plans[0],
+        revision: 2,
+        plan: "```opcoes\n<b>**Outro**</b>\nSim\n```",
+      },
+    ],
+  }));
+  render(<App />);
+  const invalid = await screen.findByRole("region", {
+    name: "Plano — revisão 1",
+  });
+  expect(
+    within(invalid).getByText("Sozinha", { selector: "code" }),
+  ).toBeInTheDocument();
+  expect(within(invalid).queryByRole("button")).not.toBeInTheDocument();
+  const literal = screen.getByRole("button", {
+    name: "<b>**Outro**</b>",
+  });
+  expect(literal.textContent).toBe("<b>**Outro**</b>");
+  expect(literal.querySelector("b, strong")).toBeNull();
+});
 
 test("Tarefas: oferece a Conversa sem caixa de pedido e mantém pedidos na fila sem link", async () => {
   window.history.replaceState(null, "", "/app/#/tarefas");

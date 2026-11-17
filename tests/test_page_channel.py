@@ -95,6 +95,11 @@ def test_page_request_creates_task_and_spawn(database, config, fake_bb, fake_git
     assert effect['state'] == 'accepted'
     (call,) = fake_bb.calls(['thread', 'spawn'])
     assert call['args'][call['args'].index('--title') + 1] == f"Página · {effect['id']}"
+    assert (
+        'Quando fizer uma pergunta com respostas fechadas, termine a mensagem com um bloco de código '
+        'marcado como `opcoes`, com uma opção por linha, de 2 a 4 opções, cada uma com até 60 caracteres. '
+        'A pessoa responde com um clique.'
+    ) in call['stdin'].split('Dados do pedido (JSON):\n')[0]
     request = json.loads(call['stdin'].split('Dados do pedido (JSON):\n')[1])
     assert 'url' not in request
     assert (request['title'], request['body']) == (origin.title, origin.body)

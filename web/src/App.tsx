@@ -19,6 +19,7 @@ import {
 } from "./presentation";
 import { Home, Subjects, Part, Records, RecordPage, Search } from "./Memory";
 import { MessageBox } from "./MessageBox";
+import { MessageOptions } from "./MessageOptions";
 import { Conversation } from "./Conversation";
 
 function Unseen() {
@@ -62,19 +63,45 @@ function PlanBox({
   onApprove,
   pending,
   approving,
+  onSelectOption,
+  optionsDisabled,
 }: {
   plan: Plan;
   onApprove?: () => void;
   pending: boolean;
   approving: boolean;
+  onSelectOption?: (text: string) => void;
+  optionsDisabled: boolean;
 }) {
+  const block = onSelectOption
+    ? /(?:^|\n)```opcoes[ \t]*\r?\n((?:(?!```)[^\n]*\n)*)```[ \t]*\s*$/.exec(
+        plan.plan,
+      )
+    : null;
+  const options = block?.[1]
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
+  const validOptions =
+    options &&
+    options.length >= 2 &&
+    options.length <= 4 &&
+    options.every((option) => [...option].length <= 60);
   return (
     <section className="plan" aria-label={`Plano — revisão ${plan.revision}`}>
       <header>
         <b>Plano</b>
         <span>revisão {plan.revision}</span>
       </header>
-      <Body text={plan.plan} />
+      <Body
+        text={validOptions ? plan.plan.slice(0, block!.index) : plan.plan}
+      />
+      {validOptions && onSelectOption && (
+        <MessageOptions
+          options={options}
+          disabled={pending || optionsDisabled}
+          onSelect={onSelectOption}
+        />
+      )}
       {plan.approval_state === "accepted" && plan.approver && (
         <footer>aprovado por {plan.approver}</footer>
       )}
@@ -187,19 +214,46 @@ function Thread({
       setPending(false);
     }
   }
+  async function selectOption(text: string) {
+    if (pending || approving !== null) return;
+    setPending(true);
+    setActionError(null);
+    try {
+      await post(`/api/tasks/${id}/messages`, { body: text }, onUnauthorized);
+      retry();
+    } catch {
+      setActionError(
+        "Não foi possível enviar a opção. Escolha novamente para tentar de novo.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
   if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const task = reading.data;
   const github = `https://github.com/${task.repository}`;
   const shownPlans = new Set<number>();
   const latestRevision = Math.max(...task.plans.map((plan) => plan.revision));
-  function planBox(plan: Plan) {
+  function planBox(plan: Plan, eventIndex = task.events.length) {
     return (
       <PlanBox
         key={`plan-${plan.revision}`}
         plan={plan}
         pending={pending || approving !== null}
         approving={approving === plan.revision}
+        onSelectOption={
+          task.channel === "page"
+            ? (text) => void selectOption(text)
+            : undefined
+        }
+        optionsDisabled={
+          !task.can_act ||
+          plan.revision !== latestRevision ||
+          task.events
+            .slice(eventIndex + 1)
+            .some((event) => event.kind === "page_message")
+        }
         onApprove={
           task.can_act &&
           task.stage === "plan_pending" &&
@@ -321,7 +375,7 @@ function Thread({
             const plan = task.plans.find((item) => item.revision === revision);
             if (!plan || shownPlans.has(revision)) return null;
             shownPlans.add(revision);
-            return planBox(plan);
+            return planBox(plan, index);
           }
           const approval = event.plan_approval;
           if (
@@ -361,7 +415,7 @@ function Thread({
         })}
         {task.plans
           .filter((plan) => !shownPlans.has(plan.revision))
-          .map(planBox)}
+          .map((plan) => planBox(plan))}
       </div>
       {actionError && <p role="alert">{actionError}</p>}
       {task.can_act && (
