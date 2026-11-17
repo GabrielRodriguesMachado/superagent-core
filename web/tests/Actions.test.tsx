@@ -80,6 +80,52 @@ function mockApi(
   return fetch;
 }
 
+test("Fio: mostra cards lidos no pedido e nas mensagens de pessoa da página", async () => {
+  window.history.replaceState(null, "", "/app/#/t/page1");
+  const card = {
+    identifier: "BREN-31",
+    url: "https://linear.app/time/issue/BREN-31",
+    read: true as const,
+    title: "Criar relatório do time",
+    state: "Em andamento",
+  };
+  const event = {
+    kind: "page_message",
+    author: "ana",
+    title: "",
+    body: "Confira o card",
+    created_at: task.created_at,
+    plan_approval: false,
+    cards: [card],
+  };
+  mockApi(() => ({
+    ...task,
+    events: [
+      { ...event, kind: "page_request", body: "Pedido inicial" },
+      event,
+      { ...event, author: "bia", body: "Mensagem de outra pessoa" },
+      { ...event, kind: "agent_comment", author: "robot", body: "Resposta do agente" },
+    ],
+  }));
+  render(<App />);
+  const request = await screen.findByRole("region", { name: "Pedido" });
+  for (const container of [
+    request,
+    screen.getByText("Confira o card").closest("article")!,
+    screen.getByText("Mensagem de outra pessoa").closest("article")!,
+  ]) {
+    const link = within(container).getByRole("link", { name: /BREN-31/ });
+    expect(link).toHaveAttribute("href", "https://linear.app/time/issue/BREN-31");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(link).getByText("Criar relatório do time")).toBeInTheDocument();
+    expect(within(link).getByText("Em andamento")).toBeInTheDocument();
+  }
+  expect(request.querySelector(".request-body .conversation-task")).toBeNull();
+  expect(screen.getByText("Resposta do agente").closest("article")!
+    .querySelector(".conversation-task")).toBeNull();
+});
+
 test("Fio: mostra três opções e retira o bloco apenas do texto exibido", async () => {
   window.history.replaceState(null, "", "/app/#/t/page1");
   mockApi(() => optionTask);

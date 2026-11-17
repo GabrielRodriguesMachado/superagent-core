@@ -112,7 +112,15 @@ Em `GET /api/tasks/<id>`, cada evento humano da página traz `cards`.
 Cada item contém `identifier`, `url` e `read`; quando lido, também contém `title` e `state`.
 Antes da leitura, a lista fica vazia. Falhas aparecem como `read: false`, sem resposta adicional do agente.
 Sem a chave, essas respostas não incluem `cards`, mesmo quando há cópias gravadas.
-Esses campos não acrescentam cartões à interface.
+A Conversa mostra um cartão abaixo de cada mensagem de pessoa para cada item de `cards`, na ordem recebida.
+No fio, os cartões aparecem abaixo do pedido `page_request` e das mensagens `page_message`, inclusive em tarefas originadas no GitHub.
+Cards lidos mostram identificador, título e estado. Cards não lidos mostram o identificador e o aviso:
+“Não consegui ler este card. O pedido seguiu sem ele.”
+Se `url` começa com `https://linear.app/`, o cartão abre esse endereço em outra aba, com `rel="noopener noreferrer"`.
+Outros endereços não geram link. Os textos dos cartões aparecem literalmente, sem interpretar HTML ou Markdown.
+Os cartões usam o estilo dos cartões de tarefa da Conversa e preservam o texto original da mensagem, incluindo seus links.
+Quando `cards` está ausente ou vazio, nada é acrescentado à tela. Mensagens do agente não mostram cartões.
+A página não exibe a descrição do card nem busca atualizações dele após a leitura.
 
 ### GET /api/tasks
 
