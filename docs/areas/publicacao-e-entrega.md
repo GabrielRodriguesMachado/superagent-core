@@ -103,7 +103,6 @@ Para destinos `page`, `number` é nulo e `conversation_url` identifica o fio loc
 Planos, entregas, resumos e avisos do vigia destinados a esse fio são gravados em `page_comments`.
 Cada texto guarda autor, corpo, data e uma referência única ao efeito, usada como recibo local.
 Reenvio e reconciliação consultam essa referência e não duplicam o texto nem chamam o GitHub.
-O prazo de bloqueio da API do GitHub não bloqueia comentários locais; as dependências entre efeitos continuam válidas.
 Um lote com mensagens da página e do PR recebe uma resposta em cada destino, com um único push e PR.
 O primeiro efeito mantém a chave de turno, entrega ou plano; os demais acrescentam `:destination:<número>` à chave.
 Todos os comentários de uma entrega dependem do mesmo push ou PR, sem duplicar essas operações.

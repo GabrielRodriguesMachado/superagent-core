@@ -501,7 +501,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                         ).fetchone()
                     ):
                         continue
-                    if json.loads(effect["payload"]).get("conversation_url") is None and api.blocked_until():
+                    if api.blocked_until():
                         continue
                     if (
                         effect["depends_on"]
