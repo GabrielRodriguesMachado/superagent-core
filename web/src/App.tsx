@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -8,6 +8,7 @@ import {
   type Stage,
   type Task,
   type TaskDetail,
+  type FollowedTask,
 } from "./api";
 
 import { date, Repository, taskLink, ReadError } from "./presentation";
@@ -26,6 +27,44 @@ function Status({ stage }: { stage: Stage }) {
   return <span className={`status ${stage}`}>{labels[stage]}</span>;
 }
 
+function Unseen() {
+  return <span className="unseen" role="img" aria-label="Novidade não vista" />;
+}
+
+function MyThreads({
+  reading,
+  retry,
+  refreshError,
+}: ReturnType<typeof useRead<FollowedTask[]>>) {
+  if (reading.status === "loading") return <p role="status">Carregando…</p>;
+  if (reading.status === "error") return <ReadError retry={retry} />;
+  const tasks = [...reading.data].sort(
+    (a, b) => Number(b.needs_you) - Number(a.needs_you),
+  );
+  return (
+    <>
+      <ul className="followed-list" aria-label="Tarefas seguidas">
+        {tasks.map((task) => (
+          <li key={task.id}>
+            <a href={taskLink(task)}>
+              <strong>
+                {task.title} {task.unseen && <Unseen />}
+              </strong>
+              <Status stage={task.stage} />
+              <Repository name={task.repository} />
+              {task.needs_you && (
+                <span className="needs-you">precisa de você</span>
+              )}
+            </a>
+          </li>
+        ))}
+      </ul>
+      {!tasks.length && <p className="muted">Nenhuma tarefa seguida.</p>}
+      {refreshError && <ReadError retry={retry} />}
+    </>
+  );
+}
+
 function Body({ text }: { text: string }) {
   return (
     <div className="markdown">
@@ -40,10 +79,12 @@ function PlanBox({
   plan,
   onApprove,
   pending,
+  approving,
 }: {
   plan: Plan;
   onApprove?: () => void;
   pending: boolean;
+  approving: boolean;
 }) {
   return (
     <section className="plan" aria-label={`Plano — revisão ${plan.revision}`}>
@@ -62,7 +103,7 @@ function PlanBox({
             disabled={pending}
             onClick={onApprove}
           >
-            Aprovar
+            {approving ? "Aprovando…" : "Aprovar"}
           </button>
         </footer>
       )}
@@ -74,28 +115,89 @@ function Thread({
   id,
   login,
   onUnauthorized,
+  onThreadsChanged,
+  onTitle,
 }: {
   id: string;
   login: string;
   onUnauthorized: () => void;
+  onThreadsChanged: () => void;
+  onTitle: (task: { id: string; title: string }) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [pending, setPending] = useState(false);
+  const [approving, setApproving] = useState<number | null>(null);
+  const [followPending, setFollowPending] = useState(false);
+  const [followError, setFollowError] = useState(false);
+  const [seenError, setSeenError] = useState(false);
+  const opened = useRef(false);
+  const markingSeen = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const { reading, retry, refreshError } = useRead<TaskDetail>(
     `/api/tasks/${id}`,
     onUnauthorized,
     15_000,
   );
-  async function act(action: string) {
-    if (pending) return;
+  const title = reading.status === "ready" ? reading.data.title : null;
+  useEffect(() => {
+    if (title !== null) onTitle({ id, title });
+  }, [id, title, onTitle]);
+  useEffect(() => {
+    if (reading.status !== "ready" || seenError || markingSeen.current) return;
+    if (opened.current && !reading.data.unseen) return;
+    opened.current = true;
+    markingSeen.current = true;
+    void post(`/api/tasks/${id}/seen`, {}, onUnauthorized)
+      .then(() => {
+        retry();
+        onThreadsChanged();
+      })
+      .catch(() => setSeenError(true))
+      .finally(() => {
+        markingSeen.current = false;
+      });
+  }, [reading, seenError, id, onUnauthorized, retry, onThreadsChanged]);
+  useEffect(() => {
+    setApproving((revision) =>
+      refreshError ||
+      (reading.status === "ready" &&
+        reading.data.plans.some(
+          (plan) =>
+            plan.revision === revision && plan.approval_state === "accepted",
+        ))
+        ? null
+        : revision,
+    );
+  }, [reading, refreshError]);
+  async function follow(following: boolean) {
+    if (followPending) return;
+    setFollowPending(true);
+    setFollowError(false);
+    try {
+      await post(
+        `/api/tasks/${id}/${following ? "unfollow" : "follow"}`,
+        {},
+        onUnauthorized,
+      );
+      retry();
+      onThreadsChanged();
+    } catch {
+      setFollowError(true);
+    } finally {
+      setFollowPending(false);
+    }
+  }
+  async function act(action: string, revision?: number) {
+    if (pending || approving !== null) return;
+    setApproving(revision ?? null);
     setPending(true);
     setActionError(null);
     try {
       await post(`/api/tasks/${id}/${action}`, {}, onUnauthorized);
       retry();
     } catch {
+      setApproving(null);
       setActionError(
         action === "close"
           ? "Não foi possível encerrar a tarefa."
@@ -116,12 +218,13 @@ function Thread({
       <PlanBox
         key={`plan-${plan.revision}`}
         plan={plan}
-        pending={pending}
+        pending={pending || approving !== null}
+        approving={approving === plan.revision}
         onApprove={
           task.can_act &&
           task.stage === "plan_pending" &&
           plan.revision === latestRevision
-            ? () => void act(`plans/${plan.revision}/approve`)
+            ? () => void act(`plans/${plan.revision}/approve`, plan.revision)
             : undefined
         }
       />
@@ -134,6 +237,32 @@ function Thread({
       </a>
       <h1>{task.title}</h1>
       <Status stage={task.stage} />
+      <div className="task-actions">
+        <button
+          className="button"
+          disabled={followPending}
+          onClick={() => void follow(task.following)}
+        >
+          {task.following ? "Deixar de seguir" : "Seguir"}
+        </button>
+      </div>
+      {followError && (
+        <p role="alert">Não foi possível alterar o acompanhamento.</p>
+      )}
+      {seenError && (
+        <div role="alert">
+          <p>Não foi possível marcar o fio como visto.</p>
+          <button
+            className="button"
+            onClick={() => {
+              opened.current = false;
+              setSeenError(false);
+            }}
+          >
+            Tentar de novo
+          </button>
+        </div>
+      )}
       <dl className="metadata">
         <dt>Repositório</dt>
         <dd>
@@ -164,8 +293,14 @@ function Thread({
       </dl>
       {task.channel === "github" && (
         <p>
-          Esta tarefa nasceu numa issue. Responda no GitHub.{" "}
-          <a href={`${github}/issues/${task.issue}`}>Abrir issue</a>
+          {task.can_act ? (
+            "Esta tarefa nasceu numa issue. O que você escreve aqui não aparece no GitHub."
+          ) : (
+            <>
+              Esta tarefa nasceu numa issue. Responda no GitHub.{" "}
+              <a href={`${github}/issues/${task.issue}`}>Abrir issue</a>
+            </>
+          )}
         </p>
       )}
       <div className="thread">
@@ -256,38 +391,39 @@ function Thread({
             onSent={retry}
             onUnauthorized={onUnauthorized}
           />
-          {confirmClose ? (
-            <section aria-label="Confirmar encerramento">
-              <p>
-                Encerrar esta tarefa? O PR, se existir, continua aberto no
-                GitHub.
-              </p>
-              <div className="task-actions">
-                <button
-                  className="button"
-                  disabled={pending}
-                  onClick={() => void act("close")}
-                >
-                  Confirmar encerramento
-                </button>
-                <button
-                  className="button"
-                  disabled={pending}
-                  onClick={() => setConfirmClose(false)}
-                >
-                  Cancelar
-                </button>
-              </div>
-            </section>
-          ) : (
-            <button
-              className="button"
-              disabled={pending}
-              onClick={() => setConfirmClose(true)}
-            >
-              Encerrar tarefa
-            </button>
-          )}
+          {task.channel === "page" &&
+            (confirmClose ? (
+              <section aria-label="Confirmar encerramento">
+                <p>
+                  Encerrar esta tarefa? O PR, se existir, continua aberto no
+                  GitHub.
+                </p>
+                <div className="task-actions">
+                  <button
+                    className="button"
+                    disabled={pending}
+                    onClick={() => void act("close")}
+                  >
+                    Confirmar encerramento
+                  </button>
+                  <button
+                    className="button"
+                    disabled={pending}
+                    onClick={() => setConfirmClose(false)}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <button
+                className="button"
+                disabled={pending}
+                onClick={() => setConfirmClose(true)}
+              >
+                Encerrar tarefa
+              </button>
+            ))}
         </>
       )}
       {refreshError && <ReadError retry={retry} />}
@@ -400,7 +536,7 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
                   <span className="task-title">{task.title}</span>
                 ) : (
                   <a className="task-title" href={taskLink(task)}>
-                    {task.title}
+                    {task.title} {task.unseen && <Unseen />}
                   </a>
                 )}
                 <small>
@@ -429,7 +565,9 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
                 <strong>{task.title}</strong>
               ) : (
                 <a href={taskLink(task)}>
-                  <strong>{task.title}</strong>
+                  <strong>
+                    {task.title} {task.unseen && <Unseen />}
+                  </strong>
                 </a>
               )}
               <Status stage={task.stage} />
@@ -514,6 +652,15 @@ function Workspace({
   onUnauthorized: () => void;
 }) {
   const [hash, setHash] = useState(window.location.hash);
+  const threads = useRead<FollowedTask[]>(
+    "/api/me/threads",
+    onUnauthorized,
+    15_000,
+  );
+  const [taskTitle, setTaskTitle] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [logout, setLogout] = useState<"idle" | "pending" | "error">("idle");
   useEffect(() => {
     const changed = () => setHash(window.location.hash);
@@ -544,7 +691,31 @@ function Workspace({
           ? "fichas"
           : search
             ? "busca"
-            : "";
+            : hash === "#/meus-fios"
+              ? "meus-fios"
+              : "";
+  const pageTitle = {
+    "": "Início",
+    tarefas: "Tarefas",
+    assuntos: "Assuntos",
+    fichas: "Fichas",
+    busca: "Busca",
+    "meus-fios": "Meus fios",
+  }[page];
+  const title =
+    task && taskTitle?.id === task[1]
+      ? taskTitle.title
+      : `${pageTitle} · Superagent`;
+  const unseen =
+    threads.reading.status === "ready"
+      ? threads.reading.data.filter((item) => item.unseen).length
+      : 0;
+  useEffect(() => {
+    document.title = `${unseen ? `(${unseen}) ` : ""}${title}`;
+    return () => {
+      document.title = "Superagent";
+    };
+  }, [title, unseen]);
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -557,9 +728,11 @@ function Workspace({
             ["tarefas", "Tarefas"],
             ["assuntos", "Assuntos"],
             ["fichas", "Fichas"],
+            ["meus-fios", "Meus fios"],
           ].map(([route, label]) => (
             <a
               key={route}
+              className={route === "meus-fios" ? "threads-nav" : undefined}
               href={`#/${route}`}
               aria-current={page === route ? "page" : undefined}
             >
@@ -601,6 +774,8 @@ function Workspace({
             id={task[1]}
             login={login}
             onUnauthorized={onUnauthorized}
+            onThreadsChanged={threads.retry}
+            onTitle={setTaskTitle}
           />
         ) : part ? (
           <Part
@@ -622,6 +797,11 @@ function Workspace({
             query={decodeSegment(search[1])}
             onUnauthorized={onUnauthorized}
           />
+        ) : page === "meus-fios" ? (
+          <>
+            <h1>Os meus fios</h1>
+            <MyThreads {...threads} />
+          </>
         ) : page === "tarefas" ? (
           <Tasks onUnauthorized={onUnauthorized} />
         ) : page === "assuntos" ? (
@@ -632,6 +812,10 @@ function Workspace({
           <Home onUnauthorized={onUnauthorized} />
         )}
       </main>
+      <aside className="my-threads" aria-label="Os meus fios">
+        <h2>Os meus fios</h2>
+        <MyThreads {...threads} />
+      </aside>
     </div>
   );
 }

@@ -21,12 +21,15 @@ const task: Task = {
   closed_reason: null,
   pr_number: 15,
   stage: "working",
+  unseen: false,
 };
 const response = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status });
 
 function mockApi(data: unknown) {
   const fetch = vi.fn(async (url: string) => {
+    if (url === "/api/me/threads") return response([]);
+    if (url === "/api/tasks/t1/seen") return response({ ok: true });
     if (url === "/api/me") return response({ login: "ana" });
     if (url === "/api/repositories") return response(["time/projeto"]);
     if (url === "/api/tasks" || url === "/api/tasks/t1") return response(data);
@@ -122,6 +125,7 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
     ...task,
     id: "t1",
     can_act: false,
+    following: false,
     events: [
       {
         ...event,
@@ -234,8 +238,15 @@ test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML c
 test("Falha de leitura: o botão repete a consulta de tarefas", async () => {
   window.history.replaceState(null, "", "/app/#/tarefas");
   const fetch = mockApi([task]);
-  fetch.mockImplementationOnce(async () => response({ login: "ana" }));
-  fetch.mockImplementationOnce(async () => response({}, 500));
+  const original = fetch.getMockImplementation()!;
+  let failed = false;
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/tasks" && !failed) {
+      failed = true;
+      return response({}, 500);
+    }
+    return original(url);
+  });
   render(<App />);
   expect(
     await screen.findByText("Não foi possível ler os dados."),

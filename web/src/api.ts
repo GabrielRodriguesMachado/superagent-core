@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export type Stage =
   "queued" | "plan_pending" | "pr_open" | "working" | "merged" | "closed";
@@ -14,6 +14,7 @@ export type Task = {
   closed_reason: string | null;
   pr_number: number | null;
   stage: Stage;
+  unseen: boolean;
 };
 export type TaskEvent = {
   plan_approval: boolean;
@@ -32,8 +33,14 @@ export type Plan = {
 export type TaskDetail = Task & {
   id: string;
   can_act: boolean;
+  following: boolean;
   events: TaskEvent[];
   plans: Plan[];
+};
+export type FollowedTask = Task & {
+  id: string;
+  needs_you: boolean;
+  last_activity_at: string;
 };
 
 export type RecordLink = { repository: string; issue: number; title: string };
@@ -104,6 +111,7 @@ export function useRead<T>(
   const [reading, setReading] = useState<Reading<T>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [refreshError, setRefreshError] = useState(false);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
@@ -154,7 +162,7 @@ export function useRead<T>(
   return {
     reading,
     refreshError,
-    retry: () => setAttempt((value) => value + 1),
+    retry,
   };
 }
 

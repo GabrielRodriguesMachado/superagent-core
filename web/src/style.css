@@ -731,7 +731,7 @@ summary {
     vertical-align: top;
     overflow-wrap: anywhere;
   }
-  .records-table :is(th, td):nth-child(n + 3) {
+  .records-table :is(th, td):nth-child(n + 2) {
     white-space: nowrap;
   }
   .records-table th {
@@ -757,4 +757,64 @@ summary {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.unseen {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pri);
+  vertical-align: middle;
+}
+.my-threads {
+  display: none;
+}
+.followed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.followed-list a {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.followed-list .repository,
+.needs-you {
+  font-size: 13px;
+}
+.needs-you {
+  font-weight: 600;
+}
+nav .threads-nav {
+  white-space: nowrap;
+}
+@media (min-width: 1200px) {
+  .shell {
+    margin-right: 280px;
+  }
+  .my-threads {
+    display: block;
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: 280px;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 26px 20px;
+    border-left: 1px solid var(--line);
+    background: var(--side);
+  }
+  .my-threads h2 {
+    margin: 0;
+    font-size: 18px;
+  }
+  nav .threads-nav {
+    display: none;
+  }
 }
