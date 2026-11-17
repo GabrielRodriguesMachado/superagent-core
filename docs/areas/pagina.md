@@ -2,10 +2,12 @@
 
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
-A API permite ler tarefas, conversas e memória, criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
+A API permite ler tarefas, conversas e memória, criar pedidos e encerrar tarefas do canal `page`.
+Permite escrever no fio e aprovar planos de tarefas dos canais `page` e `github`.
 Também permite corrigir partes existentes da memória.
 O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca.
 Permite criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
+O painel “Os meus fios” mostra tarefas seguidas, novidades e planos que precisam da pessoa.
 
 ## Canal nativo
 
@@ -100,12 +102,14 @@ Itens `queued` têm `unseen` falso e não aparecem em “Os meus fios”.
 
 Devolve os campos da lista e acrescenta `events`, `plans`, `can_act` e `following`.
 `following` informa se a pessoa da sessão acompanha a tarefa.
-`can_act` é verdadeiro somente quando a tarefa pertence ao canal `page` e está aberta.
+`can_act` é verdadeiro em toda tarefa aberta, dos canais `page` e `github`.
+Esse campo não autoriza encerrar tarefas `github` pela página.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
 `events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
 No canal `page`, o fio reúne `page_request`, `page_message` e os textos do agente com `kind = agent_comment`.
 Inclui também os eventos gravados do PR da tarefa.
+No canal `github`, o fio reúne os comentários da issue e do PR e as mensagens `page_message` escritas pela página.
 A ordenação usa data, origem do registro e ordem de gravação para desempate.
 Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_approval`.
 `plan_approval` é booleano: vale verdadeiro somente quando o núcleo gravou `reason = plan_approval` no evento.
@@ -228,15 +232,21 @@ Responde 201 com `{"ok": true}`. O `dispatch` cria a tarefa no ciclo seguinte.
 ### POST /api/tasks/<id>/messages
 
 Recebe `body`, com as mesmas regras de texto do pedido.
+Aceita tarefas abertas dos canais `page` e `github`.
 Grava um evento `page_message` candidato na conversa da tarefa, com o login da sessão.
-O `dispatch` prepara e envia o `tell` pelo fluxo normal de efeitos.
-Tarefa encerrada ou do canal `github` retorna 409. Texto inválido retorna 400.
+O `dispatch` prepara e envia o `tell` pelo fluxo normal de efeitos, sem triagem pelo router.
+Nas tarefas `github`, a mensagem fica ligada à conversa da issue, mas o núcleo não publica seu texto no GitHub.
+A resposta do agente segue para a issue, como a resposta a um comentário dela.
+Em `before_code`, sem plano aprovado, a mensagem gera uma revisão nova do plano, publicada na issue.
+O texto `/aprovar` enviado por esta rota é uma mensagem comum e não aprova o plano.
+Tarefa encerrada retorna 409. Texto inválido retorna 400.
 
 ### POST /api/tasks/<id>/plans/<revisão>/approve
 
 Recebe um objeto JSON, que pode ser vazio. Usa a mesma aprovação do comando `approve`, com o login da sessão como aprovador.
 Somente a revisão mais recente pode ser aprovada. Repetir a chamada responde 200 e não cria outro efeito.
-Revisão antiga, tarefa `at_pr`, encerrada ou do canal `github` retorna 409.
+Aceita tarefas dos canais `page` e `github`. A aprovação pela rota não publica comentário na issue.
+Revisão antiga, tarefa `at_pr` ou encerrada retorna 409.
 Se a aprovação lançar `BBError`, a rota responde 502.
 
 ### POST /api/tasks/<id>/close
@@ -307,6 +317,23 @@ Qualquer leitura ou escrita com 401 volta à entrada. Durante leituras iniciais,
 Nas falhas, aparece “Não foi possível ler os dados.” e “Tentar de novo”. O botão repete a leitura.
 Uma falha interrompe a releitura periódica até a repetição manual.
 
+### Os meus fios e novidades
+
+O painel consulta `GET /api/me/threads` em todas as telas autenticadas.
+Desde 1200 px, ocupa uma coluna fixa à direita, com rolagem própria.
+Abaixo disso, o item “Meus fios” na navegação abre a tela `#/meus-fios`.
+Cada linha abre o fio e mostra título, estado e repositório.
+Itens com `needs_you` aparecem primeiro, com a marca “precisa de você”; a ordem recebida é preservada dentro de cada grupo.
+Um ponto com o rótulo “Novidade não vista” identifica os itens com `unseen` verdadeiro.
+Sem itens, aparece “Nenhuma tarefa seguida.”
+Com a aba visível, a leitura se repete a cada 15 segundos. Uma falha interrompe a releitura até a repetição manual.
+
+O título da aba acompanha a tela e termina com “· Superagent” nas áreas principais.
+Exemplos: “Tarefas · Superagent” e “Assuntos · Superagent”.
+No fio, usa o título da tarefa. Partes e fichas usam o nome da área correspondente.
+Quando o painel tem itens com `unseen` verdadeiro, o título recebe a contagem: “(2) Tarefas · Superagent”, por exemplo.
+Sem novidades, o prefixo não aparece.
+
 ### Tarefas e fio
 
 A lista consulta `/api/tasks` e separa “Abertas” e “Concluídas”, com contagens.
@@ -315,6 +342,7 @@ Pedidos “na fila” ainda não têm tarefa e não oferecem link para um fio.
 Planos pendentes vêm primeiro nas abertas. A ordem inicial dos demais itens segue a criação mais recente.
 No desktop, os cabeçalhos ordenam Tarefa, Estado, Repositório, Pedida por e Criada, preservando a prioridade dos planos pendentes.
 Abaixo de 900 px, as tarefas aparecem em lista.
+Na tabela e na lista, tarefas com `unseen` verdadeiro mostram o mesmo ponto de novidade do painel.
 Na lista, tabela e fio, o repositório mostra somente o nome, em fonte mono; o atributo `title` contém o nome completo.
 As datas usam o horário local no formato `16 nov, 20:17`.
 
@@ -348,20 +376,31 @@ Revisões sem comentário correspondente aparecem após os eventos, na ordem for
 Os corpos dos eventos e planos usam Markdown com GFM, com títulos de até 16 px.
 Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da renderização. O restante do HTML permanece como texto, sem execução.
 
-No fio de uma tarefa `page` com `can_act` verdadeiro, a caixa de mensagem aparece embaixo, sem seletor de repositório.
+O fio mostra “Seguir” quando `following` é falso e “Deixar de seguir” quando é verdadeiro.
+Os botões enviam `{}` para `POST /api/tasks/<id>/follow` ou `/unfollow` e atualizam o fio e o painel após sucesso.
+Abrir o fio envia `{}` para `POST /api/tasks/<id>/seen`, mesmo quando não há novidade.
+Se uma releitura trouxer `unseen` verdadeiro enquanto o fio permanece aberto, a tela marca como visto novamente.
+Após marcar como visto, somente o painel é relido para atualizar os indicadores e a contagem da aba.
+Falhas mostram um aviso; a pessoa pode repetir a ação, sem repetição automática da escrita.
+
+Com `can_act` verdadeiro, a caixa de mensagem aparece embaixo, sem seletor de repositório, nos canais `page` e `github`.
 Ela envia `body` para `POST /api/tasks/<id>/messages` e relê o fio após sucesso.
 Os estados de envio, a limpeza da caixa, os atalhos e a preservação do texto em falhas seguem a caixa de pedido.
 
 Quando o estágio é `plan_pending` e `can_act` é verdadeiro, a revisão mais recente não aprovada oferece “Aprovar”.
 O botão chama `POST /api/tasks/<id>/plans/<revisão>/approve` e relê o fio para mostrar “aprovado por LOGIN”.
+Após o clique, mostra “Aprovando…” e fica desabilitado até a leitura confirmar a aprovação ou ocorrer uma falha.
 Revisões antigas ou já aprovadas não oferecem o botão. Em falhas, a tela avisa e mantém a ação disponível.
 
-“Encerrar tarefa” pede confirmação e avisa: “O PR, se existir, continua aberto no GitHub.”
+Somente tarefas do canal `page` com `can_act` verdadeiro oferecem “Encerrar tarefa”.
+O botão pede confirmação e avisa: “O PR, se existir, continua aberto no GitHub.”
 Confirmar chama `POST /api/tasks/<id>/close` e relê o fio para mostrar a tarefa encerrada, sem os controles de ação.
 Cancelar não envia requisição. Em falhas, a tela avisa e mantém a confirmação disponível.
 
-Tarefas do canal `github` não oferecem caixa de mensagem nem botões de ação.
-O fio mostra “Esta tarefa nasceu numa issue. Responda no GitHub.”, com o link da issue.
+Se `can_act` for verdadeiro no canal `github`, o fio oferece mensagem e aprovação do plano elegível, sem encerramento.
+Mostra “Esta tarefa nasceu numa issue. O que você escreve aqui não aparece no GitHub.”
+Com `can_act` falso, mantém “Esta tarefa nasceu numa issue. Responda no GitHub.”, com o link da issue.
+O núcleo atual retorna `can_act` falso para `github`; os controles seguem o valor recebido, sem alterar as permissões da API.
 
 ### Início
 
@@ -429,7 +468,7 @@ O par mostra `−` e `+`, com as palavras alteradas destacadas. Título e descri
 
 `#/fichas` consulta `/api/memory/records`, mantém a ordem da API e oferece filtro por repositório.
 Desde 900 px, mostra tabela com Tarefa, Repositório, Issue, PR e “Entrou em”. Abaixo disso, mostra lista.
-As colunas Issue, PR e “Entrou em” não quebram linha.
+As colunas Repositório, Issue, PR e “Entrou em” não quebram linha, inclusive nos hífens do nome do repositório.
 Cada ficha abre `#/f/<dono>/<repositório>/<issue>`, que consulta `/api/memory/records/<dono>/<repositório>/<issue>`.
 A tela mostra título, pedido, mudança, arquivos e links da issue e do PR, quando existir.
 Causa e revisão aparecem quando preenchidas. A tela informa que a ficha é histórico e fica só para leitura.
@@ -483,6 +522,7 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `tests/test_page.py`: leituras, autorização, isolamento, escritas da página e despertar do laço.
 - `web/src/`: telas, leituras da API, navegação e estilos.
 - `web/tests/App.test.tsx`: entrada, lista, fio e falha de leitura.
+- `web/tests/Threads.test.tsx`: painel, acompanhamento, visto, título da aba, espera da aprovação e controles condicionais de tarefas GitHub, com respostas simuladas.
 - `web/tests/Actions.test.tsx`: pedido, mensagem no fio, aprovação, encerramento e releitura, com respostas simuladas.
 - `web/tests/Memory.test.tsx`: início, assuntos, parte e versões, fichas e busca, com respostas simuladas.
 - `tests/test_web.py`: arquivos públicos, tipos de conteúdo e limites do diretório.

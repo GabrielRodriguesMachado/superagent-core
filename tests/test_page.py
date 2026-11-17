@@ -9,10 +9,13 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
-from conftest import rows
+from conftest import comment, rows
+from helpers import issue
+from test_message_plans import finish
 
 from superagent import store
 from superagent.dispatch import dispatch, related_tasks
+from superagent.plans import sync
 from superagent.publication import enqueue, plan_comment
 from superagent.recall import RepositoryObjects
 from superagent.store import SCHEMA_VERSION, connect
@@ -285,6 +288,9 @@ def test_task_detail(page_api, database):
         db.execute("UPDATE triggers SET body = '/APROVAR', reason = 'plan_approval' WHERE identity = 'pr'")
         db.execute("UPDATE triggers SET body = '/aprovar' WHERE identity = 'person'")
     _, request = page_api
+    assert request('/api/tasks/t2/messages', method='POST', data={'body': 'Mensagem pela página'})[0] == 200
+    with closing(connect(database)) as db, db:
+        db.execute("UPDATE triggers SET created_at = '2026-01-02T14:00:00+00:00' WHERE kind = 'page_message'")
     status, task = request('/api/tasks/t2')
     assert status == 200
     events = task.pop('events')
@@ -307,6 +313,14 @@ def test_task_detail(page_api, database):
             'created_at': '2026-01-02T13:00:00+00:00',
         },
         {
+            'kind': 'page_message',
+            'plan_approval': False,
+            'author': 'Alice',
+            'title': '',
+            'body': 'Mensagem pela página',
+            'created_at': '2026-01-02T14:00:00+00:00',
+        },
+        {
             'kind': 'pr_comment',
             'plan_approval': True,
             'author': 'Bob',
@@ -319,7 +333,7 @@ def test_task_detail(page_api, database):
         {'revision': 1, 'plan': 'Plano 1', 'approval_state': None, 'approver': None},
         {'revision': 2, 'plan': 'Plano 2', 'approval_state': 'accepted', 'approver': 'Gabriel'},
     ]
-    assert task.pop('can_act') is False
+    assert task.pop('can_act') is True
     assert task.pop('following') is True
     assert task == next(item for item in request('/api/tasks')[1] if item['id'] == 't2')
     assert request('/api/tasks/t6')[0] == request('/api/tasks/absent')[0] == 404
@@ -793,14 +807,26 @@ def test_request_and_queue(page_api, database, config, fake_bb, fake_github):
 
 
 @pytest.fixture
-def page_task(page_api, database, config, fake_bb, fake_github):
-    _, request = page_api
-    assert request('/api/requests', method='POST', data={'repository': 'owner/project', 'body': 'Pedido'})[0] == 201
+def page_task(page_api, database, config, fake_bb, fake_github, run_cycle, request):
+    _, send_request = page_api
+    channel = getattr(request, 'param', 'page')
+    if channel == 'github':
+        run_cycle([issue()])
+    else:
+        assert (
+            send_request('/api/requests', method='POST', data={'repository': 'owner/project', 'body': 'Pedido'})[0]
+            == 201
+        )
     assert dispatch(config, database)['tasks_created'] == 1
-    return next(item['id'] for item in request('/api/tasks')[1] if item['channel'] == 'page')
+    return next(
+        item['id']
+        for item in send_request('/api/tasks')[1]
+        if item['channel'] == channel and (channel == 'page' or item['issue'] == 7)
+    )
 
 
-def test_task_message(page_task, page_api, database, config, fake_bb):
+@pytest.mark.parametrize('page_task', ['page', 'github'], indirect=True)
+def test_task_message(page_task, page_api, database, config, fake_bb, fake_github):
     _, request = page_api
     path = f'/api/tasks/{page_task}/messages'
     with closing(connect(database)) as db, db:
@@ -809,7 +835,8 @@ def test_task_message(page_task, page_api, database, config, fake_bb):
                VALUES (?, 1, 1, 'Plano anterior', 'accepted')""",
             (page_task,),
         )
-    assert request(path, method='POST', data={'body': 'Ajuste o pedido.'}) == (200, {'ok': True})
+    comments = list(fake_github.comments)
+    assert request(path, method='POST', data={'body': 'Ajuste o pedido.', 'author': 'Mallory'}) == (200, {'ok': True})
     (event,) = [row for row in rows(database, 'triggers') if row['kind'] == 'page_message']
     task = next(row for row in rows(database, 'tasks') if row['id'] == page_task)
     assert event['conversation_url'] == task['conversation_url']
@@ -821,13 +848,13 @@ def test_task_message(page_task, page_api, database, config, fake_bb):
     (effect,) = [row for row in rows(database, 'effects') if row['task_id'] == page_task and row['kind'] == 'tell']
     assert effect['state'] == 'accepted' and effect['receipt'] is not None
     assert {'trigger_id': event['identity'], 'effect_id': effect['id']} in rows(database, 'effect_triggers')
+    assert fake_github.comments == comments
     with closing(connect(database)) as db, db:
         db.execute(
             "UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?",
             (datetime.now(UTC).isoformat(), page_task),
         )
     assert request(path, method='POST', data={'body': 'Não enviar'})[0] == 409
-    assert request('/api/tasks/t3/messages', method='POST', data={'body': 'Não enviar'})[0] == 409
     assert [row for row in rows(database, 'triggers') if row['kind'] == 'page_message'] == [event]
 
 
@@ -842,9 +869,11 @@ def page_plan_task(page_task, database):
     return page_task
 
 
-def test_task_approval(page_plan_task, page_api, database, config, fake_bb):
+@pytest.mark.parametrize('page_task', ['page', 'github'], indirect=True)
+def test_task_approval(page_plan_task, page_api, database, config, fake_bb, fake_github):
     _, request = page_api
     path = f'/api/tasks/{page_plan_task}/plans'
+    comments = list(fake_github.comments)
     assert request(path + '/1/approve', method='POST', data={})[0] == 409
     assert not [row for row in rows(database, 'effects') if row['task_id'] == page_plan_task and row['kind'] == 'tell']
     assert request(path + '/2/approve', method='POST', data={}) == (200, {'ok': True})
@@ -873,6 +902,43 @@ def test_task_approval(page_plan_task, page_api, database, config, fake_bb):
     fake_bb.configure(list={'raw': 'unavailable'})
     assert request(path + '/3/approve', method='POST', data={}) == (502, {'error': 'Bad Gateway'})
     assert rows(database, 'effects') == accepted
+    assert fake_github.comments == comments
+
+
+@pytest.mark.parametrize('page_task', ['github'], indirect=True)
+def test_issue_page_message_revises_plan(page_task, page_api, database, config, fake_bb, fake_github, run_cycle):
+    _, request = page_api
+    fake_bb.configure(commit_count=0)
+    finish(fake_bb, 'Plano inicial')
+    assert sync(database)['revisions_created'] == 1
+    assert dispatch(config, database)['tasks_failed'] == []
+    comments = list(fake_github.comments)
+    assert request(f'/api/tasks/{page_task}/messages', method='POST', data={'body': '/aprovar'})[0] == 200
+    event = next(row for row in rows(database, 'triggers') if row['kind'] == 'page_message')
+    assert event['decision'] == 'candidate' and event['reason'] is None
+    assert sync(database)['tasks_failed'] == []
+    (plan,) = [row for row in rows(database, 'plan_revisions') if row['task_id'] == page_task]
+    assert plan['approval_state'] is None
+    assert dispatch(config, database)['tasks_failed'] == []
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert '--plan' in tell['args'] and '/aprovar' in tell['stdin']
+    assert fake_github.comments == comments
+    (effect,) = [row for row in rows(database, 'effects') if row['task_id'] == page_task and row['kind'] == 'tell']
+    finish(fake_bb, 'Plano revisado pela mensagem da página', request_effect=effect['id'])
+    assert sync(database)['revisions_created'] == 1
+    assert dispatch(config, database)['tasks_failed'] == []
+    plans = [row for row in rows(database, 'plan_revisions') if row['task_id'] == page_task]
+    assert [plan['revision'] for plan in plans] == [1, 2]
+    assert all(plan['approval_state'] is None for plan in plans)
+    _, published = fake_github.posts('/issues/7/comments')
+    assert 'Plano — revisão 2\n\nPlano revisado pela mensagem da página' in published['body']['body']
+    assert rows(database, 'page_comments') == []
+    run_cycle(comments=[comment(id=fake_github.comments[-1]['id'] + 1, body='/aprovar')])
+    assert sync(database)['tasks_failed'] == []
+    assert dispatch(config, database)['tasks_failed'] == []
+    plan = next(row for row in rows(database, 'plan_revisions') if row['task_id'] == page_task and row['revision'] == 2)
+    assert plan['approval_state'] == 'accepted' and plan['approver'] == 'Alice'
+    assert len(fake_github.posts('/issues/7/comments')) == 2
 
 
 def test_task_close(page_task, page_api, database, fake_github):

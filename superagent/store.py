@@ -1074,9 +1074,9 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def save_event(db, event, decision, reason, task_id=None):
-    if (event.kind in ('page_request', 'page_message')) != (event.channel == 'page'):
+    if event.kind != 'page_message' and (event.kind == 'page_request') != (event.channel == 'page'):
         raise ValueError('Evento incompatível com o canal da conversa.')
-    if event.channel == 'page' and not re.fullmatch(r'[A-Za-z0-9-]+', event.author):
+    if event.kind in ('page_request', 'page_message') and not re.fullmatch(r'[A-Za-z0-9-]+', event.author):
         raise ValueError('Evento da página exige login de pessoa.')
     conversation = db.execute(
         """

@@ -35,6 +35,7 @@ const task: Task = {
   closed_reason: null,
   pr_number: null,
   stage: "plan_pending",
+  unseen: false,
 };
 const record = {
   repository,
@@ -51,6 +52,7 @@ type Reply = { body: unknown; status?: number };
 
 function mockApi(replies: Record<string, Reply>) {
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/me/threads") return new Response("[]");
     if (url === "/api/me")
       return new Response(JSON.stringify({ login: "ana" }));
     const reply =
@@ -133,7 +135,7 @@ test("Início: leituras independentes, planos, rodada, mapa e quatro fichas", as
   const navigation = within(screen.getByRole("navigation"));
   expect(
     navigation.getAllByRole("link").map((link) => link.textContent),
-  ).toEqual(["Início", "Tarefas", "Assuntos", "Fichas"]);
+  ).toEqual(["Início", "Tarefas", "Assuntos", "Fichas", "Meus fios"]);
   expect(navigation.getByRole("link", { name: "Início" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -378,13 +380,14 @@ test("Fichas: filtro, lista e ficha com pedido, mudança, arquivos e links", asy
       .map((node) => node.textContent),
   ).toEqual(["Tarefa", "Repositório", "Issue", "PR", "Entrou em"]);
   expect(within(table).getAllByRole("row")).toHaveLength(3);
-  expect(screen.getByRole("list")).toHaveTextContent("Outra ficha");
+  const list = within(within(screen.getByRole("main")).getByRole("list"));
+  expect(list.getByText("Outra ficha")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("combobox"), {
     target: { value: repository },
   });
   expect(within(table).getAllByRole("row")).toHaveLength(2);
   expect(screen.queryByText("Outra ficha")).not.toBeInTheDocument();
-  const link = within(screen.getByRole("list")).getByRole("link", {
+  const link = list.getByRole("link", {
     name: /Ficha do serviço/,
   });
   expect(link).toHaveAttribute("href", "#/f/time/projeto/12");
@@ -419,11 +422,17 @@ test("Busca: texto curto não consulta; resultados têm três seções e links c
   render(<App />);
   await screen.findByText("Digite pelo menos 2 caracteres para buscar.");
   expect(screen.getByRole("heading", { name: "Busca" })).toBeInTheDocument();
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/me"]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/me",
+    "/api/me/threads",
+  ]);
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "memória" },
   });
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/me"]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/me",
+    "/api/me/threads",
+  ]);
   fireEvent.submit(screen.getByRole("search"));
   const tasks = await screen.findByRole("region", { name: "Tarefas" });
   expect(

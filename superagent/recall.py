@@ -214,7 +214,7 @@ class RepositoryObjects:
             row
             for row in db.execute(
                 '''SELECT rowid, * FROM triggers
-            WHERE conversation_url = ? ORDER BY created_at, rowid''',
+            WHERE conversation_url = ? AND kind != 'page_message' ORDER BY created_at, rowid''',
                 (conversation['url'],),
             )
             if row['author'].casefold() in self.authors
