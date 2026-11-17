@@ -402,6 +402,7 @@ Sem novidades, o prefixo não aparece.
 
 `#/conversa` consulta `GET /api/conversation` e mostra as mensagens na ordem recebida.
 Ao abrir, a tela rola até o fim. Mensagens da pessoa ficam à direita, com fundo; respostas e avisos do agente ficam à esquerda.
+A rolagem de abertura se ajusta novamente após o carregamento das fontes, para manter a última mensagem inteira acima da caixa.
 O título da aba é “Conversa · Superagent”, com o contador de novidades dos fios quando houver.
 
 A caixa fica presa ao fim da janela, com 16 px abaixo, inclusive com poucas mensagens ou nenhuma.

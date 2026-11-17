@@ -42,6 +42,7 @@ export function Conversation({
   useLayoutEffect(() => {
     if (reading.status === "ready" && !opened.current) {
       end.current?.scrollIntoView();
+      void document.fonts?.ready.then(() => end.current?.scrollIntoView());
       opened.current = true;
     }
   }, [reading.status]);
