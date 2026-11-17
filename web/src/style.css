@@ -820,6 +820,34 @@ nav .threads-nav {
   }
 }
 
+.shell:has(> .conversation-page) {
+  min-height: 100dvh;
+}
+@media (max-width: 899px) {
+  .shell:has(> .conversation-page) {
+    display: flex;
+    flex-direction: column;
+  }
+  main.conversation-page {
+    flex: 1;
+  }
+}
+main.conversation-page {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+.conversation-page > .conversation {
+  flex: 1;
+}
+.conversation-page > .message-form {
+  order: 1;
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: 16px 0;
+  background: var(--bg);
+}
 .conversation .message-body {
   overflow-wrap: anywhere;
 }
