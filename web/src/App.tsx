@@ -1,31 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   useRead,
   post,
   type Plan,
-  type Stage,
   type Task,
   type TaskDetail,
   type FollowedTask,
 } from "./api";
 
-import { date, Repository, taskLink, ReadError } from "./presentation";
+import {
+  date,
+  Repository,
+  taskLink,
+  ReadError,
+  labels,
+  Status,
+  Body,
+} from "./presentation";
 import { Home, Subjects, Part, Records, RecordPage, Search } from "./Memory";
 import { MessageBox } from "./MessageBox";
-
-const labels: Record<Stage, string> = {
-  queued: "na fila",
-  plan_pending: "plano à espera de aprovação",
-  pr_open: "PR aberto",
-  working: "em andamento",
-  merged: "entrou no código",
-  closed: "encerrada sem merge",
-};
-function Status({ stage }: { stage: Stage }) {
-  return <span className={`status ${stage}`}>{labels[stage]}</span>;
-}
+import { Conversation } from "./Conversation";
 
 function Unseen() {
   return <span className="unseen" role="img" aria-label="Novidade não vista" />;
@@ -60,16 +54,6 @@ function MyThreads({
       {!tasks.length && <p className="muted">Nenhuma tarefa seguida.</p>}
       {refreshError && <ReadError retry={retry} />}
     </>
-  );
-}
-
-function Body({ text }: { text: string }) {
-  return (
-    <div className="markdown">
-      <Markdown remarkPlugins={[remarkGfm]}>
-        {text.replace(/<!--[\s\S]*?-->/g, "")}
-      </Markdown>
-    </div>
   );
 }
 
@@ -122,6 +106,7 @@ function Thread({
   onThreadsChanged: () => void;
   onTitle: (task: { id: string; title: string }) => void;
 }) {
+  const [body, setBody] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [pending, setPending] = useState(false);
@@ -382,6 +367,8 @@ function Thread({
       {task.can_act && (
         <>
           <MessageBox
+            body={body}
+            setBody={setBody}
             url={`/api/tasks/${id}/messages`}
             onSent={retry}
             onUnauthorized={onUnauthorized}
@@ -471,13 +458,9 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
   return (
     <>
       <h1>Tarefas</h1>
-      <RequestBox
-        onUnauthorized={onUnauthorized}
-        onSent={() => {
-          setClosed(false);
-          retry();
-        }}
-      />
+      <a className="back" href="#/conversa">
+        Pedir pela Conversa
+      </a>
       <div className="filters" role="tablist" aria-label="Estado das tarefas">
         <button
           role="tab"
@@ -606,31 +589,6 @@ function TaskOrigin({ task }: { task: Task }) {
   );
 }
 
-function RequestBox({
-  onUnauthorized,
-  onSent,
-}: {
-  onUnauthorized: () => void;
-  onSent: () => void;
-}) {
-  const { reading, retry } = useRead<string[]>(
-    "/api/repositories",
-    onUnauthorized,
-  );
-  return (
-    <>
-      <MessageBox
-        url="/api/requests"
-        repositories={reading.status === "ready" ? reading.data : []}
-        onSent={onSent}
-        onUnauthorized={onUnauthorized}
-      />
-      {reading.status === "loading" && <p role="status">Carregando…</p>}
-      {reading.status === "error" && <ReadError retry={retry} />}
-    </>
-  );
-}
-
 function decodeSegment(value: string) {
   try {
     return decodeURIComponent(value);
@@ -660,7 +618,7 @@ function Workspace({
   useEffect(() => {
     const changed = () => setHash(window.location.hash);
     window.addEventListener("hashchange", changed);
-    if (!window.location.hash) window.location.replace("#/");
+    if (!window.location.hash) window.location.replace("#/conversa");
     return () => window.removeEventListener("hashchange", changed);
   }, []);
   async function signOut() {
@@ -688,9 +646,12 @@ function Workspace({
             ? "busca"
             : hash === "#/meus-fios"
               ? "meus-fios"
-              : "";
+              : hash === "#/inicio"
+                ? "inicio"
+                : "conversa";
   const pageTitle = {
-    "": "Início",
+    conversa: "Conversa",
+    inicio: "Início",
     tarefas: "Tarefas",
     assuntos: "Assuntos",
     fichas: "Fichas",
@@ -719,7 +680,8 @@ function Workspace({
         </div>
         <nav aria-label="Navegação">
           {[
-            ["", "Início"],
+            ["conversa", "Conversa"],
+            ["inicio", "Início"],
             ["tarefas", "Tarefas"],
             ["assuntos", "Assuntos"],
             ["fichas", "Fichas"],
@@ -762,7 +724,9 @@ function Workspace({
           {logout === "error" && <p role="alert">Não foi possível sair.</p>}
         </div>
       </aside>
-      <main className={task || part || record ? "" : "wide"}>
+      <main
+        className={task || part || record || page === "conversa" ? "" : "wide"}
+      >
         {task ? (
           <Thread
             key={task[1]}
@@ -803,6 +767,8 @@ function Workspace({
           <Subjects onUnauthorized={onUnauthorized} />
         ) : page === "fichas" ? (
           <Records onUnauthorized={onUnauthorized} />
+        ) : page === "conversa" ? (
+          <Conversation onUnauthorized={onUnauthorized} />
         ) : (
           <Home onUnauthorized={onUnauthorized} />
         )}

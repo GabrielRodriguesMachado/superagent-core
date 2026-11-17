@@ -323,8 +323,8 @@ Nesse caso, deve citar a tarefa em `evidence`. O motivo da correção está em `
 
 ## Front
 
-O projeto `web/` usa React, TypeScript e Vite. A navegação oferece Início, Tarefas, Assuntos e Fichas, nessa ordem, e busca.
-A tela inicial é `#/`. As tarefas usam `#/tarefas` e `#/t/<id>`; recarregar a página mantém a tela.
+O projeto `web/` usa React, TypeScript e Vite. A navegação oferece Conversa, Início, Tarefas, Assuntos e Fichas, nessa ordem, e busca.
+A tela inicial é `#/conversa`; `#/` também abre a conversa. Início fica em `#/inicio`. As tarefas usam `#/tarefas` e `#/t/<id>`; recarregar a página mantém a tela.
 O tema segue a preferência do sistema, com cores da maquete e fonte Inter Variable local.
 Até 899 px, a navegação fica no topo. Desde 900 px, fica na barra lateral com fundo próprio.
 A barra mostra o login e “Sair”, que chama `POST /auth/logout`. A interface também permite editar, restaurar e remover partes da memória.
@@ -352,6 +352,39 @@ No fio, usa o título da tarefa. Partes e fichas usam o nome da área correspond
 Quando o painel tem itens com `unseen` verdadeiro, o título recebe a contagem: “(2) Tarefas · Superagent”, por exemplo.
 Sem novidades, o prefixo não aparece.
 
+### Conversa
+
+`#/conversa` consulta `GET /api/conversation` e mostra as mensagens na ordem recebida.
+Ao abrir, a tela rola até o fim. Mensagens da pessoa ficam à direita, com fundo; respostas e avisos do agente ficam à esquerda.
+O título da aba é “Conversa · Superagent”, com o contador de novidades dos fios quando houver.
+
+A caixa fica embaixo e usa os repositórios de `GET /api/repositories`.
+A primeira opção, “Automático”, envia somente `body` para `POST /api/conversation/messages`.
+Quando a pessoa escolhe um repositório, o envio inclui `repository`.
+Texto vazio, somente espaços ou acima de 10.000 caracteres desabilita o envio.
+Enter envia; Shift+Enter quebra a linha. A caixa cresce com o texto até 240 px.
+Durante o envio, os campos ficam desabilitados e o botão mostra “Enviando…”.
+Após sucesso, a caixa limpa o texto e a conversa relê os dados.
+Em falhas, preserva o texto e mostra “Não foi possível enviar.” e “Tentar de novo”. Nenhuma escrita é repetida automaticamente.
+
+Mensagens `pending` e `running` mostram “Decidindo…” embaixo.
+Com `daily_limit_reached` verdadeiro, mostram “O limite de hoje do agente foi atingido. A mensagem fica na fila.”
+Uma decisão `new` mostra um cartão por tarefa, com título, repositório e estado, ligado ao fio.
+Pedidos com `id` nulo mostram “na fila”, sem link.
+`join` mostra “Juntei à tarefa”; `follow` mostra “Já existe esta tarefa. Você passou a seguir.”, com o cartão correspondente.
+`none` mostra a linha discreta “Sem pedido de trabalho nesta mensagem.”
+As respostas `answer` e perguntas `ask` aparecem nos itens do agente.
+
+Perguntas com `options` mostram um botão por opção. O texto aparece literalmente, sem interpretar HTML ou Markdown.
+O clique envia a opção como nova mensagem, com o repositório selecionado quando houver, sem apagar o rascunho da caixa.
+Se existe uma mensagem da pessoa depois da pergunta, os botões ficam desabilitados.
+O componente dos botões fica separado; o fio não usa esses botões.
+Uma mensagem com falha mantém o aviso do agente e oferece “Enviar de novo”, que recoloca o texto na caixa sem enviar.
+
+Com a aba visível, a conversa relê os dados a cada cinco segundos enquanto houver mensagens `pending` ou `running`.
+Nos demais casos, relê a cada quinze segundos. A releitura preserva o rascunho e não força a rolagem.
+Falhas de leitura mantêm os dados e interrompem a releitura até a repetição manual.
+
 ### Tarefas e fio
 
 A lista consulta `/api/tasks` e separa “Abertas” e “Concluídas”, com contagens.
@@ -364,15 +397,9 @@ Na tabela e na lista, tarefas com `unseen` verdadeiro mostram o mesmo ponto de n
 Na lista, tabela e fio, o repositório mostra somente o nome, em fonte mono; o atributo `title` contém o nome completo.
 As datas usam o horário local no formato `16 nov, 20:17`.
 
-No topo de Tarefas, a caixa de pedido tem borda arredondada e cresce com o texto até 240 px.
-O seletor de repositório, preenchido por `GET /api/repositories`, fica ao lado do botão de envio, dentro da caixa.
-Sem repositório, com texto vazio ou somente espaços, ou acima de 10.000 caracteres, o envio fica desabilitado.
-Enter envia; Shift+Enter quebra a linha. A caixa ainda chama `POST /api/requests`, que responde 404.
-Essa caixa não cria pedidos; a entrada de mensagens soltas está disponível em `POST /api/conversation/messages`.
-Durante o envio, os campos ficam desabilitados e o botão mostra “Enviando…”.
+No topo de Tarefas, o link “Pedir pela Conversa” abre `#/conversa`.
+O front não envia pedidos para `/api/requests`.
 Quando o núcleo cria a tarefa, ela substitui o pedido na fila.
-Em falhas, a caixa preserva o texto e mostra “Não foi possível enviar.” e “Tentar de novo”.
-Nenhuma escrita é repetida automaticamente.
 
 A lista e o fio mostram a origem “página” ou “issue”.
 Tarefas `page` não mostram número nem link de issue; quando têm PR, mostram o link dele.
@@ -403,7 +430,7 @@ Falhas mostram um aviso; a pessoa pode repetir a ação, sem repetição automá
 
 Com `can_act` verdadeiro, a caixa de mensagem aparece embaixo, sem seletor de repositório, nos canais `page` e `github`.
 Ela envia `body` para `POST /api/tasks/<id>/messages` e relê o fio após sucesso.
-Os estados de envio, a limpeza da caixa, os atalhos e a preservação do texto em falhas seguem a caixa de pedido.
+Os estados de envio, a limpeza da caixa, os atalhos e a preservação do texto em falhas seguem a caixa da Conversa.
 
 Quando o estágio é `plan_pending` e `can_act` é verdadeiro, a revisão mais recente não aprovada oferece “Aprovar”.
 O botão chama `POST /api/tasks/<id>/plans/<revisão>/approve` e relê o fio para mostrar “aprovado por LOGIN”.
@@ -422,7 +449,7 @@ O núcleo atual retorna `can_act` falso para `github`; os controles seguem o val
 
 ### Início
 
-`#/` reúne quatro leituras independentes. A falha de um bloco não esconde os demais.
+`#/inicio` reúne quatro leituras independentes. A falha de um bloco não esconde os demais.
 
 - “Planos à espera de aprovação” consulta `/api/tasks` e mostra tarefas com `stage = plan_pending`, ligadas ao fio.
   Sem tarefas nesse estágio, o bloco não aparece.
@@ -542,6 +569,7 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `web/src/`: telas, leituras da API, navegação e estilos.
 - `web/tests/App.test.tsx`: entrada, lista, fio e falha de leitura.
 - `web/tests/Threads.test.tsx`: painel, acompanhamento, visto, título da aba, espera da aprovação e controles condicionais de tarefas GitHub, com respostas simuladas.
-- `web/tests/Actions.test.tsx`: pedido, mensagem no fio, aprovação, encerramento e releitura, com respostas simuladas.
+- `web/tests/Actions.test.tsx`: entrada pela Conversa em Tarefas, mensagem no fio, aprovação, encerramento e releitura, com respostas simuladas.
+- `web/tests/Conversation.test.tsx`: envio, decisões, opções, falha e releitura da conversa, com respostas simuladas.
 - `web/tests/Memory.test.tsx`: início, assuntos, parte e versões, fichas e busca, com respostas simuladas.
 - `tests/test_web.py`: arquivos públicos, tipos de conteúdo e limites do diretório.

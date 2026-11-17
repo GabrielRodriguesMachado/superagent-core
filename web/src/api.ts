@@ -43,6 +43,21 @@ export type FollowedTask = Task & {
   last_activity_at: string;
 };
 
+export type ConversationItem = {
+  id: string;
+  speaker: "person" | "agent";
+  text: string;
+  created_at: string;
+  state: "pending" | "running" | "decided" | "failed";
+  action?: "new" | "join" | "follow" | "none" | "answer" | "ask";
+  options?: string[];
+  tasks?: Pick<Task, "id" | "title" | "repository" | "stage">[];
+};
+export type ConversationData = {
+  items: ConversationItem[];
+  daily_limit_reached: boolean;
+};
+
 export type RecordLink = { repository: string; issue: number; title: string };
 export type RecordItem = RecordLink & {
   pr_number: number | null;
@@ -106,7 +121,7 @@ type Reading<T> =
 export function useRead<T>(
   url: string,
   onUnauthorized?: () => void,
-  interval = 0,
+  interval: number | ((data: T) => number) = 0,
 ) {
   const [reading, setReading] = useState<Reading<T>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -116,6 +131,13 @@ export function useRead<T>(
     const controller = new AbortController();
     let pending = false;
     let failed = false;
+    let timer: number | undefined;
+    function schedule(delay: number) {
+      window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (document.visibilityState === "visible" && !failed) void read();
+      }, delay);
+    }
     setRefreshError(false);
     setReading((current) =>
       interval && current.status === "ready" ? current : { status: "loading" },
@@ -141,7 +163,10 @@ export function useRead<T>(
           return;
         }
         const data: T = await response.json();
-        if (!controller.signal.aborted) setReading({ status: "ready", data });
+        if (!controller.signal.aborted) {
+          setReading({ status: "ready", data });
+          if (typeof interval === "function") schedule(interval(data));
+        }
       } catch {
         if (!controller.signal.aborted) fail(0);
       } finally {
@@ -149,11 +174,7 @@ export function useRead<T>(
       }
     }
     void read();
-    const timer = interval
-      ? window.setInterval(() => {
-          if (document.visibilityState === "visible" && !failed) void read();
-        }, interval)
-      : undefined;
+    if (typeof interval === "number" && interval) schedule(interval);
     return () => {
       controller.abort();
       window.clearInterval(timer);
