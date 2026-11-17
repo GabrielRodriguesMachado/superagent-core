@@ -34,6 +34,8 @@ O contêiner espera estas variáveis:
 - `ANTHROPIC_API_KEY`
 - `SUPERAGENT_WEBHOOK_SECRET`
 - `SUPERAGENT_MEMORY_READ_TOKEN`: token de leitura da API de memória, com padrão vazio.
+- `SUPERAGENT_OAUTH_CLIENT_ID`: identificador do OAuth App do GitHub para a entrada de pessoas, com padrão vazio.
+- `SUPERAGENT_OAUTH_CLIENT_SECRET`: segredo do OAuth App do GitHub para a entrada de pessoas, com padrão vazio.
 
 O texto gerado fornece o commit implantado em `SUPERAGENT_COMMIT`, usado pelo comando `version`.
 No Compose original, essa variável mantém a referência ao ambiente, com padrão vazio.
@@ -59,14 +61,16 @@ Para restaurar, pare o núcleo, copie o arquivo escolhido de `/backups` sobre `/
 
 O núcleo recebe o webhook por `POST /github`, na porta `38990` do contêiner.
 A API de memória usa `/memory` na mesma porta.
-O Compose não publica essa porta no host; o ambiente de implantação deve expor as rotas `/github` e `/memory`.
+O Compose não publica essa porta no host.
+O ambiente de implantação deve expor `/github`, `/memory`, `/app`, `/auth` e `/api` na mesma porta.
+O endereço público deve usar HTTPS, pois os cookies da entrada de pessoas têm o atributo `Secure`.
 
 ## Primeira partida e atalho bb
 
 Se `auth.json` ainda não existir em `BB_DATA_DIR`, o script usa `BB_BOOTSTRAP_B64` para parear a máquina com o BB.
 Sem essa credencial, o contêiner aguarda. O volume preserva o pareamento nas próximas partidas.
 Depois do pareamento, o script remove `BB_BOOTSTRAP_B64` do ambiente e inicia o daemon sem os segredos do núcleo.
-Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN`, que permanece disponível para o núcleo.
+Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN` e `SUPERAGENT_OAUTH_CLIENT_SECRET`, que permanecem disponíveis para o núcleo.
 
 O núcleo chama `bb`, mas uma máquina remota precisa do CLI de máquina e da porta local de autenticação do daemon.
 Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda seu número em `/run/bb-proxy-port` e encaminha os argumentos.
@@ -80,5 +84,5 @@ Se ela perder a conexão, defina `BB_APP_VERSION` no ambiente de implantação c
 
 Os testes ficam em `tests/test_vps_deploy.py` e integram a suíte normal no checkout, no CI e na imagem `tests`.
 Eles verificam a sintaxe dos scripts, as referências do Compose, o volume de cópias, o parâmetro de backup e os segredos.
-Também verificam a renderização, a rejeição de SHA inválido, a versão do BB e a remoção do token de memória do daemon.
+Também verificam a renderização, a rejeição de SHA inválido, a versão do BB e a remoção dos segredos de memória e OAuth do daemon.
 Os testes não iniciam a implantação.
