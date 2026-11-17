@@ -104,7 +104,7 @@ def task_detail(db, repositories, task_id):
     if not items:
         return None
     task = items[0]
-    task['can_act'] = task['channel'] == 'page' and task['closed_at'] is None
+    task['can_act'] = task['closed_at'] is None
     conversation = db.execute("SELECT conversation_url FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
     task['events'] = [
         {key: row[key] for key in ('kind', 'author', 'title', 'body', 'created_at')}
@@ -399,7 +399,8 @@ def write_task(handler, task_action):
                 db.execute('BEGIN IMMEDIATE')
             if task_action:
                 task = db.execute(
-                    '''SELECT tasks.*, conversations.repository, conversations.channel
+                    '''SELECT tasks.*, conversations.repository, conversations.channel,
+                              conversations.number, conversations.is_pull_request
                        FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                        WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
                     (task_action[1], json.dumps(handler.server.repositories)),
@@ -407,7 +408,9 @@ def write_task(handler, task_action):
                 if task is None:
                     handler.respond_json(404)
                     return
-                if task['channel'] != 'page' or (action != 'close' and task['closed_at'] is not None):
+                if (action == 'close' and task['channel'] != 'page') or (
+                    action != 'close' and task['closed_at'] is not None
+                ):
                     handler.respond_json(409)
                     return
                 repository = task['repository']
@@ -443,14 +446,14 @@ def write_task(handler, task_action):
                     kind='page_request' if action == 'request' else 'page_message',
                     external_id=0,
                     repository=repository,
-                    number=None,
+                    number=None if action == 'request' else task['number'],
                     conversation_url=conversation,
-                    is_pull_request=None,
+                    is_pull_request=None if action == 'request' else task['is_pull_request'],
                     author=login,
                     title=title,
                     body=body,
                     created_at=datetime.now(UTC).isoformat(),
-                    channel='page',
+                    channel='page' if action == 'request' else task['channel'],
                 )
                 save_event(db, event, 'candidate', None)
     except BBError:

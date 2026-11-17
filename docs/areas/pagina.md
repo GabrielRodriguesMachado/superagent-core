@@ -2,7 +2,8 @@
 
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
-A API permite ler tarefas, conversas e memória, criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
+A API permite ler tarefas, conversas e memória, criar pedidos e encerrar tarefas do canal `page`.
+Permite escrever no fio e aprovar planos de tarefas dos canais `page` e `github`.
 Também permite corrigir partes existentes da memória.
 O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca.
 Permite criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
@@ -101,12 +102,14 @@ Itens `queued` têm `unseen` falso e não aparecem em “Os meus fios”.
 
 Devolve os campos da lista e acrescenta `events`, `plans`, `can_act` e `following`.
 `following` informa se a pessoa da sessão acompanha a tarefa.
-`can_act` é verdadeiro somente quando a tarefa pertence ao canal `page` e está aberta.
+`can_act` é verdadeiro em toda tarefa aberta, dos canais `page` e `github`.
+Esse campo não autoriza encerrar tarefas `github` pela página.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
 `events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
 No canal `page`, o fio reúne `page_request`, `page_message` e os textos do agente com `kind = agent_comment`.
 Inclui também os eventos gravados do PR da tarefa.
+No canal `github`, o fio reúne os comentários da issue e do PR e as mensagens `page_message` escritas pela página.
 A ordenação usa data, origem do registro e ordem de gravação para desempate.
 Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_approval`.
 `plan_approval` é booleano: vale verdadeiro somente quando o núcleo gravou `reason = plan_approval` no evento.
@@ -229,15 +232,21 @@ Responde 201 com `{"ok": true}`. O `dispatch` cria a tarefa no ciclo seguinte.
 ### POST /api/tasks/<id>/messages
 
 Recebe `body`, com as mesmas regras de texto do pedido.
+Aceita tarefas abertas dos canais `page` e `github`.
 Grava um evento `page_message` candidato na conversa da tarefa, com o login da sessão.
-O `dispatch` prepara e envia o `tell` pelo fluxo normal de efeitos.
-Tarefa encerrada ou do canal `github` retorna 409. Texto inválido retorna 400.
+O `dispatch` prepara e envia o `tell` pelo fluxo normal de efeitos, sem triagem pelo router.
+Nas tarefas `github`, a mensagem fica ligada à conversa da issue, mas o núcleo não publica seu texto no GitHub.
+A resposta do agente segue para a issue, como a resposta a um comentário dela.
+Em `before_code`, sem plano aprovado, a mensagem gera uma revisão nova do plano, publicada na issue.
+O texto `/aprovar` enviado por esta rota é uma mensagem comum e não aprova o plano.
+Tarefa encerrada retorna 409. Texto inválido retorna 400.
 
 ### POST /api/tasks/<id>/plans/<revisão>/approve
 
 Recebe um objeto JSON, que pode ser vazio. Usa a mesma aprovação do comando `approve`, com o login da sessão como aprovador.
 Somente a revisão mais recente pode ser aprovada. Repetir a chamada responde 200 e não cria outro efeito.
-Revisão antiga, tarefa `at_pr`, encerrada ou do canal `github` retorna 409.
+Aceita tarefas dos canais `page` e `github`. A aprovação pela rota não publica comentário na issue.
+Revisão antiga, tarefa `at_pr` ou encerrada retorna 409.
 Se a aprovação lançar `BBError`, a rota responde 502.
 
 ### POST /api/tasks/<id>/close

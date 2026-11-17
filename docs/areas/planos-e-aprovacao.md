@@ -62,7 +62,17 @@ O plano termina com este texto:
 
 O comando `approve` mantém as verificações e o envio da aprovação ao worker.
 Um `page_message` com `/aprovar` é uma mensagem comum e não aprova o plano.
-A API não oferece rota de aprovação; o botão citado no texto não faz parte desta implementação do núcleo.
+A rota `POST /api/tasks/<id>/plans/<revisão>/approve` aceita tarefas dos canais `page` e `github`.
+Ela usa o login da sessão como aprovador e o mesmo fluxo do comando `approve`, sem publicar comentário na issue.
+Repetir a aprovação da mesma revisão não cria outro efeito.
+Revisão antiga, tarefa `at_pr` ou encerrada retorna 409.
+
+Mensagens enviadas por `POST /api/tasks/<id>/messages` também são aceitas nos dois canais.
+Nas tarefas `github`, o `page_message` fica ligado à conversa da issue, com o login da sessão como autor.
+O núcleo não espelha essa mensagem no GitHub. A resposta do agente segue para a issue pelo fluxo normal.
+Em `before_code`, sem plano aprovado, a resposta gera uma revisão nova, publicada na issue.
+O comentário `/aprovar` na issue continua seguindo as regras de aprovação por comentário.
+Uma mensagem da página com esse texto não aprova, mesmo quando a tarefa pertence ao canal `github`.
 
 ### Revisões e comentário do plano
 
