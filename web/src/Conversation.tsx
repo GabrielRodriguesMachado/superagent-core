@@ -11,6 +11,7 @@ import {
 import { MessageBox } from "./MessageBox";
 import { MessageOptions } from "./MessageOptions";
 import { MemoryRequestCard } from "./MemoryRequestCard";
+import { LinearCards } from "./LinearCards";
 
 const interval = (data: ConversationData) =>
   data.items.some(
@@ -85,6 +86,7 @@ export function Conversation({
               <div className="message-body">
                 <Body text={item.text} />
               </div>
+              {item.speaker === "person" && <LinearCards cards={item.cards} />}
               {item.speaker === "person" && (
                 <div className="conversation-result">
                   {(item.state === "pending" || item.state === "running") && (

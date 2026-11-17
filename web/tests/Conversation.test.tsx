@@ -68,6 +68,120 @@ function mockApi(data: ConversationData) {
   return fetch;
 }
 
+test("Card lido na Conversa: mostra os campos literais e o link, sem cartões nas demais mensagens", async () => {
+  const card = {
+    identifier: "BREN-22",
+    url: "https://linear.app/time/issue/BREN-22",
+    read: true as const,
+    title: "<b>**Corrigir entrada**</b>",
+    state: "<i>Em andamento</i>",
+  };
+  mockApi({
+    daily_limit_reached: false,
+    items: [
+      message({
+        text: `Confira ${card.url}`,
+        cards: [
+          card,
+          {
+            ...card,
+            identifier: "BREN-11",
+            url: "https://linear.app/time/issue/BREN-11",
+            title: "Outro card",
+          },
+        ],
+      }),
+      message({ id: "without", text: "Sem cards" }),
+      message({ id: "empty", text: "Lista vazia", cards: [] }),
+      message({
+        id: "agent",
+        speaker: "agent",
+        text: "Resposta do agente",
+        cards: [card],
+      }),
+    ],
+  });
+  render(<App />);
+  const identifier = await screen.findByText("BREN-22");
+  const article = identifier.closest("article")!;
+  const cards = article.querySelectorAll(".conversation-task");
+  expect(
+    Array.from(cards, (item) => item.querySelector("strong")?.textContent),
+  ).toEqual(["BREN-22", "BREN-11"]);
+  const link = within(article).getByRole("link", { name: /^BREN-22/ });
+  expect(link).toHaveAttribute("href", "https://linear.app/time/issue/BREN-22");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(
+    within(link).getByText("<b>**Corrigir entrada**</b>"),
+  ).toBeInTheDocument();
+  expect(within(link).getByText("<i>Em andamento</i>")).toBeInTheDocument();
+  expect(link.querySelector("b, i, em, .markdown")).toBeNull();
+  expect(
+    within(article).queryByText(
+      "Não consegui ler este card. O pedido seguiu sem ele.",
+    ),
+  ).not.toBeInTheDocument();
+  expect(
+    within(article.querySelector(".message-body")!).getByRole("link"),
+  ).toHaveAttribute("href", "https://linear.app/time/issue/BREN-22");
+  for (const text of ["Sem cards", "Lista vazia", "Resposta do agente"]) {
+    expect(
+      screen.getByText(text).closest("article")!
+        .querySelector(".conversation-task"),
+    ).toBeNull();
+  }
+});
+
+test("Card não lido: mostra identificador, link e aviso", async () => {
+  mockApi({
+    daily_limit_reached: false,
+    items: [
+      message({
+        cards: [{
+          identifier: "BREN-23",
+          url: "https://linear.app/time/issue/BREN-23",
+          read: false,
+        }],
+      }),
+    ],
+  });
+  render(<App />);
+  const link = await screen.findByRole("link", { name: /BREN-23/ });
+  expect(link).toHaveAttribute("href", "https://linear.app/time/issue/BREN-23");
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(within(link).getByText("BREN-23")).toBeInTheDocument();
+  expect(
+    within(link).getByText(
+      "Não consegui ler este card. O pedido seguiu sem ele.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("Link fora do Linear: mostra o card sem link para javascript:", async () => {
+  mockApi({
+    daily_limit_reached: false,
+    items: [
+      message({
+        cards: [{
+          identifier: "BREN-24",
+          url: "javascript:alert(1)",
+          read: true,
+          title: "Corrigir formulário",
+          state: "Concluído",
+        }],
+      }),
+    ],
+  });
+  render(<App />);
+  const identifier = await screen.findByText("BREN-24");
+  const article = identifier.closest("article")!;
+  expect(within(article).getByText("Corrigir formulário")).toBeInTheDocument();
+  expect(within(article).getByText("Concluído")).toBeInTheDocument();
+  expect(within(article).queryByRole("link")).not.toBeInTheDocument();
+});
+
 test.each([
   ["queued", null, "na fila"],
   ["running", null, "em andamento"],
