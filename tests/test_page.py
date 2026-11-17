@@ -15,6 +15,7 @@ from helpers import issue
 from test_message_plans import finish
 
 from superagent import cli, store
+from superagent.config import NotesConfig
 from superagent.dispatch import dispatch, related_tasks
 from superagent.github import Event as PageEvent
 from superagent.plans import sync
@@ -740,6 +741,7 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
             DROP TABLE task_visits;
             DROP TABLE conversation_links;
             DROP TABLE conversation_messages;
+            DROP TABLE memory_requests;
             PRAGMA user_version = 37;
         ''')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -1651,3 +1653,84 @@ def test_conversation_preserves_issue_triage(page_api, message_route, run_cycle,
     assert request('/api/conversation')[1]['daily_limit_reached'] is True
     assert request('/api/conversation')[1]['items'][0]['state'] == 'decided'
     assert len(fake_github.posts('/issues/7/comments')) == 1
+
+
+def test_memory_request(page_api, database):
+    server, request = page_api
+    server.notes = NotesConfig('codex', 'notes-model', 3)
+    with closing(connect(database)) as db, db:
+        db.execute('DROP TABLE memory_requests')
+        db.execute('PRAGMA user_version = 41')
+        before = {
+            name: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name} ORDER BY rowid')]
+            for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+    server.wake.clear()
+    assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira o CI.'}) == (201, {'ok': True})
+    assert server.wake.is_set()
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        for name, expected in before.items():
+            assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name} ORDER BY rowid')] == expected
+        (saved,) = db.execute('SELECT * FROM memory_requests').fetchall()
+    assert (saved['login'], saved['repository'], saved['slug'], saved['title']) == (
+        'Alice',
+        'owner/project',
+        'ci',
+        PAGE['title'],
+    )
+    assert saved['instruction'] == 'Confira o CI.' and saved['state'] == 'queued'
+    assert saved['effect_id'] is saved['version'] is saved['result'] is saved['error'] is None
+    server.wake.clear()
+    assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira.'}, session='')[0] == 401
+    server.notes = None
+    assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira.'})[0] == 409
+    server.notes = NotesConfig('codex', 'notes-model', 3)
+    for path in (PART_PATH.replace('ci', 'missing'), PART_PATH.replace('owner/project', 'outside/project')):
+        assert request(path + '/requests', method='POST', data={'instruction': 'Confira.'})[0] == 404
+    for instruction in ('', 'x' * 2001, None):
+        assert request(PART_PATH + '/requests', method='POST', data={'instruction': instruction})[0] == 400
+    assert request(PART_PATH, method='DELETE', data={'reason': 'Erro', 'base': 2})[0] == 200
+    assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira.'})[0] == 409
+    assert len(rows(database, 'memory_requests')) == 1
+    assert not server.wake.is_set()
+
+
+def test_memory_request_conversation(page_api, database, person_session):
+    server, request = page_api
+    server.notes = NotesConfig('codex', 'notes-model', 3)
+    bob = person_session('Bob')
+    assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira o CI.'})[0] == 201
+    (saved,) = rows(database, 'memory_requests')
+    with closing(connect(database)) as db, db:
+        db.executemany(
+            '''INSERT INTO conversation_messages (id, login, speaker, text, created_at, state)
+               VALUES (?, 'alice', 'person', 'Mensagem', ?, 'pending')''',
+            [('after', '9999-01-01'), ('before', '2000-01-01')],
+        )
+    status, data = request('/api/conversation')
+    assert status == 200
+    assert [item['id'] for item in data['items']] == ['before', saved['id'], 'after']
+    assert data['items'][1] == {
+        'id': saved['id'],
+        'type': 'memory_request',
+        'repository': 'owner/project',
+        'slug': 'ci',
+        'title': PAGE['title'],
+        'instruction': 'Confira o CI.',
+        'state': 'queued',
+        'version': None,
+        'result': None,
+        'error': None,
+        'created_at': saved['created_at'],
+    }
+    assert request('/api/conversation', session=bob)[1]['items'] == []
+
+
+def test_remove_removed_part(page_api, database):
+    _, request = page_api
+    assert request(PART_PATH, method='DELETE', data={'reason': 'Erro', 'base': 2})[0] == 200
+    before = rows(database, 'subject_versions')
+    assert request(PART_PATH, method='DELETE', data={'reason': 'Erro', 'base': 3})[0] == 404
+    assert rows(database, 'subject_versions') == before

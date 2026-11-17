@@ -1129,6 +1129,7 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         db.execute('DROP TABLE task_visits')
         db.execute('DROP TABLE conversation_links')
         db.execute('DROP TABLE conversation_messages')
+        db.execute('DROP TABLE memory_requests')
         db.execute('PRAGMA user_version = 34')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
@@ -1163,6 +1164,7 @@ def test_v36_migration_preserves_subject_versions(reading, database):
         db.execute('DROP TABLE task_visits')
         db.execute('DROP TABLE conversation_links')
         db.execute('DROP TABLE conversation_messages')
+        db.execute('DROP TABLE memory_requests')
         db.execute('PRAGMA user_version = 35')
     before = rows(database, 'subject_versions')
     with store.connect(database) as db:
@@ -1233,3 +1235,126 @@ def test_prompt_excludes_existing_pages_and_legacy_snapshot(ready, config, datab
     sent = fake_bb.calls(['thread', 'spawn'])[0]['stdin']
     assert 'Texto privado da página.' not in sent and 'Nota privada.' not in sent
     assert set(json.loads(sent[len(notes.RULES) :])) == {'home', 'tasks', 'write_token'}
+
+
+@pytest.fixture
+def requested_part(database):
+    with store.connect(database) as db:
+        db.execute(
+            '''INSERT INTO subject_versions (repository, slug, data, author, written_at, reason)
+               VALUES ('owner/project', 'ci', ?, 'Alice', ?, 'Texto anterior')''',
+            (json.dumps(subject() | {'slug': 'ci'}), CYCLE.isoformat()),
+        )
+        db.execute(
+            '''INSERT INTO memory_requests (id, login, repository, slug, title, instruction, created_at, state)
+               VALUES ('request', 'Alice', 'owner/project', 'ci', 'CI', ?, ?, 'queued')''',
+            ('Confira o CI. ' * 30, CYCLE.isoformat()),
+        )
+    return rows(database, 'memory_requests')[0]
+
+
+def test_requested_part_dispatch_and_group_queue(requested_part, ready, config, database, fake_bb, memory_api):
+    config = replace(config, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    other = config.for_repository('acme/other')
+    with store.connect(database) as db:
+        db.execute(
+            '''INSERT INTO memory_requests (id, login, repository, slug, title, instruction, created_at, state)
+               VALUES ('later', 'Alice', 'acme/other', 'ci', 'CI', 'Confira o outro CI.', ?, 'queued')''',
+            ((CYCLE + timedelta(seconds=1)).isoformat(),),
+        )
+    assert dispatch(other, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]
+    data = json.loads(sent['stdin'][len(notes.REQUEST_RULES) :])
+    assert set(data) == {'repository', 'slug', 'instruction', 'write_token'}
+    assert (data['repository'], data['slug'], data['instruction']) == (
+        'owner/project',
+        'ci',
+        requested_part['instruction'],
+    )
+    for flag, expected in (('--provider', 'codex'), ('--model', 'notes-model'), ('--machine', 'dev-mac')):
+        assert sent['args'][sent['args'].index(flag) + 1] == expected
+    assert rows(database, 'memory_requests')[0]['state'] == 'running'
+    assert dispatch(other, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert len(rows(database, 'read_threads')) == len(fake_bb.calls(['thread', 'spawn'])) == 1
+    complete(fake_bb, rows(database, 'read_threads')[0], text='A parte já está certa.')
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_completed'] == 1
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert dispatch(other, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    complete(fake_bb, rows(database, 'read_threads')[-1], text='A parte já está certa.')
+    assert dispatch(other, database, clock=lambda: CYCLE)['notes_completed'] == 1
+    # Os pedidos sem ficha não mudam o progresso exigido da rodada normal.
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert json.loads(sent[len(notes.RULES) :])['home'] == 'owner/project'
+    assert memory_api('PUT', '/memory/records/owner/project/1', record())[0] == 200
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject())[0] == 200
+    assert rows(database, 'subject_versions')[-1]['reason'] is None
+    assert len(rows(database, 'task_records')) == 1
+
+
+def test_requested_part_waits_for_round(reading, requested_part, config, database, fake_bb):
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert rows(database, 'memory_requests')[0]['state'] == 'queued'
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    complete(fake_bb, reading)
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_completed'] == 1
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].startswith(notes.REQUEST_RULES)
+
+
+def test_requested_part_credential(requested_part, config, database, fake_bb, memory_api):
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    token = json.loads(sent[len(notes.REQUEST_RULES) :])['write_token']
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=token)[0] == 200
+    written = rows(database, 'subject_versions')[-1]
+    assert written['author'] is None
+    assert written['reason'] == ('A pedido de Alice: ' + requested_part['instruction'])[:200]
+    assert rows(database, 'memory_requests')[0]['version'] == 2
+    before = {name: rows(database, name) for name in ('subject_versions', 'task_records')}
+    for method, path, data in (
+        ('PUT', '/memory/subjects/owner/project/another', subject()),
+        ('PUT', '/memory/subjects/acme/other/ci', subject()),
+        ('PUT', '/memory/records/owner/project/1', record()),
+        ('DELETE', '/memory/subjects/owner/project/ci', None),
+    ):
+        assert memory_api(method, path, data, token=token)[0] == 422
+        assert {name: rows(database, name) for name in before} == before
+
+
+@pytest.mark.parametrize('outcome', ['written', 'unchanged', 'interrupted'])
+def test_requested_part_finish(requested_part, config, database, fake_bb, memory_api, outcome):
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    reading = rows(database, 'read_threads')[0]
+    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    token = json.loads(sent[len(notes.REQUEST_RULES) :])['write_token']
+    if outcome == 'written':
+        assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=token)[0] == 200
+        assert (
+            memory_api('PUT', '/memory/subjects/owner/project/ci', subject(state='Estado conferido.'), token=token)[0]
+            == 200
+        )
+        with store.connect(database) as db:
+            db.execute(
+                '''INSERT INTO subject_versions (repository, slug, data, author, reason)
+                   VALUES ('owner/project', 'ci', ?, 'Bob', 'Correção posterior')''',
+                (json.dumps(subject()),),
+            )
+    complete(
+        fake_bb, reading, text='Conferi a parte.', status='interrupted' if outcome == 'interrupted' else 'completed'
+    )
+    result = dispatch(config, database, clock=lambda: CYCLE)
+    request = rows(database, 'memory_requests')[0]
+    assert request['state'] == ('failed' if outcome == 'interrupted' else 'done')
+    assert request['version'] == (3 if outcome == 'written' else None)
+    if outcome == 'interrupted':
+        assert result['notes_failed'] == 1
+        assert request['result'] is None and 1 <= len(request['error']) <= 200
+    else:
+        assert result['notes_completed'] == 1
+        assert request['result'] == 'Conferi a parte.' and request['error'] is None
+    assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=token)[0] == 403
+    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1

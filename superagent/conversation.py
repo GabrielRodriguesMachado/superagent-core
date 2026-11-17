@@ -241,6 +241,15 @@ def read_conversation(db, login, repositories, router):
                             {'id': None, 'title': link['title'], 'repository': link['repository'], 'stage': 'queued'}
                         )
         items.append(item)
+    requests = db.execute(
+        '''SELECT id, repository, slug, title, instruction, created_at, state, version, result, error
+           FROM memory_requests WHERE lower(login) = ?
+             AND repository IN (SELECT value FROM json_each(?))
+           ORDER BY created_at DESC, rowid DESC LIMIT 100''',
+        (login.casefold(), json.dumps(repositories)),
+    ).fetchall()
+    items.extend(dict(request) | {'type': 'memory_request'} for request in reversed(requests))
+    items = sorted(items, key=lambda item: item['created_at'])[-100:]
     limited = (
         router is not None
         and daily_calls(db, repositories[0], datetime.now(UTC).date().isoformat()) >= router.daily_event_limit

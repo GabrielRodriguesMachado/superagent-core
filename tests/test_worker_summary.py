@@ -446,6 +446,7 @@ def test_v12_migration_preserves_application_data(router_worker, database, fake_
         db.execute('DROP TABLE task_visits')
         db.execute('DROP TABLE conversation_links')
         db.execute('DROP TABLE conversation_messages')
+        db.execute('DROP TABLE memory_requests')
         db.execute('PRAGMA user_version = 11')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
