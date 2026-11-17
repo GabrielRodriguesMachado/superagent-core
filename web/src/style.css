@@ -109,14 +109,21 @@ main {
 }
 nav {
   display: flex;
+  gap: 18px;
+  overflow-x: auto;
   padding: 0 20px;
   border-bottom: 1px solid var(--line);
 }
 nav a {
   padding: 12px 0 11px;
-  border-bottom: 2px solid var(--fg);
+  border-bottom: 2px solid transparent;
+  color: var(--mut);
   font-size: 14px;
   font-weight: 600;
+}
+nav a[aria-current="page"] {
+  border-color: var(--fg);
+  color: var(--fg);
 }
 .account {
   display: flex;
@@ -405,6 +412,7 @@ small {
     padding: 2px 8px 16px;
   }
   nav {
+    gap: 2px;
     flex-direction: column;
     padding: 0;
     border: 0;
@@ -413,6 +421,8 @@ small {
     padding: 7px 10px;
     border: 0;
     border-radius: 8px;
+  }
+  nav a[aria-current="page"] {
     background: var(--soft);
   }
   .account {
@@ -493,4 +503,189 @@ small {
 }
 .request .button {
   margin-top: 12px;
+}
+
+.search-form {
+  display: flex;
+  gap: 6px;
+  padding: 12px 20px 0;
+}
+input,
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.search-form input {
+  width: 100%;
+}
+.home-block,
+.memory-section,
+.versions {
+  margin-top: 28px;
+}
+.home-block h2,
+.memory-section h2,
+.subjects h2,
+.differences h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.memory-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+.memory-list > li {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.memory-list a {
+  display: block;
+}
+.memory-list a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.memory-list p {
+  margin: 4px 0;
+  color: var(--mut);
+}
+.text-link,
+.record-links a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.version-status {
+  font-size: 12px;
+  color: var(--mut);
+  margin-left: 8px;
+}
+.repository-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 20px 0;
+  font-size: 13px;
+  color: var(--mut);
+}
+.subjects li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: baseline;
+}
+.subjects h2 {
+  flex: 1 1 180px;
+  margin: 0;
+}
+.subjects a {
+  flex: 1 1 200px;
+}
+.part-tabs {
+  overflow-x: auto;
+}
+.part-tabs a {
+  padding: 9px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--mut);
+}
+.part-tabs a[aria-selected="true"] {
+  color: var(--fg);
+  border-color: var(--fg);
+}
+.state-text,
+.record-text,
+.evidence {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.state-text {
+  margin-top: 24px;
+}
+summary {
+  cursor: pointer;
+}
+.versions > summary {
+  font-weight: 600;
+}
+.version {
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+}
+.version > summary > * {
+  margin-right: 12px;
+}
+.version time {
+  font-size: 13px;
+  color: var(--mut);
+}
+.differences {
+  margin: 14px 0;
+  font-size: 14px;
+}
+.diff-line {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.diff-line.added {
+  background: var(--add);
+}
+.diff-line.removed {
+  background: var(--rem);
+}
+.diff-line ins {
+  background: var(--addx);
+  text-decoration: none;
+}
+.diff-line del {
+  background: var(--remx);
+  text-decoration: none;
+}
+.unchanged {
+  padding: 10px;
+  color: var(--mut);
+}
+.records-table {
+  display: none;
+}
+@media (min-width: 900px) {
+  .search-form {
+    padding: 16px 0;
+    flex-wrap: wrap;
+  }
+  .search-form .button {
+    font-size: 12px;
+    min-height: 30px;
+    padding: 4px 8px;
+  }
+  .records-mobile {
+    display: none;
+  }
+  .records-table {
+    display: table;
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  .records-table :is(th, td) {
+    text-align: left;
+    padding: 12px 12px 12px 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .records-table th {
+    color: var(--mut);
+    font-size: 12.5px;
+  }
 }

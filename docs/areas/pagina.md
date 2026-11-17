@@ -3,7 +3,7 @@
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
 A API permite ler tarefas, conversas e memória dos repositórios configurados.
-O front em `/app/` oferece entrada, lista de tarefas e fio de uma tarefa, somente para leitura.
+O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca, somente para leitura.
 
 ## Configuração
 
@@ -141,8 +141,9 @@ Devolve `tasks`, `parts` e `records`. Com `q` de menos de dois caracteres, as tr
 
 ## Front
 
-O projeto `web/` usa React, TypeScript e Vite. A navegação usa `#/tarefas` e `#/t/<id>`;
-recarregar a página mantém a tela. O tema segue a preferência do sistema, com cores da maquete e fonte Inter Variable local.
+O projeto `web/` usa React, TypeScript e Vite. A navegação oferece Início, Tarefas, Assuntos e Fichas, nessa ordem, e busca.
+A tela inicial é `#/`. As tarefas usam `#/tarefas` e `#/t/<id>`; recarregar a página mantém a tela.
+O tema segue a preferência do sistema, com cores da maquete e fonte Inter Variable local.
 Até 899 px, a navegação fica no topo. Desde 900 px, fica na barra lateral com fundo próprio.
 A barra mostra o login e “Sair”, que chama `POST /auth/logout`. Essa é a única escrita da interface.
 
@@ -174,6 +175,55 @@ Cada revisão aparece uma vez, com seu número. O aprovador aparece somente quan
 Revisões sem comentário correspondente aparecem após os eventos, na ordem fornecida pela API, sem data inventada.
 Os corpos dos eventos e planos usam Markdown com GFM, com títulos de até 16 px.
 Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da renderização. O restante do HTML permanece como texto, sem execução.
+
+### Início
+
+`#/` reúne quatro leituras independentes. A falha de um bloco não esconde os demais.
+
+- “Planos à espera de aprovação” consulta `/api/tasks` e mostra tarefas com `stage = plan_pending`, ligadas ao fio.
+  Sem tarefas nesse estágio, o bloco não aparece.
+- “Última rodada do agente de notas” consulta `/api/memory/rounds/last` e mostra data, quantidade de fichas e quantidade de partes.
+  Cada parte tem link e marca “nova” ou “alterada”. Título nulo aparece pelo slug, como “removida”, sem link.
+  Com 404, mostra “Nenhuma rodada concluída ainda.”
+- “Mapa do time” consulta `/api/memory/subjects/servicos` e mostra repositório e primeira frase do estado, com link para a parte.
+  Com 404, o bloco não aparece.
+- “Últimas fichas” consulta `/api/memory/records` e mostra as quatro primeiras fichas, com o link “Ver todas”.
+
+### Assuntos e versões
+
+`#/assuntos` consulta `/api/memory/index` e agrupa as partes pelo slug, mostrando títulos e repositórios em uma linha por assunto.
+A ordem usa o `written_at` mais recente entre as partes de cada assunto, do mais novo para o mais antigo.
+O seletor de repositório mostra somente assuntos com uma parte naquele repositório, preservando o agrupamento.
+
+`#/a/<slug>/<repositório>` consulta `/api/memory/subjects/<slug>` e mostra a parte selecionada.
+O segmento `<repositório>` contém `dono/repositório` codificado na URL, incluindo a barra como `%2F`.
+Quando o assunto possui várias partes, abas permitem trocar o repositório.
+A tela mostra título, descrição e estado com uma frase por linha, além das fichas ligadas.
+“Sobre esta versão” informa o número da versão, `written_at` e `evidence`.
+
+Ao abrir “Versões”, a tela consulta `/api/memory/subjects/<dono>/<repositório>/<slug>/versions`.
+A numeração segue a ordem de gravação, incluindo remoções; a exibição começa pela mais nova.
+Cada versão abre a comparação com a anterior. A primeira apresenta seu texto inicial.
+Versões com `removed` aparecem como “removida”.
+
+A divisão de frases segue a maquete: ponto seguido de espaço separa as frases.
+A comparação alinha frases iguais, mostra novas com `+`, retiradas com `−` e recolhe sequências iguais em “N frases iguais”.
+Dentro de cada trecho alterado, frases com similaridade de palavras de pelo menos 50% formam um par de reescrita.
+O par mostra `−` e `+`, com as palavras alteradas destacadas. Título e descrição alterados também aparecem como pares.
+
+### Fichas e busca
+
+`#/fichas` consulta `/api/memory/records`, mantém a ordem da API e oferece filtro por repositório.
+Desde 900 px, mostra tabela com Tarefa, Repositório, Issue, PR e “Entrou em”. Abaixo disso, mostra lista.
+Cada ficha abre `#/f/<dono>/<repositório>/<issue>`, que consulta `/api/memory/records/<dono>/<repositório>/<issue>`.
+A tela mostra título, pedido, mudança, arquivos e links da issue e do PR, quando existir.
+Causa e revisão aparecem quando preenchidas. A tela informa que a ficha é histórico e fica só para leitura.
+
+Enviar o campo de busca abre `#/busca/<texto>`, com o texto codificado na URL.
+Com menos de dois caracteres após retirar espaços nas extremidades, a tela pede mais texto e não consulta `/api/search`.
+Nos demais casos, consulta `/api/search?q=<texto>` e mostra Tarefas, Partes e Fichas, com links para suas telas.
+Sem resultados nas três listas, mostra “Nada encontrado”.
+As novas telas mantêm os estados comuns de carregamento, falha com repetição manual e retorno à entrada com 401.
 
 ### Arquivos construídos
 
@@ -216,4 +266,5 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `tests/test_page.py`: leituras, autorização, isolamento por repositório e ausência de escrita.
 - `web/src/`: telas, leituras da API, navegação e estilos.
 - `web/tests/App.test.tsx`: entrada, lista, fio e falha de leitura.
+- `web/tests/Memory.test.tsx`: início, assuntos, parte e versões, fichas e busca, com respostas simuladas.
 - `tests/test_web.py`: arquivos públicos, tipos de conteúdo e limites do diretório.

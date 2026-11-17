@@ -30,6 +30,58 @@ export type Plan = {
 };
 export type TaskDetail = Task & { events: TaskEvent[]; plans: Plan[] };
 
+export type RecordLink = { repository: string; issue: number; title: string };
+export type RecordItem = RecordLink & {
+  pr_number: number | null;
+  closed_at: string;
+};
+export type MemoryRecord = RecordLink & {
+  pr_number: number | null;
+  request: string;
+  cause: string;
+  change: string;
+  review: string;
+  files: string[];
+};
+export type SubjectItem = {
+  repository: string;
+  slug: string;
+  title: string;
+  description: string;
+  written_at: string;
+  versions: number;
+  records: number;
+};
+export type SubjectPart = Omit<SubjectItem, "records"> & {
+  state: string;
+  evidence: string;
+  issues: string[];
+  records: RecordLink[];
+};
+export type SubjectVersion = {
+  title: string | null;
+  description: string | null;
+  state: string | null;
+  evidence: string | null;
+  written_at: string;
+  removed: boolean;
+};
+export type LastRound = {
+  at: string;
+  records: number;
+  parts: {
+    repository: string;
+    slug: string;
+    title: string | null;
+    new: boolean;
+  }[];
+};
+export type SearchResult = {
+  tasks: Task[];
+  parts: SubjectItem[];
+  records: RecordItem[];
+};
+
 type Reading<T> =
   | { status: "loading" }
   | { status: "error"; code: number }
