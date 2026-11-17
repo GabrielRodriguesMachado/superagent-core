@@ -80,6 +80,20 @@ O efeito usa os estados, recibos por marcador, reconciliação e `retry` existen
 Se a thread falhar novamente antes do primeiro turno, `sync` relata a falha e outra recuperação pode ser solicitada.
 O comando retorna JSON e usa os mesmos códigos de saída de `retry`.
 
+## Avaliação de mensagens soltas
+
+O executor avalia decisões sem executá-las. Chamadas reais ao modelo geram custo e não integram o pytest nem o CI.
+
+```sh
+uv run --frozen --all-groups python -m evals.conversa.run \
+  --cases evals/conversa/examples.jsonl --model anthropic:claude-haiku-5-5 \
+  --repetitions 3 --recent 5 --output eval-results/conversa-1
+```
+
+Forneça a credencial do provedor pelo ambiente e use um diretório de saída novo.
+`--recent` mantém de 0 a 20 trocas recentes, com padrão 20.
+O comando grava `results.jsonl` e `summary.json`; veja o [formato dos casos e das medidas](areas/avaliacao.md#avaliação-da-decisão-de-mensagens).
+
 ## version
 
 O comando `version` informa o commit fornecido pela variável de ambiente `SUPERAGENT_COMMIT`:
