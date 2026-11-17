@@ -267,7 +267,8 @@ Após sucesso, a tela consulta novamente a parte; abrir o histórico consulta su
 
 Com 409, aparece “A parte mudou enquanto você editava.” e “Ver a versão nova”.
 Essa ação consulta o histórico, atualiza a base e a prévia, e recarrega a parte, preservando os campos do formulário.
-Nenhuma escrita é repetida automaticamente. Se outra pessoa removeu a parte, a edição fica bloqueada; a recuperação usa o histórico.
+Nenhuma escrita é repetida automaticamente. Se outra pessoa removeu a parte, a edição e a confirmação de remoção ficam bloqueadas.
+A tela da parte removida não oferece “Remover parte”; somente “Restaurar” permite gravar novamente, pelo histórico.
 Nas outras falhas de escrita, aparece “Não foi possível salvar.” e “Tentar de novo”, sem perder o formulário.
 Com 401, a interface volta à entrada.
 

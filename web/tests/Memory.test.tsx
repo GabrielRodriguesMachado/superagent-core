@@ -748,6 +748,50 @@ test("Remover: confirmação, motivo, histórico e acesso direto à parte removi
       within(removedHeading.parentElement!).getByText("Parte duplicada."),
     ).toBeInTheDocument();
   }
+  cleanup();
+  navigate("#/a/servicos/time%2Fprojeto");
+  replies[currentUrl] = { body: [part] };
+  replies[`DELETE ${partUrl}`] = { status: 409, body: {} };
+  const conflictFetch = mockApi(replies);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remover parte" }));
+  changeField("Motivo", "Parte duplicada.");
+  expect(
+    screen.getByRole("button", { name: "Confirmar remoção" }),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar remoção" }));
+  await screen.findByText("A parte mudou enquanto você editava.");
+  replies[currentUrl] = { status: 404, body: {} };
+  fireEvent.click(screen.getByRole("button", { name: "Ver a versão nova" }));
+  await screen.findByRole("heading", {
+    name: "Esta parte foi removida por ana",
+  });
+  expect(screen.getByRole("textbox", { name: "Motivo" })).toHaveValue(
+    "Parte duplicada.",
+  );
+  expect(
+    screen.getByRole("button", { name: "Confirmar remoção" }),
+  ).toBeDisabled();
+  expect(
+    screen.queryByRole("button", { name: "Remover parte" }),
+  ).not.toBeInTheDocument();
+  fireEvent.submit(screen.getByRole("form", { name: "Remover parte" }));
+  expect(
+    conflictFetch.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+  ).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  const restorable = screen.getByText("Versão 4").closest("details")!;
+  openDetails(restorable);
+  fireEvent.click(
+    within(restorable).getByRole("button", { name: "Restaurar" }),
+  );
+  changeField("Motivo", "Recuperar a parte.");
+  expect(
+    within(screen.getByRole("form", { name: "Restaurar versão" })).getByRole(
+      "button",
+      { name: "Restaurar" },
+    ),
+  ).toBeEnabled();
 });
 
 test("Início: marca somente partes que reescreveram uma correção de pessoa", async () => {

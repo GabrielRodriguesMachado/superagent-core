@@ -59,7 +59,7 @@ export function PartAction({
     pending ||
     invalid ||
     unchanged ||
-    (action.kind === "edit" && before.removed);
+    (action.kind !== "restore" && before.removed);
 
   async function save() {
     if (disabled) return;
@@ -165,7 +165,7 @@ export function PartAction({
           <Differences before={before} after={values} />
         </section>
       )}
-      {action.kind === "edit" && before.removed && (
+      {action.kind !== "restore" && before.removed && (
         <p>Esta parte foi removida. Restaure uma versão pelo histórico.</p>
       )}
       {error === "conflict" && (
