@@ -34,6 +34,8 @@ def test_vps_compose_uses_environment_references_for_secrets():
         'ANTHROPIC_API_KEY',
         'SUPERAGENT_WEBHOOK_SECRET',
         'SUPERAGENT_MEMORY_READ_TOKEN',
+        'SUPERAGENT_OAUTH_CLIENT_ID',
+        'SUPERAGENT_OAUTH_CLIENT_SECRET',
     ):
         values = re.findall(rf'^[ \t]*{name}:[ \t]*(.*)$', environment, re.MULTILINE)
         assert values == [f'${{{name}:-}}'], name
@@ -99,18 +101,19 @@ def test_vps_bb_version_is_a_build_argument_with_existing_default():
     assert 'RUN npm install -g "bb-app@${BB_APP_VERSION}"\n' in bb_build
 
 
-def test_vps_daemon_does_not_inherit_memory_token_but_parent_keeps_it(tmp_path):
+@pytest.mark.parametrize('secret', ['SUPERAGENT_MEMORY_READ_TOKEN', 'SUPERAGENT_OAUTH_CLIENT_SECRET'])
+def test_vps_daemon_does_not_inherit_secret_but_parent_keeps_it(tmp_path, secret):
     bb_app = tmp_path / 'bb-app'
-    bb_app.write_text('#!/bin/sh\nprintf "daemon:%s\\n" "${SUPERAGENT_MEMORY_READ_TOKEN-ausente}"\n')
+    bb_app.write_text(f'#!/bin/sh\nprintf "daemon:%s\\n" "${{{secret}-ausente}}"\n')
     bb_app.chmod(0o755)
     start = (DEPLOY / 'start.sh').read_text().replace('\\\n', '')
     command = next(line for line in start.splitlines() if line.startswith('env '))
     assert 'bb-app host-daemon ' in command
     result = subprocess.run(
-        ['sh', '-c', command + '\nwait\nprintf "parent:%s\\n" "$SUPERAGENT_MEMORY_READ_TOKEN"'],
+        ['sh', '-c', command + f'\nwait\nprintf "parent:%s\\n" "${secret}"'],
         env={
             'PATH': f'{tmp_path}{os.pathsep}{os.defpath}',
-            'SUPERAGENT_MEMORY_READ_TOKEN': 'presente',
+            secret: 'presente',
             'BB_HOST_DAEMON_PORT': '38888',
             'BB_REMOTE_URL': 'https://bb.invalid',
         },
@@ -119,4 +122,4 @@ def test_vps_daemon_does_not_inherit_memory_token_but_parent_keeps_it(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == 'daemon:ausente\nparent:presente\n'
-    assert 'unset SUPERAGENT_MEMORY_READ_TOKEN' not in start
+    assert f'unset {secret}' not in start
