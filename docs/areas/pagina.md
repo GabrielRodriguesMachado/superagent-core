@@ -126,7 +126,8 @@ Seleciona a rodada de notas concluída com disparo mais recente no grupo.
 Sem rodada concluída, responde 404.
 `at` contém o horário de disparo; `records` conta as fichas vinculadas à rodada nos repositórios configurados.
 `parts` lista as partes gravadas, com `repository`, `slug`, `title`, `new` e `overwrote_person`.
-`overwrote_person` é verdadeiro quando a versão imediatamente anterior à versão listada era de pessoa.
+`overwrote_person` é verdadeiro quando a versão anterior, desconsiderando as gravações da própria rodada, era de pessoa.
+O aviso permanece verdadeiro se a rodada gravar a mesma parte novamente.
 Se a rodada gravou a parte mais de uma vez, a lista usa sua última versão naquela rodada.
 `new` é verdadeiro quando a rodada criou a parte: nenhuma versão anterior pertence a uma pessoa ou a outra rodada.
 Se a mesma rodada gravar várias versões da parte nova, `new` continua verdadeiro.

@@ -126,6 +126,7 @@ def last_round(db, repositories):
                               AND effect_id IS NOT version.effect_id) AS new,
                   (SELECT author FROM subject_versions WHERE repository = version.repository
                    AND slug = version.slug AND rowid < version.rowid
+                   AND effect_id IS NOT version.effect_id
                    ORDER BY rowid DESC LIMIT 1) IS NOT NULL AS overwrote_person
            FROM subject_versions AS version WHERE rowid IN (
                SELECT MAX(rowid) FROM subject_versions WHERE effect_id = ?

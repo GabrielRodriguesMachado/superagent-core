@@ -456,13 +456,15 @@ def test_last_round(page_api, database):
             "INSERT INTO subject_versions (repository, slug, data, author, written_at, reason) VALUES (?, ?, ?, ?, ?, ?)",
             ('owner/project', 'ci', json.dumps(PAGE), 'Alice', '2026-03-02T13:00:00+00:00', 'Correção'),
         )
-        db.execute(
-            'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
-            ('owner/project', 'ci', 'n2', json.dumps(PAGE)),
-        )
-    parts = request('/api/memory/rounds/last')[1]['parts']
-    assert {part['slug']: part['overwrote_person'] for part in parts} == {'ci': True, 'novo': False}
-    assert next(part for part in parts if part['slug'] == 'ci')['new'] is False
+    for _ in range(2):
+        with closing(connect(database)) as db, db:
+            db.execute(
+                'INSERT INTO subject_versions (repository, slug, effect_id, data) VALUES (?, ?, ?, ?)',
+                ('owner/project', 'ci', 'n2', json.dumps(PAGE)),
+            )
+        parts = request('/api/memory/rounds/last')[1]['parts']
+        assert {part['slug']: part['overwrote_person'] for part in parts} == {'ci': True, 'novo': False}
+        assert next(part for part in parts if part['slug'] == 'ci')['new'] is False
     with closing(connect(database)) as db, db:
         db.execute("UPDATE read_threads SET state = 'failed' WHERE repository = 'owner/project'")
     assert request('/api/memory/rounds/last')[0] == 404
