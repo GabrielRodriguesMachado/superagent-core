@@ -179,6 +179,7 @@ def route(
     result = {
         "conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
         "conversations_failed": [],
+        "messages_failed": [],
         "limit_reached": None,
         "questions_published": 0,
         "invalid_notices_published": 0,

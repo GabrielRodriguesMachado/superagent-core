@@ -330,7 +330,10 @@ def main(argv=None) -> int:
         ):
             return 1
         if args.command == "route" and (
-            result.get("conversations_failed") or result.get("summaries_failed") or result.get("memory_failed")
+            result.get("conversations_failed")
+            or result.get("messages_failed")
+            or result.get("summaries_failed")
+            or result.get("memory_failed")
         ):
             return 1
         return 0

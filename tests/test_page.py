@@ -14,7 +14,7 @@ from conftest import comment, rows
 from helpers import issue
 from test_message_plans import finish
 
-from superagent import store
+from superagent import cli, store
 from superagent.dispatch import dispatch, related_tasks
 from superagent.github import Event as PageEvent
 from superagent.plans import sync
@@ -792,6 +792,7 @@ def message_route(page_api, database, router_config):
             database,
             decide=issue_decision or (lambda *_: pytest.fail('Triagem de issue inesperada')),
             decide_message=decide,
+            remember=lambda *_: [],
             **kwargs,
         )
 
@@ -1434,12 +1435,16 @@ def test_conversation_answer_and_ask(page_api, person_session, message_route, da
     assert len(rows(database, 'conversation_messages')) == 4
 
 
-def test_conversation_none(page_api, message_route, database):
+def test_conversation_none(page_api, message_route, database, router_file, monkeypatch, capsys):
     _, request = page_api
     tables = ('conversations', 'triggers', 'tasks', 'effects', 'task_follows')
     before = {table: rows(database, table) for table in tables}
     assert request('/api/conversation/messages', method='POST', data={'body': 'Oi'})[0] == 201
-    message_route({'action': 'none', 'reason': 'Saudação.'})
+    result = message_route({'action': 'none', 'reason': 'Saudação.'})
+    assert result['messages_failed'] == []
+    monkeypatch.setattr(cli, 'route', lambda *_: result)
+    assert cli.main(['route', '--config', str(router_file), '--database', str(database)]) == 0
+    assert json.loads(capsys.readouterr().out) == result
     items = request('/api/conversation')[1]['items']
     assert len(items) == 1 and items[0]['state'] == 'decided' and items[0]['action'] == 'none'
     assert rows(database, 'conversation_links') == []
@@ -1450,7 +1455,7 @@ def test_conversation_none(page_api, message_route, database):
 
 
 @pytest.mark.parametrize('failure', ['invalid', 'model', 'interrupted', 'transaction'])
-def test_conversation_failures(page_api, message_route, database, failure):
+def test_conversation_failures(page_api, message_route, database, failure, router_file, monkeypatch, capsys):
     server, request = page_api
     server.router = replace(server.router, daily_event_limit=1)
     tables = ('conversations', 'triggers', 'tasks', 'effects', 'task_follows')
@@ -1491,10 +1496,23 @@ def test_conversation_failures(page_api, message_route, database, failure):
         with pytest.raises(Interrupted):
             message_route(decide)
         assert request('/api/conversation')[1]['items'][0]['state'] == 'running'
-        message_route()
+        result = message_route()
     else:
-        message_route(decide)
-    message_route()
+        result = message_route(decide)
+    error = {
+        'invalid': 'Falha na decisão: InvalidRouterOutput.',
+        'model': 'Falha na decisão: RuntimeError.',
+        'interrupted': 'Chamada de decisão interrompida; não será repetida.',
+        'transaction': 'Falha na decisão: IntegrityError.',
+    }[failure]
+    message_id = rows(database, 'conversation_messages')[0]['id']
+    assert result['messages_failed'] == [{'message_id': message_id, 'error': error}]
+    monkeypatch.setattr(cli, 'route', lambda *_: result)
+    assert cli.main(['route', '--config', str(router_file), '--database', str(database)]) == 1
+    output = capsys.readouterr().out
+    assert json.loads(output) == result
+    assert 'segredo-que-nao-pode-ser-gravado' not in output
+    assert message_route()['messages_failed'] == []
     assert calls == [True]
     items = request('/api/conversation')[1]['items']
     assert [(item['speaker'], item['text'], item['state']) for item in items] == [

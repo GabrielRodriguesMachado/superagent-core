@@ -138,6 +138,9 @@ def route_messages(db, config, result, calls, decide, clock):
         return calls
     for message in db.execute("SELECT * FROM conversation_messages WHERE state = 'running'").fetchall():
         fail(db, message, clock().astimezone(UTC).isoformat())
+        result['messages_failed'].append(
+            {'message_id': message['id'], 'error': 'Chamada de decisão interrompida; não será repetida.'}
+        )
     pending = db.execute(
         "SELECT rowid AS position, * FROM conversation_messages WHERE state = 'pending' ORDER BY created_at, rowid"
     ).fetchall()
@@ -194,8 +197,11 @@ def route_messages(db, config, result, calls, decide, clock):
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 apply_decision(db, message, decision, clock().astimezone(UTC).isoformat())
-        except Exception:
+        except Exception as error:
             fail(db, message, clock().astimezone(UTC).isoformat())
+            result['messages_failed'].append(
+                {'message_id': message['id'], 'error': f'Falha na decisão: {type(error).__name__}.'}
+            )
     return calls
 
 

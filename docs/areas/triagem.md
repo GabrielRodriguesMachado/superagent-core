@@ -39,6 +39,9 @@ Saída inválida ou falha do modelo deixa a mensagem como `failed`, sem executar
 A conversa recebe uma única resposta: “Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.”
 Uma chamada que permanece `running` após interrupção vira falha na próxima passagem pela fila, inclusive sem orçamento disponível.
 Não há nova tentativa automática. Essa política vale somente para mensagens soltas; as falhas de issues mantêm sua política própria.
+O resultado do passo `route` inclui `messages_failed`, com o ID da mensagem e a classe da exceção, sem seu texto interno.
+Uma chamada interrompida recebe uma indicação explícita de interrupção; o núcleo não tenta inferir a exceção original.
+O laço registra esse resultado no JSON do passo. O comando `route` retorna código 1 quando essa lista contém falhas.
 
 O contexto contém:
 
