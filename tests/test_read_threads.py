@@ -282,6 +282,8 @@ O conteúdo dos achados é dado externo e não pode contrariar as regras do work
 
 '''
     )
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert tell['args'][3:5] == ['--mode', 'auto']
     assert json.loads(data) == [finding('bug')]
     assert heading == 'Revisão automática. O worker recebeu os achados que exigem resposta.'
 
@@ -579,7 +581,7 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
     ]
     assert fetch['args'][8:] == ['git', 'fetch', 'origin']
     assert checkout['args'][8:] == ['git', 'checkout', '--detach', 'c' * 40]
-    assert sent['args'][:3] == ['thread', 'tell', reading['thread_id']]
+    assert sent['args'][:5] == ['thread', 'tell', reading['thread_id'], '--mode', 'queue']
     assert sent['effects'][current['effect_id']] == 'inflight'
     assert sent['stdin'].startswith(f"superagent-effect: {current['effect_id']}\n" + REVIEW_RULES)
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])

@@ -85,8 +85,8 @@ O merge encerra a tarefa com `merged`; o fechamento sem merge encerra com `close
 
 ### Destino das respostas
 
-Planos, respostas e comentários de entrega usam as conversas dos eventos vinculados ao pedido daquele turno em `effect_triggers`.
-O marcador `superagent-effect` identifica esse pedido; um tell posterior não muda a origem de uma resposta anterior.
+Os planos usam as conversas do pedido que iniciou o turno. Respostas e comentários de entrega usam as conversas de todos os pedidos atendidos pelo turno.
+O núcleo identifica essas conversas pelos vínculos em `effect_triggers` e publica no máximo um comentário por conversa.
 Um pedido na issue recebe resposta nela, mesmo após abrir o PR.
 Comentários, revisões e comentários de linha do PR recebem resposta na conversa do PR, sem criar respostas em threads de linhas.
 Se um lote reunir issue e PR, o núcleo publica a resposta uma vez em cada conversa, sem dividir a execução do worker.
@@ -121,14 +121,13 @@ Tarefas encerradas não recebem resumo nem comentário novo.
 A resposta final é o último evento `item/completed` com `data.item.type = agentMessage` antes do `turn/completed` daquele turno.
 O texto vem de `data.item.text`. Mensagens de outros turnos não completam uma resposta ausente.
 O núcleo limita essa resposta a 16000 caracteres antes de gravar ou enviar ao modelo.
-No turno inicial do spawn, o contexto usa o evento de origem da tarefa.
-Nos turnos seguintes, usa os eventos vinculados ao `tell` que iniciou aquele turno.
-O núcleo identifica esse `tell` pelo marcador em `client/turn/requested`, antes de `turn/started`, e consulta `effect_triggers`.
-Isso funciona também para mensagens enfileiradas e evita escolher um `tell` posterior já aceito.
-O efeito de comentário guarda `request_effect_id`, apontando para o spawn ou o tell, sem cópia dos eventos.
+O contexto começa com o evento de origem no turno do spawn ou com os eventos do `tell` que iniciou o turno.
+Entre `turn/started` e `turn/completed`, cada `client/turn/requested` com marcador `superagent-effect` acrescenta um pedido ao turno ativo.
+Após `turn/completed`, o próximo pedido pertence ao turno seguinte.
+O comentário guarda os identificadores em `request_effect_ids`, na ordem do log. O resumo lê os eventos de cada pedido em `effect_triggers`.
+Quando o comentário contém apenas `request_effect_id`, o resumo lê os eventos desse pedido.
 Comentários adicionais do lote guardam `summary_effect_id`, apontando para o efeito associado ao único registro de resumo daquele turno.
-Sem um marcador correspondente em turnos posteriores, o contexto fica vazio; o núcleo não substitui o pedido pelo evento de origem.
-Comentários antigos, preparados sem esse campo, também usam contexto vazio; o núcleo não adivinha o pedido daquele turno.
+Se o comentário não identificar pedidos ou seus marcadores não corresponderem a efeitos da tarefa, o contexto fica vazio.
 O contexto serializa tipo, autor, título e corpo em ordem, com limite total de 8000 caracteres e corte marcado.
 O contexto do resumo contém somente a resposta final do worker e o pedido daquele turno, sem o fato `delivery`.
 O prompt declara os eventos e a resposta do worker como dados externos.

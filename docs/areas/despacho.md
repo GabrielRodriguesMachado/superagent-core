@@ -154,10 +154,10 @@ As regras do worker permanecem iguais; a conversa continua sendo dado externo. O
 
 Antes de qualquer chamada externa do envio, o núcleo grava `inflight` e faz commit.
 Em `before_code`, quando o efeito exige plano e existe plano pendente, chama `bb thread stop` antes de `bb thread tell --mode queue --plan --message-file -`.
-Em `at_pr`, envia `bb thread tell <thread> --mode queue --message-file - --json`, sem `--plan` e sem parada.
+Em `at_pr`, os lotes de eventos usam `bb thread tell <thread> --mode auto --message-file - --json`, sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
-Esse `tell` não usa `--plan`, não consulta interações para parada e não chama `stop`.
+Esse `tell` usa `--mode auto`, sem `--plan`, consulta de interações ou parada.
 Um lote com evento da origem, ou sem plano atual aceito, continua exigindo plano revisado antes de alterar arquivos.
 O pedido de plano revisado também instrui o worker a não descrever como a aprovação acontece.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
@@ -174,14 +174,19 @@ Depois da recuperação, quando a thread sai desse estado, o próximo ciclo envi
 Se a thread em `error` já iniciou um turno, o envio comum continua.
 Em `idle`, essa verificação não lê o log.
 
-O `tell` usa a fila do BB sem consultar máquinas. `sent` e `queued` mudam o efeito para `accepted`.
-O recibo JSON guarda `delivery` e, quando enfileirado, `queue_id`.
+Com `--mode auto`, o BB incorpora o pedido ao turno ativo. Se a thread estiver parada, o BB inicia outro turno.
+Esse modo vale para lotes sem pedido de plano, inclusive mensagens da página, eventos do PR, falhas de CI e conflitos.
+Os achados da revisão automática também usam `auto` ao seguir para o worker.
+O envio de `/revisar` à thread do revisor usa `queue`, assim como a recuperação do worker.
+
+O envio dispensa a consulta a máquinas. Com `sent` ou `queued`, o núcleo marca o efeito como `accepted`.
+Cada efeito tem seu recibo. Para `sent`, o núcleo guarda `seq` quando o BB o fornece. Para `queued`, guarda `queue_id`.
 Se a consulta de interações ou a parada falhar, o efeito volta a `pending`, com o motivo; nenhum `tell` é enviado.
 Falha, prazo esgotado ou saída inválida no `tell` deixa o efeito `uncertain`, sem reenvio automático.
 
 Na conferência, o núcleo procura o marcador como trecho nos blocos de texto da fila, incluindo mensagens com o prefixo `/plan `.
 Se não encontrar, consulta o log com `--after-seq`, em páginas de até 100 eventos, até receber uma página menor.
-Somente eventos `client/turn/requested`, em `data.input`, confirmam entrega.
+O marcador em `data.input` de `client/turn/requested` confirma o envio, inclusive quando aparece durante o turno.
 O recibo recuperado guarda `queue_id` ou `seq`, além de `delivery`.
 Sem marcador, ou com falha na consulta, o efeito continua `uncertain`, com o motivo.
 

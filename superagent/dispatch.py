@@ -364,7 +364,13 @@ def send_tell(db, effect):
         except bb.BBError as failure:
             fetch_error = f"Falha no git fetch: {failure}"
     try:
-        receipt = bb.tell(effect["thread_id"], tell_message(db, effect), plan=bool(effect["tell_plan"]))
+        queued = effect["tell_plan"] or (effect["dedupe_key"] or "").startswith(("approve:", "recover:"))
+        receipt = bb.tell(
+            effect["thread_id"],
+            tell_message(db, effect),
+            plan=bool(effect["tell_plan"]),
+            mode="queue" if queued else "auto",
+        )
     except bb.BBError as failure:
         record_failure(db, effect, "uncertain", str(failure))
     else:

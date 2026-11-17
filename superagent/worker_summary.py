@@ -83,17 +83,18 @@ def route_summaries(db, config, result, calls, summarize, clock):
 
                         summarize = summarize_with_model
                     payload = json.loads(item['payload'])
-                    request_effect_id = payload.get('request_effect_id')
+                    request_effect_ids = payload.get('request_effect_ids', [payload.get('request_effect_id')])
                     events = [
                         dict(row)
                         for row in db.execute(
                             """
                         SELECT triggers.kind, author, title, body FROM triggers
                         JOIN effect_triggers ON trigger_id = identity JOIN effects ON effects.id = effect_id
-                        WHERE effect_id = ? AND effects.task_id = ? AND effects.kind IN ('spawn', 'tell')
-                        ORDER BY triggers.created_at, triggers.rowid
+                        JOIN json_each(?) AS request ON request.value = effect_id
+                        WHERE effects.task_id = ? AND effects.kind IN ('spawn', 'tell')
+                        ORDER BY request.key, triggers.created_at, triggers.rowid
                     """,
-                            (request_effect_id, item['task_id']),
+                            (json.dumps(request_effect_ids), item['task_id']),
                         )
                     ]
                     response = agent_result(

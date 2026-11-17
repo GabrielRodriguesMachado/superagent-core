@@ -22,7 +22,8 @@ Em `error`, usa a lista somente para registrar comandos pendentes.
 Em `before_code`, grava cada novo plano por id de interação.
 Se houver uma interação de plano pendente, esse caminho tem prioridade. Captura, aprovação e reconciliação do Claude Code permanecem iguais.
 Sem interação de plano pendente, o núcleo procura turnos de plano concluídos ainda sem revisão.
-São turnos pedidos pelo núcleo: o primeiro turno do spawn `before_code` ou um turno identificado pelo marcador de um `tell_plan`.
+O núcleo reconhece o primeiro turno do spawn `before_code` ou o marcador do `tell_plan` que iniciou o turno.
+O pedido de plano usa `--mode queue --plan`. Se houver uma interação de plano pendente, o núcleo para o turno antes do envio.
 Se a revisão mais recente veio de interação, o núcleo não captura revisões por mensagem, mesmo depois da aprovação.
 Nos demais casos, a captura continua depois do último `turn_seq` registrado, qualquer que seja o estado da aprovação.
 Um novo turno de `tell_plan` cria uma revisão sem aprovação, inclusive após uma entrega ou enquanto uma aprovação anterior está em curso.
@@ -138,7 +139,7 @@ O merge do pull request é decisão humana.
 ```
 
 A criação grava `approval_state = inflight`, aprovador, data e vínculo com o efeito na mesma transação.
-O próximo `dispatch` envia a mensagem. Um recibo válido grava `accepted` no efeito e na revisão.
+O próximo `dispatch` envia a aprovação com `--mode queue`. Um recibo válido grava `accepted` no efeito e na revisão.
 Uma falha de envio grava `uncertain` nos dois registros. A reconciliação procura o marcador na fila e no log antes de qualquer nova tentativa.
 Se encontrar o marcador, aceita sem reenviar. Sem marcador, exige `retry` para liberar o mesmo efeito; não cria outra mensagem.
 Repetir `/aprovar` ou `approve` não cria outro efeito para a revisão. Tarefas encerradas não recebem aprovação.

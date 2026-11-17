@@ -116,13 +116,14 @@ def capture_message_plans(db, task):
     ).fetchone()
     created = 0
     while True:
-        turn_seq, final, request_effect_id = bb.next_completed_turn(
+        turn_seq, final, request_effect_ids = bb.next_completed_turn(
             task["thread_id"],
             after,
             initial_effect_id=spawn["id"] if after is None else None,
         )
         if turn_seq is None:
             return created
+        request_effect_id = request_effect_ids[0]
         requested_plan = (
             request_effect_id == spawn["id"]
             or db.execute(
@@ -261,9 +262,9 @@ def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
                         "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell'", (task["id"],)
                     ).fetchone()
                 ):
-                    for seq, _, _, effect_id in bb.turn_results(task["thread_id"], None, include_active=True):
+                    for seq, _, _, effect_ids in bb.turn_results(task["thread_id"], None, include_active=True):
                         if seq is None:
-                            plan_request_id = effect_id
+                            plan_request_id = effect_ids[0]
             except bb.BBError as failure:
                 if thread_error is not None:
                     with db:

@@ -196,31 +196,30 @@ def create_deliveries(db, api):
                 selected = None
                 request_effect_ids = []
                 # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
-                for seq, status, text, effect_id in bb.turn_results(
+                for seq, status, text, effect_ids in bb.turn_results(
                     task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
                 ):
                     if status != "completed":
                         if not router:
                             selected = None
                         continue
-                    if effect_id in plan_effects:
+                    if effect_ids[0] in plan_effects:
                         if text:
                             selected = None
                             break
                         continue
                     if selected is None or not router:
-                        selected = seq, text, effect_id
-                        request_effect_ids.append(effect_id)
+                        selected = seq, text
+                        request_effect_ids.extend(effect_ids)
                 if selected is None:
                     continue
-                turn_seq, final_text, request_effect_id = selected
+                turn_seq, final_text = selected
             elif router:
-                turn_seq, final_text, request_effect_id = bb.next_completed_turn(
+                turn_seq, final_text, request_effect_ids = bb.next_completed_turn(
                     task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
                 )
                 if turn_seq is None:
                     continue
-                request_effect_ids = [request_effect_id]
             elif not first_revision_delivery:
                 turn_seq, request_effect_ids = bb.completed_turn_requests(
                     task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
@@ -329,7 +328,7 @@ def create_deliveries(db, api):
                         )
                     comment_payload = payload
                 if router:
-                    comment_payload["request_effect_id"] = request_effect_id
+                    comment_payload["request_effect_ids"] = request_effect_ids
                 comment_id = enqueue_comments(
                     db,
                     task["id"],
