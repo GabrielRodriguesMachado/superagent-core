@@ -679,13 +679,15 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     if effect["machine"] not in connected:
                         continue
                     adopted_pr = json.loads(effect["payload"]) if effect["payload"] else None
-                    if adopted_pr and "context" not in adopted_pr:
+                    if adopted_pr:
                         try:
                             pr_context = api.pr_context(
                                 effect["number"],
                                 adopted_pr,
                                 datetime.fromisoformat(effect["task_created_at"]),
                             )
+                            if pr_context is None:
+                                continue
                         except SuperagentError as failure:
                             failures.append({"task_id": effect["task_id"], "error": str(failure)})
                             with db:

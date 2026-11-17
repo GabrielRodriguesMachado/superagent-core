@@ -483,6 +483,34 @@ def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, e
     assert fake_bb.calls(['thread', 'tell']) == []
 
 
+def test_adopted_pr_spawn_waits_for_known_conflict(config, database, run_cycle, fake_github, fake_bb, existing_pr):
+    existing_pr(7)
+    run_cycle([issue(pull_request={})])
+    machines = fake_bb.state()['machines']
+    fake_bb.configure(machines=[])
+    assert dispatch(config, database)['tasks_created'] == 1
+    fake_bb.configure(machines=machines)
+    endpoint = ('GET', '/pulls/7')
+    pr = fake_github.failures[endpoint].json()
+    fake_github.failures[endpoint] = httpx.Response(200, json={**pr, 'mergeable': None})
+    assert dispatch(config, database)['tasks_failed'] == []
+    (pending,) = rows(database, 'effects')
+    assert (pending['state'], pending['error']) == ('pending', None)
+    assert not fake_bb.calls(['thread', 'spawn'])
+
+    pr.update(mergeable=False, base={'ref': 'main', 'sha': 'b' * 40})
+    fake_github.failures[endpoint] = httpx.Response(200, json=pr)
+    run_cycle()
+    assert dispatch(config, database)['tasks_failed'] == []
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    context = json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n')[1])['pr_context']
+    assert context['pr_conflict'] == {'head_sha': 'c' * 40, 'base_sha': 'b' * 40}
+    run_cycle()
+    dispatch(config, database)
+    assert not fake_bb.calls(['thread', 'tell'])
+    assert not any(effect['kind'] == 'tell' for effect in rows(database, 'effects'))
+
+
 def test_adopted_pr_request_limit(config, database, run_cycle, fake_github, fake_bb, existing_pr):
     existing_pr(7)
     reviews = [

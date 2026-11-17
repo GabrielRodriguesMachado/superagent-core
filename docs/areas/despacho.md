@@ -75,7 +75,9 @@ Antes do spawn, o núcleo lê as conversas de revisão não resolvidas por Graph
 O campo `pr_context` reúne arquivo, linha, autor e texto dos comentários, além do autor, estado e texto de cada revisão publicada com corpo.
 Somente esse contexto admite autores fora de `allowed_authors`, inclusive robôs. O conteúdo do PR entra como dado externo.
 O pedido inclui os checks com falha do SHA inicial, com os mesmos campos e trechos de log do aviso de CI.
-Se o GitHub informar conflito na adoção, o pedido identifica os commits da branch do PR e da base.
+Ao disparar o worker, o despacho consulta o estado de conflito do PR.
+Se o GitHub responder `mergeable: null`, o spawn permanece pendente até o próximo ciclo, sem registrar falha.
+Se o GitHub responder `mergeable: false`, o pedido identifica os commits da branch do PR e da base nessa leitura.
 Se a consulta do contexto falhar, o efeito permanece pendente com o erro. O despacho segue para as outras tarefas.
 O efeito guarda o contexto para que `recover` possa usar a mesma leitura.
 O teto de 64.000 caracteres inclui as regras e a reserva do marcador de recuperação.

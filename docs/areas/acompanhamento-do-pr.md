@@ -21,7 +21,7 @@ A ingestão considera a tarefa dona pelo repositório e `tasks.pr_number`, ou a 
 Se a tarefa estiver aberta, comentários e revisões sem menção continuam chegando ao worker; se estiver encerrada, recebem `ignored/closed`.
 Se uma menção iniciar uma tarefa na conversa de um PR elegível, a tarefa assume esse PR desde a criação.
 Os comentários seguintes, o plano e a entrega usam o próprio PR.
-O pedido inicial concentra o histórico de revisão, a falha de CI do SHA inicial e o conflito conhecido na adoção.
+O pedido inicial concentra o histórico de revisão, a falha de CI do SHA inicial e o conflito informado pelo GitHub no momento do spawn.
 Comentários e revisões anteriores à criação da tarefa não geram avisos, mesmo quando chegam depois por consulta ou webhook.
 O despacho consulta os checks do SHA inicial para compor o pedido ao worker.
 O acompanhamento consulta o CI somente de `last_delivered_commit` e identifica o conflito inicial pelo par head/base.
