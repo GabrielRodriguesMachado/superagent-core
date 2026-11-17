@@ -110,7 +110,6 @@ function Thread({
   const task = reading.data;
   const github = `https://github.com/${task.repository}`;
   const shownPlans = new Set<number>();
-  const canAct = task.channel === "page" && task.can_act;
   const latestRevision = Math.max(...task.plans.map((plan) => plan.revision));
   function planBox(plan: Plan) {
     return (
@@ -119,10 +118,9 @@ function Thread({
         plan={plan}
         pending={pending}
         onApprove={
-          canAct &&
+          task.can_act &&
           task.stage === "plan_pending" &&
-          plan.revision === latestRevision &&
-          plan.approval_state !== "accepted"
+          plan.revision === latestRevision
             ? () => void act(`plans/${plan.revision}/approve`)
             : undefined
         }
@@ -251,7 +249,7 @@ function Thread({
           .map(planBox)}
       </div>
       {actionError && <p role="alert">{actionError}</p>}
-      {canAct && (
+      {task.can_act && (
         <>
           <MessageBox
             url={`/api/tasks/${id}/messages`}
