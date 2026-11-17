@@ -88,7 +88,7 @@ def cards(db, *, message_id=None, trigger_id=None, summary=False):
         if summary:
             item = {'identifier': row['identifier'], 'url': row['url'], 'read': data is not None}
             if data is not None:
-                item.update({name: data[name] for name in ('title', 'state')})
+                item.update({name: data[name] for name in ('identifier', 'title', 'state')})
             result.append(item)
         elif data is not None:
             result.append(data)

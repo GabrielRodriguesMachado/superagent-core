@@ -1789,6 +1789,8 @@ def test_linear_message(page_api, message_route, database, fake_linear, monkeypa
         'url': 'https://linear.app/equipe/issue/NEXT-456/exportar',
     }
     assert snapshot['message_id'] == rows(database, 'conversation_messages')[0]['id']
+    assert snapshot['identifier'] == 'CORE-123'
+    assert request('/api/conversation')[1]['items'][0]['cards'][0]['identifier'] == 'NEXT-456'
     assert datetime.fromisoformat(snapshot['read_at']).tzinfo is not None
     assert contexts[0]['cards'] == [
         {key: card[key] for key in ('identifier', 'title', 'state', 'labels')}
@@ -1868,7 +1870,7 @@ def test_linear_new(page_api, message_route, database, config, fake_bb, fake_lin
 
 
 @pytest.mark.parametrize('page_task', ['page', 'github'], indirect=True)
-def test_linear_thread(page_task, page_api, message_route, database, config, fake_bb, fake_linear):
+def test_linear_thread(page_task, page_api, message_route, database, config, fake_bb, fake_linear, monkeypatch):
     _, request = page_api
     body = 'Detalhe https://linear.app/equipe/issue/CORE-123'
     assert request(f'/api/tasks/{page_task}/messages', method='POST', data={'body': body})[0] == 200
@@ -1888,6 +1890,26 @@ def test_linear_thread(page_task, page_api, message_route, database, config, fak
     assert len(fake_linear.calls) == 2
     events = json.loads(fake_bb.calls(['thread', 'tell'])[-1]['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert events[0]['cards'][0]['description'] == 'Descrição do card.'
+
+    original = fake_linear.respond
+
+    def respond_while_pending(request):
+        effects = [row for row in rows(database, 'effects') if row['kind'] == 'tell' and row['state'] != 'accepted']
+        assert len(effects) == 1 and effects[0]['state'] == 'pending'
+        return original(request)
+
+    monkeypatch.setattr(fake_linear, 'respond', respond_while_pending)
+    fake_linear.failures['CORE-500'] = 500
+    body = 'Detalhe https://linear.app/equipe/issue/CORE-500'
+    assert request(f'/api/tasks/{page_task}/messages', method='POST', data={'body': body})[0] == 200
+    result = dispatch(config, database)
+    assert result['tasks_failed'] == [] and result['effects_uncertain'] == 0
+    assert len(fake_linear.calls) == 3
+    tells = fake_bb.calls(['thread', 'tell'])
+    assert len(tells) == 3
+    events = json.loads(tells[-1]['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert events[0]['body'] == body and 'cards' not in events[0]
+    assert all(row['state'] == 'accepted' for row in rows(database, 'effects') if row['kind'] == 'tell')
 
 
 @pytest.mark.parametrize('failure', ['missing', 'server', 'timeout'])
@@ -1962,6 +1984,28 @@ def test_linear_limits(page_api, message_route, database, config, fake_bb, fake_
     events = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert len(events) == 4 and all(len(event['cards']) == 3 for event in events)
     assert len(fake_linear.calls) == 15
+
+    from superagent.dispatch import worker_prompt
+
+    stored_cards = [json.loads(row['data']) for row in snapshots if row['message_id']]
+    origin = {'kind': 'page_request', 'author': 'alice', 'title': 'Pedido', 'body': 'x' * 8000, 'origin': True}
+    history = [origin | {'body': str(index) + 'x' * 7999, 'origin': False} for index in range(8)]
+    effect = {'approval': 'before_code', 'number': None, 'repository': 'owner/project'}
+    for description, preserves_cards in ((None, True), ('\x01' * 8000, False)):
+        cards = [card.copy() for card in stored_cards]
+        if description is not None:
+            cards = [card | {'description': description} for card in cards]
+        prompt = worker_prompt(effect, 'accept-edits', [*history, origin], False, [], cards=cards)
+        data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
+        assert len(prompt) <= 63944 and data['omitted_events'] > 0
+        if preserves_cards:
+            assert data['cards'] == stored_cards
+            assert data['events'] == [*history[data['omitted_events'] :], origin]
+            assert data['omitted_events'] < len(history)
+        else:
+            assert data['events'] == [origin] and data['omitted_events'] == len(history)
+            assert len(data['cards']) == 3
+            assert any(len(card['description']) < 8000 for card in data['cards'])
 
 
 def test_linear_without_key(page_task, page_api, message_route, database, config, fake_bb, fake_linear, monkeypatch):

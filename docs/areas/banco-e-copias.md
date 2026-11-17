@@ -19,7 +19,9 @@ SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, 
   `attempted_at` e `budget_repository` registram a tentativa antes da chamada e permitem contabilizar o limite diário.
   Chamadas em `running` que não concluíram viram falha; não são executadas novamente.
 - `linear_cards` guarda as tentativas e cópias dos cards por mensagem da Conversa ou evento da página.
-  Cada vínculo contém identificador e endereço; `data` nulo significa card não lido.
+  Cada vínculo contém o identificador consultado e o endereço; `data` nulo significa card não lido.
+  A cópia em `data` guarda o identificador devolvido pelo Linear, também usado nas leituras da página.
+  O identificador consultado permanece como chave da tentativa para impedir outra consulta ao mesmo link.
   Uma cópia lida contém identificador, título, descrição, estado, etiquetas e endereço; `read_at` registra a hora UTC.
   A descrição tem até 8.000 caracteres, incluindo o marcador de corte do router.
   A unicidade por mensagem e identificador impede outra tentativa, inclusive após reiniciar o processo.

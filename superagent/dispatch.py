@@ -488,13 +488,17 @@ def worker_prompt(
         del request['memory']
         memory_rule = ""
     rules += related_rule + memory_rule + data_header
-    while cards and len(rules + json.dumps(request, ensure_ascii=False)) > prompt_limit:
-        shrink_cards(cards)
     if 'events' in request:
         while len(rules + json.dumps(request, ensure_ascii=False)) > prompt_limit:
-            oldest = next(event for event in request["events"] if not event["origin"] and event is not original_issue)
+            oldest = next(
+                (event for event in request["events"] if not event["origin"] and event is not original_issue), None
+            )
+            if oldest is None:
+                break
             request["events"].remove(oldest)
             request["omitted_events"] += 1
+    while cards and len(rules + json.dumps(request, ensure_ascii=False)) > prompt_limit:
+        shrink_cards(cards)
     return rules + json.dumps(request, ensure_ascii=False)
 
 
@@ -568,6 +572,13 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                                 (base_error, datetime.now(UTC).isoformat(), effect["id"]),
                             )
                         continue
+                if effect['kind'] == 'tell' and effect['payload'] is None:
+                    for trigger in db.execute(
+                        """SELECT triggers.identity, body FROM triggers JOIN effect_triggers ON trigger_id = identity
+                           WHERE effect_id = ? AND kind = 'page_message'""",
+                        (effect['id'],),
+                    ).fetchall():
+                        linear.read_cards(db, trigger['body'], trigger_id=trigger['identity'])
                 with db:
                     claimed = db.execute(
                         """
@@ -588,13 +599,6 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                         accept(db, effect, receipt)
                     continue
                 if effect["kind"] == "tell":
-                    if effect['payload'] is None:
-                        for trigger in db.execute(
-                            """SELECT triggers.identity, body FROM triggers JOIN effect_triggers ON trigger_id = identity
-                               WHERE effect_id = ? AND kind = 'page_message'""",
-                            (effect['id'],),
-                        ).fetchall():
-                            linear.read_cards(db, trigger['body'], trigger_id=trigger['identity'])
                     if failure := send_tell(db, effect):
                         failures.append(
                             {"task_id": effect["task_id"], "thread_id": effect["thread_id"], "error": failure}
