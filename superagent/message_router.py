@@ -51,7 +51,7 @@ def validate_message_decision(value, context):
             )
     elif action in ('join', 'follow'):
         task = text_field(value.get('task'), 'task')
-        if not task.startswith('task:') or task not in {item['id'] for item in context['open_tasks']}:
+        if task not in {item['id'] for item in context['open_tasks']}:
             raise InvalidRouterOutput('Tarefa ausente em open_tasks.')
         decision['task'] = task
     elif action in ('answer', 'ask'):

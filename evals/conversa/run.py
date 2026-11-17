@@ -40,7 +40,7 @@ class CaseObjects(dict):
 
 class CaseHistory(list):
     def previous(self):
-        return self[-20:]
+        return self
 
 
 def require(condition, cause):
