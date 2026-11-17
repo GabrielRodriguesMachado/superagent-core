@@ -65,7 +65,10 @@ O comentário informa o link do PR e o commit. O núcleo nunca faz merge.
 Cada efeito posterior espera o anterior ficar `accepted`.
 O número do PR é gravado com seu recibo. O último commit entregue é gravado com o recibo do comentário final.
 O núcleo não mantém transação de escrita durante chamadas externas.
-Falhas e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
+Quando `bb terminal run` retorna `status: exited` e um `exitCode` inteiro, o núcleo interpreta o resultado do comando mesmo se o processo BB indicar falha.
+Se o Git recusar o push porque a branch do PR assumido avançou, o núcleo marca o efeito como `rejected`.
+Dentro do limite de correções, o worker recebe o aviso para incorporar os commits por merge. A próxima entrega usa a mesma branch, sem push forçado.
+Outras falhas de publicação e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
 
 ### Entrega do canal da página
 
@@ -185,7 +188,7 @@ As escritas usam `SUPERAGENT_GITHUB_TOKEN` e o tratamento de erros e limites da 
 O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e conferência.
 Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
 
-- Falhas e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
+- Se a publicação ficar `uncertain`, o núcleo confere o recibo, sem repetição automática.
 - O núcleo nunca faz o merge do PR.
 - Não existe nova tentativa de resumo para o mesmo turno: sem resumo, o comentário sai com o texto de entrega ou com o aviso de ausência de alteração.
 

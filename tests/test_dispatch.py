@@ -36,6 +36,12 @@ def summary_totals(result):
     return result
 
 
+def test_thread_show_rejects_nonzero_cli_exit_even_with_terminal_payload(fake_bb):
+    fake_bb.configure(thread_show={"exit": 1, "response": {"status": "exited", "exitCode": 1, "output": ""}})
+    with pytest.raises(bb.BBError, match=r"^CLI do BB terminou com código 1\.$"):
+        bb.show_thread("thr_test")
+
+
 def test_candidate_creates_task_and_pending_effect(pending_task):
     (task,) = rows(pending_task, "tasks")
     (effect,) = rows(pending_task, "effects")

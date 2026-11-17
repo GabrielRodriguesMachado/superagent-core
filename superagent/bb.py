@@ -43,7 +43,12 @@ def call(args: list[str], *, prompt: str | None = None):
                 raise HostDisconnected(detail)
             raise BBError(detail)
         raise BBError("BB retornou um envelope de falha.")
-    if result.returncode != 0:
+    if result.returncode != 0 and not (
+        args[:2] == ["terminal", "run"]
+        and isinstance(payload, dict)
+        and payload.get("status") == "exited"
+        and type(payload.get("exitCode")) is int
+    ):
         raise BBError(f"CLI do BB terminou com código {result.returncode}.")
     return payload
 
