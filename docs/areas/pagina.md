@@ -76,6 +76,7 @@ Devolve uma lista dos nomes completos dos repositórios configurados, na ordem d
 
 Lista tarefas da criação mais recente para a mais antiga.
 Cada item contém `id`, `repository`, `channel`, `issue`, `title`, `requester`, `created_at`, `closed_at`, `closed_reason`, `pr_number` e `stage`.
+Também contém `unseen`, verdadeiro somente quando a pessoa acompanha a tarefa e tem novidade não vista no fio.
 `channel` vale `github` ou `page`. No canal `page`, `issue` é nulo.
 `requester` é o autor do evento que originou a tarefa.
 `title` usa o último título de issue gravado; na ausência dele, usa o título do evento de origem.
@@ -92,10 +93,12 @@ Uma tarefa sem revisão de plano segue as regras de PR e trabalho.
 Enquanto o `dispatch` não cria a tarefa, o pedido aparece com `stage = queued` e `id = null`.
 O item contém título, repositório, solicitante, data do pedido e `channel = page`; os campos de issue, PR e encerramento são nulos.
 Quando a tarefa existe, ela substitui o item `queued`.
+Itens `queued` têm `unseen` falso e não aparecem em “Os meus fios”.
 
 ### GET /api/tasks/<id>
 
-Devolve os campos da lista e acrescenta `events`, `plans` e `can_act`.
+Devolve os campos da lista e acrescenta `events`, `plans`, `can_act` e `following`.
+`following` informa se a pessoa da sessão acompanha a tarefa.
 `can_act` é verdadeiro somente quando a tarefa pertence ao canal `page` e está aberta.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
@@ -106,6 +109,39 @@ A ordenação usa data, origem do registro e ordem de gravação para desempate.
 Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_approval`.
 `plan_approval` é booleano: vale verdadeiro somente quando o núcleo gravou `reason = plan_approval` no evento.
 `plans` contém `revision`, `plan`, `approval_state` e `approver`, por revisão crescente.
+
+### GET /api/me/threads
+
+Devolve as tarefas abertas que a pessoa acompanha e as encerradas que ela acompanha e ainda têm novidade não vista.
+Cada item contém os campos de `/api/tasks`, mais `needs_you` e `last_activity_at`.
+`needs_you` é verdadeiro somente quando `stage` é `plan_pending`.
+A ordem coloca primeiro os itens com `needs_you`; dentro de cada grupo, usa `last_activity_at` do mais novo para o mais antigo.
+
+### Acompanhamento e novidade
+
+Sem escolha gravada, a pessoa acompanha tarefas cujo evento de origem ela escreveu, ou em cuja conversa ou PR ela participou.
+Quem aprovou alguma revisão do plano também acompanha, inclusive quando a entrega da aprovação ao worker está pendente.
+A escolha explícita prevalece sobre essas regras. A conta definida por `agent_login` nunca acompanha tarefas.
+As comparações de login não diferenciam maiúsculas.
+
+Novidade é um evento, texto do agente ou revisão do plano posterior à última visita, escrito por outro autor ou pelo agente.
+O que a própria pessoa escreveu não é novidade. Sem visita gravada, todo conteúdo de outro autor conta como não visto.
+`last_activity_at` usa a data mais recente desses registros, incluindo conteúdo da própria pessoa.
+As revisões usam a data do efeito de publicação do plano, gravado junto da revisão.
+Ler o fio não marca uma visita; somente a rota `seen` faz essa escrita.
+Escolhas e visitas afetam somente as leituras da pessoa da sessão. A API não lista seguidores nem visitas de outras pessoas.
+
+### POST /api/tasks/<id>/follow, /unfollow e /seen
+
+As três rotas aceitam JSON `{}` e usam a proteção de escrita da página: OAuth, sessão válida e `Origin` do mesmo host.
+Sem sessão, respondem 401. Com `Origin` de outro host, respondem 403.
+Tarefa inexistente ou de repositório não configurado responde 404.
+Valem para os canais `page` e `github`, tanto em tarefas abertas quanto encerradas.
+
+`follow` grava a escolha de acompanhar; `unfollow` grava a escolha de não acompanhar. Repetir a mesma escolha não altera o estado.
+`seen` grava o instante atual como última visita da pessoa ao fio, sem alterar a escolha de acompanhamento.
+As respostas de sucesso têm status 200 e corpo `{"ok": true}`.
+Essas operações escrevem somente no banco local. Não escrevem no GitHub nem acionam `wake`.
 
 ### GET /api/memory/index
 
@@ -408,7 +444,7 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `superagent/auth.py`: OAuth, cookies, consulta de identidade e sessões.
 - `superagent/page.py`: leituras autenticadas e escritas de pedidos, tarefas e memória.
 - `superagent/webhook.py` e `superagent/cli.py`: servidor HTTP e configuração de partida.
-- `superagent/store.py`: esquema das sessões.
+- `superagent/store.py`: esquema das sessões, escolhas de acompanhamento e visitas.
 - `tests/test_auth.py` e `tests/test_webhook.py`: cenários de autenticação, migração e conexão parada.
 - `tests/test_page.py`: leituras, autorização, isolamento, escritas da página e despertar do laço.
 - `web/src/`: telas, leituras da API, navegação e estilos.

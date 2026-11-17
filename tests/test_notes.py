@@ -1125,6 +1125,8 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         db.execute('ALTER TABLE read_threads DROP COLUMN write_token_hash')
         db.execute('DROP TABLE sessions')
         db.execute('DROP TABLE page_comments')
+        db.execute('DROP TABLE task_follows')
+        db.execute('DROP TABLE task_visits')
         db.execute('PRAGMA user_version = 34')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
@@ -1155,6 +1157,8 @@ def test_v36_migration_preserves_subject_versions(reading, database):
         )
         db.execute('DROP TABLE sessions')
         db.execute('DROP TABLE page_comments')
+        db.execute('DROP TABLE task_follows')
+        db.execute('DROP TABLE task_visits')
         db.execute('PRAGMA user_version = 35')
     before = rows(database, 'subject_versions')
     with store.connect(database) as db:

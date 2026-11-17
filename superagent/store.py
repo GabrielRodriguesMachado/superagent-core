@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 
 
 SCHEMA_V1 = """
@@ -886,6 +886,39 @@ COMMIT;
 """
 
 
+MIGRATION_V40 = """
+BEGIN IMMEDIATE;
+CREATE TABLE task_follows (
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    login TEXT NOT NULL,
+    following INTEGER NOT NULL CHECK (following IN (0, 1)),
+    PRIMARY KEY (task_id, login)
+);
+CREATE TABLE task_visits (
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    login TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, login)
+);
+INSERT INTO task_visits (task_id, login, seen_at)
+SELECT task_id, login, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now') FROM (
+    SELECT tasks.id AS task_id, lower(origin.author) AS login
+    FROM tasks JOIN triggers AS origin ON origin.identity = tasks.trigger_id
+    UNION
+    SELECT tasks.id, lower(triggers.author)
+    FROM tasks JOIN conversations AS origin ON origin.url = tasks.conversation_url
+    JOIN conversations ON lower(conversations.repository) = lower(origin.repository)
+        AND (conversations.url = tasks.conversation_url OR conversations.number = tasks.pr_number)
+    JOIN triggers ON triggers.conversation_url = conversations.url
+    UNION
+    SELECT task_id, lower(approver) FROM plan_revisions
+    WHERE approver IS NOT NULL
+);
+PRAGMA user_version = 40;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1032,6 +1065,9 @@ def connect(path: Path) -> sqlite3.Connection:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V39)
             db.execute("PRAGMA foreign_keys = ON")
+            version = 39
+        if version == 39:
+            db.executescript(MIGRATION_V40)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db
