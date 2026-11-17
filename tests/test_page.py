@@ -6,10 +6,12 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from threading import Event
+from unittest.mock import Mock
 
 import pytest
+from conftest import rows
 
-from superagent.dispatch import related_tasks
+from superagent.dispatch import dispatch, related_tasks
 from superagent.recall import RepositoryObjects
 from superagent.store import SCHEMA_VERSION, connect
 from superagent.webhook import WebhookServer
@@ -307,6 +309,7 @@ def test_task_detail(page_api, database):
         {'revision': 1, 'plan': 'Plano 1', 'approval_state': None, 'approver': None},
         {'revision': 2, 'plan': 'Plano 2', 'approval_state': 'accepted', 'approver': 'Gabriel'},
     ]
+    assert task.pop('can_act') is False
     assert task == next(item for item in request('/api/tasks')[1] if item['id'] == 't2')
     assert request('/api/tasks/t6')[0] == request('/api/tasks/absent')[0] == 404
 
@@ -729,3 +732,173 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
         200,
         [{key: value for key, value in parts[0].items() if key not in ('evidence', 'written_at', 'versions')}],
     )
+
+
+def test_request_and_queue(page_api, database, config, fake_bb, fake_github):
+    _, request = page_api
+    assert request('/api/repositories') == (200, ['owner/project', 'acme/other'])
+    body = '\n  \n' + 'A' * 90 + '\n' + '😀' * 9905
+    data = {'repository': 'owner/project', 'body': body}
+    before = datetime.now(UTC)
+    assert request('/api/requests', method='POST', data=data) == (201, {'ok': True})
+    (conversation,) = [row for row in rows(database, 'conversations') if row['channel'] == 'page']
+    (event,) = [row for row in rows(database, 'triggers') if row['kind'] == 'page_request']
+    assert conversation['repository'] == 'owner/project'
+    assert conversation['number'] is None and conversation['is_pull_request'] is None
+    assert event['conversation_url'] == conversation['url']
+    assert event['author'] == 'Alice' and event['title'] == 'A' * 80 and event['body'] == body
+    assert event['decision'] == 'candidate' and event['reason'] is None
+    assert before <= datetime.fromisoformat(event['created_at']) <= datetime.now(UTC)
+    (queued,) = [item for item in request('/api/tasks')[1] if item['channel'] == 'page']
+    assert queued == {
+        'id': None,
+        'repository': 'owner/project',
+        'issue': None,
+        'channel': 'page',
+        'title': 'A' * 80,
+        'requester': 'Alice',
+        'created_at': event['created_at'],
+        'closed_at': None,
+        'closed_reason': None,
+        'pr_number': None,
+        'stage': 'queued',
+    }
+    assert dispatch(config, database)['tasks_created'] == 1
+    (task,) = [item for item in request('/api/tasks')[1] if item['channel'] == 'page']
+    assert task['id'] is not None and task['stage'] == 'working'
+    assert task['title'] == queued['title'] and task['requester'] == queued['requester']
+    assert not any(item['stage'] == 'queued' for item in request('/api/tasks')[1])
+    assert request('/api/tasks/' + task['id'])[1]['can_act'] is True
+    for changes, kwargs, status in (
+        ({'repository': 'outside/project'}, {}, 400),
+        ({}, {'session': ''}, 401),
+        ({}, {'extra_headers': {'Origin': 'https://another.example'}}, 403),
+    ):
+        assert request('/api/requests', method='POST', data=data | changes, **kwargs)[0] == status
+    assert [row for row in rows(database, 'triggers') if row['kind'] == 'page_request'] == [event]
+
+
+@pytest.fixture
+def page_task(page_api, database, config, fake_bb, fake_github):
+    _, request = page_api
+    assert request('/api/requests', method='POST', data={'repository': 'owner/project', 'body': 'Pedido'})[0] == 201
+    assert dispatch(config, database)['tasks_created'] == 1
+    return next(item['id'] for item in request('/api/tasks')[1] if item['channel'] == 'page')
+
+
+def test_task_message(page_task, page_api, database, config, fake_bb):
+    _, request = page_api
+    path = f'/api/tasks/{page_task}/messages'
+    with closing(connect(database)) as db, db:
+        db.execute(
+            """INSERT INTO plan_revisions (task_id, revision, turn_seq, plan, approval_state)
+               VALUES (?, 1, 1, 'Plano anterior', 'accepted')""",
+            (page_task,),
+        )
+    assert request(path, method='POST', data={'body': 'Ajuste o pedido.'}) == (200, {'ok': True})
+    (event,) = [row for row in rows(database, 'triggers') if row['kind'] == 'page_message']
+    task = next(row for row in rows(database, 'tasks') if row['id'] == page_task)
+    assert event['conversation_url'] == task['conversation_url']
+    assert event['author'] == 'Alice' and event['body'] == 'Ajuste o pedido.'
+    assert event['decision'] == 'candidate' and event['reason'] is None
+    assert dispatch(config, database)['tasks_failed'] == []
+    (call,) = fake_bb.calls(['thread', 'tell'])
+    assert 'Ajuste o pedido.' in call['stdin'] and '--plan' in call['args']
+    (effect,) = [row for row in rows(database, 'effects') if row['task_id'] == page_task and row['kind'] == 'tell']
+    assert effect['state'] == 'accepted' and effect['receipt'] is not None
+    assert {'trigger_id': event['identity'], 'effect_id': effect['id']} in rows(database, 'effect_triggers')
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?",
+            (datetime.now(UTC).isoformat(), page_task),
+        )
+    assert request(path, method='POST', data={'body': 'Não enviar'})[0] == 409
+    assert request('/api/tasks/t3/messages', method='POST', data={'body': 'Não enviar'})[0] == 409
+    assert [row for row in rows(database, 'triggers') if row['kind'] == 'page_message'] == [event]
+
+
+@pytest.fixture
+def page_plan_task(page_task, database):
+    with closing(connect(database)) as db, db:
+        db.executemany(
+            '''INSERT INTO plan_revisions (task_id, revision, turn_seq, plan)
+               VALUES (?, ?, ?, 'Plano')''',
+            [(page_task, 1, 1), (page_task, 2, 2)],
+        )
+    return page_task
+
+
+def test_task_approval(page_plan_task, page_api, database, config, fake_bb):
+    _, request = page_api
+    path = f'/api/tasks/{page_plan_task}/plans'
+    assert request(path + '/1/approve', method='POST', data={})[0] == 409
+    assert not [row for row in rows(database, 'effects') if row['task_id'] == page_plan_task and row['kind'] == 'tell']
+    assert request(path + '/2/approve', method='POST', data={}) == (200, {'ok': True})
+    (effect,) = [row for row in rows(database, 'effects') if row['task_id'] == page_plan_task and row['kind'] == 'tell']
+    plan = next(
+        row for row in rows(database, 'plan_revisions') if row['task_id'] == page_plan_task and row['revision'] == 2
+    )
+    assert plan['approver'] == 'Alice' and plan['approval_effect_id'] == effect['id']
+    assert effect['state'] == 'pending'
+    assert request(path + '/2/approve', method='POST', data={})[0] == 200
+    assert [row for row in rows(database, 'effects') if row['task_id'] == page_plan_task and row['kind'] == 'tell'] == [
+        effect
+    ]
+    assert dispatch(config, database)['tasks_failed'] == []
+    (call,) = fake_bb.calls(['thread', 'tell'])
+    assert 'O plano da revisão 2 foi aprovado por Alice.' in call['stdin']
+    accepted = rows(database, 'effects')
+    assert request(path + '/2/approve', method='POST', data={})[0] == 200
+    assert rows(database, 'effects') == accepted
+    with closing(connect(database)) as db, db:
+        db.execute(
+            '''INSERT INTO plan_revisions (task_id, revision, interaction_id, plan)
+               VALUES (?, 3, 'plan-3', 'Novo plano')''',
+            (page_plan_task,),
+        )
+    fake_bb.configure(list={'raw': 'unavailable'})
+    assert request(path + '/3/approve', method='POST', data={}) == (502, {'error': 'Bad Gateway'})
+    assert rows(database, 'effects') == accepted
+
+
+def test_task_close(page_task, page_api, database, fake_github):
+    _, request = page_api
+    path = f'/api/tasks/{page_task}/close'
+    with closing(connect(database)) as db, db:
+        db.execute('UPDATE tasks SET pr_number = 99 WHERE id = ?', (page_task,))
+    github_calls = list(fake_github.calls)
+    before = datetime.now(UTC)
+    assert request(path, method='POST', data={}) == (200, {'ok': True})
+    closed = next(row for row in rows(database, 'tasks') if row['id'] == page_task)
+    assert closed['closed_reason'] == 'closed'
+    assert before <= datetime.fromisoformat(closed['closed_at']) <= datetime.now(UTC)
+    assert closed['pr_number'] == 99
+    assert request('/api/tasks/' + page_task)[1]['can_act'] is False
+    with closing(connect(database)) as db:
+        snapshot = list(db.iterdump())
+    assert request(path, method='POST', data={}) == (200, {'ok': True})
+    assert request('/api/tasks/t3/close', method='POST', data={})[0] == 409
+    with closing(connect(database)) as db:
+        assert list(db.iterdump()) == snapshot
+    assert fake_github.calls == github_calls
+
+
+@pytest.mark.parametrize('action', ['request', 'messages', 'approve', 'close'])
+def test_page_writes_wake(page_plan_task, page_api, monkeypatch, action):
+    server, request = page_api
+    path, method, data = {
+        'request': ('/api/requests', 'POST', {'repository': 'owner/project', 'body': 'Outro pedido'}),
+        'messages': (f'/api/tasks/{page_plan_task}/messages', 'POST', {'body': 'Mais detalhes'}),
+        'approve': (f'/api/tasks/{page_plan_task}/plans/2/approve', 'POST', {}),
+        'close': (f'/api/tasks/{page_plan_task}/close', 'POST', {}),
+    }[action]
+    wake = Mock(wraps=server.wake)
+    monkeypatch.setattr(server, 'wake', wake)
+    assert request(path, method=method, data=data, session='')[0] == 401
+    wake.set.assert_not_called()
+    assert request(path, method=method, data=data)[0] == (201 if action == 'request' else 200)
+    wake.set.assert_called_once_with()
+    wake.reset_mock()
+    if action in ('approve', 'close'):
+        assert request(path, method=method, data=data)[0] == 200
+        wake.set.assert_called_once_with()

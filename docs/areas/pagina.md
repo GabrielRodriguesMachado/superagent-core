@@ -2,19 +2,19 @@
 
 O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no SQLite.
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
-A API permite ler tarefas, conversas e memória dos repositórios configurados, além de corrigir partes existentes da memória.
+A API permite ler tarefas, conversas e memória, criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
+Também permite corrigir partes existentes da memória.
 O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca, somente para leitura.
 
 ## Canal nativo
 
 Conversas `page` pertencem a um repositório configurado e não têm número de issue.
 Um `page_request` candidato inicia a tarefa; um `page_message` candidato envia uma mensagem à thread do worker.
-Ambos têm o login de uma pessoa como autor. Somente os testes criam esses eventos.
+Ambos têm o login da sessão como autor e são criados pelas rotas de escrita da página.
 Planos e respostas destinados ao fio ficam no núcleo, com efeito persistido, recibo local e deduplicação por efeito.
-O comando `approve` pode aprovar o plano; `/aprovar` no fio é uma mensagem comum.
+O comando `approve` e a rota de aprovação podem aprovar o plano; `/aprovar` no fio é uma mensagem comum.
 O PR permanece no GitHub, sem `Closes #N`, e encerra a tarefa quando sofre merge ou fechamento.
-Não há rotas para criar pedidos, escrever mensagens, aprovar ou encerrar tarefas.
-Não há telas de escrita, acompanhamento de tarefas ou triagem de mensagens pelo router.
+Não há telas para escrever pedidos ou agir nas tarefas, acompanhamento de tarefas ou triagem de mensagens pelo router.
 Fichas e busca de memória de tarefas `page` não estão disponíveis.
 
 ## Configuração
@@ -68,6 +68,10 @@ Cada requisição abre o banco somente para leitura, inclusive para validar a se
 As consultas mostram apenas tarefas, fichas e partes dos repositórios configurados.
 Não há paginação, filtros adicionais, ordenação configurável ou cache.
 
+### GET /api/repositories
+
+Devolve uma lista dos nomes completos dos repositórios configurados, na ordem da configuração.
+
 ### GET /api/tasks
 
 Lista tarefas da criação mais recente para a mais antiga.
@@ -85,10 +89,14 @@ O estágio segue esta precedência:
 - `working`: outra tarefa aberta.
 
 Uma tarefa sem revisão de plano segue as regras de PR e trabalho.
+Enquanto o `dispatch` não cria a tarefa, o pedido aparece com `stage = queued` e `id = null`.
+O item contém título, repositório, solicitante, data do pedido e `channel = page`; os campos de issue, PR e encerramento são nulos.
+Quando a tarefa existe, ela substitui o item `queued`.
 
 ### GET /api/tasks/<id>
 
-Devolve os campos da lista e acrescenta `events` e `plans`.
+Devolve os campos da lista e acrescenta `events`, `plans` e `can_act`.
+`can_act` é verdadeiro somente quando a tarefa pertence ao canal `page` e está aberta.
 Tarefa inexistente ou de repositório não configurado responde 404.
 
 `events` reúne os eventos gravados da conversa da tarefa e do PR dela, do mais antigo para o mais novo.
@@ -160,10 +168,52 @@ Devolve `tasks`, `parts` e `records`. Com `q` de menos de dois caracteres, as tr
 - `records`: fichas cujo título, `request`, `cause`, `change` ou caminho em `files` contém o texto, sem diferenciar maiúsculas.
   Usa os campos de `/api/memory/records`, na mesma ordem.
 
+## Escrita de pedidos e tarefas
+
+As rotas abaixo usam a proteção de escrita da página: sessão válida, `Origin` do mesmo host e corpo JSON do tipo objeto.
+O login da sessão identifica o autor e o aprovador. Campos de autoria enviados no JSON não substituem esse login.
+Sem OAuth configurado, a resposta é 404; sem sessão válida, 401; com `Origin` ausente ou de outro host, 403.
+Tipo de conteúdo diferente de `application/json` retorna 415; JSON inválido retorna 400.
+O limite do corpo HTTP destas rotas é 128.000 bytes, para comportar 10.000 caracteres, inclusive com escapes Unicode do JSON.
+Acima desse limite, a resposta é 413. O limite do campo `body` continua sendo 10.000 caracteres.
+Cada escrita aceita aciona o `wake` após a persistência, inclusive repetições válidas.
+Escritas recusadas não acionam o `wake`.
+
+### POST /api/requests
+
+Recebe `repository` e `body`. O repositório deve constar na configuração; a comparação ignora maiúsculas.
+O texto deve conter de 1 a 10.000 caracteres e não pode conter somente espaços.
+Repositório não configurado, campo inválido, texto vazio ou acima do limite retorna 400.
+Cria uma conversa `page` e um evento `page_request` candidato, com o login da sessão como autor.
+O título usa a primeira linha não vazia, sem espaços nas extremidades, limitada a 80 caracteres.
+Responde 201 com `{"ok": true}`. O `dispatch` cria a tarefa no ciclo seguinte.
+
+### POST /api/tasks/<id>/messages
+
+Recebe `body`, com as mesmas regras de texto do pedido.
+Grava um evento `page_message` candidato na conversa da tarefa, com o login da sessão.
+O `dispatch` prepara e envia o `tell` pelo fluxo normal de efeitos.
+Tarefa encerrada ou do canal `github` retorna 409. Texto inválido retorna 400.
+
+### POST /api/tasks/<id>/plans/<revisão>/approve
+
+Recebe um objeto JSON, que pode ser vazio. Usa a mesma aprovação do comando `approve`, com o login da sessão como aprovador.
+Somente a revisão mais recente pode ser aprovada. Repetir a chamada responde 200 e não cria outro efeito.
+Revisão antiga, tarefa `at_pr`, encerrada ou do canal `github` retorna 409.
+Se a aprovação lançar `BBError`, a rota responde 502.
+
+### POST /api/tasks/<id>/close
+
+Recebe um objeto JSON, que pode ser vazio. Encerra a tarefa `page` aberta com motivo `closed`, sem fechar o PR.
+Repetir a chamada responde 200 sem alterar o registro. Tarefa do canal `github` retorna 409.
+
+As ações sobre tarefas respondem 200 com `{"ok": true}` quando aceitas.
+Tarefa inexistente ou de repositório não configurado retorna 404.
+
 ## Escrita de partes da memória
 
 Estas rotas usam a sessão da página e não dependem do token de `/memory`.
-Uma função comum aplica a proteção de escrita, também disponível para futuras rotas:
+Uma função comum aplica a proteção de escrita, compartilhada com as rotas de pedidos e tarefas:
 
 - OAuth não configurado: 404. Sessão ausente, vencida ou inválida: 401.
 - `Origin` ausente ou com host diferente de `Host`: 403.
@@ -356,11 +406,11 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 ## Código e testes
 
 - `superagent/auth.py`: OAuth, cookies, consulta de identidade e sessões.
-- `superagent/page.py`: leituras autenticadas de tarefas, conversas e memória.
+- `superagent/page.py`: leituras autenticadas e escritas de pedidos, tarefas e memória.
 - `superagent/webhook.py` e `superagent/cli.py`: servidor HTTP e configuração de partida.
 - `superagent/store.py`: esquema das sessões.
 - `tests/test_auth.py` e `tests/test_webhook.py`: cenários de autenticação, migração e conexão parada.
-- `tests/test_page.py`: leituras, autorização, isolamento por repositório e ausência de escrita.
+- `tests/test_page.py`: leituras, autorização, isolamento, escritas da página e despertar do laço.
 - `web/src/`: telas, leituras da API, navegação e estilos.
 - `web/tests/App.test.tsx`: entrada, lista, fio e falha de leitura.
 - `web/tests/Memory.test.tsx`: início, assuntos, parte e versões, fichas e busca, com respostas simuladas.
