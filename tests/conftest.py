@@ -236,6 +236,7 @@ def existing_pr(fake_github):
             json={
                 'state': 'open',
                 'merged': False,
+                'mergeable': True,
                 'base': {'ref': 'main'},
                 'head': {'ref': 'feature/update', 'sha': 'c' * 40, 'repo': {'full_name': 'owner/project'}},
             },

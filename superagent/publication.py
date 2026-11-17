@@ -171,7 +171,7 @@ def create_deliveries(db, api):
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
-                        AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%' AND state != 'accepted')
+                        AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%' AND state NOT IN ('accepted', 'rejected'))
         ORDER BY tasks.rowid
     """,
         (api.config.repository.casefold(),),
@@ -391,8 +391,15 @@ def send(db, api, effect):
         # HEAD é mutável entre a preparação e o envio; não publique outro commit como recibo deste efeito.
         if bb.head_commit(payload["environment"]) != payload["commit"]:
             raise bb.BBError("HEAD mudou desde a preparação da entrega.")
-        destination = f"HEAD:refs/heads/{payload['branch']}" if "pr_number" in payload else "HEAD"
-        bb.terminal(payload["environment"], ["git", "push", "-u", "origin", destination])
+        if "pr_number" in payload:
+            ref = "refs/heads/" + payload["branch"]
+            bb.terminal(
+                payload["environment"],
+                ["env", "LC_ALL=C", "git", "push", "--porcelain", "-u", "origin", "HEAD:" + ref],
+                pushed_ref=ref,
+            )
+        else:
+            bb.terminal(payload["environment"], ["git", "push", "-u", "origin", "HEAD"])
         return {"commit": payload["commit"]}
     if effect["kind"] == "pr":
         receipt = api.pr_receipt(payload)
