@@ -9,6 +9,8 @@ Esta área descreve como o repositório é testado, no CI e na máquina de quem 
 ### CI
 
 O CI executa a suíte e o Ruff em jobs separados com Python 3.12.
+O passo de testes define `TMPDIR` como `runner.temp`, a pasta temporária da execução mantida pelo GitHub Actions.
+Os temporários do pytest ficam nessa pasta, sem depender do espaço disponível no `/tmp` compartilhado da máquina.
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
 Os jobs `pytest` e `ruff` usam a variável do repositório `CI_RUNNER` para escolher o executor.
 Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.

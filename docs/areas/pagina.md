@@ -401,7 +401,7 @@ As respostas `answer` e perguntas `ask` aparecem nos itens do agente.
 Perguntas com `options` mostram um botão por opção. O texto aparece literalmente, sem interpretar HTML ou Markdown.
 O clique envia a opção como nova mensagem, com o repositório selecionado quando houver, sem apagar o rascunho da caixa.
 Se existe uma mensagem da pessoa depois da pergunta, os botões ficam desabilitados.
-O componente dos botões fica separado; o fio não usa esses botões.
+O componente dos botões é compartilhado com as opções dos planos no fio.
 Uma mensagem com falha mantém o aviso do agente e oferece “Enviar de novo”, que recoloca o texto na caixa sem enviar.
 
 Pedidos de memória aparecem entre as mensagens, na ordem cronológica fornecida pela API.
@@ -450,6 +450,16 @@ O pedido começa recolhido em cerca de 12 linhas; “Mostrar tudo” expande o d
 Um corpo iniciado por `Plano — revisão N` cede sua posição à caixa da revisão N, com o texto de `plans`.
 Cada revisão aparece uma vez, com seu número. O aprovador aparece somente quando `approval_state` é `accepted` e existe `approver`.
 Revisões sem comentário correspondente aparecem após os eventos, na ordem fornecida pela API, sem data inventada.
+Nos planos do canal `page`, um bloco final `opcoes` vira botões quando contém duas a quatro linhas não vazias,
+cada uma com até 60 caracteres. A página retira o bloco somente do texto exibido.
+O plano gravado e a descrição do PR conservam o bloco. Blocos inválidos permanecem como código.
+O texto de cada opção aparece literalmente, sem interpretar HTML ou Markdown.
+Somente a revisão mais recente, com `can_act` verdadeiro e sem mensagem de pessoa posterior à revisão, oferece botões habilitados.
+Revisões antigas mostram as opções desabilitadas. Durante o envio, os botões também ficam desabilitados.
+O clique envia o texto como `body` para `POST /api/tasks/<id>/messages`, preserva o rascunho e relê o fio após sucesso.
+Uma opção `/aprovar` é uma mensagem comum e não aprova o plano.
+Falhas mostram um aviso, sem repetição automática do envio. Os textos da interface usam português do Brasil.
+As opções não se aplicam às respostas após a aprovação nem às tarefas do canal `github`.
 Os corpos dos eventos e planos usam Markdown com GFM, com títulos de até 16 px.
 Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da renderização. O restante do HTML permanece como texto, sem execução.
 
