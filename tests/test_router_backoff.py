@@ -230,6 +230,8 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
         db.execute('DROP TABLE page_comments')
         db.execute('DROP TABLE task_follows')
         db.execute('DROP TABLE task_visits')
+        db.execute('DROP TABLE conversation_links')
+        db.execute('DROP TABLE conversation_messages')
         db.execute('PRAGMA user_version = 23')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
@@ -265,6 +267,8 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
                 'page_comments',
                 'task_follows',
                 'task_visits',
+                'conversation_messages',
+                'conversation_links',
             }
             for table in tables:
                 assert [

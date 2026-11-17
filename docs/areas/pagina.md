@@ -6,18 +6,20 @@ A API permite ler tarefas, conversas e memória, criar pedidos e encerrar tarefa
 Permite escrever no fio e aprovar planos de tarefas dos canais `page` e `github`.
 Também permite corrigir partes existentes da memória.
 O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca.
-Permite criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
+Permite escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
+A conversa pessoal está disponível pela API; o front ainda não oferece essa conversa.
 O painel “Os meus fios” mostra tarefas seguidas, novidades e planos que precisam da pessoa.
 
 ## Canal nativo
 
 Conversas `page` pertencem a um repositório configurado e não têm número de issue.
 Um `page_request` candidato inicia a tarefa; um `page_message` candidato envia uma mensagem à thread do worker.
-Ambos têm o login da sessão como autor e são criados pelas rotas de escrita da página.
+Ambos têm o login da pessoa como autor.
+O router cria `page_request` a partir de uma mensagem solta; `page_message` também pode nascer da escrita direta no fio.
 Planos e respostas destinados ao fio ficam no núcleo, com efeito persistido, recibo local e deduplicação por efeito.
 O comando `approve` e a rota de aprovação podem aprovar o plano; `/aprovar` no fio é uma mensagem comum.
 O PR permanece no GitHub, sem `Closes #N`, e encerra a tarefa quando sofre merge ou fechamento.
-Não há acompanhamento de tarefas ou triagem de mensagens pelo router.
+O router decide mensagens soltas da conversa pessoal. Mensagens escritas dentro de um fio seguem diretamente ao worker.
 Fichas e busca de memória de tarefas `page` não estão disponíveis.
 
 ## Configuração
@@ -74,6 +76,20 @@ Não há paginação, filtros adicionais, ordenação configurável ou cache.
 ### GET /api/repositories
 
 Devolve uma lista dos nomes completos dos repositórios configurados, na ordem da configuração.
+
+### GET /api/conversation
+
+Devolve `items` e `daily_limit_reached`. A consulta usa somente o login da sessão, sem aceitar outro login como filtro.
+`items` contém os últimos 100 itens da pessoa, em ordem de criação, do mais antigo para o mais novo.
+A ordem de gravação desempata itens com a mesma data.
+Cada item contém `id`, `speaker` (`person` ou `agent`), `text`, `created_at` e `state`.
+O estado pode ser `pending`, `running`, `decided` ou `failed`.
+Uma decisão concluída acrescenta `action`. Em `ask`, inclui `options` quando a decisão fornece opções válidas.
+Em `new`, `join` e `follow`, `tasks` contém `id`, `title`, `repository` e `stage` de cada tarefa ligada.
+Antes do despacho, um pedido novo tem `id = null` e `stage = queued`.
+Depois do despacho, a leitura resolve o vínculo para a tarefa e seu estágio atual.
+`daily_limit_reached` informa se o orçamento diário do repositório principal foi consumido.
+A contagem usa o dia UTC, compartilhado com as outras chamadas do router desse repositório.
 
 ### GET /api/tasks
 
@@ -220,18 +236,20 @@ Acima desse limite, a resposta é 413. O limite do campo `body` continua sendo 1
 Cada escrita aceita aciona o `wake` após a persistência, inclusive repetições válidas.
 Escritas recusadas não acionam o `wake`.
 
-### POST /api/requests
+### POST /api/conversation/messages
 
-Recebe `repository` e `body`. O repositório deve constar na configuração; a comparação ignora maiúsculas.
-O texto deve conter de 1 a 10.000 caracteres e não pode conter somente espaços.
+Recebe `body`, com 1 a 10.000 caracteres, e `repository` opcional ou nulo.
+Se informado, o repositório deve constar na configuração; a comparação ignora maiúsculas.
 Repositório não configurado, campo inválido, texto vazio ou acima do limite retorna 400.
-Cria uma conversa `page` e um evento `page_request` candidato, com o login da sessão como autor.
-O título usa a primeira linha não vazia, sem espaços nas extremidades, limitada a 80 caracteres.
-Responde 201 com `{"ok": true}`. O `dispatch` cria a tarefa no ciclo seguinte.
+Sem `policy = "router"`, responde 409. A proteção de escrita é a mesma das outras rotas da página.
+Grava a mensagem como `pending`, com o login da sessão em minúsculas, e aciona o `wake` após a persistência.
+Responde 201 com `{"ok": true}`. O passo `route` decide o destino; o envio HTTP não chama o modelo.
+Somente a decisão `new` cria pedidos candidatos para o `dispatch`.
+`POST /api/requests` responde 404.
 
 ### POST /api/tasks/<id>/messages
 
-Recebe `body`, com as mesmas regras de texto do pedido.
+Recebe `body`, com 1 a 10.000 caracteres, e recusa texto composto somente por espaços.
 Aceita tarefas abertas dos canais `page` e `github`.
 Grava um evento `page_message` candidato na conversa da tarefa, com o login da sessão.
 O `dispatch` prepara e envia o `tell` pelo fluxo normal de efeitos, sem triagem pelo router.
@@ -349,9 +367,9 @@ As datas usam o horário local no formato `16 nov, 20:17`.
 No topo de Tarefas, a caixa de pedido tem borda arredondada e cresce com o texto até 240 px.
 O seletor de repositório, preenchido por `GET /api/repositories`, fica ao lado do botão de envio, dentro da caixa.
 Sem repositório, com texto vazio ou somente espaços, ou acima de 10.000 caracteres, o envio fica desabilitado.
-Enter envia; Shift+Enter quebra a linha. O pedido usa `POST /api/requests`, com `repository` e `body`.
+Enter envia; Shift+Enter quebra a linha. A caixa ainda chama `POST /api/requests`, que responde 404.
+Essa caixa não cria pedidos; a entrada de mensagens soltas está disponível em `POST /api/conversation/messages`.
 Durante o envio, os campos ficam desabilitados e o botão mostra “Enviando…”.
-Após sucesso, a caixa esvazia e a lista é relida na aba Abertas, incluindo os pedidos “na fila”.
 Quando o núcleo cria a tarefa, ela substitui o pedido na fila.
 Em falhas, a caixa preserva o texto e mostra “Não foi possível enviar.” e “Tentar de novo”.
 Nenhuma escrita é repetida automaticamente.
@@ -515,7 +533,8 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 ## Código e testes
 
 - `superagent/auth.py`: OAuth, cookies, consulta de identidade e sessões.
-- `superagent/page.py`: leituras autenticadas e escritas de pedidos, tarefas e memória.
+- `superagent/page.py`: leituras autenticadas e escritas de mensagens, tarefas e memória.
+- `superagent/conversation.py`: histórico pessoal, execução das decisões e vínculos com tarefas.
 - `superagent/webhook.py` e `superagent/cli.py`: servidor HTTP e configuração de partida.
 - `superagent/store.py`: esquema das sessões, escolhas de acompanhamento e visitas.
 - `tests/test_auth.py` e `tests/test_webhook.py`: cenários de autenticação, migração e conexão parada.

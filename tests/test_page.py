@@ -3,6 +3,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from threading import Event
@@ -15,13 +16,16 @@ from test_message_plans import finish
 
 from superagent import store
 from superagent.dispatch import dispatch, related_tasks
+from superagent.github import Event as PageEvent
 from superagent.plans import sync
 from superagent.publication import enqueue, plan_comment
 from superagent.recall import RepositoryObjects
+from superagent.route import route
 from superagent.store import SCHEMA_VERSION, connect
 from superagent.webhook import WebhookServer
 
 PATHS = (
+    '/api/conversation',
     '/api/tasks',
     '/api/me/threads',
     '/api/tasks/t2',
@@ -64,7 +68,7 @@ def add_task(db, number, repository='owner/project', *, pr=None, closed=None, re
 
 
 @pytest.fixture
-def page_api(database, monkeypatch):
+def page_api(database, monkeypatch, router_config):
     monkeypatch.setenv('SUPERAGENT_OAUTH_CLIENT_ID', 'test-client')
     monkeypatch.setenv('SUPERAGENT_OAUTH_CLIENT_SECRET', secrets.token_urlsafe())
     monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', secrets.token_urlsafe())
@@ -152,7 +156,15 @@ def page_api(database, monkeypatch):
         for task_id, effect_id in (('t5', 'n1'), ('t4', 'n2'), ('t6', 'n4')):
             db.execute('INSERT INTO task_records VALUES (?, ?, ?)', (task_id, effect_id, json.dumps(RECORD)))
     server = WebhookServer(
-        0, database, ('owner/project', 'acme/other'), secrets.token_urlsafe(), Event(), ('alice',), 'robot'
+        0,
+        database,
+        ('owner/project', 'acme/other'),
+        secrets.token_urlsafe(),
+        Event(),
+        ('alice',),
+        'robot',
+        policy='router',
+        router=router_config.router,
     )
     thread = server.start()
 
@@ -726,6 +738,8 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
             DROP TABLE page_comments;
             DROP TABLE task_follows;
             DROP TABLE task_visits;
+            DROP TABLE conversation_links;
+            DROP TABLE conversation_messages;
             PRAGMA user_version = 37;
         ''')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -761,49 +775,93 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
     )
 
 
-def test_request_and_queue(page_api, database, config, fake_bb, fake_github):
-    _, request = page_api
+@pytest.fixture
+def message_route(page_api, database, router_config):
+    server, _ = page_api
+    config = replace(router_config, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+
+    def run(decision=None, *, issue_decision=None, selected=None, **kwargs):
+        def decide(model, context):
+            if callable(decision):
+                return decision(model, context)
+            assert decision is not None, 'Modelo não deve ser chamado'
+            return decision
+
+        return route(
+            replace(config, router=server.router).for_repository(selected or 'owner/project'),
+            database,
+            decide=issue_decision or (lambda *_: pytest.fail('Triagem de issue inesperada')),
+            decide_message=decide,
+            **kwargs,
+        )
+
+    return run
+
+
+def test_request_and_queue(page_api, database, config, fake_bb, fake_github, message_route):
+    server, request = page_api
     assert request('/api/repositories') == (200, ['owner/project', 'acme/other'])
-    body = '\n  \n' + 'A' * 90 + '\n' + '😀' * 9905
-    data = {'repository': 'owner/project', 'body': body}
-    before = datetime.now(UTC)
-    assert request('/api/requests', method='POST', data=data) == (201, {'ok': True})
-    (conversation,) = [row for row in rows(database, 'conversations') if row['channel'] == 'page']
-    (event,) = [row for row in rows(database, 'triggers') if row['kind'] == 'page_request']
-    assert conversation['repository'] == 'owner/project'
-    assert conversation['number'] is None and conversation['is_pull_request'] is None
-    assert event['conversation_url'] == conversation['url']
-    assert event['author'] == 'Alice' and event['title'] == 'A' * 80 and event['body'] == body
-    assert event['decision'] == 'candidate' and event['reason'] is None
-    assert before <= datetime.fromisoformat(event['created_at']) <= datetime.now(UTC)
-    (queued,) = [item for item in request('/api/tasks')[1] if item['channel'] == 'page']
-    assert queued == {
-        'id': None,
-        'repository': 'owner/project',
-        'issue': None,
-        'channel': 'page',
-        'title': 'A' * 80,
-        'requester': 'Alice',
-        'created_at': event['created_at'],
-        'closed_at': None,
-        'closed_reason': None,
-        'pr_number': None,
-        'stage': 'queued',
-        'unseen': False,
-    }
-    assert dispatch(config, database)['tasks_created'] == 1
-    (task,) = [item for item in request('/api/tasks')[1] if item['channel'] == 'page']
-    assert task['id'] is not None and task['stage'] == 'working'
-    assert task['title'] == queued['title'] and task['requester'] == queued['requester']
-    assert not any(item['stage'] == 'queued' for item in request('/api/tasks')[1])
-    assert request('/api/tasks/' + task['id'])[1]['can_act'] is True
+    before = {table: rows(database, table) for table in ('conversations', 'triggers', 'tasks')}
+    body = '😀' * 10_000
+    data = {'body': body, 'author': 'Mallory'}
     for changes, kwargs, status in (
         ({'repository': 'outside/project'}, {}, 400),
+        ({'repository': 1}, {}, 400),
+        ({'body': ''}, {}, 400),
+        ({'body': body + 'x'}, {}, 400),
+        ({'body': 42}, {}, 400),
         ({}, {'session': ''}, 401),
         ({}, {'extra_headers': {'Origin': 'https://another.example'}}, 403),
+        ({}, {'extra_headers': {'Content-Type': 'text/plain'}}, 415),
     ):
-        assert request('/api/requests', method='POST', data=data | changes, **kwargs)[0] == status
-    assert [row for row in rows(database, 'triggers') if row['kind'] == 'page_request'] == [event]
+        assert request('/api/conversation/messages', method='POST', data=data | changes, **kwargs)[0] == status
+    server.policy = 'explicit'
+    assert request('/api/conversation/messages', method='POST', data=data)[0] == 409
+    assert rows(database, 'conversation_messages') == []
+    server.policy = 'router'
+    assert request('/api/conversation/messages', method='POST', data=data) == (201, {'ok': True})
+    for table, expected in before.items():
+        assert rows(database, table) == expected
+    pending = request('/api/conversation')[1]['items']
+    assert len(pending) == 1 and pending[0]['state'] == 'pending' and pending[0]['text'] == body
+    new = {
+        'action': 'new',
+        'reason': 'Dois pedidos.',
+        'tasks': [
+            {'repository': 'owner/project', 'title': 'Título um', 'request': 'Pedido um', 'memory': ['subject:ci']},
+            {'repository': 'owner/project', 'title': 'Título dois', 'request': 'Pedido dois', 'memory': []},
+        ],
+    }
+    message_route(new)
+    events = [row for row in rows(database, 'triggers') if row['kind'] == 'page_request']
+    assert [(event['author'], event['title'], event['body']) for event in events] == [
+        ('alice', 'Título um', 'Pedido um'),
+        ('alice', 'Título dois', 'Pedido dois'),
+    ]
+    conversations = [row for row in rows(database, 'conversations') if row['channel'] == 'page']
+    assert len(conversations) == 2 and len({row['url'] for row in conversations}) == 2
+    assert all(row['number'] is None for row in conversations)
+    item = request('/api/conversation')[1]['items'][0]
+    assert item['state'] == 'decided' and item['action'] == 'new'
+    assert item['tasks'] == [
+        {'id': None, 'title': title, 'repository': 'owner/project', 'stage': 'queued'}
+        for title in ('Título um', 'Título dois')
+    ]
+    assert dispatch(config, database)['tasks_created'] == 2
+    item = request('/api/conversation')[1]['items'][0]
+    tasks = [row for row in rows(database, 'tasks') if row['trigger_id'] in {event['identity'] for event in events}]
+    assert [(task['id'], task['stage'], task['title']) for task in item['tasks']] == [
+        (task['id'], 'working', event['title']) for task, event in zip(tasks, events)
+    ]
+    assert [json.loads(task['memory']) for task in tasks] == [['subject:ci'], []]
+    spawns = fake_bb.calls(['thread', 'spawn'])
+    assert len(spawns) == 2
+    prompts = [json.loads(call['stdin'].split('Dados do pedido (JSON):\n', 1)[1]) for call in spawns]
+    assert prompts[0]['memory'][0]['parts'][0]['state'] == 'Executa verificações especiais.'
+    assert 'memory' not in prompts[1]
+    message_route()
+    assert dispatch(config, database)['tasks_created'] == 0
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
 
 
 @pytest.fixture
@@ -813,10 +871,26 @@ def page_task(page_api, database, config, fake_bb, fake_github, run_cycle, reque
     if channel == 'github':
         run_cycle([issue()])
     else:
-        assert (
-            send_request('/api/requests', method='POST', data={'repository': 'owner/project', 'body': 'Pedido'})[0]
-            == 201
-        )
+        with closing(connect(database)) as db, db:
+            store.save_event(
+                db,
+                PageEvent(
+                    identity='page:fixture',
+                    kind='page_request',
+                    external_id=0,
+                    repository='owner/project',
+                    number=None,
+                    conversation_url='page:fixture',
+                    is_pull_request=None,
+                    author='Alice',
+                    title='Pedido',
+                    body='Pedido',
+                    created_at=datetime.now(UTC).isoformat(),
+                    channel='page',
+                ),
+                'candidate',
+                None,
+            )
     assert dispatch(config, database)['tasks_created'] == 1
     return next(
         item['id']
@@ -967,7 +1041,7 @@ def test_task_close(page_task, page_api, database, fake_github):
 def test_page_writes_wake(page_plan_task, page_api, monkeypatch, action):
     server, request = page_api
     path, method, data = {
-        'request': ('/api/requests', 'POST', {'repository': 'owner/project', 'body': 'Outro pedido'}),
+        'request': ('/api/conversation/messages', 'POST', {'repository': 'owner/project', 'body': 'Outro pedido'}),
         'messages': (f'/api/tasks/{page_plan_task}/messages', 'POST', {'body': 'Mais detalhes'}),
         'approve': (f'/api/tasks/{page_plan_task}/plans/2/approve', 'POST', {}),
         'close': (f'/api/tasks/{page_plan_task}/close', 'POST', {}),
@@ -1178,7 +1252,8 @@ def test_my_threads(page_task, page_api, database):
     assert page_task not in [item['id'] for item in request('/api/me/threads')[1]]
 
 
-def test_thread_migration(page_task, page_api, database, tmp_path, person_session):
+@pytest.mark.parametrize('version', [39, 40])
+def test_thread_migration(page_task, page_api, database, tmp_path, person_session, version):
     server, request = page_api
     sessions = {login: person_session(login) for login in ('Alice', 'Bob', 'Carol', 'Gabriel', 'Davi')}
     with closing(connect(database)) as db, db:
@@ -1189,23 +1264,28 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
         tables = [
             row[0]
             for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-            if row[0] not in ('task_follows', 'task_visits')
+            if row[0] not in ('task_follows', 'task_visits', 'conversation_links', 'conversation_messages')
         ]
         before = {
             table: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] for table in tables
         }
     legacy = tmp_path / 'legacy.sqlite3'
     with closing(sqlite3.connect(legacy)) as db, db:
+        db.row_factory = sqlite3.Row
         db.executescript(store.SCHEMA_V1)
-        for version in range(2, 40):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        for migration in range(2, 40):
+            db.executescript(getattr(store, f'MIGRATION_V{migration}'))
         for table, records in before.items():
             for record in records:
                 db.execute(
                     f"INSERT INTO {table} ({', '.join(record)}) VALUES ({', '.join('?' for _ in record)})",
                     tuple(record.values()),
                 )
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 39
+        if version == 40:
+            db.executescript(store.MIGRATION_V40)
+            before['task_visits'] = [dict(row) for row in db.execute('SELECT rowid, * FROM task_visits')]
+            before['task_follows'] = []
+        assert db.execute('PRAGMA user_version').fetchone()[0] == version
     started = datetime.now(UTC)
     with closing(connect(legacy)) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
@@ -1213,9 +1293,12 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
         for table, records in before.items():
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] == records
         visits = [dict(row) for row in db.execute('SELECT * FROM task_visits')]
-        assert visits and all(
-            started - timedelta(milliseconds=1) <= datetime.fromisoformat(row['seen_at']) <= datetime.now(UTC)
-            for row in visits
+        assert visits and (
+            version == 40
+            or all(
+                started - timedelta(milliseconds=1) <= datetime.fromisoformat(row['seen_at']) <= datetime.now(UTC)
+                for row in visits
+            )
         )
         assert db.execute('SELECT * FROM task_follows').fetchall() == []
     server.database = legacy
@@ -1266,3 +1349,274 @@ def test_thread_write_protection(page_api, database, monkeypatch, action):
         assert list(db.iterdump()) == before
     assert request(path, method='POST', data={}) == (200, {'ok': True})
     wake.set.assert_not_called()
+
+
+@pytest.mark.parametrize('page_task', ['page', 'github'], indirect=True)
+def test_conversation_join_and_follow(page_task, page_api, person_session, database, message_route, config, fake_bb):
+    _, request = page_api
+    bob = person_session('Davi')
+    assert request('/api/me/threads', session=bob)[1] == []
+    assert (
+        request('/api/conversation/messages', method='POST', data={'body': 'Detalhe para o worker'}, session=bob)[0]
+        == 201
+    )
+    message_route({'action': 'join', 'reason': 'Continua o pedido.', 'task': 'task:' + page_task})
+    messages = [row for row in rows(database, 'triggers') if row['kind'] == 'page_message']
+    assert len(messages) == 1
+    task = next(row for row in rows(database, 'tasks') if row['id'] == page_task)
+    assert messages[0]['conversation_url'] == task['conversation_url']
+    assert messages[0]['body'] == 'Detalhe para o worker' and messages[0]['author'] == 'davi'
+    assert messages[0]['decision'] == 'candidate'
+    assert dispatch(config, database)['tasks_failed'] == []
+    tells = fake_bb.calls(['thread', 'tell'])
+    assert len(tells) == 1 and 'Detalhe para o worker' in tells[0]['stdin']
+    effect = next(row for row in rows(database, 'effects') if row['kind'] == 'tell')
+    assert effect['state'] == 'accepted' and effect['receipt']
+    assert [item['id'] for item in request('/api/me/threads', session=bob)[1]] == [page_task]
+    assert rows(database, 'task_follows') == []
+    assert (
+        request('/api/conversation/messages', method='POST', data={'body': 'Quero acompanhar'}, session=bob)[0] == 201
+    )
+    message_route({'action': 'follow', 'reason': 'Quer acompanhar.', 'task': 'task:t2'})
+    assert {item['id'] for item in request('/api/me/threads', session=bob)[1]} == {page_task, 't2'}
+    assert rows(database, 'task_follows') == [{'task_id': 't2', 'login': 'davi', 'following': 1}]
+    linked = request('/api/conversation', session=bob)[1]['items']
+    assert [item['action'] for item in linked] == ['join', 'follow']
+    assert [item['tasks'][0]['id'] for item in linked] == [page_task, 't2']
+    assert linked[1]['tasks'] == [{'id': 't2', 'title': 'Correção 2', 'repository': 'acme/other', 'stage': 'pr_open'}]
+    assert request('/api/conversation')[1]['items'] == []
+    message_route()
+    assert dispatch(config, database)['tasks_failed'] == []
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+
+
+def test_conversation_answer_and_ask(page_api, person_session, message_route, database):
+    _, request = page_api
+    bob = person_session('Bob')
+    for text, session in [('Como está?', None), ('Quero uma correção', bob)]:
+        kwargs = {} if session is None else {'session': session}
+        assert request('/api/conversation/messages', method='POST', data={'body': text}, **kwargs)[0] == 201
+    answers = iter(
+        [
+            {'action': 'answer', 'reason': 'Estado disponível.', 'text': 'Sua tarefa aguarda aprovação.'},
+            {
+                'action': 'ask',
+                'reason': 'Falta o destino.',
+                'question': 'Qual repositório?',
+                'options': ['owner/project', 'acme/other'],
+            },
+        ]
+    )
+    message_route(lambda *_: next(answers))
+    alice_items = request('/api/conversation?login=Bob')[1]['items']
+    bob_items = request('/api/conversation?login=Alice', session=bob)[1]['items']
+    assert [(item['speaker'], item['text'], item['state']) for item in alice_items] == [
+        ('person', 'Como está?', 'decided'),
+        ('agent', 'Sua tarefa aguarda aprovação.', 'decided'),
+    ]
+    assert [(item['speaker'], item['text'], item['state']) for item in bob_items] == [
+        ('person', 'Quero uma correção', 'decided'),
+        ('agent', 'Qual repositório?', 'decided'),
+    ]
+    assert all(item['action'] == 'answer' for item in alice_items)
+    assert all(item['action'] == 'ask' and item['options'] == ['owner/project', 'acme/other'] for item in bob_items)
+    assert rows(database, 'conversation_links') == []
+    message_route()
+    assert len(rows(database, 'conversation_messages')) == 4
+
+
+def test_conversation_none(page_api, message_route, database):
+    _, request = page_api
+    tables = ('conversations', 'triggers', 'tasks', 'effects', 'task_follows')
+    before = {table: rows(database, table) for table in tables}
+    assert request('/api/conversation/messages', method='POST', data={'body': 'Oi'})[0] == 201
+    message_route({'action': 'none', 'reason': 'Saudação.'})
+    items = request('/api/conversation')[1]['items']
+    assert len(items) == 1 and items[0]['state'] == 'decided' and items[0]['action'] == 'none'
+    assert rows(database, 'conversation_links') == []
+    for table, expected in before.items():
+        assert rows(database, table) == expected
+    message_route()
+    assert len(rows(database, 'conversation_messages')) == 1
+
+
+@pytest.mark.parametrize('failure', ['invalid', 'model', 'interrupted', 'transaction'])
+def test_conversation_failures(page_api, message_route, database, failure):
+    server, request = page_api
+    server.router = replace(server.router, daily_event_limit=1)
+    tables = ('conversations', 'triggers', 'tasks', 'effects', 'task_follows')
+    before = {table: rows(database, table) for table in tables}
+    assert request('/api/conversation/messages', method='POST', data={'body': 'Faça algo'})[0] == 201
+    calls = []
+
+    class Interrupted(BaseException):
+        pass
+
+    def decide(*_):
+        calls.append(True)
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT state FROM conversation_messages").fetchone()[0] == 'running'
+        if failure == 'model':
+            raise RuntimeError('segredo-que-nao-pode-ser-gravado')
+        if failure == 'interrupted':
+            raise Interrupted()
+        return {
+            'action': 'new',
+            'reason': 'Dois pedidos.',
+            'tasks': [
+                {'repository': 'owner/project', 'title': 'Primeiro', 'request': 'Primeiro', 'memory': []},
+                {
+                    'repository': 'owner/project' if failure == 'transaction' else 'outside/project',
+                    'title': 'Segundo',
+                    'request': 'Segundo',
+                    'memory': [],
+                },
+            ],
+        }
+
+    if failure == 'transaction':
+        with closing(connect(database)) as db:
+            db.executescript("""CREATE TRIGGER reject_second BEFORE INSERT ON triggers WHEN NEW.title = 'Segundo'
+                                BEGIN SELECT RAISE(ABORT, 'segredo-que-nao-pode-ser-gravado'); END;""")
+    if failure == 'interrupted':
+        with pytest.raises(Interrupted):
+            message_route(decide)
+        assert request('/api/conversation')[1]['items'][0]['state'] == 'running'
+        message_route()
+    else:
+        message_route(decide)
+    message_route()
+    assert calls == [True]
+    items = request('/api/conversation')[1]['items']
+    assert [(item['speaker'], item['text'], item['state']) for item in items] == [
+        ('person', 'Faça algo', 'failed'),
+        ('agent', 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.', 'failed'),
+    ]
+    assert all('action' not in item for item in items)
+    assert 'segredo-que-nao-pode-ser-gravado' not in str(rows(database, 'conversation_messages'))
+    assert request('/api/conversation')[1]['daily_limit_reached'] is True
+    assert request('/api/conversation/messages', method='POST', data={'body': 'Outra mensagem'})[0] == 201
+    message_route()
+    assert request('/api/conversation')[1]['items'][-1]['state'] == 'pending'
+    assert calls == [True]
+    assert rows(database, 'conversation_links') == []
+    for table, expected in before.items():
+        assert rows(database, table) == expected
+
+
+def test_conversation_limits(page_api, message_route, database):
+    server, request = page_api
+    server.router = replace(server.router, daily_event_limit=2, cycle_event_limit=1)
+    for text in ('Primeira', 'Segunda', 'Terceira'):
+        assert (
+            request('/api/conversation/messages', method='POST', data={'body': text, 'repository': 'acme/other'})[0]
+            == 201
+        )
+    calls = []
+
+    def decide(model, context):
+        calls.append(context['message'])
+        return {'action': 'none', 'reason': 'Sem pedido.'}
+
+    message_route(selected='acme/other')
+    assert all(item['state'] == 'pending' for item in request('/api/conversation')[1]['items'])
+    assert message_route(decide)['limit_reached'] == 'cycle'
+    assert calls == ['Primeira']
+    assert request('/api/conversation')[1]['daily_limit_reached'] is False
+    assert message_route(decide)['limit_reached'] == 'daily'
+    assert calls == ['Primeira', 'Segunda']
+    message_route()
+    data = request('/api/conversation')[1]
+    assert data['daily_limit_reached'] is True
+    assert [item['state'] for item in data['items']] == ['decided', 'decided', 'pending']
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    message_route(decide, clock=lambda: tomorrow)
+    assert calls == ['Primeira', 'Segunda', 'Terceira']
+    assert all(item['state'] == 'decided' for item in request('/api/conversation')[1]['items'])
+
+
+def test_conversation_context(page_api, person_session, message_route, database):
+    _, request = page_api
+    bob = person_session('Bob')
+    now = datetime.now(UTC)
+    with closing(connect(database)) as db, db:
+        for n in reversed(range(110)):
+            for login in ('alice', 'bob'):
+                db.execute(
+                    '''INSERT INTO conversation_messages (id, login, speaker, text, created_at, state)
+                       VALUES (?, ?, ?, ?, ?, 'decided')''',
+                    (
+                        f'{login}-{n}',
+                        login,
+                        'person' if n % 2 == 0 else 'agent',
+                        f'{login}-{n}',
+                        (now - timedelta(seconds=110 - n)).isoformat(),
+                    ),
+                )
+    assert (
+        request('/api/conversation/messages', method='POST', data={'body': 'Agora', 'repository': 'acme/other'})[0]
+        == 201
+    )
+    assert request('/api/conversation/messages', method='POST', data={'body': 'Depois'})[0] == 201
+    calls = []
+
+    def decide(model, context):
+        calls.append(context['message'])
+        if context['message'] == 'Agora':
+            assert context['login'] == 'alice' and context['repository'] == 'acme/other'
+            assert context['repositories'] == ('owner/project', 'acme/other')
+            assert [item['text'] for item in context['recent']] == [f'alice-{n}' for n in range(90, 110)]
+            assert [item['text'] for item in context['history'].previous()] == [f'alice-{n}' for n in range(70, 90)]
+            assert [item['text'] for item in context['history'].previous()] == [f'alice-{n}' for n in range(50, 70)]
+            assert {item['id'] for item in context['open_tasks']} == {'task:t1', 'task:t2', 'task:t3'}
+            assert all(
+                item['request'] == 'Pedido original' and item['requester'] == 'Alice' for item in context['open_tasks']
+            )
+            assert {item['repository'] for item in context['memory_index']} == {'owner/project', 'acme/other'}
+            assert {item['repository'] for item in context['objects'].search_tasks('Correção')} == {
+                'owner/project',
+                'acme/other',
+            }
+            assert context['objects'].get('task:t2')['repository'] == 'acme/other'
+            return {'action': 'answer', 'reason': 'Consulta.', 'text': 'Resposta anterior'}
+        assert context['recent'][-1]['text'] == 'Resposta anterior'
+        assert context['repository'] is None
+        return {'action': 'none', 'reason': 'Sem pedido.'}
+
+    message_route(decide)
+    assert calls == ['Agora', 'Depois']
+    data = request('/api/conversation')[1]['items']
+    assert len(data) == 100
+    assert [item['text'] for item in data[:97]] == [f'alice-{n}' for n in range(13, 110)]
+    assert [item['text'] for item in data[97:]] == ['Agora', 'Depois', 'Resposta anterior']
+    assert all(item['text'].startswith('bob-') for item in request('/api/conversation', session=bob)[1]['items'])
+
+
+def test_old_request_route(page_api, database):
+    _, request = page_api
+    before = rows(database, 'triggers')
+    assert request('/api/requests', method='POST', data={'body': 'Pedido', 'repository': 'owner/project'})[0] == 404
+    assert rows(database, 'triggers') == before and rows(database, 'conversation_messages') == []
+
+
+def test_conversation_preserves_issue_triage(page_api, message_route, run_cycle, router_config, fake_github, database):
+    server, request = page_api
+    server.router = replace(server.router, cycle_event_limit=1, daily_event_limit=2)
+    run_cycle([issue(body='Corrija o cálculo')], selected_config=router_config)
+    assert request('/api/conversation/messages', method='POST', data={'body': 'Oi'})[0] == 201
+    calls = []
+
+    def decide(model, context):
+        calls.append(context)
+        return {'action': 'ask', 'reason': 'Falta detalhe.', 'question': 'Qual cálculo?'}
+
+    result = message_route(issue_decision=decide)
+    assert len(calls) == 1 and calls[0]['conversation']['number'] == 7
+    assert result['questions_published'] == 1 and result['limit_reached'] == 'cycle'
+    comments = fake_github.posts('/issues/7/comments')
+    assert len(comments) == 1 and comments[0]['body']['body'].startswith('Qual cálculo?\n\n<!-- superagent-router:')
+    assert request('/api/conversation')[1]['items'][0]['state'] == 'pending'
+    message_route({'action': 'none', 'reason': 'Saudação.'})
+    assert request('/api/conversation')[1]['daily_limit_reached'] is True
+    assert request('/api/conversation')[1]['items'][0]['state'] == 'decided'
+    assert len(fake_github.posts('/issues/7/comments')) == 1

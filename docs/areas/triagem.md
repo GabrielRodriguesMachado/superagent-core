@@ -11,14 +11,41 @@ O núcleo valida a escolha e executa em código: o modelo não escolhe máquina,
 ### Decisão de mensagens soltas
 
 `router_agent.decide_message(model_name, context)` decide o destino de uma mensagem sem tarefa vinculada.
-Essa função tem prompt e esquema próprios. `route` não a chama; nenhuma decisão desse caminho é executada ou persistida.
+Essa função tem prompt e esquema próprios. `route` chama a função e executa somente a decisão validada.
 A triagem das issues continua usando `decide`, com `start_task`, `ask` e `ignore`.
+
+A fila contém mensagens de pessoas, sem agrupamento por conversa ou repositório.
+O `route` do repositório principal processa essa fila após a triagem de issues e antes dos resumos e da memória.
+Os demais repositórios não processam a fila pessoal. As mensagens seguem a data de criação, com desempate pela ordem de gravação.
+Uma mensagem consome uma chamada dos limites diário e de ciclo do principal, mesmo quando gera vários pedidos.
+O repositório escolhido e os destinos das tarefas não alteram essa contabilização.
+Falhas e chamadas interrompidas também consomem o orçamento diário. O dia é UTC.
+Se o orçamento acabar, a mensagem continua pendente; a API informa quando o limite diário foi atingido.
+
+Antes da chamada, o núcleo persiste `running` e o instante da tentativa, sob a trava existente do router.
+A chamada externa ocorre sem transação SQLite aberta.
+A decisão, as respostas e os vínculos são gravados com seus resultados locais na mesma transação:
+
+- `new`: cria uma conversa `page` e um `page_request` candidato por item, com login, título, pedido e memória selecionada.
+  O `dispatch` cria as tarefas e envia a memória pelo caminho normal do worker.
+- `join`: grava `page_message` candidato na tarefa indicada, com o texto original e o login da pessoa.
+  A participação entra na regra automática de acompanhamento, respeitando escolhas explícitas anteriores.
+- `follow`: grava a escolha explícita de seguir a tarefa.
+- `answer`: grava a resposta na conversa pessoal.
+- `ask`: grava a pergunta e suas opções válidas na conversa pessoal.
+- `none`: apenas conclui a mensagem.
+
+Saída inválida ou falha do modelo deixa a mensagem como `failed`, sem executar a decisão.
+A conversa recebe uma única resposta: “Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.”
+Uma chamada que permanece `running` após interrupção vira falha na próxima passagem pela fila, inclusive sem orçamento disponível.
+Não há nova tentativa automática. Essa política vale somente para mensagens soltas; as falhas de issues mantêm sua política própria.
 
 O contexto contém:
 
 - `message`: texto da mensagem; `login`: pessoa que escreveu.
 - `repository`: repositório escolhido ou nulo; `repositories`: lista dos repositórios configurados.
-- `recent`: até 20 trocas recentes, em ordem, cada uma com `speaker` e `text`.
+- `recent`: até 20 trocas anteriores da mesma pessoa, em ordem, cada uma com `speaker` e `text`.
+  Não inclui a mensagem atual nem mensagens da pessoa que ainda aguardam sua vez na fila.
 - `open_tasks`: tarefas abertas de todos os repositórios configurados.
   Cada tarefa tem `id` (`task:ID`), `title`, `request`, `repository`, `state` e `requester`.
   O pedido enviado ao modelo tem até 300 caracteres, incluindo o marcador de corte.
@@ -26,6 +53,7 @@ O contexto contém:
 - `objects`: objeto com `get(id)` para `recall` e `search_tasks(query)` para buscar até cinco tarefas.
 - `history`: objeto com `previous()`, que lê as trocas anteriores à janela de `recent`.
   A ferramenta `previous_exchanges` devolve até 20 dessas trocas, em ordem, com `speaker` e `text`.
+  Cada chamada avança para um trecho anterior, sempre restrito ao mesmo login.
 
 O chamador fornece as leituras. A função não consulta GitHub, BB nem banco para montar o contexto.
 O agente recebe `recall`, `search_tasks`, `previous_exchanges` e a leitura do backend virtual, sem ferramentas de escrita ou subagentes.
@@ -346,6 +374,7 @@ A resposta posterior do autor, sem menção, fica pendente; a próxima triagem r
 
 ## Onde está no código
 
+- `superagent/conversation.py`: contexto pessoal, histórico, execução das seis ações e leitura dos resultados.
 - `superagent/route.py`: ciclo de triagem, limites, validação da decisão, espera depois de falhas e `requeue`.
 - `superagent/router_agent.py`: prompt, ferramentas de leitura e formato da decisão.
 - `superagent/recall.py`: leitura de objetos por ID e índice de memória.

@@ -134,6 +134,8 @@ def run(
                     wake,
                     config.allowed_authors,
                     config.agent_login,
+                    policy=config.policy,
+                    router=config.router,
                 )
                 thread = server.start()
             except (OSError, sqlite3.Error):

@@ -356,6 +356,8 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "page_comments",
             "task_follows",
             "task_visits",
+            "conversation_messages",
+            "conversation_links",
         }
 
 

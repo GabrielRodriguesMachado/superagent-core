@@ -163,6 +163,7 @@ def route(
     database: Path,
     *,
     decide=None,
+    decide_message=None,
     summarize=None,
     remember=None,
     clock=lambda: datetime.now(UTC),
@@ -310,6 +311,9 @@ def route(
                 result["conversations_decided"][action] += 1
                 if error:
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
+            from .conversation import route_messages
+
+            calls = route_messages(db, config, result, calls, decide_message, clock)
             calls = route_summaries(db, config, result, calls, summarize, clock)
             route_memory(db, config, result, calls, remember, clock)
             api = PublicationAPI(db, config, transport=transport, clock=clock)

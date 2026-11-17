@@ -1,0 +1,242 @@
+import json
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from .github import Event
+from .message_router import validate_message_decision
+from .page import task_items
+from .recall import RepositoryObjects
+from .store import save_event
+from .task_search import search_tasks, task_documents
+from .usage import agent_result
+from .worker_summary import daily_calls
+
+FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
+
+
+class MessageObjects(RepositoryObjects):
+    def search_tasks(self, query):
+        with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            documents = [
+                document | {'repository': repository}
+                for repository in self.repositories
+                for document in task_documents(db, repository)
+            ]
+        return search_tasks(documents, query, 5)
+
+
+class MessageHistory:
+    def __init__(self, database, login, message_position, message_time):
+        self.database = Path(database)
+        self.login = login
+        self.message_position = message_position
+        self.message_time = message_time
+        self.before = (None, None)
+
+    def previous(self):
+        # Ferramentas do modelo usam threads; cada leitura abre sua própria conexão.
+        with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            items = db.execute(
+                '''SELECT rowid, created_at, speaker, text FROM conversation_messages
+                   WHERE login = ? AND (speaker = 'agent' OR (created_at, rowid) < (?, ?))
+                     AND (? IS NULL OR (created_at, rowid) < (?, ?))
+                   ORDER BY created_at DESC, rowid DESC LIMIT 20''',
+                (self.login, self.message_time, self.message_position, self.before[0], *self.before),
+            ).fetchall()
+        if items:
+            self.before = (items[-1]['created_at'], items[-1]['rowid'])
+        return [{'speaker': item['speaker'], 'text': item['text']} for item in reversed(items)]
+
+
+def respond(db, message, text, state, now):
+    db.execute(
+        '''INSERT INTO conversation_messages (id, login, speaker, text, created_at, state, response_to)
+           VALUES (?, ?, 'agent', ?, ?, ?, ?)''',
+        (str(uuid4()), message['login'], text, now, state, message['id']),
+    )
+
+
+def fail(db, message, error, now):
+    with db:
+        db.execute(
+            "UPDATE conversation_messages SET state = 'failed', error = ? WHERE id = ?",
+            (error, message['id']),
+        )
+        respond(db, message, FAILURE_NOTICE, 'failed', now)
+
+
+def apply_decision(db, message, decision, now):
+    action = decision['action']
+    if action == 'new':
+        for item in decision['tasks']:
+            event = Event(
+                identity=f'page:{uuid4()}',
+                kind='page_request',
+                external_id=0,
+                repository=item['repository'].casefold(),
+                number=None,
+                conversation_url=f'page:{uuid4()}',
+                is_pull_request=None,
+                author=message['login'],
+                title=item['title'],
+                body=item['request'],
+                created_at=now,
+                channel='page',
+            )
+            save_event(db, event, 'candidate', None)
+            db.execute(
+                'INSERT INTO conversation_links (message_id, trigger_id, memory) VALUES (?, ?, ?)',
+                (message['id'], event.identity, json.dumps(item['memory'])),
+            )
+    elif action in ('join', 'follow'):
+        task_id = decision['task'].removeprefix('task:')
+        task = db.execute(
+            '''SELECT tasks.id, conversations.* FROM tasks JOIN conversations ON conversation_url = url
+               WHERE tasks.id = ? AND tasks.closed_at IS NULL''',
+            (task_id,),
+        ).fetchone()
+        if task is None:
+            raise ValueError('Tarefa encerrada durante a decisão.')
+        if action == 'join':
+            event = Event(
+                identity=f'page:{uuid4()}',
+                kind='page_message',
+                external_id=0,
+                repository=task['repository'],
+                number=task['number'],
+                conversation_url=task['url'],
+                is_pull_request=task['is_pull_request'],
+                author=message['login'],
+                title='',
+                body=message['text'],
+                created_at=now,
+                channel=task['channel'],
+            )
+            save_event(db, event, 'candidate', None, task_id)
+        else:
+            db.execute(
+                '''INSERT INTO task_follows (task_id, login, following) VALUES (?, ?, 1)
+                   ON CONFLICT(task_id, login) DO UPDATE SET following = 1''',
+                (task_id, message['login']),
+            )
+        db.execute('INSERT INTO conversation_links (message_id, task_id) VALUES (?, ?)', (message['id'], task_id))
+    elif action in ('answer', 'ask'):
+        respond(db, message, decision['text' if action == 'answer' else 'question'], 'decided', now)
+    db.execute(
+        "UPDATE conversation_messages SET state = 'decided', decision = ? WHERE id = ?",
+        (json.dumps(decision, ensure_ascii=False), message['id']),
+    )
+
+
+def route_messages(db, config, result, calls, decide, clock):
+    if config.repository.casefold() != config.repository_names[0]:
+        return calls
+    for message in db.execute("SELECT * FROM conversation_messages WHERE state = 'running'").fetchall():
+        fail(db, message, 'Chamada interrompida; não será repetida.', clock().astimezone(UTC).isoformat())
+    pending = db.execute(
+        "SELECT rowid AS position, * FROM conversation_messages WHERE state = 'pending' ORDER BY created_at, rowid"
+    ).fetchall()
+    for message in pending:
+        now = clock().astimezone(UTC)
+        if daily_calls(db, config.repository.casefold(), now.date().isoformat()) >= config.router.daily_event_limit:
+            result['limit_reached'] = 'daily'
+            break
+        if calls >= config.router.cycle_event_limit:
+            result['limit_reached'] = 'cycle'
+            break
+        with db:
+            db.execute(
+                '''UPDATE conversation_messages SET state = 'running', attempted_at = ?, budget_repository = ?
+                   WHERE id = ?''',
+                (now.isoformat(), config.repository.casefold(), message['id']),
+            )
+        calls += 1
+        try:
+            history = MessageHistory(
+                db.execute('PRAGMA database_list').fetchone()[2],
+                message['login'],
+                message['position'],
+                message['created_at'],
+            )
+            objects = MessageObjects(history.database, config)
+            open_tasks = [
+                item for item in task_items(db, config.repository_names) if item['id'] and item['closed_at'] is None
+            ]
+            for task in open_tasks:
+                task['request'] = db.execute(
+                    'SELECT body FROM triggers JOIN tasks ON trigger_id = identity WHERE tasks.id = ?',
+                    (task['id'],),
+                ).fetchone()[0]
+                task['id'] = 'task:' + task['id']
+                task['state'] = 'open'
+            context = {
+                'message': message['text'],
+                'login': message['login'],
+                'repository': message['repository'],
+                'recent': history.previous(),
+                'history': history,
+                'objects': objects,
+                'open_tasks': open_tasks,
+                'repositories': config.repository_names,
+                'memory_index': objects.memory_index(),
+            }
+            if decide is None:
+                from .router_agent import decide_message
+
+                decide = decide_message
+            response = agent_result(decide(config.router.model, context))
+            decision = validate_message_decision(response.value, context)
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                apply_decision(db, message, decision, clock().astimezone(UTC).isoformat())
+        except Exception as error:
+            fail(db, message, f'Falha na decisão: {type(error).__name__}.', clock().astimezone(UTC).isoformat())
+    return calls
+
+
+def read_conversation(db, login, repositories, router):
+    messages = db.execute(
+        '''SELECT conversation_messages.*, COALESCE(parent.decision, conversation_messages.decision) AS result
+           FROM conversation_messages LEFT JOIN conversation_messages AS parent ON parent.id = conversation_messages.response_to
+           WHERE conversation_messages.login = ?
+           ORDER BY conversation_messages.created_at DESC, conversation_messages.rowid DESC LIMIT 100''',
+        (login.casefold(),),
+    ).fetchall()
+    items = []
+    for message in reversed(messages):
+        item = {key: message[key] for key in ('id', 'speaker', 'text', 'created_at', 'state')}
+        if message['result'] is not None:
+            decision = json.loads(message['result'])
+            item['action'] = decision['action']
+            if decision['action'] == 'ask' and 'options' in decision:
+                item['options'] = decision['options']
+            if decision['action'] in ('new', 'join', 'follow'):
+                item['tasks'] = []
+                for link in db.execute(
+                    '''SELECT conversation_links.task_id, triggers.title, conversations.repository,
+                              (SELECT id FROM tasks WHERE tasks.trigger_id = conversation_links.trigger_id) AS dispatched_id
+                       FROM conversation_links LEFT JOIN triggers ON triggers.identity = conversation_links.trigger_id
+                       LEFT JOIN conversations ON conversations.url = triggers.conversation_url
+                       WHERE message_id = ? ORDER BY conversation_links.rowid''',
+                    (message['id'],),
+                ):
+                    task_id = link['task_id'] or link['dispatched_id']
+                    if task_id:
+                        tasks = task_items(db, repositories, task_id)
+                        if tasks:
+                            item['tasks'].append({key: tasks[0][key] for key in ('id', 'title', 'repository', 'stage')})
+                    elif link['repository'] in repositories:
+                        item['tasks'].append(
+                            {'id': None, 'title': link['title'], 'repository': link['repository'], 'stage': 'queued'}
+                        )
+        items.append(item)
+    limited = (
+        router is not None
+        and daily_calls(db, repositories[0], datetime.now(UTC).date().isoformat()) >= router.daily_event_limit
+    )
+    return {'items': items, 'daily_limit_reached': limited}
