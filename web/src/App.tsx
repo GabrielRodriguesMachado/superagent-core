@@ -414,7 +414,7 @@ function Thread({
               <div className="message-body">
                 <Body text={event.body} />
               </div>
-              {(event.kind === "page_request" || event.kind === "page_message") && (
+              {event.kind === "page_message" && (
                 <LinearCards cards={event.cards} />
               )}
             </article>
