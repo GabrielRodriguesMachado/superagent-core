@@ -24,6 +24,7 @@ const part: SubjectPart = {
   records: [{ repository, issue: 12, title: "Ficha do serviço" }],
 };
 const task: Task = {
+  channel: "github",
   id: "t1",
   repository,
   issue: 12,

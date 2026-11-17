@@ -201,7 +201,7 @@ nav a[aria-current="page"] {
 .tasks-list li {
   border-bottom: 1px solid var(--line);
 }
-.tasks-list a {
+.tasks-list .task-summary {
   display: block;
   padding: 12px 0;
 }
@@ -209,6 +209,52 @@ nav a[aria-current="page"] {
   display: block;
   font-weight: 550;
   overflow-wrap: anywhere;
+}
+.message-form {
+  margin: 24px 0;
+}
+.message-box {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  background: var(--bg);
+}
+.message-box:focus-within {
+  outline: 2px solid var(--mut);
+}
+.message-box textarea {
+  display: block;
+  width: 100%;
+  min-height: 60px;
+  max-height: 240px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  overflow-y: auto;
+}
+.message-controls,
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.message-controls {
+  justify-content: flex-end;
+  align-items: center;
+  margin-top: 8px;
+}
+.message-controls select {
+  min-width: 0;
+  max-width: 100%;
+}
+.message-form button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 small {
   display: block;

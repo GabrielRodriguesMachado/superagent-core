@@ -22,7 +22,8 @@ export function Repository({ name }: { name: string }) {
   );
 }
 
-export const taskLink = (task: Task) => `#/t/${encodeURIComponent(task.id)}`;
+export const taskLink = (task: Task) =>
+  task.id === null ? undefined : `#/t/${encodeURIComponent(task.id)}`;
 
 export function ReadError({ retry }: { retry: () => void }) {
   return (
