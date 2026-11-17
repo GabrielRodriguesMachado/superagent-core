@@ -136,6 +136,7 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     ('pr', 'reason'),
     [
         ({'state': 'closed'}, 'o PR está fechado'),
+        ({'state': 'open', 'head': {'repo': None}}, 'a branch do PR fica em outro repositório (fork)'),
         (
             {'state': 'open', 'head': {'repo': {'full_name': 'other/project'}}},
             'a branch do PR fica em outro repositório (fork)',

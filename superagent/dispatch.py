@@ -13,7 +13,7 @@ from .task_search import related_query, search_tasks, task_documents
 from .worker_summary import bounded_text
 
 
-def create_tasks(db, config: Config, api=None, *, failures=None) -> int:
+def create_tasks(db, config: Config, api, *, failures) -> int:
     count = 0
     candidates = db.execute(
         """
@@ -34,12 +34,8 @@ def create_tasks(db, config: Config, api=None, *, failures=None) -> int:
         target = reason = None
         if trigger["channel"] == "github" and trigger["is_pull_request"] != 0:
             try:
-                target, reason = (api or PublicationAPI(db, config)).adoption_target(
-                    trigger["number"], trigger["is_pull_request"]
-                )
+                target, reason = api.adoption_target(trigger["number"], trigger["is_pull_request"])
             except SuperagentError as error:
-                if failures is None:
-                    raise
                 failures.append({"conversation_url": url, "error": str(error)})
                 handled.add(url)
                 continue

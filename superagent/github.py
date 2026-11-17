@@ -498,10 +498,10 @@ class PublicationAPI:
             if pr["state"] != "open":
                 raise ValueError
             head = pr["head"]
-            repository = head["repo"]["full_name"]
-            if not isinstance(repository, str) or not repository:
+            repository = head["repo"]
+            if repository is not None and not (isinstance(repository["full_name"], str) and repository["full_name"]):
                 raise ValueError
-            if repository.casefold() != self.config.repository.casefold():
+            if repository is None or repository["full_name"].casefold() != self.config.repository.casefold():
                 return None, "a branch do PR fica em outro repositório (fork)"
             base = pr["base"]["ref"]
             if not all(isinstance(ref, str) and ref for ref in (base, head["ref"])):
