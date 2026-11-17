@@ -1343,7 +1343,10 @@ def test_requested_part_finish(requested_part, config, database, fake_bb, memory
                 (json.dumps(subject()),),
             )
     complete(
-        fake_bb, reading, text='Conferi a parte.', status='interrupted' if outcome == 'interrupted' else 'completed'
+        fake_bb,
+        reading,
+        text='á' * 2000 + 'Cortar este trecho.' if outcome == 'written' else 'Conferi a parte.',
+        status='interrupted' if outcome == 'interrupted' else 'completed',
     )
     result = dispatch(config, database, clock=lambda: CYCLE)
     request = rows(database, 'memory_requests')[0]
@@ -1354,7 +1357,9 @@ def test_requested_part_finish(requested_part, config, database, fake_bb, memory
         assert request['result'] is None and 1 <= len(request['error']) <= 200
     else:
         assert result['notes_completed'] == 1
-        assert request['result'] == 'Conferi a parte.' and request['error'] is None
+        expected = 'á' * 2000 if outcome == 'written' else 'Conferi a parte.'
+        assert request['result'] == expected and request['error'] is None
+        assert json.loads(rows(database, 'read_threads')[0]['result']) == expected
     assert memory_api('PUT', '/memory/subjects/owner/project/ci', subject(), token=token)[0] == 403
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1

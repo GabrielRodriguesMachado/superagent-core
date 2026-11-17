@@ -91,6 +91,7 @@ Outra parte, `put-record` e `remove-subject` são recusados com 422.
 A versão tem `author` nulo e `reason` igual a `A pedido de LOGIN: ` seguido da instrução, limitado a 200 caracteres.
 
 No disparo, o pedido passa a `running`. Ao concluir, passa a `done` e guarda a frase final do agente.
+O texto final fica limitado aos primeiros 2.000 caracteres.
 Também guarda o número da última versão escrita pela execução, ou nulo quando não houve escrita.
 Interrupção, erro, interação pendente ou prazo vencido encerram o pedido em `failed`, com motivo de até 200 caracteres.
 A execução encerrada não se repete automaticamente. Escritas já aceitas permanecem no histórico.

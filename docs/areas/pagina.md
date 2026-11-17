@@ -94,7 +94,8 @@ A contagem usa o dia UTC, compartilhado com as outras chamadas do router desse r
 Pedidos de revisão da memória também entram em `items`, intercalados pela data e restritos ao login da sessão e aos repositórios configurados.
 Cada pedido contém `type: memory_request`, `id`, `repository`, `slug`, `title`, `instruction`, `state`, `version`, `result`, `error` e `created_at`.
 O título registra a parte no momento do pedido. O estado vale `queued`, `running`, `done` ou `failed`.
-Em `done`, `version` identifica a última versão escrita pela execução, ou é nulo quando não houve escrita; `result` contém a frase final.
+Em `done`, `version` identifica a última versão escrita pela execução, ou é nulo quando não houve escrita.
+`result` contém o texto final do agente, limitado aos primeiros 2.000 caracteres.
 Em `failed`, `error` contém o motivo curto. Pedidos não passam pela triagem de mensagens.
 
 ### GET /api/tasks

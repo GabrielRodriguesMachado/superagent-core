@@ -332,7 +332,9 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                     return finish(
                         db,
                         reading,
-                        result=final if notes.memory_request(db, reading['effect_id']) is not None else None,
+                        result=final[:2000]
+                        if final is not None and notes.memory_request(db, reading['effect_id']) is not None
+                        else None,
                     )
                 else:
                     try:
