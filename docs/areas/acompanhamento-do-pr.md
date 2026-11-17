@@ -23,8 +23,9 @@ Se uma menção iniciar uma tarefa na conversa de um PR elegível, a tarefa assu
 Os comentários seguintes, o plano e a entrega usam o próprio PR.
 O pedido inicial concentra o histórico de revisão, a falha de CI do SHA inicial e o conflito conhecido na adoção.
 Comentários e revisões anteriores à criação da tarefa não geram avisos, mesmo quando chegam depois por consulta ou webhook.
-O núcleo identifica a falha inicial pelo commit e o conflito inicial pelo par head/base. Esses dados não consomem tentativas.
-Antes da primeira entrega, o acompanhamento consulta o CI do SHA inicial. Novos eventos seguem os filtros normais.
+O despacho consulta os checks do SHA inicial para compor o pedido ao worker.
+O acompanhamento consulta o CI somente de `last_delivered_commit` e identifica o conflito inicial pelo par head/base.
+A falha de CI e o conflito incluídos no pedido inicial não consomem tentativas.
 Comentários de revisão em linha com menção continuam exigindo uma tarefa dona.
 Com revisão automática configurada, o primeiro push da tarefa para o PR assumido dispara a revisão.
 A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.

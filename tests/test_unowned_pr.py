@@ -416,7 +416,8 @@ def test_v44_preserves_tasks_and_effects(tmp_path):
     assert {table: rows(path, table) for table in before} == before
 
 
-def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, existing_pr):
+@pytest.mark.parametrize('log_status', [200, 410])
+def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, existing_pr, log_status):
     existing_pr(7)
     pr = fake_github.failures['GET', '/pulls/7'].json()
     pr.update(mergeable=False, base={'ref': 'main', 'sha': 'b' * 40})
@@ -437,7 +438,11 @@ def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, e
     fake_github.review_threads['open'] = {'next': {'nodes': [reply], 'pageInfo': {'hasNextPage': False}}}
     fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=[review(user={'login': 'Bob'})])
     checks = [
-        check(app={'slug': 'github-actions'}, details_url='https://github.com/owner/project/actions/runs/1/job/2')
+        check(
+            app={'slug': 'github-actions'},
+            details_url='https://github.com/owner/project/actions/runs/1/job/2',
+            completed_at=(CYCLE + timedelta(minutes=1)).isoformat(),
+        )
     ]
     fake_github.failures['GET', '/commits/' + 'c' * 40 + '/check-runs'] = httpx.Response(
         200, json={'check_runs': checks}
@@ -445,15 +450,15 @@ def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, e
     fake_github.failures['GET', '/actions/jobs/2/logs'] = httpx.Response(
         302, headers={'location': 'https://logs.test/tail'}
     )
-    fake_github.failures['/tail'] = httpx.Response(200, text='##[error]Teste falhou\nruído')
+    fake_github.failures['/tail'] = httpx.Response(log_status, text='##[error]Teste falhou\nruído')
     run_cycle([issue(pull_request={})])
     fake_github.failures['POST', '/graphql'] = httpx.Response(200, json={'errors': [{'message': 'sem acesso'}]})
-    assert dispatch(config, database)['tasks_failed']
+    assert dispatch(config, database, clock=lambda: CYCLE)['tasks_failed']
     assert not fake_bb.calls(['thread', 'spawn'])
     (pending,) = rows(database, 'effects')
     assert pending['kind'] == 'spawn' and pending['state'] == 'pending' and pending['error']
     del fake_github.failures['POST', '/graphql']
-    dispatch(config, database)
+    assert not dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=2))['tasks_failed']
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
     context = json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n')[1])['pr_context']
     assert context['reviews'] == [
@@ -470,7 +475,7 @@ def test_adopted_pr_context(config, database, run_cycle, fake_github, fake_bb, e
             'name': 'pytest',
             'conclusion': 'failure',
             'html_url': checks[0]['html_url'],
-            'log_tail': '##[error]Teste falhou\n',
+            **({'log_tail': '##[error]Teste falhou\n'} if log_status == 200 else {}),
         }
     ]
     run_cycle()

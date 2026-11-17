@@ -13,23 +13,22 @@ from .task_search import related_query, search_tasks, task_documents
 from .worker_summary import bounded_text
 
 
-def record_pr_baseline(db, target, effect, initial_ci):
-    task_id, number = effect["task_id"], effect["number"]
-    context = target["context"]
-    for kind in ("ci_failure", "pr_conflict"):
-        if kind not in context or (kind == "ci_failure" and not initial_ci):
-            continue
-        commits = (
-            [target["start_commit"]] if kind == "ci_failure" else [context[kind]["head_sha"], context[kind]["base_sha"]]
-        )
-        event = pr_event(
-            kind, effect["repository"], number, task_id, commits, json.dumps(context[kind]), effect["task_created_at"]
-        )
-        save_event(db, event, "ignored", "baseline", task_id)
-        db.execute(
-            "UPDATE triggers SET decision = 'ignored', reason = 'baseline' WHERE identity = ? AND decision = 'candidate'",
-            (event.identity,),
-        )
+def record_initial_conflict(db, effect, conflict):
+    task_id = effect["task_id"]
+    event = pr_event(
+        "pr_conflict",
+        effect["repository"],
+        effect["number"],
+        task_id,
+        [conflict["head_sha"], conflict["base_sha"]],
+        json.dumps(conflict),
+        effect["task_created_at"],
+    )
+    save_event(db, event, "ignored", "baseline", task_id)
+    db.execute(
+        "UPDATE triggers SET decision = 'ignored', reason = 'baseline' WHERE identity = ? AND decision = 'candidate'",
+        (event.identity,),
+    )
 
 
 def create_tasks(db, config: Config, api, *, failures) -> int:
@@ -682,7 +681,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     adopted_pr = json.loads(effect["payload"]) if effect["payload"] else None
                     if adopted_pr and "context" not in adopted_pr:
                         try:
-                            pr_context, initial_ci = api.pr_context(
+                            pr_context = api.pr_context(
                                 effect["number"],
                                 adopted_pr,
                                 datetime.fromisoformat(effect["task_created_at"]),
@@ -729,7 +728,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                         db.execute(
                             "UPDATE effects SET payload = ? WHERE id = ?", (json.dumps(adopted_pr), effect["id"])
                         )
-                        record_pr_baseline(db, adopted_pr, effect, initial_ci)
+                        if conflict := pr_context.get("pr_conflict"):
+                            record_initial_conflict(db, effect, conflict)
                 if not claimed:
                     continue
                 if effect["kind"] in publication.KINDS:

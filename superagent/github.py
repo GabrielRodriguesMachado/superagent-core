@@ -222,7 +222,7 @@ def fetch_is_pull_request(client, repository, number, clock):
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
 
 
-def fetch_job_log_tail(client, repository, check, clock, *, required=False):
+def fetch_job_log_tail(client, repository, check, clock):
     try:
         if (check.get("app") or {}).get("slug") != "github-actions":
             return None
@@ -273,8 +273,6 @@ def fetch_job_log_tail(client, repository, check, clock, *, required=False):
         AttributeError,
         OverflowError,
     ):
-        if required:
-            raise SuperagentError("Falha ao ler o log do check inicial do PR.") from None
         return None
 
 
@@ -359,11 +357,11 @@ def fetch_task_pr(client, repository, task, clock):
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
-def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, cutoff=None):
+def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, require_all_completed=True):
     endpoint = f"https://api.github.com/repos/{repository}"
     checks = fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs")
     failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
-    if failed and (cutoff is not None or all(check["status"] == "completed" for check in checks)):
+    if failed and (not require_all_completed or all(check["status"] == "completed" for check in checks)):
         failures = [
             {
                 "name": check["name"],
@@ -379,13 +377,10 @@ def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, c
         ]
         if include_ci_logs:
             for check, failure in zip(failed, failures):
-                if tail := fetch_job_log_tail(client, repository, check, clock, required=cutoff is not None):
+                if tail := fetch_job_log_tail(client, repository, check, clock):
                     failure["log_tail"] = tail
-        existed_at_birth = cutoff is not None and any(
-            not check.get("completed_at") or datetime.fromisoformat(check["completed_at"]) < cutoff for check in failed
-        )
-        return ci_failure_body(failures), existed_at_birth
-    return None, False
+        return ci_failure_body(failures)
+    return None
 
 
 def pr_event(kind, repository, number, task_id, key, body, created_at):
@@ -394,7 +389,7 @@ def pr_event(kind, repository, number, task_id, key, body, created_at):
     return Event(event_id, kind, number, repository, number, conversation, True, "", "", body, created_at)
 
 
-def fetch_task_events(client, repository, task, pr, clock, *, commit, include_ci_logs):
+def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
     endpoint = f"https://api.github.com/repos/{repository}"
     number = task["pr_number"]
     conversation = f"{endpoint}/issues/{number}"
@@ -420,8 +415,9 @@ def fetch_task_events(client, repository, task, pr, clock, *, commit, include_ci
         for review in fetch_list(client, f"{endpoint}/pulls/{number}/reviews", {"per_page": 100}, clock):
             if event := normalize_review(review, conversation):
                 events.append(event)
+        commit = task["last_delivered_commit"]
         if commit:
-            body, _ = fetch_failed_checks(client, repository, commit, clock, include_ci_logs=include_ci_logs)
+            body = fetch_failed_checks(client, repository, commit, clock, include_ci_logs=include_ci_logs)
             if body:
                 # CI tem identidade por tarefa e commit, mesmo se o conjunto de falhas mudar.
                 events.append(
@@ -582,12 +578,17 @@ class PublicationAPI:
             context = {"reviews": [item for _, item in sorted(reviews, key=lambda pair: pair[0])]}
             if target.get("pr_conflict"):
                 context["pr_conflict"] = target["pr_conflict"]
-            failure, initial_ci = fetch_failed_checks(
-                client, self.config.repository, target["start_commit"], self.clock, include_ci_logs=True, cutoff=cutoff
+            failure = fetch_failed_checks(
+                client,
+                self.config.repository,
+                target["start_commit"],
+                self.clock,
+                include_ci_logs=True,
+                require_all_completed=False,
             )
             if failure:
                 context["ci_failure"] = json.loads(failure)
-            return context, initial_ci
+            return context
 
     def adoption_target(self, number, is_pull_request):
         try:
