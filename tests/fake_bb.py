@@ -132,7 +132,7 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         if thread is not None:
             status = thread.get("status", state.get("thread_status", "idle"))
             response = {
-                "thread": {"status": status, "archivedAt": thread.get("archivedAt")},
+                "thread": {**thread, "status": status, "archivedAt": thread.get("archivedAt")},
                 "environment": None
                 if status == "error"
                 else state.get("environments", {}).get(
@@ -162,6 +162,9 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command == ["git", "fetch", "origin"]:
             behavior = state.get("fetch", {})
             output = ""
+        elif command[:3] == ["git", "checkout", "--detach"]:
+            behavior = state.get("checkout", {})
+            output = ""
         elif command[:3] == ["git", "merge", "--ff-only"]:
             behavior = state.get("fast_forward", {})
             output = ""
@@ -189,6 +192,7 @@ elif args[:2] == ["thread", "spawn"]:
     if behavior.get("create", True):
         state["spawn_count"] = state.get("spawn_count", len(state["threads"])) + 1
         thread = {"id": f"thr_test_{state['spawn_count']}", "title": args[args.index("--title") + 1]}
+        thread["providerId"] = args[args.index("--provider") + 1]
         state["threads"].append(thread)
         state_path.write_text(json.dumps(state))
     if behavior.get("kill_parent"):

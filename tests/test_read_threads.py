@@ -43,9 +43,12 @@ def finding(kind='bug'):
     }
 
 
-def complete(fake_bb, thread_id, text=None, *, at=CYCLE, seq=1, status='completed'):
+def complete(fake_bb, thread_id, text=None, *, at=CYCLE, seq=None, status='completed'):
     logs = fake_bb.state().get('logs', {})
-    logs.setdefault(thread_id, []).extend(
+    events = logs.setdefault(thread_id, [])
+    if seq is None:
+        seq = events[-1]['seq'] + 1 if events else 1
+    events.extend(
         [
             {'seq': seq, 'type': 'turn/started', 'data': {}},
             {'seq': seq + 1, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}},
@@ -554,6 +557,10 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
     complete(fake_bb, worker['thread_id'], seq=seq)
     dispatch(config, database, clock=lambda: CYCLE)
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'c' * 40
+    fake_bb.configure(
+        environments={reading['thread_id']: {'id': 'env_review', 'branchName': 'bb/review', 'path': '/review'}}
+    )
+    calls_before = len(fake_bb.calls())
     run_cycle(
         comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar ' + focus)],
         selected_config=config,
@@ -562,13 +569,19 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
     readings = rows(database, 'read_threads')
     assert len(readings) == 2
     current = next(r for r in readings if r['effect_id'] != reading['effect_id'])
-    assert current['thread_id'] not in (reading['thread_id'], worker['thread_id'])
-    sent = next(
+    assert current['thread_id'] == reading['thread_id']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    calls = fake_bb.calls()[calls_before:]
+    fetch, checkout, sent = [
         c
-        for c in fake_bb.calls(['thread', 'spawn'])
-        if current['effect_id'] in c['args'][c['args'].index('--title') + 1]
-    )
-    assert sent['args'][sent['args'].index('--base-branch') + 1] == 'c' * 40
+        for c in calls
+        if c['args'][:4] == ['terminal', 'run', '--environment', 'env_review'] or c['args'][:2] == ['thread', 'tell']
+    ]
+    assert fetch['args'][8:] == ['git', 'fetch', 'origin']
+    assert checkout['args'][8:] == ['git', 'checkout', '--detach', 'c' * 40]
+    assert sent['args'][:3] == ['thread', 'tell', reading['thread_id']]
+    assert sent['effects'][current['effect_id']] == 'inflight'
+    assert sent['stdin'].startswith(f"superagent-effect: {current['effect_id']}\n" + REVIEW_RULES)
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
     assert data['head'] == 'c' * 40
     assert data['previous'] == {'head': HEAD, 'findings': [previous]}
@@ -576,9 +589,11 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
         assert data['focus'] == focus
     else:
         assert 'focus' not in data
-    assert len(fake_bb.calls(['thread', 'tell'])) == 1
     prior_posts = list(fake_github.posts('/issues/12/comments'))
-    response(fake_bb, current, result([previous], verdict='changes'))
+    assert settle(config, database)['reviews_completed'] == 0
+    assert fake_github.posts('/issues/12/comments') == prior_posts
+    updated = finding('missing_test') | {'id': 'F2'}
+    response(fake_bb, current, result([updated], verdict='changes'))
     assert settle(config, database)['reviews_completed'] == 1
     posts = fake_github.posts('/issues/12/comments')
     assert posts[:-1] == prior_posts
@@ -586,9 +601,37 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
     assert body.startswith(f'Nova revisão automática solicitada por @Alice.\nCommit da revisão anterior: {HEAD}.')
     assert 'Um achado anterior ausente da lista foi considerado corrigido.' in body
     tells = fake_bb.calls(['thread', 'tell'])
-    assert len(tells) == 2
-    assert json.loads(tells[-1]['stdin'].split('Achados (JSON):\n')[1]) == [previous]
+    assert updated['title'] in body and previous['title'] not in body
+    assert len(tells) == 3 and tells[-1]['args'][2] == worker['thread_id']
+    assert json.loads(tells[-1]['stdin'].split('Achados (JSON):\n')[1]) == [updated]
     assert '/revisar' not in tells[-1]['stdin']
+
+
+@pytest.mark.parametrize('unavailable', ['missing', 'error', 'archived', 'model'])
+def test_requested_review_creates_thread_when_unavailable(reading, config, database, fake_bb, run_cycle, unavailable):
+    response(fake_bb, reading)
+    settle(config, database)
+    threads = fake_bb.state()['threads']
+    previous = next(t for t in threads if t['id'] == reading['thread_id'])
+    if unavailable == 'missing':
+        threads.remove(previous)
+    elif unavailable == 'error':
+        previous['status'] = 'error'
+    elif unavailable == 'archived':
+        previous['archivedAt'] = 1
+    else:
+        config = replace(config, review=replace(config.review, model='different'))
+    fake_bb.configure(threads=threads)
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'running']
+    assert current['thread_id'] != reading['thread_id']
+    spawns = fake_bb.calls(['thread', 'spawn'])
+    assert len(spawns) == 3 and current['effect_id'] in spawns[-1]['args'][spawns[-1]['args'].index('--title') + 1]
+    assert fake_bb.calls(['thread', 'tell']) == []
 
 
 @pytest.mark.parametrize(
@@ -636,8 +679,10 @@ def test_requested_review_keeps_last_completed_after_failure(reading, config, da
     assert dispatch(config, database, clock=lambda: at)['reviews_dispatched'] == 1
     (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'running']
     assert current['previous_id'] == reading['effect_id']
-    sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
-    assert json.loads(sent.split('Dados (JSON):\n')[1])['previous'] == {'head': HEAD, 'findings': findings}
+    sent = fake_bb.calls(['thread', 'tell'])[-1]
+    assert sent['args'][2] == current['thread_id']
+    assert current['effect_id'] in sent['stdin'].splitlines()[0]
+    assert json.loads(sent['stdin'].split('Dados (JSON):\n')[1])['previous'] == {'head': HEAD, 'findings': findings}
 
 
 def test_requested_review_bounds_focus_when_saving(reading, config, database, fake_bb, run_cycle):
@@ -679,13 +724,22 @@ def test_review_command_before_delivered_commit(ready, config, database, fake_bb
     )
 
 
-def test_closed_task_archives_both_threads(reading, config, database, fake_bb):
+def test_closed_task_archives_both_threads(reading, config, database, fake_bb, run_cycle):
+    response(fake_bb, reading)
+    settle(config, database)
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')],
+        selected_config=config,
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
     cycle = sync(database, clock=lambda: CYCLE)
     assert cycle['threads_archived'] == 2
-    assert rows(database, 'read_threads')[0]['thread_archived_at'] == CYCLE.isoformat()
-    assert {c['args'][2] for c in fake_bb.calls(['thread', 'archive'])} == {'thr_test_1', 'thr_test_2'}
+    assert [(r['thread_id'], r['thread_archived_at']) for r in rows(database, 'read_threads')] == [
+        (reading['thread_id'], CYCLE.isoformat())
+    ] * 2
+    assert sorted(c['args'][2] for c in fake_bb.calls(['thread', 'archive'])) == ['thr_test_1', 'thr_test_2']
     calls = fake_bb.calls()
     assert sync(database)['threads_archived'] == 0
     dispatch(config, database, clock=lambda: CYCLE)

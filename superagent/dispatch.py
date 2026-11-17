@@ -745,6 +745,8 @@ def find_receipt(project: str, effect, api):
     if effect["kind"] == "tell":
         return bb.tell_receipt(effect["thread_id"], f"superagent-effect: {effect['id']}")
     effect_id = effect["id"]
+    if effect["kind"] == "read_spawn" and (target := json.loads(effect["payload"]).get("reuse_thread_id")):
+        return target if bb.tell_receipt(target, f"superagent-effect: {effect_id}") else None
     matches = [thread for thread in bb.threads(project) if effect_id in (thread.get("title") or "")]
     if len(matches) > 1:
         raise bb.BBError(f"Duplicidade: {len(matches)} threads contêm o id do efeito.")
