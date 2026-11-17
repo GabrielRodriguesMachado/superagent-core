@@ -176,7 +176,7 @@ def route_messages(db, config, result, calls, decide, clock):
                     (task['id'],),
                 ).fetchone()[0]
                 task['id'] = 'task:' + task['id']
-                task['state'] = 'open'
+                task['state'] = task['stage']
             context = {
                 'message': message['text'],
                 'login': message['login'],

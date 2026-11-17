@@ -51,6 +51,7 @@ O contexto contém:
   Não inclui a mensagem atual nem mensagens da pessoa que ainda aguardam sua vez na fila.
 - `open_tasks`: tarefas abertas de todos os repositórios configurados.
   Cada tarefa tem `id` (`task:ID`), `title`, `request`, `repository`, `state` e `requester`.
+  `state` recebe o estágio calculado da tarefa: `plan_pending`, `working` ou `pr_open`.
   O pedido enviado ao modelo tem até 300 caracteres, incluindo o marcador de corte.
 - `memory_index`: índice dos assuntos da memória.
 - `objects`: objeto com `get(id)` para `recall` e `search_tasks(query)` para buscar até cinco tarefas.

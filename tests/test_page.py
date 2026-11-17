@@ -1595,7 +1595,11 @@ def test_conversation_context(page_api, person_session, message_route, database)
             assert [item['text'] for item in context['recent']] == [f'alice-{n}' for n in range(90, 110)]
             assert [item['text'] for item in context['history'].previous()] == [f'alice-{n}' for n in range(70, 90)]
             assert [item['text'] for item in context['history'].previous()] == [f'alice-{n}' for n in range(50, 70)]
-            assert {item['id'] for item in context['open_tasks']} == {'task:t1', 'task:t2', 'task:t3'}
+            assert {item['id']: item['state'] for item in context['open_tasks']} == {
+                'task:t1': 'plan_pending',
+                'task:t2': 'pr_open',
+                'task:t3': 'working',
+            }
             assert all(
                 item['request'] == 'Pedido original' and item['requester'] == 'Alice' for item in context['open_tasks']
             )
@@ -1610,7 +1614,7 @@ def test_conversation_context(page_api, person_session, message_route, database)
         assert context['repository'] is None
         return {'action': 'none', 'reason': 'Sem pedido.'}
 
-    message_route(decide)
+    assert message_route(decide)['messages_failed'] == []
     assert calls == ['Agora', 'Depois']
     data = request('/api/conversation')[1]['items']
     assert len(data) == 100
