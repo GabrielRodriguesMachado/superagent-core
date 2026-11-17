@@ -94,7 +94,8 @@ def record_items(db, repositories):
     return [
         dict(row)
         for row in db.execute(
-            '''SELECT lower(conversations.repository) AS repository, conversations.number AS issue,
+            '''SELECT lower(conversations.repository) AS repository,
+                      COALESCE(conversations.number, tasks.pr_number) AS issue,
                       COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
                                 AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
                       tasks.pr_number, tasks.closed_at
