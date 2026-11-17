@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 
 export type Stage =
-  "plan_pending" | "pr_open" | "working" | "merged" | "closed";
+  "queued" | "plan_pending" | "pr_open" | "working" | "merged" | "closed";
 export type Task = {
-  id: string;
+  id: string | null;
   title: string;
   repository: string;
-  issue: number;
+  channel: "github" | "page";
+  issue: number | null;
   requester: string;
   created_at: string;
   closed_at: string | null;
@@ -28,7 +29,12 @@ export type Plan = {
   approval_state: string | null;
   approver: string | null;
 };
-export type TaskDetail = Task & { events: TaskEvent[]; plans: Plan[] };
+export type TaskDetail = Task & {
+  id: string;
+  can_act: boolean;
+  events: TaskEvent[];
+  plans: Plan[];
+};
 
 export type RecordLink = { repository: string; issue: number; title: string };
 export type RecordItem = RecordLink & {
@@ -90,30 +96,78 @@ type Reading<T> =
   | { status: "error"; code: number }
   | { status: "ready"; data: T };
 
-export function useRead<T>(url: string, onUnauthorized?: () => void) {
+export function useRead<T>(
+  url: string,
+  onUnauthorized?: () => void,
+  interval = 0,
+) {
   const [reading, setReading] = useState<Reading<T>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [refreshError, setRefreshError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    setReading({ status: "loading" });
+    let pending = false;
+    let failed = false;
+    setRefreshError(false);
+    setReading((current) =>
+      interval && current.status === "ready" ? current : { status: "loading" },
+    );
+    function fail(code: number) {
+      failed = true;
+      setRefreshError(true);
+      setReading((current) =>
+        interval && current.status === "ready"
+          ? current
+          : { status: "error", code },
+      );
+    }
     async function read() {
+      if (pending) return;
+      pending = true;
       try {
         const response = await fetch(url, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (!response.ok) {
-          setReading({ status: "error", code: response.status });
+          fail(response.status);
           if (response.status === 401) onUnauthorized?.();
           return;
         }
         const data: T = await response.json();
         if (!controller.signal.aborted) setReading({ status: "ready", data });
       } catch {
-        if (!controller.signal.aborted)
-          setReading({ status: "error", code: 0 });
+        if (!controller.signal.aborted) fail(0);
+      } finally {
+        pending = false;
       }
     }
     void read();
-    return () => controller.abort();
-  }, [url, attempt, onUnauthorized]);
-  return { reading, retry: () => setAttempt((value) => value + 1) };
+    const timer = interval
+      ? window.setInterval(() => {
+          if (document.visibilityState === "visible" && !failed) void read();
+        }, interval)
+      : undefined;
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [url, attempt, onUnauthorized, interval]);
+  return {
+    reading,
+    refreshError,
+    retry: () => setAttempt((value) => value + 1),
+  };
+}
+
+export async function post(
+  url: string,
+  body: object,
+  onUnauthorized: () => void,
+) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 401) onUnauthorized();
+  if (!response.ok) throw new Error();
 }

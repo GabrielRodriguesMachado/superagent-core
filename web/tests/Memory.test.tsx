@@ -24,6 +24,7 @@ const part: SubjectPart = {
   records: [{ repository, issue: 12, title: "Ficha do serviço" }],
 };
 const task: Task = {
+  channel: "github",
   id: "t1",
   repository,
   issue: 12,
@@ -78,6 +79,13 @@ test("Início: leituras independentes, planos, rodada, mapa e quatro fichas", as
     "/api/tasks": {
       body: [
         task,
+        {
+          ...task,
+          id: "page1",
+          title: "Plano da página",
+          channel: "page",
+          issue: null,
+        },
         { ...task, id: "t2", title: "Em trabalho", stage: "working" },
       ],
     },
@@ -111,9 +119,16 @@ test("Início: leituras independentes, planos, rodada, mapa e quatro fichas", as
   const plans = await screen.findByRole("region", {
     name: "Planos à espera de aprovação",
   });
-  expect(
-    await within(plans).findByRole("link", { name: /Plano do serviço/ }),
-  ).toHaveAttribute("href", "#/t/t1");
+  const issuePlan = await within(plans).findByRole("link", {
+    name: /Plano do serviço/,
+  });
+  expect(issuePlan).toHaveAttribute("href", "#/t/t1");
+  expect(issuePlan.querySelector("small")).toHaveTextContent(/^projeto #12$/);
+  const pagePlan = within(plans).getByRole("link", {
+    name: /Plano da página/,
+  });
+  expect(pagePlan).toHaveAttribute("href", "#/t/page1");
+  expect(pagePlan.querySelector("small")).toHaveTextContent(/^projeto · página$/);
   expect(within(plans).queryByText("Em trabalho")).not.toBeInTheDocument();
   const navigation = within(screen.getByRole("navigation"));
   expect(

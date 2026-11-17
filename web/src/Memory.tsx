@@ -92,7 +92,8 @@ export function Home({ onUnauthorized }: SessionProps) {
                   <a href={taskLink(task)}>
                     {task.title}
                     <small>
-                      <Repository name={task.repository} /> #{task.issue}
+                      <Repository name={task.repository} />{" "}
+                      {task.channel === "page" ? "· página" : `#${task.issue}`}
                     </small>
                   </a>
                 </li>

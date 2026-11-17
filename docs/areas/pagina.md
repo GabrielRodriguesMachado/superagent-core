@@ -4,7 +4,8 @@ O servidor identifica pessoas pela conta do GitHub e mantém sessões locais no 
 `allowed_authors` é a única lista de pessoas autorizadas. A comparação dos logins ignora maiúsculas.
 A API permite ler tarefas, conversas e memória, criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
 Também permite corrigir partes existentes da memória.
-O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca, somente para leitura.
+O front em `/app/` oferece entrada, início, tarefas, fios, assuntos, versões, fichas e busca.
+Permite criar pedidos, escrever no fio, aprovar planos e encerrar tarefas do canal `page`.
 
 ## Canal nativo
 
@@ -14,7 +15,7 @@ Ambos têm o login da sessão como autor e são criados pelas rotas de escrita d
 Planos e respostas destinados ao fio ficam no núcleo, com efeito persistido, recibo local e deduplicação por efeito.
 O comando `approve` e a rota de aprovação podem aprovar o plano; `/aprovar` no fio é uma mensagem comum.
 O PR permanece no GitHub, sem `Closes #N`, e encerra a tarefa quando sofre merge ou fechamento.
-Não há telas para escrever pedidos ou agir nas tarefas, acompanhamento de tarefas ou triagem de mensagens pelo router.
+Não há acompanhamento de tarefas ou triagem de mensagens pelo router.
 Fichas e busca de memória de tarefas `page` não estão disponíveis.
 
 ## Configuração
@@ -302,25 +303,43 @@ A barra mostra o login e “Sair”, que chama `POST /auth/logout`. A interface 
 
 Antes de mostrar dados, o front consulta `/api/me`. Com 401, mostra somente “Entrar com o GitHub”, ligado a `/auth/login`.
 Com 404 nessa consulta, mostra “A entrada de pessoas não está configurada neste núcleo.”
-Qualquer leitura com 401 volta à entrada. Durante leituras, aparece “Carregando…”.
-Nas falhas, aparece “Não foi possível ler os dados.” e “Tentar de novo”. O botão repete a leitura, sem repetição automática.
+Qualquer leitura ou escrita com 401 volta à entrada. Durante leituras iniciais, aparece “Carregando…”.
+Nas falhas, aparece “Não foi possível ler os dados.” e “Tentar de novo”. O botão repete a leitura.
+Uma falha interrompe a releitura periódica até a repetição manual.
 
 ### Tarefas e fio
 
 A lista consulta `/api/tasks` e separa “Abertas” e “Concluídas”, com contagens.
-Os estados são “plano à espera de aprovação”, “PR aberto”, “em andamento”, “entrou no código” e “encerrada sem merge”.
+Os estados são “na fila”, “plano à espera de aprovação”, “PR aberto”, “em andamento”, “entrou no código” e “encerrada sem merge”.
+Pedidos “na fila” ainda não têm tarefa e não oferecem link para um fio.
 Planos pendentes vêm primeiro nas abertas. A ordem inicial dos demais itens segue a criação mais recente.
 No desktop, os cabeçalhos ordenam Tarefa, Estado, Repositório, Pedida por e Criada, preservando a prioridade dos planos pendentes.
 Abaixo de 900 px, as tarefas aparecem em lista.
 Na lista, tabela e fio, o repositório mostra somente o nome, em fonte mono; o atributo `title` contém o nome completo.
 As datas usam o horário local no formato `16 nov, 20:17`.
 
+No topo de Tarefas, a caixa de pedido tem borda arredondada e cresce com o texto até 240 px.
+O seletor de repositório, preenchido por `GET /api/repositories`, fica ao lado do botão de envio, dentro da caixa.
+Sem repositório, com texto vazio ou somente espaços, ou acima de 10.000 caracteres, o envio fica desabilitado.
+Enter envia; Shift+Enter quebra a linha. O pedido usa `POST /api/requests`, com `repository` e `body`.
+Durante o envio, os campos ficam desabilitados e o botão mostra “Enviando…”.
+Após sucesso, a caixa esvazia e a lista é relida na aba Abertas, incluindo os pedidos “na fila”.
+Quando o núcleo cria a tarefa, ela substitui o pedido na fila.
+Em falhas, a caixa preserva o texto e mostra “Não foi possível enviar.” e “Tentar de novo”.
+Nenhuma escrita é repetida automaticamente.
+
+A lista e o fio mostram a origem “página” ou “issue”.
+Tarefas `page` não mostram número nem link de issue; quando têm PR, mostram o link dele.
+Com a aba visível, a lista e o fio aberto releem os dados a cada 15 segundos.
+A releitura mantém o conteúdo montado, o texto digitado e a rolagem, sem mostrar carregamento sobre os dados existentes.
+Em falhas de releitura, os dados e o rascunho continuam visíveis junto ao aviso de leitura.
+
 O fio consulta `/api/tasks/<id>` e mostra os metadados e links da issue e do PR, quando existir.
 Os eventos seguem a ordem da API. Mensagens da pessoa conectada ficam à direita, com fundo; as demais ficam à esquerda, com autor.
 Eventos `ci_failure` e `pr_conflict` aparecem como linhas curtas.
 Somente eventos com `plan_approval` verdadeiro aparecem como “plano aprovado por LOGIN”, tanto na issue quanto no PR.
 Um `/aprovar` não aceito pelo núcleo permanece como mensagem comum. O front não interpreta o comando.
-Se o primeiro evento tiver tipo `issue`, aparece como seção “Pedido”, na largura toda e sem fundo.
+Se o primeiro evento tiver tipo `issue` ou `page_request`, aparece como seção “Pedido”, na largura toda e sem fundo.
 O pedido começa recolhido em cerca de 12 linhas; “Mostrar tudo” expande o documento e “Mostrar menos” o recolhe.
 
 Um corpo iniciado por `Plano — revisão N` cede sua posição à caixa da revisão N, com o texto de `plans`.
@@ -328,6 +347,21 @@ Cada revisão aparece uma vez, com seu número. O aprovador aparece somente quan
 Revisões sem comentário correspondente aparecem após os eventos, na ordem fornecida pela API, sem data inventada.
 Os corpos dos eventos e planos usam Markdown com GFM, com títulos de até 16 px.
 Comentários HTML, incluindo marcas internas de efeitos, são removidos antes da renderização. O restante do HTML permanece como texto, sem execução.
+
+No fio de uma tarefa `page` com `can_act` verdadeiro, a caixa de mensagem aparece embaixo, sem seletor de repositório.
+Ela envia `body` para `POST /api/tasks/<id>/messages` e relê o fio após sucesso.
+Os estados de envio, a limpeza da caixa, os atalhos e a preservação do texto em falhas seguem a caixa de pedido.
+
+Quando o estágio é `plan_pending` e `can_act` é verdadeiro, a revisão mais recente não aprovada oferece “Aprovar”.
+O botão chama `POST /api/tasks/<id>/plans/<revisão>/approve` e relê o fio para mostrar “aprovado por LOGIN”.
+Revisões antigas ou já aprovadas não oferecem o botão. Em falhas, a tela avisa e mantém a ação disponível.
+
+“Encerrar tarefa” pede confirmação e avisa: “O PR, se existir, continua aberto no GitHub.”
+Confirmar chama `POST /api/tasks/<id>/close` e relê o fio para mostrar a tarefa encerrada, sem os controles de ação.
+Cancelar não envia requisição. Em falhas, a tela avisa e mantém a confirmação disponível.
+
+Tarefas do canal `github` não oferecem caixa de mensagem nem botões de ação.
+O fio mostra “Esta tarefa nasceu numa issue. Responda no GitHub.”, com o link da issue.
 
 ### Início
 
@@ -449,5 +483,6 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `tests/test_page.py`: leituras, autorização, isolamento, escritas da página e despertar do laço.
 - `web/src/`: telas, leituras da API, navegação e estilos.
 - `web/tests/App.test.tsx`: entrada, lista, fio e falha de leitura.
+- `web/tests/Actions.test.tsx`: pedido, mensagem no fio, aprovação, encerramento e releitura, com respostas simuladas.
 - `web/tests/Memory.test.tsx`: início, assuntos, parte e versões, fichas e busca, com respostas simuladas.
 - `tests/test_web.py`: arquivos públicos, tipos de conteúdo e limites do diretório.

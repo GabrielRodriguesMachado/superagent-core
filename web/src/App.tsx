@@ -3,6 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   useRead,
+  post,
   type Plan,
   type Stage,
   type Task,
@@ -11,8 +12,10 @@ import {
 
 import { date, Repository, taskLink, ReadError } from "./presentation";
 import { Home, Subjects, Part, Records, RecordPage, Search } from "./Memory";
+import { MessageBox } from "./MessageBox";
 
 const labels: Record<Stage, string> = {
+  queued: "na fila",
   plan_pending: "plano à espera de aprovação",
   pr_open: "PR aberto",
   working: "em andamento",
@@ -33,7 +36,15 @@ function Body({ text }: { text: string }) {
   );
 }
 
-function PlanBox({ plan }: { plan: Plan }) {
+function PlanBox({
+  plan,
+  onApprove,
+  pending,
+}: {
+  plan: Plan;
+  onApprove?: () => void;
+  pending: boolean;
+}) {
   return (
     <section className="plan" aria-label={`Plano — revisão ${plan.revision}`}>
       <header>
@@ -43,6 +54,17 @@ function PlanBox({ plan }: { plan: Plan }) {
       <Body text={plan.plan} />
       {plan.approval_state === "accepted" && plan.approver && (
         <footer>aprovado por {plan.approver}</footer>
+      )}
+      {onApprove && (
+        <footer>
+          <button
+            className="button primary"
+            disabled={pending}
+            onClick={onApprove}
+          >
+            Aprovar
+          </button>
+        </footer>
       )}
     </section>
   );
@@ -58,15 +80,53 @@ function Thread({
   onUnauthorized: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { reading, retry } = useRead<TaskDetail>(
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const { reading, retry, refreshError } = useRead<TaskDetail>(
     `/api/tasks/${id}`,
     onUnauthorized,
+    15_000,
   );
+  async function act(action: string) {
+    if (pending) return;
+    setPending(true);
+    setActionError(null);
+    try {
+      await post(`/api/tasks/${id}/${action}`, {}, onUnauthorized);
+      retry();
+    } catch {
+      setActionError(
+        action === "close"
+          ? "Não foi possível encerrar a tarefa."
+          : "Não foi possível aprovar o plano.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
   if (reading.status === "loading") return <p role="status">Carregando…</p>;
   if (reading.status === "error") return <ReadError retry={retry} />;
   const task = reading.data;
   const github = `https://github.com/${task.repository}`;
   const shownPlans = new Set<number>();
+  const latestRevision = Math.max(...task.plans.map((plan) => plan.revision));
+  function planBox(plan: Plan) {
+    return (
+      <PlanBox
+        key={`plan-${plan.revision}`}
+        plan={plan}
+        pending={pending}
+        onApprove={
+          task.can_act &&
+          task.stage === "plan_pending" &&
+          plan.revision === latestRevision
+            ? () => void act(`plans/${plan.revision}/approve`)
+            : undefined
+        }
+      />
+    );
+  }
   return (
     <>
       <a className="back" href="#/tarefas">
@@ -81,23 +141,39 @@ function Thread({
         </dd>
         <dt>Pedida por</dt>
         <dd>{task.requester}</dd>
-        <dt>GitHub</dt>
-        <dd>
-          <a href={`${github}/issues/${task.issue}`}>Issue #{task.issue}</a>
-          {task.pr_number !== null && (
-            <>
-              {" "}
-              ·{" "}
-              <a href={`${github}/pull/${task.pr_number}`}>
-                PR #{task.pr_number}
-              </a>
-            </>
-          )}
-        </dd>
+        <dt>Origem</dt>
+        <dd>{task.channel === "page" ? "página" : "issue"}</dd>
+        {(task.channel === "github" || task.pr_number !== null) && (
+          <>
+            <dt>GitHub</dt>
+            <dd>
+              {task.channel === "github" && (
+                <a href={`${github}/issues/${task.issue}`}>
+                  Issue #{task.issue}
+                </a>
+              )}
+              {task.channel === "github" && task.pr_number !== null && " · "}
+              {task.pr_number !== null && (
+                <a href={`${github}/pull/${task.pr_number}`}>
+                  PR #{task.pr_number}
+                </a>
+              )}
+            </dd>
+          </>
+        )}
       </dl>
+      {task.channel === "github" && (
+        <p>
+          Esta tarefa nasceu numa issue. Responda no GitHub.{" "}
+          <a href={`${github}/issues/${task.issue}`}>Abrir issue</a>
+        </p>
+      )}
       <div className="thread">
         {task.events.map((event, index) => {
-          if (index === 0 && event.kind === "issue") {
+          if (
+            index === 0 &&
+            (event.kind === "issue" || event.kind === "page_request")
+          ) {
             return (
               <section className="request" aria-label="Pedido" key={index}>
                 <h2>Pedido</h2>
@@ -130,7 +206,7 @@ function Thread({
             const plan = task.plans.find((item) => item.revision === revision);
             if (!plan || shownPlans.has(revision)) return null;
             shownPlans.add(revision);
-            return <PlanBox key={`plan-${revision}`} plan={plan} />;
+            return planBox(plan);
           }
           const approval = event.plan_approval;
           if (
@@ -170,10 +246,51 @@ function Thread({
         })}
         {task.plans
           .filter((plan) => !shownPlans.has(plan.revision))
-          .map((plan) => (
-            <PlanBox key={`plan-${plan.revision}`} plan={plan} />
-          ))}
+          .map(planBox)}
       </div>
+      {actionError && <p role="alert">{actionError}</p>}
+      {task.can_act && (
+        <>
+          <MessageBox
+            url={`/api/tasks/${id}/messages`}
+            onSent={retry}
+            onUnauthorized={onUnauthorized}
+          />
+          {confirmClose ? (
+            <section aria-label="Confirmar encerramento">
+              <p>
+                Encerrar esta tarefa? O PR, se existir, continua aberto no
+                GitHub.
+              </p>
+              <div className="task-actions">
+                <button
+                  className="button"
+                  disabled={pending}
+                  onClick={() => void act("close")}
+                >
+                  Confirmar encerramento
+                </button>
+                <button
+                  className="button"
+                  disabled={pending}
+                  onClick={() => setConfirmClose(false)}
+                >
+                  Cancelar
+                </button>
+              </div>
+            </section>
+          ) : (
+            <button
+              className="button"
+              disabled={pending}
+              onClick={() => setConfirmClose(true)}
+            >
+              Encerrar tarefa
+            </button>
+          )}
+        </>
+      )}
+      {refreshError && <ReadError retry={retry} />}
     </>
   );
 }
@@ -188,7 +305,11 @@ const columns: [SortKey, string][] = [
 ];
 
 function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
-  const { reading, retry } = useRead<Task[]>("/api/tasks", onUnauthorized);
+  const { reading, retry, refreshError } = useRead<Task[]>(
+    "/api/tasks",
+    onUnauthorized,
+    15_000,
+  );
   const [closed, setClosed] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; direction: number }>({
     key: "created_at",
@@ -219,6 +340,13 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
   return (
     <>
       <h1>Tarefas</h1>
+      <RequestBox
+        onUnauthorized={onUnauthorized}
+        onSent={() => {
+          setClosed(false);
+          retry();
+        }}
+      />
       <div className="filters" role="tablist" aria-label="Estado das tarefas">
         <button
           role="tab"
@@ -265,14 +393,18 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
           </tr>
         </thead>
         <tbody>
-          {tasks.map((task) => (
-            <tr key={task.id}>
+          {tasks.map((task, index) => (
+            <tr key={task.id ?? `queued-${index}`}>
               <td>
-                <a className="task-title" href={taskLink(task)}>
-                  {task.title}
-                </a>
+                {task.stage === "queued" ? (
+                  <span className="task-title">{task.title}</span>
+                ) : (
+                  <a className="task-title" href={taskLink(task)}>
+                    {task.title}
+                  </a>
+                )}
                 <small>
-                  <Repository name={task.repository} /> #{task.issue}
+                  <TaskOrigin task={task} />
                 </small>
               </td>
               <td>
@@ -290,18 +422,24 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
         </tbody>
       </table>
       <ul className="tasks-list" aria-label="Tarefas">
-        {tasks.map((task) => (
-          <li key={task.id}>
-            <a href={taskLink(task)}>
-              <strong>{task.title}</strong>
+        {tasks.map((task, index) => (
+          <li key={task.id ?? `queued-${index}`}>
+            <div className="task-summary">
+              {task.stage === "queued" ? (
+                <strong>{task.title}</strong>
+              ) : (
+                <a href={taskLink(task)}>
+                  <strong>{task.title}</strong>
+                </a>
+              )}
               <Status stage={task.stage} />
               <small>
-                <Repository name={task.repository} /> #{task.issue}
+                <TaskOrigin task={task} />
               </small>
               <small>
                 Pedida por {task.requester} · {date(task.created_at)}
               </small>
-            </a>
+            </div>
           </li>
         ))}
       </ul>
@@ -310,6 +448,52 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
           Nenhuma tarefa {closed ? "concluída" : "aberta"}.
         </p>
       )}
+      {refreshError && <ReadError retry={retry} />}
+    </>
+  );
+}
+
+function TaskOrigin({ task }: { task: Task }) {
+  return (
+    <>
+      <Repository name={task.repository} /> ·{" "}
+      {task.channel === "page" ? "página" : `issue #${task.issue}`}
+      {task.channel === "page" && task.pr_number !== null && (
+        <>
+          {" "}
+          ·{" "}
+          <a
+            href={`https://github.com/${task.repository}/pull/${task.pr_number}`}
+          >
+            PR #{task.pr_number}
+          </a>
+        </>
+      )}
+    </>
+  );
+}
+
+function RequestBox({
+  onUnauthorized,
+  onSent,
+}: {
+  onUnauthorized: () => void;
+  onSent: () => void;
+}) {
+  const { reading, retry } = useRead<string[]>(
+    "/api/repositories",
+    onUnauthorized,
+  );
+  return (
+    <>
+      <MessageBox
+        url="/api/requests"
+        repositories={reading.status === "ready" ? reading.data : []}
+        onSent={onSent}
+        onUnauthorized={onUnauthorized}
+      />
+      {reading.status === "loading" && <p role="status">Carregando…</p>}
+      {reading.status === "error" && <ReadError retry={retry} />}
     </>
   );
 }
