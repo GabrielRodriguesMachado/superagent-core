@@ -165,9 +165,6 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command[:3] == ["git", "checkout", "--detach"]:
             behavior = state.get("checkout", {})
             output = ""
-            if not behavior:
-                state.setdefault("commits", {})[args[3]] = command[3]
-                state_path.write_text(json.dumps(state))
         elif command[:3] == ["git", "merge", "--ff-only"]:
             behavior = state.get("fast_forward", {})
             output = ""

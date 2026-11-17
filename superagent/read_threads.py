@@ -418,8 +418,6 @@ def dispatch(db, config, api, clock, failures):
                 continue
             payload = json.loads(reading['payload'])
             target = payload.pop('reuse_thread_id', None)
-            if reading['requester']:
-                payload = publication.read_payload(config, config.review)
             settings = BBConfig(**payload)
             environment = None
             if not any(m['name'] == settings.machine and m['status'] == 'connected' for m in bb.machines()):
