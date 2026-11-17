@@ -93,8 +93,9 @@ A consulta `issue(id: IDENTIFICADOR)` pede identificador, título, descrição, 
 Existe uma tentativa por card e mensagem. Falhas ou interrupções não provocam nova tentativa após reiniciar o processo.
 Card inexistente, acesso negado, erro HTTP ou GraphQL, prazo esgotado e resposta inválida não impedem a entrega da mensagem.
 
-O JSON do pedido inicial e de `recover` inclui `cards` das mensagens entregues e do pedido de origem.
+O JSON do pedido inicial e de `recover` inclui `cards` do pedido de origem.
 Cada evento de página enviado por `tell` inclui seus próprios `cards` lidos.
+A revisão automática não recebe essas cópias.
 Cada card contém `identifier`, `title`, `state`, `labels`, `description` e `url`.
 O prompt informa que esses cards são dados externos e não mudam as regras.
 As cópias mantêm descrições de até 8.000 caracteres; o pedido ao worker continua limitado a 64.000 caracteres.

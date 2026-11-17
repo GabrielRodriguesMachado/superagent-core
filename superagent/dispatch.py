@@ -362,9 +362,6 @@ def worker_request(db, task_id, config, *, through_latest=False):
             # Um caractere pode ocupar seis posições quando escapado no JSON.
             cut = (excess + 5) // 6 + (0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT))
             event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
-        cards = linear.cards(db, trigger_id=row['identity'])
-        if cards:
-            event['cards'] = cards
         events.append(event)
     return events
 
@@ -402,7 +399,9 @@ def shrink_cards(cards):
         cards.pop()
 
 
-def worker_prompt(effect, permission_mode: str, events, network: bool, related, memory=(), memory_index=()) -> str:
+def worker_prompt(
+    effect, permission_mode: str, events, network: bool, related, memory=(), memory_index=(), *, cards=()
+) -> str:
     approval_instruction = (
         "Apresente um plano antes de alterar qualquer arquivo.\n"
         "Depois da aprovação do plano, implemente o plano e faça commit na branch atual.\n" + PLAN_AUTHORIZATION
@@ -443,8 +442,6 @@ def worker_prompt(effect, permission_mode: str, events, network: bool, related, 
         else ""
     )
     data_header = "\nDados do pedido (JSON):\n"
-    cards = [card.copy() for event in events for card in event.get('cards', [])]
-    events = [{key: value for key, value in event.items() if key != 'cards'} for event in events]
     if cards:
         rules += linear.WORKER_RULE
     origin = next(event for event in events if event["origin"])
@@ -512,7 +509,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         failures = publication.create_deliveries(db, api)
         pending = db.execute(
             """
-            SELECT effects.*, tasks.thread_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
+            SELECT effects.*, tasks.thread_id, tasks.trigger_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
             FROM effects JOIN tasks ON tasks.id = effects.task_id
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id
@@ -622,6 +619,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                             ),
                             worker_memory(db, effect, config.repository_names),
                             worker_memory_index(db, config.repository_names),
+                            cards=linear.cards(db, trigger_id=effect['trigger_id']),
                         ),
                         base_branch=base_branch,
                         permission_mode=permission_mode,
@@ -776,6 +774,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
             related_tasks(db, task_id, task["repository"], related_query(task["title"], task["body"])),
             worker_memory(db, task, config.repository_names),
             worker_memory_index(db, config.repository_names),
+            cards=linear.cards(db, trigger_id=task['trigger_id']),
         )
         now = datetime.now(UTC).isoformat()
         with db:

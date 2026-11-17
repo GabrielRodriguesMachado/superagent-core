@@ -54,12 +54,9 @@ def read_cards(db, text, *, message_id=None, trigger_id=None):
             card['description'] = issue['description'] if issue['description'] is not None else ''
             card['state'] = issue['state']['name']
             labels = [node['name'] for node in issue['labels']['nodes']]
-            if card['identifier'] != identifier or not all(
-                isinstance(value, str) for value in (*card.values(), *labels)
-            ):
+            if not all(isinstance(value, str) for value in (*card.values(), *labels)):
                 continue
-            card = {name: value.replace(key, '[credencial removida]') for name, value in card.items()}
-            card['labels'] = [label.replace(key, '[credencial removida]') for label in labels]
+            card['labels'] = labels
             card['description'] = bounded_text(card['description'], 8000)
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             continue

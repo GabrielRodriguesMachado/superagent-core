@@ -1742,6 +1742,7 @@ def test_remove_removed_part(page_api, database):
 def test_linear_message(page_api, message_route, database, fake_linear, monkeypatch):
     _, request = page_api
     fake_linear.description = 'x' * 3000
+    fake_linear.identifiers['CORE-123'] = 'NEXT-456'
     assert (
         request(
             '/api/conversation/messages',
@@ -1780,12 +1781,12 @@ def test_linear_message(page_api, message_route, database, fake_linear, monkeypa
     (snapshot,) = rows(database, 'linear_cards')
     card = json.loads(snapshot['data'])
     assert card == {
-        'identifier': 'CORE-123',
+        'identifier': 'NEXT-456',
         'title': 'Exportar tarefas',
         'description': 'x' * 3000,
         'state': 'Todo',
         'labels': ['core'],
-        'url': 'https://linear.app/equipe/issue/CORE-123/exportar',
+        'url': 'https://linear.app/equipe/issue/NEXT-456/exportar',
     }
     assert snapshot['message_id'] == rows(database, 'conversation_messages')[0]['id']
     assert datetime.fromisoformat(snapshot['read_at']).tzinfo is not None
@@ -1805,7 +1806,7 @@ def test_linear_message(page_api, message_route, database, fake_linear, monkeypa
     assert len(fake_linear.calls) == 1
 
 
-def test_linear_new(page_api, message_route, database, config, fake_bb, fake_linear):
+def test_linear_new(page_api, message_route, database, config, fake_bb, fake_linear, monkeypatch):
     _, request = page_api
     assert (
         request(
@@ -1838,6 +1839,32 @@ def test_linear_new(page_api, message_route, database, config, fake_bb, fake_lin
         )
         assert len(call['stdin']) <= 64000
     assert len(rows(database, 'linear_cards')) == 3
+
+    from superagent import read_threads
+    from superagent.dispatch import recover
+
+    tasks = [task for task in rows(database, 'tasks') if task['trigger_id'].startswith('page:')]
+    assert len(tasks) == 2
+    for task in tasks:
+        reading = {
+            'task_id': task['id'],
+            'pr_number': 10,
+            'commit_sha': 'a' * 40,
+            'previous_id': None,
+            'focus': None,
+        }
+        with closing(connect(database)) as db:
+            review = read_threads.prompt(db, reading, config, 'origin/main')
+            with monkeypatch.context() as disabled:
+                disabled.delenv('SUPERAGENT_LINEAR_API_KEY')
+                assert read_threads.prompt(db, reading, config, 'origin/main') == review
+        assert '"cards"' not in review
+        fake_bb.configure(thread_status='error')
+        effect = recover(config, database, task['id'], 'alice')
+        prompt = json.loads(effect['payload'])['message']
+        data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
+        assert data['cards'][0]['identifier'] == 'CORE-123'
+    assert len(fake_linear.calls) == 1
 
 
 @pytest.mark.parametrize('page_task', ['page', 'github'], indirect=True)
@@ -1965,8 +1992,6 @@ def test_linear_secret(page_api, message_route, database, config, fake_bb, fake_
     import httpx
 
     _, request = page_api
-    fake_linear.title = 'Título ' + fake_linear.key
-    fake_linear.description = 'Descrição ' + fake_linear.key
     fake_linear.failures['CORE-2'] = httpx.ReadTimeout(fake_linear.key)
     body = 'Leia https://linear.app/equipe/issue/CORE-1 https://linear.app/equipe/issue/CORE-2'
     assert request('/api/conversation/messages', method='POST', data={'body': body})[0] == 201
@@ -1982,12 +2007,11 @@ def test_linear_secret(page_api, message_route, database, config, fake_bb, fake_
     result = message_route(decide)
     result.update(dispatch(config, database))
     assert len(fake_linear.calls) == 2 and result['messages_failed'] == result['tasks_failed'] == []
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     with closing(connect(database)) as db:
         dump = '\n'.join(db.iterdump())
     captured = capsys.readouterr()
-    assert fake_linear.key not in dump + str(result) + captured.out + captured.err + caplog.text + str(
-        fake_bb.calls([])
-    )
+    assert fake_linear.key not in dump + str(result) + captured.out + captured.err + caplog.text + str(fake_bb.calls())
 
 
 def test_linear_reads(page_api, message_route, database, config, fake_linear):

@@ -11,6 +11,7 @@ class FakeLinear:
         self.description = 'Descrição do card.'
         self.title = 'Exportar tarefas'
         self.failures = {}
+        self.identifiers = {}
 
     def respond(self, request):
         assert str(request.url) == 'https://api.linear.app/graphql'
@@ -27,6 +28,7 @@ class FakeLinear:
             raise failure
         if failure is not None:
             return httpx.Response(failure, json={'data': {'issue': None}}, request=request)
+        identifier = self.identifiers.get(identifier, identifier)
         return httpx.Response(
             200,
             json={
