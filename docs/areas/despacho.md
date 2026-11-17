@@ -178,7 +178,7 @@ Enquanto o turno iniciado por um `tell_plan` estiver ativo, o núcleo usa `--mod
 A captura da revisão por interação mantém essa regra até `turn/completed`.
 Assim, um lote do PR aguarda seu próprio turno e recebe resposta depois do plano.
 Fora desse intervalo, os envios diretos usam `--mode auto`.
-Em um PR assumido com `before_code`, enquanto a revisão mais recente do plano não estiver aceita, os avisos automáticos ficam pendentes.
+Em toda tarefa `before_code`, os avisos automáticos ficam pendentes até o aceite da revisão mais recente do plano.
 Isso vale para `ci_failure`, `pr_conflict` e `pr_branch_advanced`. Se só houver esses avisos, o núcleo não cria um `tell`.
 Se também houver comentários, revisões ou comentários em linha de pessoas, o núcleo envia apenas esses eventos e pede plano revisado.
 Nos demais lotes de `before_code`, um evento da origem ou a falta de plano atual aceito exige plano revisado antes de alterar arquivos.

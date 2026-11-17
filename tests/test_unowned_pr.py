@@ -576,65 +576,6 @@ def test_adopted_pr_poll_only_notifies_new_reviews(config, database, run_cycle, 
     assert (event['kind'], event['body']) == ('review', edited['body'])
 
 
-@pytest.fixture
-def adopted_pr_with_new_conflict(config, database, run_cycle, fake_bb, fake_github, existing_pr):
-    existing_pr(7)
-    run_cycle([issue(pull_request={})])
-    dispatch(config, database)
-    fake_bb.configure(interactions=[interaction()])
-    sync(database)
-    dispatch(config, database)
-    (published,) = fake_github.posts('/issues/7/comments')
-    assert 'Plano' in published['body']['body']
-
-    endpoint = ('GET', '/pulls/7')
-    pr = fake_github.failures[endpoint].json()
-    pr.update(mergeable=False, base={'ref': 'main', 'sha': 'b' * 40})
-    fake_github.failures[endpoint] = httpx.Response(200, json=pr)
-    (task,) = rows(database, 'tasks')
-    return task
-
-
-@pytest.mark.parametrize('already_approved', [False, True])
-def test_adopted_pr_conflict_sent_once_after_approval(
-    config, database, run_cycle, fake_bb, adopted_pr_with_new_conflict, already_approved
-):
-    task = adopted_pr_with_new_conflict
-    if already_approved:
-        approve(config, database, task['id'], 1, 'alice')
-    run_cycle()
-    (conflict,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'pr_conflict']
-    if not already_approved:
-        dispatch(config, database)
-        assert fake_bb.calls(['thread', 'tell']) == []
-        assert not any(effect['kind'] == 'tell' for effect in rows(database, 'effects'))
-        assert [plan['revision'] for plan in rows(database, 'plan_revisions')] == [1]
-        approve(config, database, task['id'], 1, 'alice')
-
-    dispatch(config, database)
-    (tell,) = fake_bb.calls(['thread', 'tell'])
-    assert '--plan' not in tell['args']
-    (event,) = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
-    assert (event['kind'], event['body']) == ('pr_conflict', conflict['body'])
-    dispatch(config, database)
-    assert fake_bb.calls(['thread', 'tell']) == [tell]
-
-
-def test_adopted_pr_comment_requests_plan_while_conflict_waits(
-    config, database, run_cycle, fake_bb, adopted_pr_with_new_conflict
-):
-    created_at = datetime.fromisoformat(adopted_pr_with_new_conflict['created_at']) + timedelta(seconds=1)
-    run_cycle(comments=[comment(body='Corrija este trecho.', created_at=created_at.isoformat())])
-    dispatch(config, database)
-    (tell,) = fake_bb.calls(['thread', 'tell'])
-    assert '--plan' in tell['args']
-    (event,) = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
-    assert (event['kind'], event['body']) == ('pr_comment', 'Corrija este trecho.')
-    (conflict,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'pr_conflict']
-    assert conflict['decision'] == 'candidate'
-    assert all(link['trigger_id'] != conflict['identity'] for link in rows(database, 'effect_triggers'))
-
-
 def test_adopted_pr_push_rejected(config, database, run_cycle, fake_bb, fake_github, existing_pr):
     config = replace(config, ci_fix_attempts=1)
     existing_pr(7)

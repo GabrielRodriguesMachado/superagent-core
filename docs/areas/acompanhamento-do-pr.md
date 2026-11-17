@@ -108,7 +108,7 @@ O núcleo usa o push normal na entrega seguinte.
 
 ### Limite de tentativas de correção
 
-Em um PR assumido com `before_code`, os três avisos de correção aguardam o aceite da revisão mais recente do plano.
+Em toda tarefa `before_code`, os três avisos de correção aguardam o aceite da revisão mais recente do plano.
 Durante a espera, os avisos não reservam tentativa.
 Após o aceite, se houver tentativa disponível, o despacho envia o aviso por `tell` direto, sem `--plan`.
 Em `at_pr`, o despacho aplica o limite assim que recebe os avisos.

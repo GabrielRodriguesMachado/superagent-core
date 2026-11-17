@@ -141,8 +141,7 @@ def create_tells(db, ci_fix_attempts: int, repository: str):
         db.execute("BEGIN IMMEDIATE")
         tasks = db.execute(
             """
-            SELECT tasks.*, effects.machine, effects.payload IS NOT NULL AS adopted_pr
-            FROM tasks JOIN effects ON effects.task_id = tasks.id
+            SELECT tasks.*, effects.machine FROM tasks JOIN effects ON effects.task_id = tasks.id
             JOIN conversations ON conversations.url = tasks.conversation_url
             WHERE lower(conversations.repository) = ?
             AND tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL AND effects.kind = 'spawn' ORDER BY tasks.rowid
@@ -170,7 +169,7 @@ def create_tells(db, ci_fix_attempts: int, repository: str):
                 for trigger in triggers
                 if trigger["kind"] in ("ci_failure", "pr_conflict", "pr_branch_advanced")
             ]
-            if ci and task["adopted_pr"] and task["approval"] == "before_code" and not plan_accepted:
+            if ci and task["approval"] == "before_code" and not plan_accepted:
                 triggers = [trigger for trigger in triggers if trigger not in ci]
             elif ci:
                 attempts, accepted = db.execute(
