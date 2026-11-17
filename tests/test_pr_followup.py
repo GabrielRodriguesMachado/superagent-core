@@ -1265,6 +1265,58 @@ def conflicting_pr(**changes):
     }
 
 
+@pytest.fixture
+def pending_plan_with_conflict(delivered, database, fake_bb, fake_github, feed):
+    fake_bb.configure(interactions=[interaction('plan-2')])
+    assert sync(database)['revisions_created'] == 1
+    dispatch(delivered, database)
+    assert any('Plano — revisão 2' in post['body']['body'] for post in fake_github.posts('/issues/7/comments'))
+    feed.states[12] = conflicting_pr()
+
+
+def test_conflict_waits_and_is_sent_once_after_approval(delivered, database, poll, fake_bb, pending_plan_with_conflict):
+    poll()
+    (conflict,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'pr_conflict']
+    dispatch(delivered, database)
+    assert fake_bb.calls(['thread', 'tell']) == []
+    assert effects(database, 'tell') == []
+    assert {plan['revision'] for plan in rows(database, 'plan_revisions')} == {1, 2}
+
+    approve(delivered, database, conflict['task_id'], 2, 'alice')
+    dispatch(delivered, database)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert '--plan' not in tell['args']
+    (event,) = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert (event['kind'], event['body']) == ('pr_conflict', conflict['body'])
+    dispatch(delivered, database)
+    assert fake_bb.calls(['thread', 'tell']) == [tell]
+
+
+def test_comment_requests_plan_while_conflict_waits(
+    delivered, database, poll, feed, fake_bb, pending_plan_with_conflict
+):
+    feed.comments = [pr_comment()]
+    poll()
+    dispatch(delivered, database)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert '--plan' in tell['args']
+    (event,) = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert (event['kind'], event['body']) == ('pr_comment', feed.comments[0]['body'])
+    (conflict,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'pr_conflict']
+    assert conflict['decision'] == 'candidate'
+    assert all(link['trigger_id'] != conflict['identity'] for link in rows(database, 'effect_triggers'))
+
+
+def test_conflict_with_accepted_plan_is_sent_directly(delivered, database, poll, feed, fake_bb):
+    feed.states[12] = conflicting_pr()
+    poll()
+    dispatch(delivered, database)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert '--plan' not in tell['args']
+    (event,) = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
+    assert event['kind'] == 'pr_conflict'
+
+
 def fetches(fake_bb):
     return [call for call in fake_bb.calls(['terminal', 'run']) if call['args'][-3:] == ['git', 'fetch', 'origin']]
 
