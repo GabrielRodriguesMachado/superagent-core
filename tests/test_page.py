@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 from conftest import comment, rows
-from helpers import UNRECORDED_WORKER, drop_worker_columns, issue
+from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, issue
 from test_message_plans import finish
 
 from superagent import cli, store
@@ -773,6 +773,8 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
                     assert row.pop('written_at') is None
             if table == 'tasks':
                 expected = [row | UNRECORDED_WORKER for row in expected]
+            if table in ('tasks', 'read_threads'):
+                expected = [row | UNRECORDED_TOKENS for row in expected]
             assert actual == expected
     assert request(PART_PATH, method='PUT', data=EDIT)[0] == 200
     status, versions = request(PART_PATH + '/versions')
@@ -1298,6 +1300,8 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
             for record in records:
                 if table == 'tasks':
                     record = {key: value for key, value in record.items() if key not in UNRECORDED_WORKER}
+                if table in ('tasks', 'read_threads'):
+                    record = {key: value for key, value in record.items() if key not in UNRECORDED_TOKENS}
                 if table == 'read_threads':
                     record = {key: value for key, value in record.items() if key != 'pr_closed_at'}
                 db.execute(
@@ -1702,6 +1706,8 @@ def test_memory_request(page_api, database):
         for name, expected in before.items():
             if name == 'tasks':
                 expected = [row | UNRECORDED_WORKER for row in expected]
+            if name in ('tasks', 'read_threads'):
+                expected = [row | UNRECORDED_TOKENS for row in expected]
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name} ORDER BY rowid')] == expected
         (saved,) = db.execute('SELECT * FROM memory_requests').fetchall()
     assert (saved['login'], saved['repository'], saved['slug'], saved['title']) == (
@@ -2102,6 +2108,8 @@ def test_linear_reads(page_api, message_route, database, config, fake_linear):
         for name, expected in before.items():
             if name == 'tasks':
                 expected = [row | UNRECORDED_WORKER for row in expected]
+            if name in ('tasks', 'read_threads'):
+                expected = [row | UNRECORDED_TOKENS for row in expected]
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name}')] == expected
     fake_linear.failures['CORE-2'] = 200
     body = 'Leia https://linear.app/equipe/issue/CORE-1 https://linear.app/equipe/issue/CORE-2'

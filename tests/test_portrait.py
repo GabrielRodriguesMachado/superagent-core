@@ -13,7 +13,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, drop_investigation_schema, issue
+from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 
 from evals.triagem.run import validate_case
 from superagent import changes, cli, notes, portrait, store
@@ -898,7 +898,9 @@ def test_portrait_tasks_are_excluded_from_trigger_cases_and_worker_totals(
     closed_at = CYCLE + 5 * MINUTE
     with connect(database) as db:
         db.execute(
-            "UPDATE tasks SET closed_at = ?, closed_reason = 'merged' WHERE conversation_url = ?",
+            """UPDATE tasks SET closed_at = ?, closed_reason = 'merged', thread_total_tokens = 300, thread_output_tokens = 50,
+                                thread_cache_read_tokens = 100, thread_cache_write_tokens = 0, thread_input_tokens = 250,
+                                thread_reasoning_output_tokens = 20 WHERE conversation_url = ?""",
             (closed_at.isoformat(), opened['url']),
         )
     closed_task(3, closed=CYCLE + 4 * MINUTE)
@@ -910,6 +912,12 @@ def test_portrait_tasks_are_excluded_from_trigger_cases_and_worker_totals(
     report = metrics(enabled, database, CYCLE, next_at, 'owner/project')['owner/project']['tasks']
     assert (report['total']['tasks'], report['portrait']['tasks']) == (2, 1)
     assert [group['tasks'] for group in report['by_worker']] == [2]
+    assert report['portrait']['tokens']['worker'] == {
+        'tasks_with_usage': 1,
+        'mean': {'total': 300, 'output': 50, 'cache_read': 100, 'cache_write': 0, 'input': 250},
+    }
+    assert report['total']['tokens']['worker']['tasks_with_usage'] == 0
+    assert report['by_worker'][0]['tokens']['worker']['tasks_with_usage'] == 0
 
 
 def test_portrait_issue_migration_preserves_data_without_retroactive_publication(
@@ -1178,6 +1186,9 @@ def test_change_migration_preserves_portraits_and_tasks(database, closed_task):
         db.execute('DROP TABLE changes')
         db.execute('PRAGMA user_version = 51')
     before = {table: rows(database, table) for table in ('effects', 'tasks', 'read_threads', 'portrait_items')}
+    for table in ('tasks', 'read_threads'):
+        for row in before[table]:
+            row.update(UNRECORDED_TOKENS)
     with connect(database) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
@@ -1514,6 +1525,7 @@ def test_proposal_migration_preserves_v52_rows(tmp_path):
     with connect(database) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    before['read_threads'][0].update(UNRECORDED_TOKENS)
     assert {table: rows(database, table) for table in tables} == before
     (legacy,) = portrait.read(database, portrait_id='old')['result']['candidates']
     assert legacy['outcome'] is None and legacy['issue_url'] is None
@@ -1877,6 +1889,7 @@ def test_investigation_migration_preserves_v53_data(tmp_path):
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
         assert db.execute('SELECT rowid FROM read_threads').fetchone()[0] == 8
+    before['read_threads'][0].update(UNRECORDED_TOKENS)
     assert {table: rows(database, table) for table in tables} == before
     assert rows(database, 'uncertain_effects') == [{'effect_id': 'legacy', 'since': at}]
     assert rows(database, 'loop_heartbeats') == [

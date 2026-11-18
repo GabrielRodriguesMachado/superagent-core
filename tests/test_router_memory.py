@@ -10,7 +10,16 @@ from threading import Event
 
 import pytest
 from conftest import rows
-from helpers import MEMORY_READ_INSTRUCTION, MODEL, UNRECORDED_WORKER, URL, decision, drop_worker_columns, issue
+from helpers import (
+    MEMORY_READ_INSTRUCTION,
+    MODEL,
+    UNRECORDED_TOKENS,
+    UNRECORDED_WORKER,
+    URL,
+    decision,
+    drop_worker_columns,
+    issue,
+)
 from langchain_core.messages import AIMessage, ToolMessage
 from test_router_agent import ScriptedModel, output
 
@@ -486,4 +495,6 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
             expected = before[table]
             if table == 'tasks':
                 expected = [row | UNRECORDED_WORKER for row in expected]
+            if table in ('tasks', 'read_threads'):
+                expected = [row | UNRECORDED_TOKENS for row in expected]
             assert after == expected

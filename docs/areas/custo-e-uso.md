@@ -2,10 +2,10 @@
 
 ## Para que serve
 
-O núcleo registra os tokens de cada chamada de modelo e estima o custo em dólar, por dia e por tipo de chamada.
-Isso permite acompanhar quanto a triagem, os resumos e a memória gastam.
+O núcleo registra os tokens do router e estima seu custo em dólar, por dia e por tipo de chamada.
+Também registra os tokens das threads do worker e de leitura para comparar o consumo das tarefas.
 
-## Como funciona hoje
+## Uso do router
 
 Cada chamada registra `input_tokens` e `output_tokens`: decisões de triagem em `router_decisions`, falhas de execução em `router_failures`.
 Resumos usam `worker_summaries`; memória usa `memory_calls`.
@@ -77,6 +77,7 @@ Cada repositório tem quatro blocos.
 - `tasks.total` e `tasks.by_worker` medem somente as tarefas encerradas no período. As atividades dessas tarefas podem ter começado antes do período.
   Ao reservar o envio do spawn, o núcleo grava o provedor, o modelo e o esforço usados no envio. O esforço pode ser nulo.
   Tarefas sem registro do worker formam um grupo com `provider`, `model` e `reasoning_level` nulos.
+  `tasks.portrait` reúne as tarefas de candidatos do retrato e das investigações.
 - Em `health.watchdog_by_reason`, `occurrences` conta, por motivo, todas as ocorrências do vigia com `first_seen_at` no período.
   `warnings` conta, entre essas ocorrências, as que têm `effect_id`.
   O horário da primeira observação pode preceder a publicação do aviso.
@@ -94,12 +95,25 @@ Cada grupo em `tasks` também informa o número de tarefas.
   A terceira vai da criação até o encerramento das tarefas `merged`.
 - `first_automatic_review` considera o primeiro registro de revisão automática de cada tarefa sem solicitante humano.
   Conta tarefas com revisão, vereditos `approve`, achados por classe e revisões em estado `failed`.
+- `tokens` traz dois blocos em cada grupo de tarefas, `worker` e `first_automatic_review`.
+  Em cada bloco, `tasks_with_usage` conta as tarefas com registro de tokens.
+  `mean` informa as médias por tarefa de `total`, `output`, `cache_read`, `cache_write` e `input`, em tokens.
 - `rework` calcula quatro médias por tarefa. Conta entregas com commit e comentário aceito, uma vez por entrega mesmo com vários destinos.
   Conta eventos de comentário ou revisão depois da primeira entrega e até o encerramento, com autor diferente de `agent_login` e decisão diferente de `ignored`.
   Conta falhas de CI e conflitos pelos eventos registrados para a tarefa. Uma falha anterior no contexto de um PR assumido pode não ter evento da tarefa.
 
 Se faltar um dado necessário, a observação fica fora da média ou mediana. Sem observações, a medida retorna `null`.
 Um grupo sem registros retorna contagens zero.
+
+### Uso das threads
+
+Ao arquivar a thread do worker, o núcleo grava os contadores na tarefa encerrada.
+Ao arquivar uma thread de revisão, notas, retrato ou investigação, grava os contadores nos registros de leitura daquela thread.
+O núcleo usa o acumulado do último evento `thread/tokenUsage/updated` do BB.
+Ele guarda também `reasoningOutputTokens`. Se faltar o acumulado ou a leitura falhar, o arquivamento segue e os campos ficam nulos.
+Se revisões reaproveitam uma thread, o acumulado inclui todo o uso dessa thread até o arquivamento.
+
+No Codex, `inputTokens` inclui os tokens lidos do cache. No Claude Code, `inputTokens` exclui esses tokens.
 
 ## Configuração
 

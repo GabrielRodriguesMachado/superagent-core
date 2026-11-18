@@ -175,6 +175,35 @@ def archive(thread_id: str):
         raise BBError("Recibo do arquivamento inválido.")
 
 
+def thread_token_usage(thread_id: str) -> tuple[int, ...] | None:
+    events = call(["thread", "messages", thread_id, "--all"])
+    if not isinstance(events, list):
+        raise BBError("Log do BB inválido.")
+    for event in reversed(events):
+        if not isinstance(event, dict) or event.get("type") != "thread/tokenUsage/updated":
+            continue
+        data = event.get("data")
+        usage = data.get("tokenUsage") if isinstance(data, dict) else None
+        total = usage.get("total") if isinstance(usage, dict) else None
+        if not isinstance(total, dict):
+            return None
+        counters = tuple(
+            total.get(key)
+            for key in (
+                "totalTokens",
+                "inputTokens",
+                "cacheReadInputTokens",
+                "cacheWriteInputTokens",
+                "outputTokens",
+                "reasoningOutputTokens",
+            )
+        )
+        if all(type(value) is int and 0 <= value < 2**63 for value in counters):
+            return counters
+        return None
+    return None
+
+
 def tell(
     thread_id: str,
     message: str,

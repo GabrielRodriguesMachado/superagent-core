@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from conftest import comment, dispatch_effects, restore_v16_plans, rows
-from helpers import CYCLE, TOKEN, drop_worker_columns, interaction, issue
+from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 from test_run import Cycles
 
 from superagent import cli, store, watchdog
@@ -247,6 +247,7 @@ def test_closed_task_never_warns(worker, config, database, fake_bb, fake_github,
     assert [call['args'] for call in fake_bb.calls()[len(before) :]] == [
         ['thread', 'show', worker['thread_id'], '--json'],
         ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
+        ['thread', 'messages', worker['thread_id'], '--all', '--json'],
         ['thread', 'archive', worker['thread_id'], '--json'],
     ]
 
@@ -425,7 +426,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None, '[]', None, None, None)
+                (*row, 0, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                 if table == 'tasks'
                 else (*row, '[]')
                 if table == 'router_decisions'

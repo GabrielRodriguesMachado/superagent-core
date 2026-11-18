@@ -5,7 +5,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import rows
-from helpers import CYCLE, DELIVERED, UPDATED, completed, drop_worker_columns
+from helpers import CYCLE, DELIVERED, UNRECORDED_TOKENS, UPDATED, completed, drop_worker_columns
 from test_branch_update import poll
 from test_pr_followup import add_second_task
 
@@ -346,7 +346,7 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, '[]', None, None, None)
+                (*row, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                 if table == 'tasks'
                 else (*row, '[]')
                 if table == 'router_decisions'

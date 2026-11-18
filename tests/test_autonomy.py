@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from conftest import comment, dispatch_effects, rows
-from helpers import UNRECORDED_WORKER, completed, interaction, issue
+from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, completed, interaction, issue
 from test_file_changes import file_change
 from test_plans import calls
 from test_publication import effects, pushes
@@ -405,7 +405,7 @@ def test_migration_v6_preserves_data_and_sets_before_code(tmp_path):
         plan.update(turn_seq=None, approval_effect_id=None)
     expected['tasks'][0]['approval'] = 'before_code'
     expected['tasks'][0]['last_evaluated_turn_seq'] = None
-    expected['tasks'][0].update(UNRECORDED_WORKER)
+    expected['tasks'][0].update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
     expected['tasks'][0].update(
         closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None, memory='[]'
     )

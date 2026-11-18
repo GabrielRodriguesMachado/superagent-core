@@ -7,7 +7,7 @@ from datetime import datetime
 import httpx
 import pytest
 from conftest import comment, rows
-from helpers import completed, drop_worker_columns, interaction
+from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interaction
 from test_message_plans import finish
 from test_watchdog import at, failed, warnings
 
@@ -301,7 +301,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None, '[]', None, None, None)
+                (*row, 0, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                 if table == 'tasks'
                 else (*row, '[]')
                 if table == 'router_decisions'

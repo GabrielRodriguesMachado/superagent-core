@@ -70,7 +70,9 @@ def task_observations(db, task, repository, agent_login):
             comments[event['kind'], event['comment_id']] = event['body']
 
     review = db.execute(
-        """SELECT state, result FROM read_threads
+        """SELECT state, result, thread_total_tokens, thread_input_tokens, thread_output_tokens,
+                  thread_cache_read_tokens, thread_cache_write_tokens
+           FROM read_threads
            WHERE task_id = ? AND type = 'review' AND requester IS NULL ORDER BY rowid LIMIT 1""",
         (task['id'],),
     ).fetchone()
@@ -82,11 +84,24 @@ def task_observations(db, task, repository, agent_login):
         'creation_to_merge': elapsed_minutes(created_at, closed_at) if task['closed_reason'] == 'merged' else None,
         'review_state': review['state'] if review else None,
         'review_result': json.loads(review['result']) if review and review['result'] else {},
+        'worker_tokens': task,
+        'review_tokens': review,
         'deliveries': len(deliveries),
         'person_comments': len(comments) if first_delivery is not None else None,
         'person_comment_texts': list(comments.values()),
         'ci_failures': ci_failures,
         'conflicts': conflicts,
+    }
+
+
+def summarize_tokens(tasks, key):
+    recorded = [task[key] for task in tasks if task[key] is not None and task[key]['thread_total_tokens'] is not None]
+    return {
+        'tasks_with_usage': len(recorded),
+        'mean': {
+            counter: mean(row[f'thread_{counter}_tokens'] for row in recorded) if recorded else None
+            for counter in ('total', 'output', 'cache_read', 'cache_write', 'input')
+        },
     }
 
 
@@ -118,6 +133,10 @@ def summarize_tasks(tasks):
         },
         'rework': {
             f'mean_{key}': measure(mean, key) for key in ('deliveries', 'person_comments', 'ci_failures', 'conflicts')
+        },
+        'tokens': {
+            'worker': summarize_tokens(tasks, 'worker_tokens'),
+            'first_automatic_review': summarize_tokens(tasks, 'review_tokens'),
         },
     }
 
@@ -226,6 +245,8 @@ def repository_metrics(db, config, repository, since, until, *, closed_task_ids=
     for task in db.execute(
         """SELECT tasks.id, tasks.conversation_url, pr_number, created_at, closed_at, closed_reason,
                   worker_provider, worker_model, worker_reasoning_level, portrait_items.task_id AS portrait_task,
+                  thread_total_tokens, thread_input_tokens, thread_output_tokens,
+                  thread_cache_read_tokens, thread_cache_write_tokens,
                   (SELECT COUNT(*) FROM plan_revisions WHERE task_id = tasks.id) AS plan_revisions
            FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
            LEFT JOIN portrait_items ON portrait_items.task_id = tasks.id

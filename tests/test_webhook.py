@@ -13,7 +13,7 @@ from time import monotonic
 
 import pytest
 from conftest import BASELINE, comment, rows
-from helpers import CYCLE, TOKEN, PRFeed, issue
+from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, PRFeed, issue
 from test_pr_followup import actions_check, inline, review
 
 from superagent import cli, webhook
@@ -592,7 +592,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
-                (*row, 0, None, '[]', None, None, None)
+                (*row, 0, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                 if table == 'tasks'
                 else (*row, '[]')
                 if table == 'router_decisions'
@@ -1011,9 +1011,9 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0, None, '[]', None, None, None)
+                    (*row, 0, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                     if table == 'tasks' and version == 25
-                    else (*row, None, '[]', None, None, None)
+                    else (*row, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                     if table == 'tasks'
                     else (*row, '[]')
                     if table == 'router_decisions'
