@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import comment, rows
+from conftest import comment, dispatch_effects, rows
 from helpers import completed, interaction, issue
 from test_file_changes import file_change
 from test_plans import calls
@@ -92,7 +92,7 @@ def test_spawn_uses_effect_machine_mode(database, config, run_cycle, fake_bb, mo
     (call,) = fake_bb.calls(['thread', 'spawn'])
     assert call['args'][call['args'].index('--machine') + 1] == 'dev-mac'
     assert call['args'][call['args'].index('--permission-mode') + 1] == mode
-    (effect,) = rows(database, 'effects')
+    (effect,) = dispatch_effects(database)
     assert call['effects'][effect['id']] == 'inflight'
     assert effect['state'] == 'accepted'
 
@@ -106,7 +106,7 @@ def test_missing_effect_machine_stays_pending(database, config, run_cycle, fake_
     for _ in range(2):
         dispatch(changed, database)
     assert fake_bb.calls(['thread', 'spawn']) == []
-    (effect,) = rows(database, 'effects')
+    (effect,) = dispatch_effects(database)
     assert effect['state'] == 'pending'
     assert 'dev-mac' in effect['error']
     assert rows(database, 'tasks')[0]['thread_id'] is None

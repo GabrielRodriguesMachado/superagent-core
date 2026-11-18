@@ -222,6 +222,7 @@ def test_eviction_and_new_notes_roll_back_if_audit_fails(router_worker, database
     assert json.loads(call['accepted']) == json.loads(call['evicted']) == []
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v22_migration_preserves_existing_rows(router_worker, database):
     close(database)
     memory_route(router_worker, database, lambda *_: ['Mantida', 'Esquecida'])
@@ -532,6 +533,7 @@ def test_secret_not_in_audit_output_logs_or_database(router_worker, database, mo
     assert secret.encode() not in database.read_bytes()
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v13_migration_preserves_data_and_oldest_closed_first(router_worker, database, run_cycle, fake_bb):
     turns(fake_bb, 'Resposta real simulada')
     dispatch(router_worker, database)

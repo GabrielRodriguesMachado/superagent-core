@@ -3,7 +3,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from conftest import rows
+from conftest import dispatch_effects, rows
 from helpers import CYCLE, MODEL, URL, decision, issue, other_issue
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
@@ -295,7 +295,7 @@ def test_step_limit_is_execution_failure(pending, router_config, monkeypatch):
     ]
     assert 0 < len(model.offered) <= 120
     assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
-    assert rows(pending, 'router_decisions') == rows(pending, 'effects') == []
+    assert rows(pending, 'router_decisions') == dispatch_effects(pending) == []
 
 
 def test_invalid_structured_response_reaches_core(pending, router_config, monkeypatch):
@@ -304,7 +304,7 @@ def test_invalid_structured_response_reaches_core(pending, router_config, monkey
     result = route(router_config, pending)
     assert result['conversations_decided']['invalid'] == 1
     assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
-    assert rows(pending, 'effects') == []
+    assert dispatch_effects(pending) == []
     assert len(model.offered) == 1
 
 
@@ -322,7 +322,7 @@ def test_sdk_structured_error_is_audited_with_bounded_message(pending, router_co
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': saved['error']}]
     assert result['conversations_decided']['invalid'] == 1
     assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
-    assert rows(pending, 'effects') == []
+    assert dispatch_effects(pending) == []
     assert len(model.offered) == 1
 
 
@@ -336,7 +336,7 @@ def test_missing_structured_response_has_own_diagnostic(pending, router_config, 
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected}]
     assert result['conversations_decided']['invalid'] == 1
     assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
-    assert rows(pending, 'effects') == []
+    assert dispatch_effects(pending) == []
     assert len(model.offered) == 1
 
 

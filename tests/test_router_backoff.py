@@ -211,6 +211,7 @@ def test_daily_budget_counts_all_call_types_by_repository_and_utc_day(usage_data
     assert result['conversations_decided']['ignore'] == 1 and result['limit_reached'] is None
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data, database, run_cycle):
     run_cycle([other_issue(13)], selected_config=usage_data)
     for minute in (0, 1):

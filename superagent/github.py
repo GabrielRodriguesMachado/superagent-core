@@ -567,6 +567,17 @@ class PublicationAPI:
             check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
             return (None if response.status_code == 404 else response.json()), response.links
 
+    def react(self, target):
+        with self.client() as client:
+            response = client.post(self.endpoint + target + '/reactions', json={'content': 'eyes'}, timeout=30)
+            # O limite de uma reação não adia a ingestão nem a publicação da tarefa.
+            if response.status_code not in (200, 201):
+                raise SuperagentError(f'GitHub HTTP {response.status_code} ao enviar reação.')
+            item = response.json()
+            if not isinstance(item, dict) or type(item.get('id')) is not int:
+                raise SuperagentError('Recibo da reação inválido.')
+            return str(item['id'])
+
     def default_branch(self):
         item, _ = self.request("GET", "")
         if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:

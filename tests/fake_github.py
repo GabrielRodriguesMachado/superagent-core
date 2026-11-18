@@ -13,6 +13,7 @@ class FakeGitHub:
         self.bb = bb
         self.database = database
         self.comments = []
+        self.reactions = {}
         self.prs = []
         self.calls = []
         self.failures = {}
@@ -126,7 +127,13 @@ class FakeGitHub:
                 raise AssertionError(str(request.url))
             return httpx.Response(200, json=data)
         assert request.method == 'POST'
-        if suffix == '/pulls':
+        if suffix.endswith('/reactions'):
+            target = (repository, suffix)
+            if target in self.reactions:
+                return httpx.Response(200, json=self.reactions[target])
+            data = {'id': len(self.reactions) + 1}
+            self.reactions[target] = data
+        elif suffix == '/pulls':
             data = {
                 'number': 12 + len(self.prs),
                 'head': body['head'],

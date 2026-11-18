@@ -10,6 +10,10 @@ Abra uma issue ou comente em uma issue de um repositório configurado. A políti
 - `router`: um pedido com menção segue como em `explicit`. Um pedido sem menção passa pela [triagem](areas/triagem.md), que inicia a tarefa, publica uma pergunta na conversa ou ignora.
 - `candidate`: todo pedido de autor permitido vira candidato, sem menção.
 
+Quando o agente aceita uma issue ou um comentário do GitHub para tratamento, marca o item com 👀.
+Isso inclui pedidos enviados à triagem, aprovações de plano e pedidos de revisão.
+Se o GitHub falhar ao registrar a reação, o agente continua tratando o pedido.
+
 Para pedir trabalho em um PR aberto, mencione o agente em um comentário na conversa do PR.
 Por exemplo, escreva `@conta-do-agente corrija o CI deste PR`.
 A branch do PR precisa estar no mesmo repositório, e a base precisa ser a branch padrão.

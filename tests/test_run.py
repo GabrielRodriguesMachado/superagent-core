@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -35,6 +36,28 @@ class Cycles:
 
 def arguments(config_file, database):
     return ['run', '--config', str(config_file), '--database', str(database), '--interval', '60']
+
+
+def test_reaction_exception_is_reported_and_next_cycle_runs(config, config_file, database, monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise RuntimeError(TOKEN)
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(cli, 'ThreadPoolExecutor', lambda **_: pool)
+    # O trabalho vazio só termina depois do envio anterior no mesmo executor.
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(2, lambda: pool.submit(lambda: None).result(timeout=10)))
+    monkeypatch.setattr(cli.reactions, 'send_pending', fail)
+    for step in ('ingest', 'sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {'ok': True})
+    assert cli.run(config_file, database, 1) == 0
+    output = capsys.readouterr().out
+    lines = [json.loads(line) for line in output.splitlines()]
+    assert [line['step'] for line in lines] == ['ingest', 'sync', 'dispatch'] * 2 + ['reactions']
+    assert lines[3]['result'] == {'ok': True, 'reactions_failed': ['RuntimeError']}
+    assert lines[-1]['repository'] == config.repository and lines[-1]['result'] == {
+        'reactions_failed': ['RuntimeError']
+    }
+    assert TOKEN not in output
 
 
 def test_two_cycles(config_file, database, monkeypatch, capsys):
