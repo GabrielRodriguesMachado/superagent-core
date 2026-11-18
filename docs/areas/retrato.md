@@ -145,6 +145,7 @@ Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `conf
 O núcleo permite uma investigação pendente ou em andamento entre os repositórios configurados na instalação.
 Para o mesmo sinal e repositório, o núcleo espera `investigation_interval_hours` horas desde a última reserva. O padrão é 24 horas.
 O intervalo vale para qualquer desfecho, inclusive se a investigação falhar ou a issue fechar.
+Para reservar outra investigação, o núcleo também exige pelo menos uma linha de evidência com instante posterior à última reserva do mesmo sinal e repositório.
 Se uma proposta tem tarefa, o candidato bloqueia o sinal enquanto seu desfecho é `open`. O encerramento da tarefa libera a proposta, com ou sem merge.
 Um relato ou uma proposta ainda sem tarefa bloqueia o sinal enquanto sua issue está aberta no GitHub.
 Se o estado da publicação ou da issue que precisa consultar estiver incerto, o núcleo aguarda confirmação.

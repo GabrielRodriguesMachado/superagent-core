@@ -30,7 +30,7 @@ def signals(db, repository, settings, now):
            WHERE repository = ? AND consecutive_failures >= ? ORDER BY step""",
         (repository, settings.loop_failure_cycles),
     ).fetchall():
-        yield f"loop:{row['step']}", [dict(row)]
+        yield f"loop:{row['step']}", [dict(row)], (row['finished_at'],)
 
     uncertain = defaultdict(list)
     for row in db.execute(
@@ -48,7 +48,7 @@ def signals(db, repository, settings, now):
         if (now - utc_datetime(row['uncertain_since'])).total_seconds() > settings.uncertain_minutes * 60:
             uncertain[row['kind']].append(with_pr(row, repository))
     for kind, evidence in uncertain.items():
-        yield f'uncertain:{kind}', evidence
+        yield f'uncertain:{kind}', evidence, (item['uncertain_since'] for item in evidence)
 
     readings = defaultdict(list)
     for row in db.execute(
@@ -69,7 +69,7 @@ def signals(db, repository, settings, now):
             readings[row['type']].append(with_pr(row, repository))
     for kind, evidence in readings.items():
         if len(evidence) == settings.read_failure_threads:
-            yield f'read:{kind}', evidence
+            yield f'read:{kind}', evidence, (item['dispatched_at'] or item['created_at'] for item in evidence)
 
     warnings = defaultdict(list)
     for row in db.execute(
@@ -93,7 +93,8 @@ def signals(db, repository, settings, now):
         warnings[row['reason']].append(with_pr(row, repository))
     for reason, evidence in warnings.items():
         if len(evidence) >= settings.watchdog_warnings:
-            yield f'watchdog:{reason}', evidence[: settings.watchdog_warnings]
+            evidence = evidence[: settings.watchdog_warnings]
+            yield f'watchdog:{reason}', evidence, (item['published_at'] for item in evidence)
 
     checks = defaultdict(dict)
     for row in db.execute(
@@ -116,7 +117,8 @@ def signals(db, repository, settings, now):
             checks[row['name']].setdefault(row['task_id'], with_pr(row, repository))
     for name, tasks in checks.items():
         if len(tasks) >= settings.ci_failed_tasks:
-            yield f'ci:{name}', list(tasks.values())[: settings.ci_failed_tasks]
+            evidence = list(tasks.values())[: settings.ci_failed_tasks]
+            yield f'ci:{name}', evidence, (item['created_at'] for item in evidence)
 
 
 def with_pr(row, repository):
@@ -193,10 +195,14 @@ def reserve(db, api, now, failures):
     repository = config.repository.casefold()
     settings = config.portrait
     interval = settings.investigation_interval_hours * 3600
-    for signal, evidence in signals(db, repository, settings, now):
+    for signal, evidence, evidence_times in signals(db, repository, settings, now):
         rows = history(db, repository, signal)
-        if rows and (now - utc_datetime(rows[0]['reserved_at'])).total_seconds() < interval:
-            continue
+        if rows:
+            reserved_at = utc_datetime(rows[0]['reserved_at'])
+            if (now - reserved_at).total_seconds() < interval or not any(
+                utc_datetime(at) > reserved_at for at in evidence_times
+            ):
+                continue
         previous = closed_history(rows, api, failures)
         if previous is None:
             continue

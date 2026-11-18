@@ -1596,9 +1596,12 @@ def test_investigation_ci_signal_counts_distinct_tasks_in_seven_days(database, e
     assert evidence[tasks[3]]['error'] == 'e' * 295 + ' erro'
 
 
-@pytest.mark.parametrize('outcome', ['merged', 'closed', 'report', 'failed'])
+@pytest.mark.parametrize(
+    ('outcome', 'new_evidence'),
+    [('merged', True), ('closed', True), ('report', True), ('report', False), ('failed', True)],
+)
 def test_investigation_reserves_one_and_publishes_through_portrait(
-    database, enabled, closed_task, outcome, fake_bb, fake_github
+    database, enabled, closed_task, outcome, new_evidence, fake_bb, fake_github
 ):
     config = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
     interval = DAY
@@ -1677,13 +1680,14 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
 
     if outcome == 'merged':
         close_task(CYCLE + 4 * MINUTE)
-    record_heartbeat(
-        database,
-        ('owner/project',),
-        'ingest',
-        (CYCLE + 5 * MINUTE).isoformat(),
-        {'error': 'Falha na leitura novamente'},
-    )
+    if new_evidence:
+        record_heartbeat(
+            database,
+            ('owner/project',),
+            'ingest',
+            (CYCLE + 5 * MINUTE).isoformat(),
+            {'error': 'Falha na leitura novamente'},
+        )
     repeat_at = CYCLE + interval
     dispatch(config, database, clock=lambda: repeat_at - timedelta(seconds=1))
     assert rows(database, 'read_threads') == [finished]
@@ -1699,8 +1703,15 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         else:
             opened.update(state='closed', closed_at=repeat_at.isoformat())
     dispatch(config, database, clock=lambda: repeat_at)
+    if not new_evidence:
+        assert rows(database, 'read_threads') == [finished]
+        return
+
     assert [row['type'] for row in rows(database, 'read_threads')] == ['investigation', 'investigation']
-    (previous,) = sent_data(fake_bb)['previous']
+    data = sent_data(fake_bb)
+    (evidence,) = data['evidence']
+    assert evidence['finished_at'] == (CYCLE + 5 * MINUTE).isoformat()
+    (previous,) = data['previous']
     assert previous['id'] == running['effect_id']
     assert previous['outcome'] == {'closed': 'refused', 'report': 'closed'}.get(outcome, outcome)
     assert previous.get('issue_url') == (opened['html_url'] if opened else None)
