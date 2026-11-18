@@ -141,8 +141,13 @@ def router_clues(db, repository, since, until):
                  SELECT 1 FROM read_threads, json_each(read_threads.result, '$.candidates') AS candidate
                  WHERE read_threads.type = 'portrait' AND read_threads.state = 'completed'
                    AND read_threads.repository = ?
-                   AND json_extract(candidate.value, '$.type') = 'eval_case'
-                   AND json_extract(candidate.value, '$.target') = decision.id
+                   AND json_extract(read_threads.result, candidate.fullkey || '.type') = 'eval_case'
+                   AND json_extract(read_threads.result, candidate.fullkey || '.target') = decision.id
+                   AND NOT EXISTS (
+                       SELECT 1 FROM portrait_proposals AS proposal
+                       WHERE proposal.portrait_id = read_threads.effect_id AND proposal.position = candidate.key
+                         AND proposal.outcome = 'skipped'
+                   )
              )
            ORDER BY decision.created_at DESC, decision.rowid DESC""",
         (repository, since.isoformat(), until.isoformat(), repository),
@@ -253,7 +258,8 @@ def reserve(db, config, now):
             previous = {
                 'period': json.loads(row['period']),
                 'metrics': json.loads(row['metrics']),
-                **{key: previous_result[key] for key in ('summary', 'candidates')},
+                'summary': previous_result['summary'],
+                'candidates': [candidate for candidate in previous_result['candidates'] if valid_candidate(candidate)],
             }
         cases.sort(key=lambda case: utc_datetime(case[0]['closed_at']), reverse=True)
         data = {
@@ -269,7 +275,7 @@ def reserve(db, config, now):
                     'portrait_id': row['effect_id'],
                     'candidates': [
                         {key: candidate[key] for key in ('type', 'title', 'outcome', 'refused_comments')}
-                        for candidate in candidates(db, row['effect_id'], json.loads(row['result']))
+                        for candidate in candidates(db, row['effect_id'], json.loads(row['result']), valid_only=True)
                     ],
                 }
                 for row in history
@@ -382,7 +388,6 @@ def validate(result, reading):
     investigation = reading['type'] == 'investigation'
     required = {'summary', 'candidates'}
     allowed = required if investigation else required | {'verdicts'}
-    types = ISSUE_TYPES if investigation else CANDIDATE_TYPES
     if (
         not isinstance(result, dict)
         or not required <= result.keys() <= allowed
@@ -391,22 +396,6 @@ def validate(result, reading):
         or not isinstance(result['candidates'], list)
     ):
         raise ValueError('Formato do retrato inválido.')
-    fields = {'type', 'title', 'evidence', 'target', 'proposal', 'measure'}
-    for candidate in result['candidates']:
-        if (
-            not isinstance(candidate, dict)
-            or not fields <= candidate.keys() <= fields | {'repository'}
-            or any(not isinstance(candidate[key], str) or not candidate[key].strip() for key in fields)
-            or (candidate.get('repository') is not None and not isinstance(candidate['repository'], str))
-            or candidate['type'] not in types
-            or (
-                investigation
-                and candidate.get('repository') is not None
-                and candidate['repository'].casefold() != reading['repository']
-            )
-            or not re.search(r'https?://[^\s<>)\]]+', candidate['evidence'])
-        ):
-            raise ValueError('Formato de candidato inválido.')
     if not investigation:
         expected = {
             item['change']['id']: item['change'].get('type')
@@ -414,6 +403,24 @@ def validate(result, reading):
         }
         validate_verdicts(result.get('verdicts', []), expected, len(result['candidates']))
     return result
+
+
+def valid_candidate(candidate, investigation_repository=None):
+    fields = {'type', 'title', 'evidence', 'target', 'proposal', 'measure'}
+    types = CANDIDATE_TYPES if investigation_repository is None else ISSUE_TYPES
+    if (
+        not isinstance(candidate, dict)
+        or not fields <= candidate.keys() <= fields | {'repository'}
+        or any(not isinstance(candidate[key], str) or not candidate[key].strip() for key in fields)
+        or candidate['type'] not in types
+        or not re.search(r'https?://[^\s<>)\]]+', candidate['evidence'])
+    ):
+        return False
+    repository = candidate.get('repository')
+    return repository is None or (
+        isinstance(repository, str)
+        and (investigation_repository is None or repository.casefold() == investigation_repository)
+    )
 
 
 def validate_verdicts(verdicts, expected, candidate_count):
@@ -502,32 +509,13 @@ def record_candidates(db, reading, result, config):
     origin = f'Origem: retrato {portrait_id} de {source}.'
     if signal is not None:
         origin = f'Origem: investigação {portrait_id} de {source}. Sinal: {signal}.'
-    if not result['candidates']:
-        if signal is not None:
-            title = f'Investigação: {signal}'
-            body = f"{result['summary']}\n\n{origin}"
-        else:
-            period = data['period']
-            since = utc_datetime(period['since']).date()
-            until = utc_datetime(period['until']).date()
-            title = f'Retrato de {since} a {until}: nenhuma mudança proposta'
-            body = f"{result['summary']}\n\nO retrato {portrait_id} não propõe mudanças."
-        effect_id = publication.enqueue(
-            db,
-            None,
-            'issue',
-            f'portrait:{portrait_id}:report',
-            {
-                'repository': source,
-                'title': title,
-                'body': body,
-            },
-        )
-        db.execute(
-            'INSERT INTO portrait_items (portrait_id, position, issue_effect_id) VALUES (?, -1, ?)',
-            (portrait_id, effect_id),
-        )
+    investigation_repository = source if reading['type'] == 'investigation' else None
+    has_valid_candidate = False
     for position, candidate in enumerate(result['candidates']):
+        if not valid_candidate(candidate, investigation_repository):
+            record_item(db, portrait_id, position, None, 'skipped')
+            continue
+        has_valid_candidate = True
         kind = candidate['type']
         target = candidate['target']
         direct = kind in PROPOSAL_TYPES
@@ -590,15 +578,43 @@ def record_candidates(db, reading, result, config):
                     ),
                 },
             )
+        record_item(db, portrait_id, position, effect_id, outcome)
+
+    if has_valid_candidate:
+        return
+    if signal is not None:
+        title = f'Investigação: {signal}'
+        body = f"{result['summary']}\n\n{origin}"
+    else:
+        period = data['period']
+        since = utc_datetime(period['since']).date()
+        until = utc_datetime(period['until']).date()
+        title = f'Retrato de {since} a {until}: nenhuma mudança proposta'
+        body = f"{result['summary']}\n\nO retrato {portrait_id} não propõe mudanças."
+    effect_id = publication.enqueue(
+        db,
+        None,
+        'issue',
+        f'portrait:{portrait_id}:report',
+        {
+            'repository': source,
+            'title': title,
+            'body': body,
+        },
+    )
+    record_item(db, portrait_id, -1, effect_id)
+
+
+def record_item(db, portrait_id, position, effect_id, outcome=None):
+    db.execute(
+        'INSERT INTO portrait_items (portrait_id, position, issue_effect_id) VALUES (?, ?, ?)',
+        (portrait_id, position, effect_id),
+    )
+    if outcome is not None:
         db.execute(
-            'INSERT INTO portrait_items (portrait_id, position, issue_effect_id) VALUES (?, ?, ?)',
-            (portrait_id, position, effect_id),
+            'INSERT INTO portrait_proposals (portrait_id, position, outcome) VALUES (?, ?, ?)',
+            (portrait_id, position, outcome),
         )
-        if outcome is not None:
-            db.execute(
-                'INSERT INTO portrait_proposals (portrait_id, position, outcome) VALUES (?, ?, ?)',
-                (portrait_id, position, outcome),
-            )
 
 
 def admit_issue(db, effect, receipt):
@@ -822,7 +838,7 @@ def collect_refusals(db, api, failures):
             )
 
 
-def candidates(db, portrait_id, result):
+def candidates(db, portrait_id, result, *, investigation_repository=None, valid_only=False):
     stored = {
         row['position']: row
         for row in db.execute(
@@ -836,6 +852,13 @@ def candidates(db, portrait_id, result):
     }
     enriched = []
     for position, candidate in enumerate(result['candidates']):
+        if not valid_candidate(candidate, investigation_repository):
+            if not valid_only:
+                metadata = {'outcome': 'skipped', 'issue_url': None, 'refused_comments': []}
+                if not isinstance(candidate, dict) or candidate.keys() & metadata.keys():
+                    candidate = {'candidate': candidate}
+                enriched.append(candidate | metadata)
+            continue
         row = stored.get(position)
         outcome = None
         issue = None
@@ -862,6 +885,7 @@ def read(database, *, repositories=(), portrait_id=None):
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         query = """SELECT effect_id AS id, repository, state, error, result,
+                          CASE WHEN type = 'investigation' THEN repository END AS investigation_repository,
                           json_extract(request_data, '$.period') AS period,
                           json_extract(request_data, '$.metrics') AS metrics,
                           json_extract(request_data, '$.signal') AS signal
@@ -873,10 +897,13 @@ def read(database, *, repositories=(), portrait_id=None):
             detail = dict(row) | {
                 key: json.loads(row[key]) if row[key] else None for key in ('period', 'metrics', 'result')
             }
+            investigation_repository = detail.pop('investigation_repository')
             if detail['signal'] is None:
                 del detail['signal']
             if detail['result'] is not None:
-                detail['result']['candidates'] = candidates(db, portrait_id, detail['result'])
+                detail['result']['candidates'] = candidates(
+                    db, portrait_id, detail['result'], investigation_repository=investigation_repository
+                )
             return detail
         listing = []
         for row in db.execute(
@@ -886,7 +913,8 @@ def read(database, *, repositories=(), portrait_id=None):
             counts = dict.fromkeys(CANDIDATE_TYPES, 0)
             if row['result']:
                 for candidate in json.loads(row['result'])['candidates']:
-                    counts[candidate['type']] += 1
+                    if valid_candidate(candidate, row['investigation_repository']):
+                        counts[candidate['type']] += 1
             item = {key: row[key] for key in ('id', 'repository', 'state')}
             item['period'] = json.loads(row['period']) if row['period'] else None
             item['candidate_counts'] = counts

@@ -1,9 +1,11 @@
 import json
 import tomllib
-from datetime import datetime
+from datetime import UTC, datetime
+from unittest.mock import Mock
 
 import pytest
 
+from superagent import config_cli
 from superagent.cli import main
 
 
@@ -62,6 +64,24 @@ def test_set(config_file, capsys, key, text, value):
     (backup,) = config_file.parent.glob("config.toml.*.bak")
     datetime.strptime(backup.name, "config.toml.%Y%m%dT%H%M%S.%fZ.bak")
     assert backup.read_bytes() == original
+
+
+def test_set_keeps_five_newest_backups(config_file, monkeypatch):
+    clock = Mock(wraps=datetime)
+    clock.now.side_effect = [datetime(2026, 1, day, tzinfo=UTC) for day in (1, 3, 4, 5, 6, 7, 2)]
+    monkeypatch.setattr(config_cli, "datetime", clock)
+    neighbor = config_file.with_name("config.toml.99999999T999999.999999Z.bak")
+    neighbor.write_text("arquivo vizinho")
+
+    args = ["config", "set", "--config", str(config_file), "bb.model"]
+    for index in range(7):
+        assert main([*args, f"modelo-{index}"]) == 0
+
+    assert {path.name for path in config_file.parent.glob("config.toml.*.bak")} == {
+        neighbor.name,
+        *(f"config.toml.202601{day:02d}T000000.000000Z.bak" for day in range(3, 8)),
+    }
+    assert neighbor.read_text() == "arquivo vizinho"
 
 
 def test_set_creates_review_section(config_file, capsys):
