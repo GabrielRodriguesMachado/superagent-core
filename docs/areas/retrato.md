@@ -37,6 +37,7 @@ O pedido contém as medidas de `metrics`, o último retrato concluído e os caso
 O campo `subjects` lista o `slug` e o título de cada parte ativa da memória no repositório do retrato.
 O campo `router_clues` lista as decisões com pistas de erro na triagem.
 O pedido inclui também tipo, título, desfecho e comentários de recusa dos candidatos dos cinco retratos concluídos mais recentes do mesmo repositório.
+O último retrato e o histórico de candidatos no pedido incluem apenas candidatos dentro do formato.
 A thread só pode retomar uma proposta recusada quando os dados trazem evidência nova.
 Cada caso traz identificação, pedido, encerramento, revisões do plano, primeira revisão automática, comentários de pessoas após a primeira entrega e contagens de CI e conflitos.
 Os textos seguem a medida `person_comments`. Incluem comentários após a primeira entrega e até o encerramento, com autor diferente do agente e decisão diferente de `ignored`.
@@ -57,7 +58,9 @@ Cada tipo de candidato define o alvo da proposta.
 
 Se a evidência não sustentar nenhum tipo de candidato, a thread registra a evidência apenas no resumo. Uma lista vazia é válida.
 O núcleo aceita qualquer texto não vazio em `measure`.
-Uma resposta inválida encerra a rodada como falha. Quando a rodada conclui com sucesso, o núcleo guarda o resultado no SQLite e reserva as publicações.
+O núcleo exige `summary` em texto não vazio, `candidates` em lista e vereditos válidos. Se a resposta quebrar essas regras, a rodada falha.
+Quando a rodada conclui, o núcleo guarda a resposta original no SQLite, com todos os itens nas posições recebidas.
+O núcleo grava `skipped` para um candidato fora do formato, sem reservar issue para ele. Os demais passam pelas regras de publicação.
 Somente novas conclusões reservam publicações.
 
 ### Casos de avaliação da triagem
@@ -71,7 +74,7 @@ Somente novas conclusões reservam publicações.
 
 Cada item traz identificador, link, título, pedido de até 1.000 caracteres, ação, motivo e pistas.
 Se houver marca, o item inclui as ações esperadas. Se houver nota, o item inclui seus primeiros 300 caracteres.
-Se um retrato anterior já registrou um candidato `eval_case` para a decisão, a decisão fica fora das pistas.
+Se um retrato anterior já registrou um candidato `eval_case` dentro do formato para a decisão, a decisão fica fora das pistas.
 O campo `proposal` traz um texto com um objeto JSON com `acceptable` e `note`. A lista contém as ações aceitas, e a nota explica o caso.
 Se `evals/triagem/cases.jsonl` existir na worktree, a thread pode propor o caso. Se `closed_unmerged` for a única pista, a thread cita outra evidência nos dados.
 O núcleo monta a linha JSONL com o ID da decisão, as pistas como tags, o contexto guardado, as ações aceitas e a nota.
@@ -89,7 +92,7 @@ O núcleo marca `skipped` sem abrir issue se o slug não existir nesse repositó
 O mesmo vale se a chave não for permitida ou se o valor já estiver em uso.
 O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em `router.model` e para `rule` ou `fix` em `superagent/router_agent.py`.
 O aviso inclui o comando de [avaliação da triagem](avaliacao.md).
-Se a lista estiver vazia, o núcleo abre uma issue de relato no repositório do retrato.
+Se a lista não tiver candidatos dentro do formato, o núcleo abre uma issue de relato no repositório do retrato.
 O título é `Retrato de AAAA-MM-DD a AAAA-MM-DD: nenhuma mudança proposta`, com datas em UTC. O corpo contém o resumo. O relato fica sem tarefa.
 
 Cada publicação usa um efeito `issue` com chave única por retrato e candidato ou relato. Após envio incerto, o despacho procura o marcador no GitHub para reconciliar o efeito.
@@ -127,6 +130,7 @@ O objeto `numbers` informa os valores `before` e `after` por medida usada. Use `
 Para `remove` de uma mudança que não seja `lesson`, a thread acrescenta uma proposta de reversão a `candidates`. O campo `candidate_index` indica sua posição, a partir de zero.
 A avaliação de `lesson` registra o veredito sem propor remoção da lição.
 A proposta passa pelo fluxo de candidatos. A decisão de aplicar a reversão cabe a uma pessoa.
+Se `candidate_index` apontar para um candidato fora do formato, o núcleo guarda o veredito e pula a publicação desse item.
 Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo guarda os vereditos e marca as mudanças como conferidas.
 
 ## Investigação por sinal
@@ -155,15 +159,18 @@ O pedido traz o sinal, as evidências do banco e os desfechos das investigaçõe
 A thread lê o código, confirma a causa e responde com `summary` e `candidates`. Se a causa estiver fora do repositório, a thread produz um relato.
 
 Cada candidato `rule`, `fix` ou `eval_case` segue o fluxo do retrato, com uma issue e uma tarefa sem plano.
+O núcleo grava `skipped` para candidatos fora do formato e os omite do histórico da investigação.
 Na investigação, o alvo de `eval_case` é o arquivo `evals/triagem/cases.jsonl`.
-Com a lista vazia, o núcleo publica uma issue de relato com o sinal no título. Todas as issues indicam o sinal no corpo.
+Se a lista não tiver candidatos dentro do formato, o núcleo publica uma issue de relato com o sinal no título. Todas as issues indicam o sinal no corpo.
 O retrato mantém seu próprio gatilho e período. A contagem do gatilho exclui as tarefas geradas por investigações.
 
 ## Consulta
 
 `portraits --config ARQUIVO --database BANCO` lista retratos e investigações por repositório. Use `--repository DONO/NOME` para filtrar.
-A listagem mostra o identificador, o período, o estado e o número de candidatos por tipo. Para investigações, mostra `signal` e retorna `period` nulo.
+A listagem mostra o identificador, o período, o estado e o número de candidatos dentro do formato por tipo. Para investigações, mostra `signal` e retorna `period` nulo.
 `portraits --database BANCO --id ID` mostra a resposta, o desfecho e a issue de cada candidato. O detalhe traz as medidas do retrato ou o sinal da investigação.
+O detalhe mostra cada item fora do formato na posição original, com `outcome: skipped`.
+Se o item não for um objeto ou contiver um campo usado pelo detalhe, a consulta preserva seu conteúdo em `candidate`.
 Os vereditos da rodada aparecem em `result.verdicts` quando a rodada conferiu mudanças.
 Enquanto o envio aguarda confirmação, o desfecho e o link são nulos. Com `SUPERAGENT_DATABASE` definido, pode omitir `--database`.
 `changes --config ARQUIVO --database BANCO` lista as mudanças dos repositórios configurados. Use `--repository DONO/NOME` para filtrar.
