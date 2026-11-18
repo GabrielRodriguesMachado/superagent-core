@@ -89,7 +89,10 @@ every_merged_tasks = 2
     monkeypatch.setattr(cli, 'datetime', StatusClock)
     now = CYCLE.isoformat()
     with connect(database) as db:
-        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'dispatch', ?, 4)", (now,))
+        db.execute(
+            "INSERT INTO loop_heartbeats (repository, step, finished_at, failures) VALUES ('owner/project', 'dispatch', ?, 4)",
+            (now,),
+        )
         for eid, kind, state, effect_state in [
             ('r1', 'review', 'running', 'inflight'),
             ('r2', 'review', 'pending', 'uncertain'),
@@ -140,6 +143,7 @@ every_merged_tasks = 2
         'active_reviews': 2,
         'active_notes': 1,
         'active_portraits': 0,
+        'active_investigations': 0,
     }
     empty_steps = dict.fromkeys(('ingest', 'route', 'sync', 'dispatch'))
     assert report['repositories'] == {
@@ -180,7 +184,7 @@ def test_status_interval(config_file, database, monkeypatch, capsys):
     monkeypatch.setattr(cli, 'datetime', StatusClock)
     with connect(database) as db:
         db.executemany(
-            "INSERT INTO loop_heartbeats VALUES ('owner/project', ?, ?, 0)",
+            'INSERT INTO loop_heartbeats (repository, step, finished_at, failures) VALUES (\'owner/project\', ?, ?, 0)',
             [(step, (CYCLE - timedelta(seconds=age)).isoformat()) for step, age in [('ingest', 181), ('sync', 180)]],
         )
     args = ['status', '--config', str(config_file), '--database', str(database), '--interval', '60']

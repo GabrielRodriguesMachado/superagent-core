@@ -13,7 +13,7 @@ class SuperagentError(Exception):
 INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
-    "Confira também portrait (provider, model, reasoning_level opcional, every_closed_tasks e max_interval_days inteiros positivos). "
+    "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
     "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
@@ -52,6 +52,15 @@ class NotesConfig:
     reasoning_level: str | None = None
 
 
+PORTRAIT_SIGNAL_LIMITS = {
+    'loop_failure_cycles',
+    'uncertain_minutes',
+    'read_failure_threads',
+    'watchdog_warnings',
+    'ci_failed_tasks',
+}
+
+
 @dataclass(frozen=True)
 class PortraitConfig:
     provider: str
@@ -59,6 +68,11 @@ class PortraitConfig:
     every_closed_tasks: int
     max_interval_days: int
     reasoning_level: str | None = None
+    loop_failure_cycles: int = 3
+    uncertain_minutes: int = 30
+    read_failure_threads: int = 2
+    watchdog_warnings: int = 3
+    ci_failed_tasks: int = 3
 
 
 @dataclass(frozen=True)
@@ -131,7 +145,7 @@ class Config:
             review = data.get("review")
             notes = data.get("notes")
             portrait = data.get("portrait")
-            portrait_limits = {"every_closed_tasks", "max_interval_days"}
+            portrait_limits = {"every_closed_tasks", "max_interval_days"} | PORTRAIT_SIGNAL_LIMITS
             repositories = data.get("repositories", {})
             page_public_url = data.get("page_public_url")
             if policy == "router":
@@ -209,8 +223,11 @@ class Config:
                 and (
                     portrait is None
                     or isinstance(portrait, dict)
-                    and set(portrait) - {"reasoning_level"} == {"provider", "model"} | portrait_limits
-                    and all(type(portrait[key]) is int and portrait[key] > 0 for key in portrait_limits)
+                    and {"provider", "model", "every_closed_tasks", "max_interval_days"}
+                    == set(portrait) - ({"reasoning_level"} | PORTRAIT_SIGNAL_LIMITS)
+                    and all(
+                        type(portrait[key]) is int and portrait[key] > 0 for key in portrait.keys() & portrait_limits
+                    )
                     and all(
                         isinstance(value, str) and value.strip()
                         for key, value in portrait.items()
