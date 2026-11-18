@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 
-from . import reactions
+from . import config_cli, reactions
 from .backup import backup
 from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
@@ -75,8 +75,16 @@ def format_tasks(tasks, now):
     return "\n\n".join(f"{heading}\n" + "\n".join(lines or ["Nenhuma tarefa."]) for heading, lines in groups.items())
 
 
+def file_version(path):
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def run(
-    config: Config,
+    config_path: Path,
     database: Path,
     interval: int,
     *,
@@ -87,6 +95,8 @@ def run(
     backup_keep=7,
     clock=lambda: datetime.now(UTC),
 ) -> int:
+    version = file_version(config_path)
+    config = Config.load(config_path)
     if config.policy == "router":
         require_router_dependencies()
     secret = os.environ.get("SUPERAGENT_WEBHOOK_SECRET") if webhook_port is not None else None
@@ -94,10 +104,17 @@ def run(
         raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
     stopped = False
     wake = Event()
-    configs = [config.for_repository(name) for name, _ in config.repository_projects]
-    reconciliations = (
-        {item.repository: Reconciliation(reconcile_interval) for item in configs} if webhook_port is not None else {}
-    )
+
+    def cycle_repositories(config, previous):
+        configs = [config.for_repository(name) for name, _ in config.repository_projects]
+        reconciliations = {
+            name: previous.get(name) or Reconciliation(reconcile_interval)
+            for name in config.repository_names
+            if webhook_port is not None
+        }
+        return configs, reconciliations
+
+    configs, reconciliations = cycle_repositories(config, {})
     server = None
     thread = None
 
@@ -143,22 +160,30 @@ def run(
         backup_step(before_migration=True)
         if webhook_port is not None:
             try:
-                server = WebhookServer(
-                    webhook_port,
-                    database,
-                    config.repository_names,
-                    secret,
-                    wake,
-                    config.allowed_authors,
-                    config.agent_login,
-                    policy=config.policy,
-                    router=config.router,
-                    notes=config.notes,
-                )
+                server = WebhookServer(webhook_port, database, config, secret, wake)
                 thread = server.start()
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
         while not stopped:
+            current = file_version(config_path)
+            if current != version:
+                version = current
+                try:
+                    candidate = Config.load(config_path)
+                    if candidate.policy == "router":
+                        require_router_dependencies()
+                except SuperagentError as error:
+                    outcome = {"error": str(error)}
+                else:
+                    config = candidate
+                    configs, reconciliations = cycle_repositories(config, reconciliations)
+                    if server is not None:
+                        server.config = config
+                    outcome = {"result": "Configuração relida."}
+                print(
+                    json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
+                    flush=True,
+                )
             backup_step()
             if reconciliations:
                 wake.clear()
@@ -173,7 +198,7 @@ def run(
                 repository = {} if step == "sync" else {"repository": args[0].repository}
                 try:
                     kwargs = (
-                        {"reconciliation": reconciliations[args[0].repository]}
+                        {"reconciliation": reconciliations[args[0].repository.casefold()]}
                         if step == "ingest" and reconciliations
                         else {}
                     )
@@ -239,6 +264,7 @@ def run(
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
+    config_cli.add_commands(commands)
     commands.add_parser("version", help="Mostra o commit em execução em JSON")
     status_parser = commands.add_parser("status", help="Mostra o estado do núcleo, só leitura")
     status_parser.add_argument("--config", required=True, type=Path)
@@ -320,15 +346,23 @@ def main(argv=None) -> int:
     if args.command == "version":
         print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
         return 0
+    if args.command == "config":
+        try:
+            config_cli.execute(args)
+            return 0
+        except SuperagentError as error:
+            print(str(error), file=sys.stderr)
+        except OSError:
+            print("Falha ao acessar ou gravar o arquivo de configuração.", file=sys.stderr)
+        return 1
     if args.command == "run":
         if (args.webhook_port is None) != (args.reconcile_interval is None):
             parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
         if args.backup_dir is None and (args.backup_interval is not None or args.backup_keep is not None):
             parser.error("--backup-interval e --backup-keep exigem --backup-dir.")
         try:
-            config = Config.load(args.config)
             return run(
-                config,
+                args.config,
                 args.database,
                 args.interval,
                 webhook_port=args.webhook_port,

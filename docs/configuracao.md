@@ -24,6 +24,27 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 
 Uma configuração inválida é recusada com uma mensagem que lista as chaves a conferir.
 
+### Edição pelo CLI
+
+`config set` aceita as seguintes chaves:
+
+| Tipo | Chaves |
+| --- | --- |
+| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `router.model`, `machines.<nome>.permission_mode` |
+| Texto | `review.provider`, `review.model`, `review.reasoning_level`, `notes.provider`, `notes.model`, `notes.reasoning_level` |
+| Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes` |
+| Decimal | `router.input_price_per_mtok`, `router.output_price_per_mtok` |
+| Booleano (`true` ou `false`) | `review.deliver_findings`, `machines.<nome>.network` |
+
+Use `config authors` para os autores e `config repositories` para os repositórios adicionais.
+O CLI recusa mudanças em `agent_login` e `repository`. Cada operação deve produzir um TOML válido, inclusive nas tabelas com chaves obrigatórias.
+
+O comando valida o arquivo temporário antes de guardar a versão anterior ao lado do original.
+A cópia leva o nome do arquivo, a data e a hora UTC, e a extensão `.bak`.
+Em seguida, o comando substitui o original de forma atômica. A regravação pode remover comentários do TOML.
+Se a validação falhar, o original fica intacto e o comando não cria cópia.
+Os segredos ficam exclusivamente nas variáveis de ambiente.
+
 ### Repositórios
 
 `repository` e `[bb].project` definem o primeiro repositório e seu projeto do BB.

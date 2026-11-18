@@ -156,17 +156,8 @@ def page_api(database, monkeypatch, router_config):
             )
         for task_id, effect_id in (('t5', 'n1'), ('t4', 'n2'), ('t6', 'n4')):
             db.execute('INSERT INTO task_records VALUES (?, ?, ?)', (task_id, effect_id, json.dumps(RECORD)))
-    server = WebhookServer(
-        0,
-        database,
-        ('owner/project', 'acme/other'),
-        secrets.token_urlsafe(),
-        Event(),
-        ('alice',),
-        'robot',
-        policy='router',
-        router=router_config.router,
-    )
+    config = replace(router_config, repositories=(*router_config.repository_projects, ('acme/other', 'proj_other')))
+    server = WebhookServer(0, database, config, secrets.token_urlsafe(), Event())
     thread = server.start()
 
     def request(path, *, method='GET', session=token, bearer=False, data=None, extra_headers=None):
@@ -204,7 +195,7 @@ def test_session_required(page_api, database, invalid):
         with closing(connect(database)) as db, db:
             db.execute("UPDATE sessions SET expires_at = '2000-01-01T00:00:00+00:00'")
     elif invalid == 'author':
-        server.allowed_authors = ()
+        server.config = replace(server.config, allowed_authors=())
     else:
         setattr(server, 'oauth_' + invalid, '')
     for path in PATHS:
@@ -791,7 +782,7 @@ def message_route(page_api, database, router_config):
             return decision
 
         return route(
-            replace(config, router=server.router).for_repository(selected or 'owner/project'),
+            replace(config, router=server.config.router).for_repository(selected or 'owner/project'),
             database,
             decide=issue_decision or (lambda *_: pytest.fail('Triagem de issue inesperada')),
             decide_message=decide,
@@ -819,10 +810,10 @@ def test_request_and_queue(page_api, database, config, fake_bb, fake_github, mes
         ({}, {'extra_headers': {'Content-Type': 'text/plain'}}, 415),
     ):
         assert request('/api/conversation/messages', method='POST', data=data | changes, **kwargs)[0] == status
-    server.policy = 'explicit'
+    server.config = replace(server.config, policy='explicit')
     assert request('/api/conversation/messages', method='POST', data=data)[0] == 409
     assert rows(database, 'conversation_messages') == []
-    server.policy = 'router'
+    server.config = replace(server.config, policy='router')
     assert request('/api/conversation/messages', method='POST', data=data) == (201, {'ok': True})
     for table, expected in before.items():
         assert rows(database, table) == expected
@@ -1079,7 +1070,7 @@ def person_session(page_api, database):
                     (now + timedelta(days=1)).isoformat(),
                 ),
             )
-        server.allowed_authors = (*server.allowed_authors, login)
+        server.config = replace(server.config, allowed_authors=(*server.config.allowed_authors, login))
         return token
 
     return create
@@ -1463,7 +1454,7 @@ def test_conversation_none(page_api, message_route, database, router_file, monke
 @pytest.mark.parametrize('failure', ['invalid', 'model', 'interrupted', 'transaction'])
 def test_conversation_failures(page_api, message_route, database, failure, router_file, monkeypatch, capsys):
     server, request = page_api
-    server.router = replace(server.router, daily_event_limit=1)
+    server.config = replace(server.config, router=replace(server.config.router, daily_event_limit=1))
     tables = ('conversations', 'triggers', 'tasks', 'effects', 'task_follows')
     before = {table: rows(database, table) for table in tables}
     assert request('/api/conversation/messages', method='POST', data={'body': 'Faça algo'})[0] == 201
@@ -1539,7 +1530,9 @@ def test_conversation_failures(page_api, message_route, database, failure, route
 
 def test_conversation_limits(page_api, message_route, database):
     server, request = page_api
-    server.router = replace(server.router, daily_event_limit=2, cycle_event_limit=1)
+    server.config = replace(
+        server.config, router=replace(server.config.router, daily_event_limit=2, cycle_event_limit=1)
+    )
     for text in ('Primeira', 'Segunda', 'Terceira'):
         assert (
             request('/api/conversation/messages', method='POST', data={'body': text, 'repository': 'acme/other'})[0]
@@ -1638,7 +1631,9 @@ def test_old_request_route(page_api, database):
 
 def test_conversation_preserves_issue_triage(page_api, message_route, run_cycle, router_config, fake_github, database):
     server, request = page_api
-    server.router = replace(server.router, cycle_event_limit=1, daily_event_limit=2)
+    server.config = replace(
+        server.config, router=replace(server.config.router, cycle_event_limit=1, daily_event_limit=2)
+    )
     run_cycle([issue(body='Corrija o cálculo')], selected_config=router_config)
     assert request('/api/conversation/messages', method='POST', data={'body': 'Oi'})[0] == 201
     calls = []
@@ -1661,7 +1656,7 @@ def test_conversation_preserves_issue_triage(page_api, message_route, run_cycle,
 
 def test_memory_request(page_api, database):
     server, request = page_api
-    server.notes = NotesConfig('codex', 'notes-model', 3)
+    server.config = replace(server.config, notes=NotesConfig('codex', 'notes-model', 3))
     with closing(connect(database)) as db, db:
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
@@ -1689,9 +1684,9 @@ def test_memory_request(page_api, database):
     assert saved['effect_id'] is saved['version'] is saved['result'] is saved['error'] is None
     server.wake.clear()
     assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira.'}, session='')[0] == 401
-    server.notes = None
+    server.config = replace(server.config, notes=None)
     assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira.'})[0] == 409
-    server.notes = NotesConfig('codex', 'notes-model', 3)
+    server.config = replace(server.config, notes=NotesConfig('codex', 'notes-model', 3))
     for path in (PART_PATH.replace('ci', 'missing'), PART_PATH.replace('owner/project', 'outside/project')):
         assert request(path + '/requests', method='POST', data={'instruction': 'Confira.'})[0] == 404
     for instruction in ('', 'x' * 2001, None):
@@ -1704,7 +1699,7 @@ def test_memory_request(page_api, database):
 
 def test_memory_request_conversation(page_api, database, person_session):
     server, request = page_api
-    server.notes = NotesConfig('codex', 'notes-model', 3)
+    server.config = replace(server.config, notes=NotesConfig('codex', 'notes-model', 3))
     bob = person_session('Bob')
     assert request(PART_PATH + '/requests', method='POST', data={'instruction': 'Confira o CI.'})[0] == 201
     (saved,) = rows(database, 'memory_requests')

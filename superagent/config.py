@@ -10,6 +10,22 @@ class SuperagentError(Exception):
     pass
 
 
+INVALID_CONFIG = (
+    "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
+    "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
+    "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
+    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
+)
+
+
+def read_toml(path: Path):
+    try:
+        with path.open("rb") as file:
+            return tomllib.load(file)
+    except (OSError, ValueError, RecursionError):
+        raise SuperagentError(INVALID_CONFIG) from None
+
+
 @dataclass(frozen=True)
 class BBConfig:
     project: str
@@ -83,9 +99,11 @@ class Config:
 
     @classmethod
     def load(cls, path: Path) -> "Config":
+        return cls.from_toml(read_toml(path))
+
+    @classmethod
+    def from_toml(cls, data) -> "Config":
         try:
-            with path.open("rb") as file:
-                data = tomllib.load(file)
             repository = data["repository"]
             login = data["agent_login"]
             authors = data["allowed_authors"]
@@ -232,11 +250,6 @@ class Config:
                     else (),
                     page_public_url,
                 )
-        except (OSError, ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, OverflowError):
             pass
-        raise SuperagentError(
-            "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
-            "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
-            "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
-            "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
-        )
+        raise SuperagentError(INVALID_CONFIG)

@@ -44,9 +44,9 @@ def request(port, body, headers=None, method='POST', path='/github'):
 
 
 @pytest.fixture
-def receiver(database):
+def receiver(database, config):
     wake = Event()
-    server = webhook.WebhookServer(0, database, ('owner/project',), SECRET, wake)
+    server = webhook.WebhookServer(0, database, config, SECRET, wake)
     thread = server.start()
     try:
         yield server.server_port, wake
@@ -514,7 +514,7 @@ def test_missing_secret_fails_before_start(config_file, database, monkeypatch, c
 
 
 @pytest.mark.parametrize('during_cycle', [False, True])
-def test_delivery_wakes_run_without_lost_signal(config, database, monkeypatch, during_cycle):
+def test_delivery_wakes_run_without_lost_signal(config_file, database, monkeypatch, during_cycle):
     monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', SECRET)
     ready = Event()
     server_holder = []
@@ -561,7 +561,7 @@ def test_delivery_wakes_run_without_lost_signal(config, database, monkeypatch, d
             return {}
 
         monkeypatch.setattr(cli, 'dispatch', dispatch)
-        assert cli.run(config, database, 3600, webhook_port=0, reconcile_interval=600) == 0
+        assert cli.run(config_file, database, 3600, webhook_port=0, reconcile_interval=600) == 0
         assert response.result(timeout=3) == 202
     assert len(results) == 2 and results[1]['deliveries_processed'] == 1
     assert results[0]['reconciled'] is True and results[1]['reconciled'] is False
@@ -1026,7 +1026,7 @@ def test_webhook_accepts_each_configured_repository(multi_config, database):
     server = webhook.WebhookServer(
         0,
         database,
-        multi_config.repository_names,
+        multi_config,
         SECRET,
         Event(),
     )

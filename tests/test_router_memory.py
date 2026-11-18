@@ -93,14 +93,14 @@ def memory_data(database):
 
 
 @pytest.fixture
-def memory_receiver(memory_data, monkeypatch, request):
+def memory_receiver(memory_data, config, monkeypatch, request):
     mode = getattr(request, 'param', 'enabled')
     token = secrets.token_hex()
     if mode == 'disabled':
         monkeypatch.delenv('SUPERAGENT_MEMORY_READ_TOKEN', raising=False)
     else:
         monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', token)
-    server = WebhookServer(0, memory_data, ('owner/project',), secrets.token_hex(), Event())
+    server = WebhookServer(0, memory_data, config, secrets.token_hex(), Event())
     thread = server.start()
     try:
         yield server.server_port, token, mode
@@ -194,7 +194,7 @@ def test_subject_records_only_from_configured_repositories(memory_data, router_c
         )
     token = secrets.token_hex()
     monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', token)
-    server = WebhookServer(0, memory_data, config.repository_names, secrets.token_hex(), Event())
+    server = WebhookServer(0, memory_data, config, secrets.token_hex(), Event())
     thread = server.start()
     try:
         with closing(HTTPConnection('127.0.0.1', server.server_port, timeout=3)) as connection:

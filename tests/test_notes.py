@@ -703,8 +703,8 @@ def memory_enabled(monkeypatch):
 
 
 @pytest.fixture
-def memory_api(database, fake_bb):
-    server = WebhookServer(0, database, ('owner/project',), secrets.token_urlsafe(), Event())
+def memory_api(database, config, fake_bb):
+    server = WebhookServer(0, database, config, secrets.token_urlsafe(), Event())
     thread = server.start()
 
     def request(method, path, data=None, *, token=None, raw=None):

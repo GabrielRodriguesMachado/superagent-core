@@ -120,7 +120,9 @@ def test_reread_and_restart_keep_one_reaction(config, config_file, tmp_path, fak
     assert (saved['id'], saved['state'], saved['receipt']) == (effect['id'], 'accepted', '1')
 
 
-def test_reaction_failure_does_not_delay_dispatch(config, database, run_cycle, fake_github, fake_bb, monkeypatch):
+def test_reaction_failure_does_not_delay_dispatch(
+    config, config_file, database, run_cycle, fake_github, fake_bb, monkeypatch
+):
     started, dispatched = Event(), Event()
 
     def respond(request):
@@ -146,7 +148,7 @@ def test_reaction_failure_does_not_delay_dispatch(config, database, run_cycle, f
             signal.raise_signal(signal.SIGTERM)
 
     monkeypatch.setattr(cli, 'dispatch', finish)
-    assert cli.run(config, database, 1) == 0
+    assert cli.run(config_file, database, 1) == 0
     (effect,) = [item for item in rows(database, 'effects') if item['kind'] == 'reaction']
     assert effect['state'] == 'rejected' and '429' in effect['error'] and TOKEN not in effect['error']
     assert rows(database, 'source_state')[0]['next_poll_at'] is None
