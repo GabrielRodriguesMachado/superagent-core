@@ -836,7 +836,7 @@ def test_valid_review_config(config_file, effort):
     assert config.review == ReviewConfig('codex', 'model', 'high' if effort else None)
 
 
-@pytest.mark.parametrize('version', [29, 30, 45, 46, 47, 49, 55])
+@pytest.mark.parametrize('version', [29, 30, 45, 46, 47, 49, 56])
 def test_review_migrations_preserve_data(tmp_path, version):
     path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
@@ -886,6 +886,10 @@ def test_review_migrations_preserve_data(tmp_path, version):
                 """INSERT INTO memory_requests (id, login, repository, slug, title, instruction, created_at, state, effect_id)
                    VALUES ('request', 'alice', 'owner/project', 'contexto', 'Contexto', 'Confira', ?, 'running', 'notes')""",
                 (CYCLE.isoformat(),),
+            )
+        if version == 56:
+            db.execute(
+                'INSERT INTO observed_config (id, values_json) VALUES (1, ?)', (json.dumps({'bb.model': 'saved'}),)
             )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {t: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({t})')) for t in tables}

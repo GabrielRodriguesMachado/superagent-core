@@ -24,6 +24,7 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | `portraits --config ARQUIVO --database BANCO [--repository NOME]` | Lista retratos e investigações dos repositórios configurados. Inclui o sinal de cada investigação. JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `portraits --database BANCO --id ID` | Mostra o detalhe do retrato ou da investigação, com o desfecho e o link da issue por candidato. JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `changes --config ARQUIVO --database BANCO [--repository NOME]` | Lista mudanças em teste e conferidas, com estado e veredito em JSON. Só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `changes add --config ARQUIVO --database BANCO --key CHAVE --before VALOR --after VALOR --at INSTANTE [--repository NOME]` | Registra uma troca de configuração no instante informado. Retorna as mudanças criadas em JSON. | [Registro manual](#changes-add) |
 | `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
 | `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
@@ -115,6 +116,20 @@ uv run python -m superagent.cli requeue 5 --repository acme/outro --requester al
 `run` percorre todos os repositórios. `tasks` mostra o repositório de cada tarefa em JSON e texto.
 `retry` seleciona automaticamente a configuração do repositório do efeito, inclusive o projeto BB e o endereço GitHub.
 `recover` seleciona a configuração do repositório da tarefa. Ambos exigem que o repositório esteja configurado.
+
+## changes add
+
+Use uma das [chaves observadas](configuracao.md#mudanças-observadas-na-releitura) em `--key`.
+Informe os valores anterior e novo conforme o tipo da chave. Use `null` para indicar a ausência de um valor opcional.
+Passe uma data e hora ISO 8601 em `--at`. O comando usa UTC se você omitir o fuso e recusa instantes futuros.
+O comando registra a troca em todos os repositórios configurados, ou só no selecionado com `--repository`.
+Se a chave, os valores e o instante já estiverem registrados para um repositório, o comando mantém o registro existente.
+A saída contém apenas as mudanças criadas. Se todos os registros já existirem, retorna `[]`.
+
+```sh
+uv run python -m superagent.cli changes add --config config.toml --database superagent.sqlite3 \
+  --key bb.model --before gpt-6.2-astra --after gpt-6.2-sol --at 2026-11-18T03:35:58Z
+```
 
 ## retry
 

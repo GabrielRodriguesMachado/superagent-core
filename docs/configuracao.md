@@ -57,13 +57,17 @@ Se todos os valores forem iguais aos atuais, o comando dispensa a gravação.
 O comando valida o arquivo temporário antes de guardar a versão anterior ao lado do original.
 Por gravação, o comando cria uma cópia com o nome do arquivo, a data e a hora UTC, e a extensão `.bak`.
 Em seguida, o comando substitui o original de forma atômica. A regravação pode remover comentários do TOML.
+Após a substituição, o núcleo mantém as cinco cópias mais recentes de cada arquivo, pela data no nome, e apaga as anteriores.
+A limpeza considera apenas cópias com o nome e a data no formato gerado pelo núcleo. Uma falha ao apagar uma cópia preserva a gravação.
 Se algum argumento, par ou candidato for recusado, o original fica intacto e o comando não cria cópia.
 Os segredos ficam exclusivamente nas variáveis de ambiente.
 
 ### Mudanças observadas na releitura
 
-`run` compara os valores das chaves abaixo quando adota uma configuração relida. Para cada valor alterado, registra uma mudança em teste por repositório configurado.
-O registro guarda a chave em `target`, os valores anterior e novo em `config_values` e o instante da releitura.
+Na partida e em cada releitura válida, `run` compara os valores das chaves abaixo com os últimos valores guardados no banco.
+Se o banco ainda não tiver valores guardados, `run` só guarda os valores observados.
+Para cada valor alterado, `run` registra uma mudança `config` por repositório configurado.
+O registro guarda a chave em `target`, os valores anterior e novo em `config_values` e o instante da partida ou da releitura.
 Um valor opcional ausente aparece como `null`.
 O laço registra a mudança no banco e mantém o arquivo intacto. Consulte os registros com [`changes`](comandos.md) e a conferência no [retrato](areas/retrato.md#mudanças-em-teste).
 
@@ -73,7 +77,7 @@ O laço registra a mudança no banco e mantém o arquivo intacto. Consulte os re
 - `watchdog.stale_minutes` e `watchdog.pr_stale_minutes`.
 
 Uma [proposta de configuração do retrato](areas/retrato.md#issues-e-tarefas-dos-candidatos) só pode alterar uma dessas chaves.
-Quando a proposta recebe aprovação, o núcleo usa a mesma validação, cópia datada e troca atômica de `config set`.
+Quando a proposta recebe aprovação, o núcleo usa a mesma validação, cópia datada, troca atômica e limpeza de `config set`.
 Se a validação recusar o valor, o arquivo atual continua em uso. Quando a troca conclui, o laço adota o valor no próximo ciclo.
 
 ### Repositórios

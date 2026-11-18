@@ -678,6 +678,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('DROP TABLE task_records')
         db.execute('DROP TABLE subject_versions')
         db.execute('DROP TABLE changes')
+        db.execute('DROP TABLE observed_config')
         db.execute('DROP TABLE portrait_approvals')
         db.execute('DROP TABLE portrait_proposals')
         db.execute('DROP TABLE portrait_items')
