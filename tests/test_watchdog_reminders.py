@@ -255,6 +255,7 @@ def test_closed_pr_never_warns(pr_task, database, fake_github, run_cycle, advanc
     assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v19_migration_preserves_occurrences_and_constraints(worker, config, database, fake_bb, advance):
     failed(fake_bb)
     sync(database)

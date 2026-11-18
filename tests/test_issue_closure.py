@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from conftest import comment, rows
+from conftest import comment, dispatch_effects, rows
 from helpers import PRFeed, issue, turns
 from test_watchdog import failed
 
@@ -223,7 +223,7 @@ def test_closed_task_suppresses_work_and_closes_watchdog(
             ['thread', 'archive', task['thread_id'], '--json'],
         ]
         assert fake_github.calls == github_before
-        assert [effect['kind'] for effect in rows(database, 'effects')] == ['spawn']
+        assert [effect['kind'] for effect in dispatch_effects(database)] == ['spawn']
         assert rows(database, 'worker_summaries') == summaries == []
     else:
         assert len(fake_bb.calls(['thread', 'tell'])) == 1

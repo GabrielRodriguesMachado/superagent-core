@@ -200,6 +200,7 @@ def test_ineligible_task_is_not_archived(closed_task, database, fake_bb, state):
         assert fake_bb.calls(['thread', 'show'])
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v28_migration_preserves_data_and_archives_old_tasks(closed_tasks, database, fake_bb):
     tasks = closed_tasks(3)
     with sqlite3.connect(database) as db:

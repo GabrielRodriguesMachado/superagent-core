@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bb, read_threads, watchdog
+from . import bb, reactions, read_threads, watchdog
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
 from .github import (
@@ -149,6 +149,8 @@ def apply_events(db, config, events, baseline, started_at):
         ):
             decision, reason = "ignored", "plan_approval"
         count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
+        if decision in ("candidate", "router_pending") or reason == "plan_approval":
+            reactions.enqueue(db, event)
         if decision == "candidate" and (
             (event.kind == "pr_comment" and owner is not None)
             or (event.kind == "comment" and event.is_pull_request and task is None)

@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import replace
 
 import pytest
-from conftest import comment, rows
+from conftest import comment, dispatch_effects, rows
 from helpers import issue
 
 from superagent import bb, cli
@@ -44,7 +44,7 @@ def test_thread_show_rejects_nonzero_cli_exit_even_with_terminal_payload(fake_bb
 
 def test_candidate_creates_task_and_pending_effect(pending_task):
     (task,) = rows(pending_task, "tasks")
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     (trigger,) = list_triggers(pending_task)
     assert task["trigger_id"] == trigger["identity"]
     assert task["conversation_url"] == trigger["conversation_url"]
@@ -64,7 +64,7 @@ def test_oldest_candidate_wins_and_other_triggers_do_not_change(database, run_cy
     assert dispatch(config, database)["tasks_created"] == 0
     (task,) = rows(database, "tasks")
     assert task["trigger_id"] == before[1]["identity"]
-    assert len(rows(database, "effects")) == 1
+    assert len(dispatch_effects(database)) == 1
     assert list_triggers(database) == before
 
 
@@ -86,7 +86,7 @@ def test_task_and_effect_creation_roll_back_together(candidate, config):
                       BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END""")
     with pytest.raises(sqlite3.IntegrityError):
         dispatch(config, candidate)
-    assert rows(candidate, "tasks") == rows(candidate, "effects") == []
+    assert rows(candidate, "tasks") == dispatch_effects(candidate) == []
 
 
 @pytest.mark.parametrize("mode", ["full", "auto", "accept-edits"])
@@ -99,7 +99,7 @@ def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending_task, c
     content += f'\n[machines.dev-linux]\npermission_mode = "full"\nnetwork = {str(not network).lower()}\n'
     config_file.write_text(content)
     config = Config.load(config_file)
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     result = dispatch(config, pending_task)
     assert summary_totals(result) == {
         "tasks_created": 0,
@@ -157,7 +157,7 @@ def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending_task, c
         '"body": "Por favor, @robot revise isto."}'
     )
     assert call["stdin"] == expected_prompt
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     (task,) = rows(pending_task, "tasks")
     assert (effect["receipt"], effect["state"], task["thread_id"]) == ("thr_test_1", "accepted", "thr_test_1")
     assert effect["error"] is None
@@ -182,7 +182,7 @@ def test_disconnected_or_missing_machine_stays_pending(pending_task, config, fak
     result = dispatch(config, pending_task)
     assert fake_bb.calls(["thread", "spawn"]) == []
     assert result["effects_pending"] == 1
-    assert rows(pending_task, "effects")[0]["state"] == "pending"
+    assert dispatch_effects(pending_task)[0]["state"] == "pending"
 
 
 def test_disconnect_during_spawn_retries_only_in_next_cycle(pending_task, config, fake_bb):
@@ -209,7 +209,7 @@ def test_crash_after_spawn_reconciles_receipt_without_second_spawn(candidate, co
     fake_bb.configure(spawn={"kill_parent": True})
     result = subprocess.run(dispatch_command, capture_output=True, text=True, timeout=10)
     assert result.returncode == -signal.SIGKILL
-    (effect,) = rows(candidate, "effects")
+    (effect,) = dispatch_effects(candidate)
     assert effect["state"] == "inflight"
     assert effect["receipt"] is None
     assert rows(candidate, "tasks")[0]["thread_id"] is None
@@ -218,7 +218,7 @@ def test_crash_after_spawn_reconciles_receipt_without_second_spawn(candidate, co
     fake_bb.configure(spawn={}, threads=[{**thread, "archivedAt": 123}])
     assert dispatch(config, candidate)["effects_accepted"] == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
-    assert rows(candidate, "effects")[0]["receipt"] == thread["id"]
+    assert dispatch_effects(candidate)[0]["receipt"] == thread["id"]
     assert rows(candidate, "tasks")[0]["thread_id"] == thread["id"]
     (call,) = fake_bb.calls(["thread", "list"])
     assert call["args"] == ["thread", "list", "--project", "proj_test", "--include-archived", "--json"]
@@ -256,21 +256,21 @@ def test_failure_envelope_preserves_code_and_bounded_message(pending_task, confi
         }
     )
     assert dispatch(config, pending_task)["effects_uncertain"] == 1
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     assert effect["error"] == f"BB provider_unavailable: {message[:300]}"
 
 
 def test_uncertain_without_receipt_never_spawns_again(uncertain, config, fake_bb):
     assert dispatch(config, uncertain)["effects_uncertain"] == 1
-    assert rows(uncertain, "effects")[0]["state"] == "uncertain"
+    assert dispatch_effects(uncertain)[0]["state"] == "uncertain"
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
 
 
 def test_uncertain_with_duplicate_threads_keeps_error(uncertain, config, fake_bb):
-    (effect,) = rows(uncertain, "effects")
+    (effect,) = dispatch_effects(uncertain)
     fake_bb.configure(threads=[{"id": f"thr_{i}", "title": f"GitHub #7 · {effect['id']}"} for i in (1, 2)])
     assert dispatch(config, uncertain)["effects_uncertain"] == 1
-    (effect,) = rows(uncertain, "effects")
+    (effect,) = dispatch_effects(uncertain)
     assert "Duplicidade: 2 threads" in effect["error"]
     assert effect["receipt"] is None
     assert rows(uncertain, "tasks")[0]["thread_id"] is None
@@ -291,7 +291,7 @@ def test_spawn_failures_are_uncertain(pending_task, config, fake_bb, monkeypatch
     monkeypatch.setattr(bb, "CALL_TIMEOUT", 0.3)
     fake_bb.configure(spawn=behavior)
     assert dispatch(config, pending_task)["effects_uncertain"] == 1
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     assert effect["state"] == "uncertain"
     assert error in effect["error"]
     assert effect["receipt"] is None
@@ -310,7 +310,7 @@ def test_two_cycles_do_not_duplicate_spawn(candidate, config, fake_bb):
         "effects_uncertain": 0,
     }
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
-    assert len(rows(candidate, "tasks")) == len(rows(candidate, "effects")) == 1
+    assert len(rows(candidate, "tasks")) == len(dispatch_effects(candidate)) == 1
 
 
 def test_overlapping_cycles_claim_pending_effect_once(pending_task, fake_bb, tmp_path, dispatch_command):
@@ -332,12 +332,12 @@ def test_overlapping_cycles_claim_pending_effect_once(pending_task, fake_bb, tmp
             process.wait()
     assert len(fake_bb.calls(["machine", "list"])) == 2
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
-    assert rows(pending_task, "effects")[0]["state"] == "accepted"
+    assert dispatch_effects(pending_task)[0]["state"] == "accepted"
     assert rows(pending_task, "tasks")[0]["thread_id"] == "thr_test_1"
 
 
 def test_inflight_is_committed_before_external_call(pending_task, config, fake_bb):
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     dispatch(config, pending_task)
     (call,) = fake_bb.calls(["thread", "spawn"])
     assert call["effects"][effect["id"]] == "inflight"
@@ -349,7 +349,7 @@ def test_receipt_and_task_update_roll_back_together(pending_task, config, fake_b
                       BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END""")
     with pytest.raises(sqlite3.IntegrityError):
         dispatch(config, pending_task)
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     assert effect["state"] == "inflight"
     assert effect["receipt"] is None
     assert rows(pending_task, "tasks")[0]["thread_id"] is None
@@ -364,7 +364,7 @@ def test_machine_is_saved_and_queue_uses_creation_order(database, run_cycle, con
     run_cycle([issue(), issue(id=456, number=8, url="https://api.github.com/repos/owner/project/issues/8")])
     fake_bb.configure(machines=[])
     assert dispatch(config, database)["tasks_created"] == 2
-    effects = rows(database, "effects")
+    effects = dispatch_effects(database)
     fake_bb.configure(machines=[{"name": "dev-mac", "status": "connected"}])
     changed = replace(
         config,
@@ -464,7 +464,7 @@ def test_bb_table_required_and_unknown_keys_rejected(config_file):
 
 
 def test_retry_without_receipt_records_request_then_dispatches(uncertain, config, config_file, fake_bb, capsys):
-    (effect,) = rows(uncertain, "effects")
+    (effect,) = dispatch_effects(uncertain)
     assert (
         cli.main(
             ["retry", effect["id"], "--requester", "ALICE", "--config", str(config_file), "--database", str(uncertain)]
@@ -480,11 +480,11 @@ def test_retry_without_receipt_records_request_then_dispatches(uncertain, config
     fake_bb.configure(spawn={})
     assert dispatch(config, uncertain)["effects_accepted"] == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 2
-    assert rows(uncertain, "effects")[0]["retry_requested_by"] == "ALICE"
+    assert dispatch_effects(uncertain)[0]["retry_requested_by"] == "ALICE"
 
 
 def test_retry_with_receipt_accepts_without_resending(uncertain, config, fake_bb):
-    (effect,) = rows(uncertain, "effects")
+    (effect,) = dispatch_effects(uncertain)
     fake_bb.configure(threads=[{"id": "thr_receipt", "title": f"GitHub #7 · {effect['id']}", "archivedAt": 123}])
     result = retry_effect(config, uncertain, effect["id"], "alice")
     assert result["state"] == "accepted"
@@ -497,11 +497,11 @@ def test_retry_with_receipt_accepts_without_resending(uncertain, config, fake_bb
 
 
 def test_retry_multiple_receipts_refuses_and_keeps_uncertain(uncertain, config, fake_bb):
-    (effect,) = rows(uncertain, "effects")
+    (effect,) = dispatch_effects(uncertain)
     fake_bb.configure(threads=[{"id": f"thr_{i}", "title": effect["id"]} for i in (1, 2)])
     with pytest.raises(SuperagentError, match="Duplicidade: 2"):
         retry_effect(config, uncertain, effect["id"], "alice")
-    (saved,) = rows(uncertain, "effects")
+    (saved,) = dispatch_effects(uncertain)
     assert saved["state"] == "uncertain"
     assert "Duplicidade: 2" in saved["error"]
     assert saved["receipt"] is saved["retry_requested_by"] is None
@@ -509,7 +509,7 @@ def test_retry_multiple_receipts_refuses_and_keeps_uncertain(uncertain, config, 
 
 
 def test_retry_disallowed_requester_refused_without_bb(uncertain, config_file, fake_bb, capsys):
-    (effect,) = rows(uncertain, "effects")
+    (effect,) = dispatch_effects(uncertain)
     before = fake_bb.calls()
     assert (
         cli.main(
@@ -530,7 +530,7 @@ def test_retry_disallowed_requester_refused_without_bb(uncertain, config_file, f
     assert "allowed_authors" in captured.err
     assert json.loads(captured.out)["ok"] is False
     assert fake_bb.calls() == before
-    assert rows(uncertain, "effects") == [effect]
+    assert dispatch_effects(uncertain) == [effect]
 
 
 @pytest.mark.parametrize("state", ["pending", "inflight", "accepted"])
@@ -543,13 +543,13 @@ def test_retry_refuses_other_states(pending_task, config, fake_bb, state):
                           BEGIN SELECT RAISE(ABORT, 'write failure'); END""")
         with pytest.raises(sqlite3.IntegrityError):
             dispatch(config, pending_task)
-    (effect,) = rows(pending_task, "effects")
+    (effect,) = dispatch_effects(pending_task)
     assert effect["state"] == state
     before = fake_bb.calls()
     with pytest.raises(SuperagentError, match="efeito em uncertain"):
         retry_effect(config, pending_task, effect["id"], "alice")
     assert fake_bb.calls() == before
-    assert rows(pending_task, "effects") == [effect]
+    assert dispatch_effects(pending_task) == [effect]
 
 
 def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):

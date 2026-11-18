@@ -406,6 +406,7 @@ def test_interrupted_model_call_is_not_retried(router_worker, database, fake_bb,
     assert bodies(fake_github) == ['A execução terminou sem alteração.']
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v12_migration_preserves_application_data(router_worker, database, fake_bb, run_cycle):
     # Registros produzidos pelos caminhos reais do núcleo, com integrações simuladas.
     config = replace(router_worker, policy='explicit', router=None)

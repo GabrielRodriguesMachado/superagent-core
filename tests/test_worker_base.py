@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from conftest import comment, rows
+from conftest import comment, dispatch_effects, rows
 from helpers import CYCLE, interaction, issue
 
 from superagent import cli
@@ -20,7 +20,7 @@ def test_spawn_uses_remote_default_branch(pending_task, config, fake_bb, fake_gi
     assert dispatch(config, pending_task)['effects_accepted'] == 1
     (call,) = fake_bb.calls(['thread', 'spawn'])
     assert call['args'][call['args'].index('--base-branch') + 1] == 'origin/release/current'
-    (effect,) = rows(pending_task, 'effects')
+    (effect,) = dispatch_effects(pending_task)
     assert fake_github.calls[0]['states'][effect['id']] == 'pending'
     assert call['effects'][effect['id']] == 'inflight'
 
@@ -29,7 +29,7 @@ def test_default_branch_failure_keeps_pending_then_spawns_once(pending_task, con
     fake_github.failures['GET', ''] = httpx.Response(500)
     assert dispatch(config, pending_task)['effects_pending'] == 1
     assert fake_bb.calls(['thread', 'spawn']) == []
-    (effect,) = rows(pending_task, 'effects')
+    (effect,) = dispatch_effects(pending_task)
     assert effect['state'] == 'pending'
     assert 'HTTP 500' in effect['error']
     assert effect['receipt'] is None
@@ -37,14 +37,14 @@ def test_default_branch_failure_keeps_pending_then_spawns_once(pending_task, con
     fake_github.failures.clear()
     assert dispatch(config, pending_task)['effects_accepted'] == 1
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
-    assert rows(pending_task, 'effects')[0]['error'] is None
+    assert dispatch_effects(pending_task)[0]['error'] is None
 
 
 def test_default_branch_rate_limit_preserves_deadline(pending_task, config, fake_bb, fake_github):
     fake_github.failures['GET', ''] = httpx.Response(429, headers={'retry-after': '120'})
     assert dispatch(config, pending_task, clock=lambda: CYCLE)['effects_pending'] == 1
     assert fake_bb.calls(['thread', 'spawn']) == []
-    (effect,) = rows(pending_task, 'effects')
+    (effect,) = dispatch_effects(pending_task)
     assert effect['state'] == 'pending'
     assert 'Limite da API' in effect['error']
     until = CYCLE + timedelta(seconds=120)
@@ -81,7 +81,7 @@ def test_default_branch_read_once_for_two_machines(pending_task, config, run_cyc
     else:
         assert spawns == []
         assert result['effects_pending'] == 2
-        assert all('HTTP 500' in effect['error'] for effect in rows(pending_task, 'effects'))
+        assert all('HTTP 500' in effect['error'] for effect in dispatch_effects(pending_task))
 
 
 def test_no_default_branch_read_without_pending_spawn(worker, database, config, fake_github):
@@ -157,7 +157,7 @@ def test_sync_reports_last_thread_error_and_processes_other_task(
         },
         interactions=[interaction('other-plan', threadId=second['thread_id'])],
     )
-    spawns = rows(database, 'effects')
+    spawns = dispatch_effects(database)
     assert cli.main(['sync', '--database', str(database)]) == 1
     result = json.loads(capsys.readouterr().out)
     (failure,) = result['tasks_failed']

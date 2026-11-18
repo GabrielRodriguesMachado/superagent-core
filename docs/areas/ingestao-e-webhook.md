@@ -29,6 +29,20 @@ Uma menção no título ou corpo pode admitir a issue.
 Menções em código Markdown, código HTML, citações e comentários HTML não contam.
 `@robot-extra` não corresponde a `@robot`.
 
+### Reação de recebimento
+
+Ao admitir uma issue ou um comentário do GitHub, a ingestão registra a reação 👀 na mesma transação do evento.
+Isso vale para `candidate`, `router_pending` e comentários com motivo `plan_approval`.
+O destino é a própria issue, o comentário na conversa da issue ou do PR, ou o comentário em linha.
+O texto geral de uma revisão de PR não aceita reações.
+
+O registro em `effects` identifica o repositório e o alvo. Releituras e edições do mesmo item compartilham esse registro.
+No laço contínuo, o envio ocorre em paralelo à triagem e ao despacho. A resposta do GitHub fornece o ID da reação.
+Após interrupção, o núcleo retoma envios pendentes. O GitHub devolve o mesmo ID se a reação já existir.
+Se o envio falhar, o núcleo registra o erro no efeito e o pedido segue seu tratamento normal.
+Se o trabalho de envio lançar uma exceção, o próximo passo de ingestão do repositório informa a classe em `reactions_failed`.
+Ao encerrar, o laço informa as falhas restantes no passo `reactions`.
+
 ### Identidade dos eventos
 
 A identidade combina fonte, tipo, ID numérico e SHA-256 do conteúdo serializado em JSON.

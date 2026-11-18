@@ -437,6 +437,7 @@ def test_prompt_cuts_index_then_related_then_memory_then_events(overflow):
     assert data['omitted_events'] == int(overflow == 'events')
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v34_migration_preserves_every_existing_table(memory_data, router_config, run_cycle):
     run_cycle([issue(body='Corrija o pedido.')], selected_config=router_config)
     route(router_config, memory_data, decide=lambda *_: decision('ignore'))

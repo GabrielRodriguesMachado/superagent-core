@@ -10,7 +10,7 @@ from threading import Event
 
 import httpx
 import pytest
-from conftest import comment, rows
+from conftest import comment, dispatch_effects, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, URL, decision, other_issue
 from test_router import ask
@@ -160,7 +160,7 @@ def test_requeue_start_task_audit_history_and_no_requeue_counterexample(
     assert {(link['trigger_id'], link['decision_id']) for link in rows(pending, 'router_decision_events')} == {
         (event_id, record['id']) for event_id in event_ids for record in decisions
     }
-    assert rows(pending, 'tasks') == rows(pending, 'effects') == []
+    assert rows(pending, 'tasks') == dispatch_effects(pending) == []
     dispatch(router_config, pending)
     (task,) = rows(pending, 'tasks')
     assert task['trigger_id'] == event_ids[-1]

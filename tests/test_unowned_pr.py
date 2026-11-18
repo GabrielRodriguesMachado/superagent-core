@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from conftest import BASELINE, comment, rows
+from conftest import BASELINE, comment, dispatch_effects, rows
 from helpers import CYCLE, TOKEN, PRFeed, completed, interaction, issue
 from test_pr_followup import PR_URL, check, inline, review
 
@@ -99,7 +99,7 @@ def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_gith
     dispatch(config, database)
     (task,) = rows(database, 'tasks')
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
-    (effect,) = rows(database, 'effects')
+    (effect,) = dispatch_effects(database)
     assert task['pr_number'] == 7
     assert json.loads(effect['payload']) == {
         'branch': 'feature/update',
@@ -193,7 +193,7 @@ def test_refused_pr_is_reported_once(policy_config, database, run_cycle, fake_gi
         run_cycle([issue(pull_request={}, body='sem menção')], [comment()], selected_config=policy_config)
         assert dispatch(policy_config, database)['tasks_created'] == 0
     assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'spawn']) == []
-    (effect,) = rows(database, 'effects')
+    (effect,) = dispatch_effects(database)
     (notice,) = fake_github.posts('/issues/7/comments')
     assert notice['states'][effect['id']] == 'inflight'
     assert (

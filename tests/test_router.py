@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import BASELINE, comment, rows
+from conftest import BASELINE, comment, dispatch_effects, rows
 from helpers import CYCLE, MODEL, URL, PRFeed, decision, issue, other_issue
 from test_pr_followup import PR_URL
 from test_run import Cycles
@@ -169,7 +169,7 @@ def test_task_origin_and_pr_preserve_fast_path(router_config, database, run_cycl
 def test_pending_does_not_act_in_three_dispatch_cycles(pending, router_config, fake_bb):
     for _ in range(3):
         dispatch(router_config, pending)
-    assert rows(pending, 'tasks') == rows(pending, 'effects') == []
+    assert rows(pending, 'tasks') == dispatch_effects(pending) == []
     assert fake_bb.calls() == []
     assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
 
@@ -185,11 +185,11 @@ def test_start_task_uses_config_and_spawns_once(pending, router_config, fake_bb,
     fake_bb.configure(machines=[{'name': 'other-machine', 'status': 'connected'}])
     result = route(router_config, pending, decide=lambda model, context: decision(), clock=lambda: CYCLE)
     assert result['conversations_decided']['start_task'] == 1
-    assert rows(pending, 'tasks') == rows(pending, 'effects') == []
+    assert rows(pending, 'tasks') == dispatch_effects(pending) == []
     for _ in range(3):
         dispatch(router_config, pending)
     (task,) = rows(pending, 'tasks')
-    (effect,) = rows(pending, 'effects')
+    (effect,) = dispatch_effects(pending)
     assert task['approval'] == approval and effect['machine'] == 'other-machine'
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
     assert ('--plan' in spawn['args']) == (approval == 'before_code')
@@ -208,7 +208,7 @@ def test_ignore_creates_no_effect(pending, router_config, fake_bb):
     assert [(event['decision'], event['reason']) for event in rows(pending, 'triggers')] == [
         ('ignored', 'router_ignore')
     ]
-    assert rows(pending, 'effects') == rows(pending, 'tasks') == fake_bb.calls() == []
+    assert dispatch_effects(pending) == rows(pending, 'tasks') == fake_bb.calls() == []
 
 
 def test_grouping_and_conversation_order(router_config, database, run_cycle):
@@ -260,7 +260,7 @@ def test_invalid_output_is_audited_without_effect(pending, router_config, value,
     assert result['conversations_failed'] == [{'conversation_url': URL, 'error': expected_error}]
     assert result['conversations_decided']['invalid'] == 1
     dispatch(router_config, pending)
-    assert rows(pending, 'effects') == rows(pending, 'tasks') == fake_bb.calls() == []
+    assert dispatch_effects(pending) == rows(pending, 'tasks') == fake_bb.calls() == []
 
 
 @pytest.mark.parametrize('action', ['ask', 'start_task', 'ignore'])
@@ -677,7 +677,7 @@ def test_pending_does_not_tell_existing_task(pending, router_config, run_cycle, 
     assert events[0]['decision'] == 'router_pending'
     (task,) = rows(pending, 'tasks')
     assert task['trigger_id'] == events[1]['identity']
-    assert [effect['kind'] for effect in rows(pending, 'effects')] == ['spawn']
+    assert [effect['kind'] for effect in dispatch_effects(pending)] == ['spawn']
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert fake_bb.calls(['thread', 'tell']) == []
     assert rows(pending, 'effect_triggers')[0]['trigger_id'] == events[1]['identity']
