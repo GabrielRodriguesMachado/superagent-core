@@ -681,6 +681,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        db.execute('DROP TABLE loop_heartbeats')
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}

@@ -1,0 +1,98 @@
+import os
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+
+from .store import connect
+from .worker_summary import daily_calls
+
+
+def record_heartbeat(database, repositories, step, finished_at, outcome):
+    failures = int('error' in outcome)
+    for key, value in outcome.get('result', {}).items():
+        if key.endswith('_failed'):
+            failures += len(value) if isinstance(value, list) else value
+    with closing(connect(database)) as db, db:
+        db.executemany(
+            """INSERT INTO loop_heartbeats (repository, step, finished_at, failures) VALUES (?, ?, ?, ?)
+               ON CONFLICT(repository, step) DO UPDATE SET finished_at = excluded.finished_at, failures = excluded.failures""",
+            ((repo, step, finished_at, failures) for repo in repositories),
+        )
+
+
+def status(config, database, interval, now):
+    router = config.router
+    repositories = {}
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+        counts = dict(
+            db.execute("""
+                SELECT (SELECT count(*) FROM tasks WHERE closed_at IS NULL) AS open_tasks,
+                       (SELECT count(*) FROM effects WHERE state = 'pending') AS pending_effects,
+                       (SELECT count(*) FROM effects WHERE state IN ('inflight', 'uncertain')) AS uncertain_effects,
+                       count(*) FILTER (WHERE type = 'review') AS active_reviews,
+                       count(*) FILTER (WHERE type = 'notes') AS active_notes
+                FROM read_threads LEFT JOIN tasks ON tasks.id = read_threads.task_id
+                WHERE read_threads.state IN ('pending', 'running') AND pr_closed_at IS NULL AND tasks.closed_at IS NULL
+            """).fetchone()
+        )
+        for repository, _ in config.repository_projects:
+            steps = dict.fromkeys(('ingest', 'route', 'sync', 'dispatch') if router else ('ingest', 'sync', 'dispatch'))
+            for row in db.execute(
+                'SELECT step, finished_at, failures FROM loop_heartbeats WHERE repository = ?', (repository,)
+            ):
+                if row['step'] in steps:
+                    beat = {'finished_at': row['finished_at'], 'failures': row['failures']}
+                    if interval is not None:
+                        age = now - datetime.fromisoformat(row['finished_at'])
+                        beat['stale'] = age.total_seconds() > 3 * interval
+                    steps[row['step']] = beat
+            usage = None
+            if router:
+                usage = {
+                    'used': daily_calls(db, repository.casefold(), now.date().isoformat()),
+                    'daily_event_limit': router.daily_event_limit,
+                }
+            repositories[repository] = {'steps': steps, 'router_usage': usage}
+    return {
+        'commit': os.environ.get('SUPERAGENT_COMMIT') or None,
+        'models': {
+            'worker': config.bb.model,
+            'reasoning_level': config.bb.reasoning_level,
+            'router': router.model if router else None,
+            'review': config.review.model if config.review else None,
+            'notes': config.notes.model if config.notes else None,
+        },
+        'counts': counts,
+        'repositories': repositories,
+    }
+
+
+def format_status(report):
+    models = report['models']
+    counts = report['counts']
+    lines = [
+        f"Commit: {report['commit'] or 'desconhecido'}",
+        f"Worker: {models['worker']} (esforço: {models['reasoning_level'] or 'padrão'})",
+        f"Router: {models['router'] or 'desativado'}",
+        f"Revisor: {models['review'] or 'desativado'}",
+        f"Notas: {models['notes'] or 'desativado'}",
+        f"Tarefas abertas: {counts['open_tasks']}",
+        f"Efeitos pendentes: {counts['pending_effects']}",
+        f"Efeitos incertos: {counts['uncertain_effects']}",
+        f"Revisões em andamento: {counts['active_reviews']}",
+        f"Rodadas de notas em andamento: {counts['active_notes']}",
+    ]
+    for name, repository in report['repositories'].items():
+        lines.append(f"\n{name}")
+        for step, beat in repository['steps'].items():
+            if beat is None:
+                lines.append(f"  {step}: sem batida")
+            else:
+                stale = ' (atrasado)' if beat.get('stale') else ''
+                lines.append(f"  {step}: {beat['finished_at']} (falhas: {beat['failures']}){stale}")
+        usage = repository['router_usage']
+        if usage is not None:
+            lines.append(f"  Uso do router hoje (UTC): {usage['used']}/{usage['daily_event_limit']}")
+    return '\n'.join(lines)

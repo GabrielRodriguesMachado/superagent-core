@@ -527,7 +527,7 @@ def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
     for step in ('ingest', 'sync', 'dispatch'):
         monkeypatch.setattr(cli, step, lambda *_: {})
     assert cli.run(config, database, 60, backup_dir=directory if enabled else None) == 0
-    assert set(tmp_path.iterdir()) == before
+    assert set(tmp_path.iterdir()) == before | {database}
     assert not directory.exists()
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [line['step'] for line in logs] == ['ingest', 'sync', 'dispatch']
@@ -547,7 +547,12 @@ def test_run_steps_and_reconciliation_per_repository(multi_config, database, mon
         def clear(self):
             pass
 
-    monkeypatch.setattr(cli, 'Event', lambda: Wake(2))
+    snapshots = []
+
+    def snapshot():
+        snapshots.append(rows(database, 'loop_heartbeats'))
+
+    monkeypatch.setattr(cli, 'Event', lambda: Wake(2, snapshot))
     calls = []
     reconciliations = {}
 
@@ -561,7 +566,11 @@ def test_run_steps_and_reconciliation_per_repository(multi_config, database, mon
             assert reconciliation.last_started is None
             reconciliations[config.repository] = reconciliation
             reconciliation.last_started = CYCLE
-        return {}
+        if config.repository == 'acme/other' and not snapshots:
+            error = cli.SuperagentError('Falha na reconciliação')
+            error.ingest_result = {'deliveries_failed': [{'delivery_id': '1'}]}
+            raise error
+        return {'tasks_failed': []}
 
     monkeypatch.setattr(cli, 'ingest', ingest_step)
     for step in ('route', 'dispatch'):
@@ -569,14 +578,16 @@ def test_run_steps_and_reconciliation_per_repository(multi_config, database, mon
         def execute(config, path, step=step):
             assert path == database
             calls.append((step, config.repository, config.bb.project))
-            return {}
+            if step == 'dispatch':
+                return {'reviews_failed': 1, 'notes_failed': 2, 'tasks_failed': []}
+            return {'messages_failed': [{}], 'conversations_failed': [{}]} if not snapshots else {}
 
         monkeypatch.setattr(cli, step, execute)
 
     def sync_step(path):
         assert path == database
         calls.append(('sync', None, None))
-        return {}
+        return {'tasks_failed': [{}]} if snapshots else {}
 
     monkeypatch.setattr(cli, 'sync', sync_step)
     assert cli.run(config, database, 60, webhook_port=0, reconcile_interval=600) == 0
@@ -593,3 +604,31 @@ def test_run_steps_and_reconciliation_per_repository(multi_config, database, mon
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [(line['step'], line.get('repository')) for line in lines] == [(step, repo) for step, repo, _ in expected]
     assert reconciliations['owner/project'] is not reconciliations['acme/other']
+    assert len(snapshots) == 2
+    for cycle, snapshot_rows in enumerate(snapshots):
+        expected_beats = {}
+        for line in lines[cycle * 7 : (cycle + 1) * 7]:
+            step = line['step']
+            for repo in [line['repository']] if 'repository' in line else config.repository_names:
+                failures = {
+                    'ingest': 2 if repo == 'acme/other' and cycle == 0 else 0,
+                    'route': 2 if cycle == 0 else 0,
+                    'sync': cycle,
+                    'dispatch': 3,
+                }[step]
+                expected_beats[repo, step] = (line['time'], failures)
+        assert len(snapshot_rows) == len(expected_beats) == 8
+        assert {
+            (r['repository'], r['step']): (r['finished_at'], r['failures']) for r in snapshot_rows
+        } == expected_beats
+
+
+def test_failed_heartbeat_allows_next_step(config, database, monkeypatch):
+    with sqlite3.connect(database) as db:
+        db.execute("""CREATE TRIGGER reject_sync BEFORE INSERT ON loop_heartbeats WHEN NEW.step = 'sync'
+                      BEGIN SELECT RAISE(ABORT, 'falha na batida'); END""")
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    for step in ('ingest', 'sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {})
+    assert cli.run(config, database, 60) == 0
+    assert {row['step'] for row in rows(database, 'loop_heartbeats')} == {'ingest', 'dispatch'}
