@@ -16,6 +16,7 @@ from .ingest import Reconciliation, ingest
 from .memory import forget, list_notes
 from .plans import approve, sync
 from .route import requeue, require_router_dependencies, route
+from .status import format_status, record_heartbeat, status
 from .store import list_deliveries, list_effects, list_plans, list_tasks, list_triggers
 from .usage import usage
 from .webhook import WebhookServer
@@ -165,13 +166,19 @@ def run(
                     outcome = {"error": str(error)}
                     if hasattr(error, "ingest_result"):
                         outcome["result"] = error.ingest_result
+                finished_at = datetime.now(UTC).isoformat()
                 print(
                     json.dumps(
-                        {"time": datetime.now(UTC).isoformat(), "step": step, **repository, **outcome},
+                        {"time": finished_at, "step": step, **repository, **outcome},
                         ensure_ascii=False,
                     ),
                     flush=True,
                 )
+                try:
+                    repositories = config.repository_names if step == "sync" else (args[0].repository,)
+                    record_heartbeat(database, repositories, step, finished_at, outcome)
+                except (sqlite3.Error, OSError, SuperagentError):
+                    pass
             deadline = monotonic() + interval
             while not stopped:
                 remaining = deadline - monotonic()
@@ -192,6 +199,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("version", help="Mostra o commit em execução em JSON")
+    status_parser = commands.add_parser("status", help="Mostra o estado do núcleo, só leitura")
+    status_parser.add_argument("--config", required=True, type=Path)
+    status_parser.add_argument("--database", required=True, type=Path)
+    status_parser.add_argument("--interval", type=positive_interval)
+    status_parser.add_argument("--json", action="store_true")
     run_parser = commands.add_parser("run", help="Executa ingest, sync e dispatch continuamente")
     run_parser.add_argument("--config", required=True, type=Path)
     run_parser.add_argument("--database", required=True, type=Path)
@@ -296,6 +308,11 @@ def main(argv=None) -> int:
             result = route(config, args.database)
         elif args.command == "usage":
             result = usage(config, args.database)
+        elif args.command == "status":
+            result = status(Config.load(args.config), args.database, args.interval, datetime.now(UTC))
+            if not args.json:
+                print(format_status(result))
+                return 0
         elif args.command == "requeue":
             result = requeue(config, args.database, args.number, args.requester)
         elif args.command == "dispatch":

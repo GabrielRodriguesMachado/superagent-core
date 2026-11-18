@@ -360,6 +360,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "conversation_links",
             "memory_requests",
             "linear_cards",
+            "loop_heartbeats",
         }
 
 

@@ -6,6 +6,7 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 | Comando | O que faz | Detalhes |
 | --- | --- | --- |
 | `run` | Executa os passos em laço. | [Laço contínuo](areas/laco-continuo.md) |
+| `status --config ARQUIVO --database BANCO [--interval SEGUNDOS] [--json]` | Mostra o commit, os modelos, as contagens, as últimas batidas e o uso diário do router. | [Estado do núcleo](areas/laco-continuo.md#estado-do-núcleo) |
 | `ingest` | Executa um ciclo de ingestão. | [Ingestão e webhook](areas/ingestao-e-webhook.md) |
 | `route` | Executa um ciclo de triagem pelo router. | [Triagem](areas/triagem.md) |
 | `sync` | Captura planos, confere aprovações e arquiva threads de tarefas encerradas. | [Planos e aprovação](areas/planos-e-aprovacao.md) |

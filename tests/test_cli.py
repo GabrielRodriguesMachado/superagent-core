@@ -2,7 +2,7 @@ import json
 import sqlite3
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -61,6 +61,134 @@ def test_config_and_entrypoint(config_file, config, tmp_path):
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "initialized"
     assert TOKEN not in result.stdout + result.stderr
+
+
+class StatusClock:
+    @staticmethod
+    def now(tz):
+        return CYCLE
+
+
+def test_status_text_and_json(router_file, database, worker, page_history, monkeypatch, capsys, fake_bb, fake_github):
+    closed_task = page_history()
+    router_file.write_text(
+        router_file.read_text().replace('[bb]', '[bb]\nreasoning_level = "high"')
+        + '''
+[repositories."acme/other"]
+project = "other"
+[review]
+provider = "codex"
+model = "review-model"
+[notes]
+provider = "codex"
+model = "notes-model"
+every_merged_tasks = 2
+'''
+    )
+    monkeypatch.setenv('SUPERAGENT_COMMIT', 'abc123')
+    monkeypatch.setattr(cli, 'datetime', StatusClock)
+    now = CYCLE.isoformat()
+    with connect(database) as db:
+        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'dispatch', ?, 4)", (now,))
+        for eid, kind, state, effect_state in [
+            ('r1', 'review', 'running', 'inflight'),
+            ('r2', 'review', 'pending', 'uncertain'),
+            ('r3', 'review', 'completed', 'accepted'),
+            ('closed-pr', 'review', 'running', 'accepted'),
+            ('closed-task', 'review', 'running', 'accepted'),
+            ('n1', 'notes', 'pending', 'pending'),
+            ('n2', 'notes', 'failed', 'accepted'),
+        ]:
+            db.execute(
+                """INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+                          VALUES (?, 'read_spawn', ?, 'machine', ?, ?)""",
+                (eid, effect_state, now, now),
+            )
+            db.execute(
+                """INSERT INTO read_threads (effect_id, type, state, repository, requester, pr_number, request_data)
+                          VALUES (?, ?, ?, 'owner/project', 'alice', ?, '{}')""",
+                (eid, kind, state, 12 if kind == 'review' else None),
+            )
+        db.execute("UPDATE read_threads SET pr_closed_at = ? WHERE effect_id = 'closed-pr'", (now,))
+        db.execute(
+            "UPDATE read_threads SET task_id = ?, commit_sha = 'abc' WHERE effect_id = 'closed-task'", (closed_task,)
+        )
+        for mid, date in [('today', now), ('yesterday', (CYCLE - timedelta(days=1)).isoformat())]:
+            db.execute(
+                """INSERT INTO conversation_messages
+                          (id, login, speaker, text, created_at, state, attempted_at, budget_repository)
+                          VALUES (?, 'alice', 'person', 'teste', ?, 'failed', ?, 'owner/project')""",
+                (mid, date, date),
+            )
+    before = database.read_bytes(), database.stat().st_mtime_ns
+    calls = fake_bb.calls(), list(fake_github.calls)
+    args = ['status', '--config', str(router_file), '--database', str(database)]
+    assert cli.main([*args, '--json']) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['commit'] == 'abc123'
+    assert report['models'] == {
+        'worker': 'claude-haiku-5-5',
+        'reasoning_level': 'high',
+        'router': 'anthropic:claude-haiku-5-5',
+        'review': 'review-model',
+        'notes': 'notes-model',
+    }
+    assert report['counts'] == {
+        'open_tasks': 1,
+        'pending_effects': 1,
+        'uncertain_effects': 2,
+        'active_reviews': 2,
+        'active_notes': 1,
+    }
+    empty_steps = dict.fromkeys(('ingest', 'route', 'sync', 'dispatch'))
+    assert report['repositories'] == {
+        'owner/project': {
+            'steps': empty_steps | {'dispatch': {'finished_at': now, 'failures': 4}},
+            'router_usage': {'used': 1, 'daily_event_limit': 100},
+        },
+        'acme/other': {'steps': empty_steps, 'router_usage': {'used': 0, 'daily_event_limit': 100}},
+    }
+    assert cli.main(args) == 0
+    output = capsys.readouterr().out
+    header, repositories = output.split('owner/project')
+    for line in (
+        'Commit: abc123',
+        'Worker: claude-haiku-5-5 (esforço: high)',
+        'Router: anthropic:claude-haiku-5-5',
+        'Revisor: review-model',
+        'Notas: notes-model',
+        'Tarefas abertas: 1',
+        'Efeitos pendentes: 1',
+        'Efeitos incertos: 2',
+        'Revisões em andamento: 2',
+        'Rodadas de notas em andamento: 1',
+    ):
+        assert line in header.splitlines()
+    principal, other = repositories.split('acme/other')
+    for section in (principal, other):
+        for step in ('ingest', 'route', 'sync'):
+            assert f'{step}: sem batida' in section
+    assert f'dispatch: {now} (falhas: 4)' in principal and 'Uso do router hoje (UTC): 1/100' in principal
+    assert 'dispatch: sem batida' in other and 'Uso do router hoje (UTC): 0/100' in other
+    assert (database.read_bytes(), database.stat().st_mtime_ns) == before
+    assert (fake_bb.calls(), fake_github.calls) == calls
+
+
+def test_status_interval(config_file, database, monkeypatch, capsys):
+    monkeypatch.setattr(cli, 'datetime', StatusClock)
+    with connect(database) as db:
+        db.executemany(
+            "INSERT INTO loop_heartbeats VALUES ('owner/project', ?, ?, 0)",
+            [(step, (CYCLE - timedelta(seconds=age)).isoformat()) for step, age in [('ingest', 181), ('sync', 180)]],
+        )
+    args = ['status', '--config', str(config_file), '--database', str(database), '--interval', '60']
+    assert cli.main([*args, '--json']) == 0
+    steps = json.loads(capsys.readouterr().out)['repositories']['owner/project']['steps']
+    assert steps['ingest']['stale'] is True and steps['sync']['stale'] is False
+    assert 'route' not in steps and steps['dispatch'] is None
+    assert cli.main(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.strip().split(':')[0] for line in lines if 'atrasado' in line] == ['ingest']
 
 
 @pytest.mark.parametrize(
