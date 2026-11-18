@@ -20,9 +20,9 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | `plans` | Lista as revisões de plano mais recentes em JSON. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
 | `deliveries [--state S]` | Lista as entregas de webhook, só leitura. | [Ingestão e webhook](areas/ingestao-e-webhook.md#comando-deliveries) |
 | `usage` | Lista tokens e custo estimado, só leitura. | [Custo e uso](areas/custo-e-uso.md#comando-usage) |
-| `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
+| `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. `tasks.portrait` reúne as tarefas de candidatos do retrato. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
 | `portraits --config ARQUIVO --database BANCO [--repository NOME]` | Lista retratos dos repositórios configurados em JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
-| `portraits --database BANCO --id ID` | Mostra um retrato inteiro em JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `portraits --database BANCO --id ID` | Mostra um retrato em JSON, com desfecho e link da issue por candidato, só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
 | `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
@@ -124,7 +124,9 @@ Para `tell`, `retry` confere a fila e o log antes de liberar o envio.
 Um marcador encontrado grava `accepted`; sem marcador, grava `pending`, solicitante e data.
 Se a consulta falhar, mantém `uncertain` e recusa a nova tentativa.
 
-Para `comment`, `push` e `pr`, `retry` também confere o recibo antes de liberar o envio.
+Para `comment`, `push`, `pr` e `issue`, `retry` também confere o recibo antes de liberar o envio.
+Para `issue`, a consulta procura o marcador do efeito nas issues abertas e fechadas que a conta do agente criou.
+Se o núcleo já observou a issue e a consulta perdeu o marcador, o efeito fica em `uncertain`.
 Um recibo encontrado grava `accepted`. Sem recibo, grava `pending`, solicitante e data.
 Uma falha na consulta mantém `uncertain`. O comando respeita o prazo de limite da API.
 

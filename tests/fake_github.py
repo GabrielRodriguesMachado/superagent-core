@@ -94,7 +94,7 @@ class FakeGitHub:
             elif suffix.startswith('/branches/'):
                 commit = self.bb.state().get('remote_commit')
                 return httpx.Response(200, json={'commit': {'sha': commit}}) if commit else httpx.Response(404)
-            elif suffix.startswith('/pulls/') and suffix.endswith('/reviews'):
+            elif suffix.startswith('/pulls/') and suffix.endswith(('/reviews', '/comments')):
                 data = []
             elif suffix.startswith('/pulls/'):
                 data = {'state': 'open', 'merged': False, 'base': {'sha': 'b' * 40, 'ref': 'main'}}
@@ -122,7 +122,11 @@ class FakeGitHub:
                 from helpers import issue
 
                 number = int(suffix.split('/')[2])
-                data = issue(number=number, url=f'https://api.github.com/repos/{repository}/issues/{number}')
+                url = f'https://api.github.com/repos/{repository}/issues/{number}'
+                data = next(
+                    (item for item in self.issues.get(repository, []) if item['number'] == number),
+                    issue(number=number, url=url),
+                )
             else:
                 raise AssertionError(str(request.url))
             return httpx.Response(200, json=data)
@@ -133,6 +137,21 @@ class FakeGitHub:
                 return httpx.Response(200, json=self.reactions[target])
             data = {'id': len(self.reactions) + 1}
             self.reactions[target] = data
+        elif suffix == '/issues':
+            from helpers import CYCLE, issue
+
+            number = 1000 + sum(map(len, self.issues.values()))
+            data = issue(
+                id=10000 + number,
+                number=number,
+                url=f'https://api.github.com/repos/{repository}/issues/{number}',
+                html_url=f'https://github.com/{repository}/issues/{number}',
+                user={'login': 'robot', 'type': 'User'},
+                created_at=CYCLE.isoformat(),
+                updated_at=CYCLE.isoformat(),
+                **body,
+            )
+            self.issues.setdefault(repository, []).append(data)
         elif suffix == '/pulls':
             data = {
                 'number': 12 + len(self.prs),

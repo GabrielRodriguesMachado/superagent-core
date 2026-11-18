@@ -171,6 +171,8 @@ Nenhuma chamada ao BB mantém transação de escrita aberta.
 ## Configuração
 
 O modo vem da chave obrigatória `approval`: `before_code` exige aprovação do plano; `at_pr` usa a revisão do PR como aprovação.
+Uma tarefa criada a partir de um candidato do retrato usa `at_pr` qualquer que seja o valor configurado.
+O worker recebe o corpo da issue como pedido e implementa sem etapa de plano. Uma pessoa decide no PR.
 Só autores de `allowed_authors` aprovam.
 
 ## Falhas e limites

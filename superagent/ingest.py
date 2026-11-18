@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bb, reactions, read_threads, watchdog
+from . import bb, portrait, reactions, read_threads, watchdog
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
 from .github import (
@@ -71,8 +71,11 @@ def apply_events(db, config, events, baseline, started_at):
     repository = config.repository.casefold()
     count = 0
     for event in events:
-        if event.kind == "issue" and event.closed_at is not None and event.repository.casefold() == repository:
-            close_conversation(db, event, started_at)
+        if event.kind == "issue" and event.repository.casefold() == repository:
+            if not event.is_pull_request:
+                portrait.observe_issue(db, config, event.conversation_url, event.author, event.body)
+            if event.closed_at is not None:
+                close_conversation(db, event, started_at)
     for event in events:
         if (
             event.author.casefold() == config.agent_login.casefold()
@@ -127,7 +130,15 @@ def apply_events(db, config, events, baseline, started_at):
         elif event.kind in ("ci_failure", "pr_conflict"):
             decision, reason = "candidate", None
         else:
-            decision, reason = decide(event, config, baseline, has_task=task is not None)
+            portrait_issue = None
+            if task is None and event.kind == 'comment':
+                portrait_issue = db.execute(
+                    'SELECT position FROM portrait_items WHERE conversation_url = ?',
+                    (event.conversation_url,),
+                ).fetchone()
+                if portrait_issue is not None and portrait_issue['position'] < 0:
+                    continue
+            decision, reason = decide(event, config, baseline, has_task=task is not None or portrait_issue is not None)
         if (
             decision == "candidate"
             and event.kind in ("comment", "pr_comment")
@@ -239,6 +250,16 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
                     close_conversation(db, event, started_at)
                 else:
                     stage = "apply_events"
+                    if event.kind == 'comment' and not event.is_pull_request:
+                        issue = payload['issue']
+                        author = issue.get('user')
+                        portrait.observe_issue(
+                            db,
+                            config,
+                            event.conversation_url,
+                            author.get('login') if isinstance(author, dict) else None,
+                            issue.get('body'),
+                        )
                     count = apply_events(db, config, [event], baseline, started_at)
             state = "processed"
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:

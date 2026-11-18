@@ -1,18 +1,22 @@
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import timedelta
 
+import httpx
 import pytest
-from conftest import rows
-from helpers import CYCLE
+from conftest import comment, rows
+from fake_github import Crash
+from helpers import CYCLE, issue
 
 from superagent import cli, portrait
 from superagent.config import Config, PortraitConfig
-from superagent.dispatch import dispatch
+from superagent.dispatch import dispatch, retry_effect
+from superagent.ingest import ingest
 from superagent.metrics import metrics
 from superagent.plans import sync
 from superagent.status import status
-from superagent.store import connect
+from superagent.store import SCHEMA_VERSION, connect
 
 MINUTE = timedelta(minutes=1)
 DAY = timedelta(days=1)
@@ -379,6 +383,8 @@ def test_result_validation_and_read_only_cli(
     ]
     monkeypatch.setenv('SUPERAGENT_DATABASE', str(database))
     assert cli.main(['portraits', '--id', eid]) == 0
+    if valid:
+        result['candidates'][0].update(outcome=None, issue_url=None, refused_comments=[])
     assert json.loads(capsys.readouterr().out) == {
         'id': eid,
         'repository': 'owner/project',
@@ -389,5 +395,311 @@ def test_result_validation_and_read_only_cli(
         'error': reading['error'],
     }
     assert database.read_bytes() == before
+    if valid:
+        with connect(database) as db:
+            assert db.execute("UPDATE effects SET state = 'rejected' WHERE kind = 'issue'").rowcount == 1
+        assert cli.main(['portraits', '--id', eid]) == 0
+        result['candidates'][0]['outcome'] = 'failed'
+        assert json.loads(capsys.readouterr().out)['result'] == result
     assert cli.main(['config', 'unset', '--config', str(config_file), 'portrait']) == 0
     assert Config.load(config_file).portrait is None
+
+
+def candidate(kind, **changes):
+    return {
+        'type': kind,
+        'title': f'Proposta {kind}',
+        'evidence': '[Caso](https://github.com/owner/project/issues/1)',
+        'target': 'app.py',
+        'proposal': 'Corrigir a causa.',
+        'measure': 'rework.mean_ci_failures',
+        **changes,
+    }
+
+
+def complete_portrait(database, config, closed_task, fake_bb, candidates):
+    closed_task(1, closed=CYCLE - 2 * MINUTE)
+    closed_task(2, closed=CYCLE - MINUTE)
+    assert dispatch(config, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+    portrait_id = finish_round(database, fake_bb, CYCLE + MINUTE, {'summary': 'Resumo', 'candidates': candidates})
+    assert dispatch(config, database, clock=lambda: CYCLE + MINUTE)['portraits_completed'] == 1
+    return portrait_id
+
+
+def test_portrait_publishes_each_eligible_candidate_once(database, enabled, closed_task, fake_bb, fake_github):
+    kinds = ('rule', 'fix', 'lesson', 'config', 'eval_case')
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate(kind) for kind in kinds])
+    effects = [effect for effect in rows(database, 'effects') if effect['kind'] == 'issue']
+    assert [effect['dedupe_key'] for effect in effects] == [
+        f'portrait:{portrait_id}:{position}' for position in (0, 1, 4)
+    ]
+    lost = False
+
+    def lose_first_response(request):
+        nonlocal lost
+        response = fake_github.respond(request)
+        if request.method == 'POST' and request.url.path.endswith('/issues') and not lost:
+            lost = True
+            raise httpx.ReadTimeout('Resposta perdida após criar a issue.')
+        return response
+
+    dispatch(enabled, database, transport=httpx.MockTransport(lose_first_response), clock=lambda: CYCLE + 2 * MINUTE)
+    effect = next(row for row in rows(database, 'effects') if row['id'] == effects[0]['id'])
+    assert effect['state'] == 'uncertain'
+
+    def issue_pages(request):
+        if request.method == 'GET' and request.url.path == '/repos/owner/project/issues':
+            assert request.url.params['state'] == 'all'
+            assert request.url.params['creator'] == 'robot'
+            if 'page' not in request.url.params:
+                opened = fake_github.issues['owner/project'][0]
+                return httpx.Response(
+                    200,
+                    json=[opened | {'user': {'login': 'alice'}, 'number': 2000}],
+                    headers={
+                        'Link': '<https://api.github.com/repositories/42/issues?state=all&creator=robot&per_page=100&page=2>; rel="next"'
+                    },
+                )
+        return fake_github.respond(request)
+
+    receipt = retry_effect(enabled, database, effect['id'], 'alice', transport=httpx.MockTransport(issue_pages))
+    assert receipt['state'] == 'accepted'
+    assert json.loads(receipt['receipt'])['number'] == 1000
+    dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
+
+    posts = fake_github.posts('/issues')
+    assert [post['body']['title'] for post in posts] == ['Proposta rule', 'Proposta fix', 'Proposta eval_case']
+    for effect, post in zip(effects, posts, strict=True):
+        assert post['states'][effect['id']] == 'inflight'
+        assert post['body']['body'] == (
+            '## O que se repete\n\n[Caso](https://github.com/owner/project/issues/1)\n\n'
+            '## Mudança proposta\n\nAlvo: app.py\n\nCorrigir a causa.\n\n'
+            '## Medida\n\nrework.mean_ci_failures\n\n'
+            f'Origem: retrato {portrait_id} de owner/project. Fechar o PR sem merge recusa a proposta.\n\n'
+            f'<!-- superagent-effect: {effect["id"]} -->'
+        )
+    detail = portrait.read(database, portrait_id=portrait_id)
+    assert [(item['outcome'], item['issue_url']) for item in detail['result']['candidates']] == [
+        ('open', 'https://github.com/owner/project/issues/1000'),
+        ('open', 'https://github.com/owner/project/issues/1001'),
+        (None, None),
+        (None, None),
+        ('open', 'https://github.com/owner/project/issues/1002'),
+    ]
+
+
+def test_portrait_task_uses_at_pr_and_receives_authorized_comments(
+    database, enabled, closed_task, fake_bb, fake_github
+):
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate('fix')])
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    (opened,) = fake_github.issues['owner/project']
+    fake_github.issues['owner/project'].append(
+        issue(id=300, number=301, url=opened['url'].replace('1000', '301'), user={'login': 'robot'})
+    )
+    fake_github.failures['GET', '/issues/comments'] = httpx.Response(
+        200,
+        json=[
+            comment(id=501, issue_url=opened['url'], body='Ajuste também a mensagem.'),
+            comment(id=502, issue_url=opened['url'], body='Mensagem do agente.', user={'login': 'robot'}),
+            comment(id=503, issue_url=opened['url'], body='Mensagem sem autorização.', user={'login': 'bob'}),
+        ],
+    )
+    ingest(enabled, database, transport=fake_github.transport, clock=lambda: CYCLE + 2 * MINUTE)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)['tasks_created'] == 1
+    task = next(task for task in rows(database, 'tasks') if task['conversation_url'] == opened['url'])
+    (origin,) = rows(database, 'portrait_items')
+    assert (origin['portrait_id'], origin['position'], origin['task_id']) == (portrait_id, 0, task['id'])
+    assert task['approval'] == 'at_pr'
+    spawn = fake_bb.calls(['thread', 'spawn'])[-1]
+    assert '--plan' not in spawn['args']
+    assert json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n', 1)[1])['body'] == opened['body']
+    dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert 'Ajuste também a mensagem.' in tell['stdin']
+    assert 'Mensagem do agente.' not in tell['stdin']
+    assert 'Mensagem sem autorização.' not in tell['stdin']
+    assert [row['reason'] for row in rows(database, 'triggers') if row['external_id'] in (300, 502, 503)] == [
+        'self',
+        'self',
+        'author',
+    ]
+
+
+def test_portrait_candidate_repository_controls_destination(database, enabled, closed_task, fake_bb, fake_github):
+    group = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    portrait_id = complete_portrait(
+        database,
+        group,
+        closed_task,
+        fake_bb,
+        [candidate('fix', repository='Acme/Other'), candidate('rule', repository='acme/missing')],
+    )
+    dispatch(group, database, clock=lambda: CYCLE + 2 * MINUTE)
+    assert fake_github.posts('/issues') == []
+    other = group.for_repository('acme/other')
+    dispatch(other, database, clock=lambda: CYCLE + 3 * MINUTE)
+    (posted,) = fake_github.posts('/issues')
+    assert posted['repository'] == 'acme/other'
+    detail = portrait.read(database, portrait_id=portrait_id)
+    assert [(item['outcome'], item['issue_url']) for item in detail['result']['candidates']] == [
+        ('open', 'https://github.com/acme/other/issues/1000'),
+        ('skipped', None),
+    ]
+    assert dispatch(other, database, clock=lambda: CYCLE + 4 * MINUTE)['tasks_created'] == 1
+    args = fake_bb.calls(['thread', 'spawn'])[-1]['args']
+    assert args[args.index('--project') + 1] == 'proj_other'
+
+
+def seed_completed_portrait(database, portrait_id, repository='owner/project'):
+    with connect(database) as db:
+        when = (CYCLE - DAY).isoformat()
+        db.execute(
+            """INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+               VALUES (?, 'read_spawn', 'accepted', '', ?, ?)""",
+            (portrait_id, when, when),
+        )
+        db.execute(
+            """INSERT INTO read_threads (effect_id, type, state, repository, request_data, result)
+               VALUES (?, 'portrait', 'completed', ?, ?, ?)""",
+            (
+                portrait_id,
+                repository,
+                json.dumps({'period': {'since': when, 'until': when}, 'metrics': {}}),
+                json.dumps({'summary': 'Resumo antigo', 'candidates': [candidate('fix', title=portrait_id)]}),
+            ),
+        )
+
+
+def test_portrait_records_merge_and_refusal_in_following_history(database, enabled, closed_task, fake_bb, fake_github):
+    for index in range(5):
+        seed_completed_portrait(database, f'old-{index}')
+    seed_completed_portrait(database, 'other', 'acme/other')
+    portrait_id = complete_portrait(
+        database,
+        enabled,
+        closed_task,
+        fake_bb,
+        [candidate('fix'), candidate('rule'), candidate('fix', title='Sem acesso')],
+    )
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
+    task_by_url = {task['conversation_url']: task['id'] for task in rows(database, 'tasks')}
+    _, refused, unavailable = fake_github.issues['owner/project']
+    with connect(database) as db:
+        for position, opened in enumerate(fake_github.issues['owner/project']):
+            number = 2000 + position
+            db.execute('UPDATE tasks SET pr_number = ? WHERE id = ?', (number, task_by_url[opened['url']]))
+            fake_github.failures['GET', f'/pulls/{number}'] = httpx.Response(
+                200, json={'state': 'closed', 'merged': position == 0}
+            )
+
+    def response_comment(offset, body, login='alice', author_type='User', issue_url=refused['url']):
+        return comment(
+            id=900 + offset,
+            created_at=(CYCLE + offset * MINUTE).isoformat(),
+            body=body,
+            user={'login': login, 'type': author_type},
+            issue_url=issue_url,
+        )
+
+    fake_github.comments.extend(
+        [
+            response_comment(1, 'Antigo'),
+            response_comment(4, 'Comentário na issue'),
+            response_comment(6, 'a' * 310),
+            response_comment(8, 'Bot recente', login='github-actions', author_type='Bot'),
+            response_comment(9, 'Agente', login='robot'),
+            response_comment(11, 'Após o fechamento'),
+        ]
+    )
+    pr_comment = response_comment(5, 'Comentário no PR', issue_url=refused['url'].replace('1001', '2001'))
+    fake_github.comments.append(pr_comment)
+    ingest(enabled, database, transport=fake_github.transport, clock=lambda: CYCLE + 10 * MINUTE)
+    closed_task(3, closed=CYCLE + 5 * MINUTE)
+    closed_task(4, closed=CYCLE + 6 * MINUTE)
+    fake_github.failures['GET', f"/issues/{unavailable['number']}/comments"] = httpx.Response(404)
+    result = dispatch(enabled, database, clock=lambda: CYCLE + 11 * MINUTE)
+    assert result['portraits_dispatched'] == 1
+    (failure,) = result['tasks_failed']
+    assert failure['task_id'] == task_by_url[unavailable['url']]
+    assert 'HTTP 404' in failure['error']
+    data = sent_data(fake_bb)
+    history = data['candidate_history']
+    assert [entry['portrait_id'] for entry in history] == [portrait_id, 'old-4', 'old-3', 'old-2', 'old-1']
+    comments = ['a' * 300, 'Comentário no PR', 'Comentário na issue']
+    assert history[0]['candidates'] == [
+        {'type': 'fix', 'title': 'Proposta fix', 'outcome': 'merged', 'refused_comments': []},
+        {'type': 'rule', 'title': 'Proposta rule', 'outcome': 'refused', 'refused_comments': comments},
+        {'type': 'fix', 'title': 'Sem acesso', 'outcome': 'refused', 'refused_comments': []},
+    ]
+    refused_candidate = next(row for row in rows(database, 'portrait_items') if row['position'] == 1)
+    assert json.loads(refused_candidate['refused_comments']) == comments
+
+
+def test_portrait_without_candidates_opens_report_without_task(database, enabled, closed_task, fake_bb, fake_github):
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [])
+    fake_github.crash_after = '/issues'
+    with pytest.raises(Crash):
+        dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    (report,) = fake_github.issues['owner/project']
+    assert report['title'] == 'Retrato de 2026-01-01 a 2026-01-02: nenhuma mudança proposta'
+    assert report['body'].startswith(f'Resumo\n\nO retrato {portrait_id} não propõe mudanças.')
+    fake_github.failures['GET', '/issues/comments'] = httpx.Response(
+        200, json=[comment(issue_url=report['url'], body='@robot leia este relato.')]
+    )
+    ingest(enabled, database, transport=fake_github.transport, clock=lambda: CYCLE + 2 * MINUTE)
+    fake_github.failures['GET', '/issues'] = httpx.Response(503)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)['tasks_created'] == 0
+    del fake_github.failures['GET', '/issues']
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)['tasks_created'] == 0
+    assert len(fake_github.posts('/issues')) == 1
+    assert all(task['conversation_url'] != report['url'] for task in rows(database, 'tasks'))
+
+
+def test_portrait_tasks_are_excluded_from_trigger_cases_and_worker_totals(
+    database, enabled, closed_task, fake_bb, fake_github
+):
+    complete_portrait(database, enabled, closed_task, fake_bb, [candidate('fix')])
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
+    opened = fake_github.issues['owner/project'][0]
+    closed_at = CYCLE + 5 * MINUTE
+    with connect(database) as db:
+        db.execute(
+            "UPDATE tasks SET closed_at = ?, closed_reason = 'merged' WHERE conversation_url = ?",
+            (closed_at.isoformat(), opened['url']),
+        )
+    closed_task(3, closed=CYCLE + 4 * MINUTE)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 6 * MINUTE)['portraits_dispatched'] == 0
+    closed_task(4, closed=CYCLE + 6 * MINUTE)
+    next_at = CYCLE + 7 * MINUTE
+    assert dispatch(enabled, database, clock=lambda: next_at)['portraits_dispatched'] == 1
+    assert [task['issue_number'] for task in sent_data(fake_bb)['tasks']] == [4, 3]
+    report = metrics(enabled, database, CYCLE, next_at, 'owner/project')['owner/project']['tasks']
+    assert (report['total']['tasks'], report['portrait']['tasks']) == (2, 1)
+    assert [group['tasks'] for group in report['by_worker']] == [2]
+
+
+def test_portrait_issue_migration_preserves_data_without_retroactive_publication(
+    database, enabled, closed_task, fake_github
+):
+    closed_task(1)
+    seed_completed_portrait(database, 'legacy')
+    before = {
+        table: rows(database, table) for table in ('effects', 'tasks', 'read_threads', 'triggers', 'conversations')
+    }
+    with sqlite3.connect(database) as db:
+        db.execute('DROP TABLE portrait_items')
+        db.execute('DROP INDEX portrait_issue_key')
+        db.execute('PRAGMA user_version = 50')
+    with connect(database) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert {table: rows(database, table) for table in before} == before
+    legacy = portrait.read(database, portrait_id='legacy')
+    assert legacy['result']['candidates'][0]['outcome'] is None
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    assert rows(database, 'portrait_items') == []
+    assert all(effect['kind'] != 'issue' for effect in rows(database, 'effects'))
+    assert fake_github.posts('/issues') == []
