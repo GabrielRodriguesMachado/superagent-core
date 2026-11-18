@@ -24,7 +24,7 @@ def effects(database, kind=None):
     return [
         effect
         for effect in rows(database, 'effects')
-        if effect['kind'] != 'spawn' and (kind is None or effect['kind'] == kind)
+        if effect['kind'] not in ('spawn', 'reaction') and (kind is None or effect['kind'] == kind)
     ]
 
 

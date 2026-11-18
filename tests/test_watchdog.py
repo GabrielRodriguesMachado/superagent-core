@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from conftest import comment, restore_v16_plans, rows
+from conftest import comment, dispatch_effects, restore_v16_plans, rows
 from helpers import CYCLE, TOKEN, interaction, issue
 from test_run import Cycles
 
@@ -377,6 +377,7 @@ def test_closed_task_does_not_send_uncertain_notice(worker, config, database, fa
     assert all(row['state'] == 'pending' for row in warnings(database))
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker, config, database):
     uncertain_comment(database, worker['id'], 'first')
     cycle(config, database, 0)
@@ -630,6 +631,7 @@ def test_at_pr_plan_interaction_is_not_a_reason(worker, config, database, fake_b
     assert not warnings(database) and not rows(database, 'watchdog_occurrences')
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb, run_cycle):
     from helpers import MODEL
     from test_router import ask
@@ -773,7 +775,7 @@ def test_uncertain_spawn_without_thread_is_observed(config, database, run_cycle,
     fake_bb.configure(spawn={'create': False, 'raw': 'resposta perdida'})
     dispatch(config, database, clock=lambda: at())
     (task,) = rows(database, 'tasks')
-    (effect,) = rows(database, 'effects')
+    (effect,) = dispatch_effects(database)
     assert task['thread_id'] is None and effect['state'] == 'uncertain'
     (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['first_seen_at'] == at().isoformat()

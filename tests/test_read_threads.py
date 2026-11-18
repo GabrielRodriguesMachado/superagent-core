@@ -827,7 +827,7 @@ def test_valid_review_config(config_file, effort):
     assert config.review == ReviewConfig('codex', 'model', 'high' if effort else None)
 
 
-@pytest.mark.parametrize('version', [29, 30, 45, 46])
+@pytest.mark.parametrize('version', [29, 30, 45, 46, 47])
 def test_review_migrations_preserve_data(tmp_path, version):
     path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
@@ -1211,7 +1211,7 @@ def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, st
     )
     assert finding()['title'] in published['body']
     assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'tell']) == []
-    assert {effect['kind'] for effect in rows(database, 'effects')} == {'read_spawn', 'comment'}
+    assert {effect['kind'] for effect in rows(database, 'effects')} == {'read_spawn', 'comment', 'reaction'}
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,7 @@ from helpers import (
     turns,
 )
 
+from superagent import reactions
 from superagent.config import BBConfig, Config, RouterConfig
 from superagent.dispatch import create_tasks, dispatch
 from superagent.github import PublicationAPI
@@ -54,6 +55,10 @@ def rows(database: Path, table: str):
         return [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
 
 
+def dispatch_effects(database):
+    return [effect for effect in rows(database, 'effects') if effect['kind'] != 'reaction']
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     def forbidden(*args, **kwargs):
@@ -80,7 +85,10 @@ def config():
 
 
 @pytest.fixture
-def database(tmp_path, config):
+def database(tmp_path, config, request, monkeypatch):
+    if getattr(request, 'param', None) == 'before_reactions':
+        # A preparação deve produzir os efeitos das versões anteriores à reação.
+        monkeypatch.setattr(reactions, 'enqueue', lambda *_: None)
     path = tmp_path / "state.sqlite3"
     assert ingest(config, path, clock=lambda: BASELINE)["status"] == "initialized"
     return path

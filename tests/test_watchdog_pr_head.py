@@ -305,6 +305,7 @@ def test_lost_response_reconciles_without_republishing(delivered, database, fake
     assert {row['reason'] for row in rows(database, 'watchdog_occurrences')} == {'pr_head_diverged'}
 
 
+@pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v29_migration_preserves_data_and_constraints(delivered, database):
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE watchdog_occurrences')

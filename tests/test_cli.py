@@ -135,7 +135,7 @@ every_merged_tasks = 2
     }
     assert report['counts'] == {
         'open_tasks': 1,
-        'pending_effects': 1,
+        'pending_effects': 2,
         'uncertain_effects': 2,
         'active_reviews': 2,
         'active_notes': 1,
@@ -158,7 +158,7 @@ every_merged_tasks = 2
         'Revisor: review-model',
         'Notas: notes-model',
         'Tarefas abertas: 1',
-        'Efeitos pendentes: 1',
+        'Efeitos pendentes: 2',
         'Efeitos incertos: 2',
         'Revisões em andamento: 2',
         'Rodadas de notas em andamento: 1',
