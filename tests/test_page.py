@@ -1282,6 +1282,8 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
             db.executescript(getattr(store, f'MIGRATION_V{migration}'))
         for table, records in before.items():
             for record in records:
+                if table == 'read_threads':
+                    record = {key: value for key, value in record.items() if key != 'pr_closed_at'}
                 db.execute(
                     f"INSERT INTO {table} ({', '.join(record)}) VALUES ({', '.join('?' for _ in record)})",
                     tuple(record.values()),

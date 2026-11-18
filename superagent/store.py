@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 
 
 SCHEMA_V1 = """
@@ -1070,6 +1070,77 @@ COMMIT;
 """
 
 
+MIGRATION_V46 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v46 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain', 'rejected')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    CHECK (task_id IS NOT NULL OR kind = 'read_spawn' OR
+           (kind = 'comment' AND json_type(payload, '$.github_conversation') IS 'text')),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v46 (rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
+    retry_requested_by, retry_requested_at, payload, dedupe_key, depends_on, tell_plan)
+    SELECT rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
+        retry_requested_by, retry_requested_at,
+        CASE WHEN task_id IS NULL AND kind = 'comment' THEN
+            json_set(json_remove(payload, '$.refused_conversation'), '$.github_conversation',
+                     json_extract(payload, '$.refused_conversation')) ELSE payload END,
+        dedupe_key, depends_on, tell_plan FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v46 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE TABLE read_threads_v46 (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id),
+    type TEXT NOT NULL,
+    task_id TEXT REFERENCES tasks(id),
+    commit_sha TEXT,
+    base_sha TEXT,
+    pr_number INTEGER,
+    thread_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'completed', 'failed')),
+    dispatched_at TEXT,
+    stop_pending INTEGER NOT NULL DEFAULT 0 CHECK (stop_pending IN (0, 1)),
+    result TEXT,
+    error TEXT,
+    thread_archived_at TEXT,
+    requester TEXT,
+    focus TEXT,
+    previous_id TEXT REFERENCES read_threads(effect_id),
+    repository TEXT,
+    request_data TEXT,
+    write_token_hash TEXT,
+    pr_closed_at TEXT,
+    CHECK ((type = 'notes' AND task_id IS NULL AND pr_number IS NULL AND repository IS NOT NULL AND request_data IS NOT NULL)
+        OR (type = 'review' AND task_id IS NOT NULL AND pr_number IS NOT NULL AND commit_sha IS NOT NULL)
+        OR (type = 'review' AND task_id IS NULL AND pr_number IS NOT NULL AND repository IS NOT NULL AND requester IS NOT NULL))
+);
+INSERT INTO read_threads_v46 (rowid, effect_id, type, task_id, commit_sha, base_sha, pr_number, thread_id,
+    state, dispatched_at, stop_pending, result, error, thread_archived_at, requester, focus, previous_id,
+    repository, request_data, write_token_hash)
+    SELECT rowid, effect_id, type, task_id, commit_sha, base_sha, pr_number, thread_id,
+        state, dispatched_at, stop_pending, result, error, thread_archived_at, requester, focus, previous_id,
+        repository, request_data, write_token_hash FROM read_threads ORDER BY rowid;
+DROP TABLE read_threads;
+ALTER TABLE read_threads_v46 RENAME TO read_threads;
+PRAGMA user_version = 46;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1237,6 +1308,11 @@ def connect(path: Path) -> sqlite3.Connection:
         if version == 44:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V45)
+            db.execute("PRAGMA foreign_keys = ON")
+            version = 45
+        if version == 45:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V46)
             db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")

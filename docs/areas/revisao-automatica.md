@@ -77,6 +77,30 @@ O núcleo recusa o comando, com um comentário no PR e sem criar thread, em trê
 uma revisão da tarefa está pendente ou em execução; a seção `[review]` não existe;
 ou ainda não há commit entregue registrado.
 
+### Revisão de PR sem tarefa
+
+Um autor permitido pode comentar `@agente /revisar` na conversa do PR. Use o login configurado para o agente.
+O texto após o comando vira o foco opcional, com o mesmo limite de 2.000 caracteres.
+Em um PR de tarefa aberta, a menção inicia a mesma revisão que o comando `/revisar`.
+
+Em um PR sem tarefa, o núcleo inicia somente o revisor. O PR pode ter qualquer branch base.
+A thread usa o projeto do repositório, a máquina de `[bb]` e o provedor, modelo e esforço de `[review]`.
+Ela nasce em `origin/<branch do PR>`. O campo `head` fixa a ponta que o núcleo leu no disparo.
+O campo `base` contém o SHA do ancestral comum retornado pelo GitHub em `compare/<base.ref>...<head.sha>`.
+O revisor compara esses dois commits mesmo quando a branch base do PR está ausente na pasta.
+
+O pedido contém o número, o título, a descrição e o autor do PR.
+O título e a descrição definem o contrato da revisão. Esses campos são dados externos de qualquer autor.
+O núcleo publica o resultado no PR. A primeira linha identifica quem pediu a revisão e informa que nenhum worker recebeu os achados.
+Isso vale também com `deliver_findings = true`.
+
+O núcleo recusa PR fechado, branch de fork, revisão pendente ou em execução para o mesmo PR e ausência da seção `[review]`.
+Cada pedido recusado recebe um comentário com o motivo. Se a consulta do PR ou do ancestral comum falhar, o pedido continua pendente.
+
+Uma nova revisão do mesmo PR recebe os achados da última revisão concluída em `previous`.
+Se a thread atender aos critérios de reuso, o núcleo atualiza a pasta para o novo `head` e envia o pedido naquela thread.
+Quando o PR fecha ou recebe merge, o núcleo arquiva cada thread uma vez, no limite compartilhado do `sync`.
+
 ### Entrega dos achados ao worker
 
 Com `deliver_findings = true`, uma revisão válida com achados `bug`, `missing_test` ou `unnecessary_code`

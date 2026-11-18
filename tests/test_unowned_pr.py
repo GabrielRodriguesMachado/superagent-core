@@ -82,7 +82,7 @@ def test_explicit_mention_preserves_admission(policy_config, database, fake_bb, 
 
 def test_adopt_pr_at_its_head_and_deliver(config, database, run_cycle, fake_github, fake_bb, existing_pr):
     config = replace(config, review=ReviewConfig("codex", "reviewer"))
-    origin = comment()
+    origin = comment(body='@robot atualize a tradução')
     existing_pr(7)
     run_cycle(comments=[origin])
     fake_github.failures['GET', '/pulls/7'] = httpx.Response(503)

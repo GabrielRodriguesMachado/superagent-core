@@ -574,8 +574,15 @@ def test_review_comment_never_becomes_task_event(reading, config, database, fake
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
 
 
-@pytest.mark.parametrize('focus', ['confere se o F1 foi corrigido e olha o teste novo', ''])
-def test_requested_review(reading, config, database, fake_bb, fake_github, run_cycle, focus):
+@pytest.mark.parametrize(
+    ('prefix', 'focus'),
+    [
+        ('/revisar', 'confere se o F1 foi corrigido e olha o teste novo'),
+        ('/revisar', ''),
+        ('@robot /revisar', 'confira o F1'),
+    ],
+)
+def test_requested_review(reading, config, database, fake_bb, fake_github, run_cycle, prefix, focus):
     config = replace(config, review=replace(config.review, deliver_findings=True))
     previous = finding() | {'id': 'F1'}
     response(fake_bb, reading, result([previous], verdict='changes'))
@@ -592,7 +599,7 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
     )
     calls_before = len(fake_bb.calls())
     run_cycle(
-        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar ' + focus)],
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body=prefix + ' ' + focus)],
         selected_config=config,
     )
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
@@ -820,14 +827,16 @@ def test_valid_review_config(config_file, effort):
     assert config.review == ReviewConfig('codex', 'model', 'high' if effort else None)
 
 
-@pytest.mark.parametrize('version', [29, 30])
+@pytest.mark.parametrize('version', [29, 30, 45])
 def test_review_migrations_preserve_data(tmp_path, version):
     path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
         db.executescript(store.SCHEMA_V1)
         for migration in range(2, version + 1):
             db.executescript(getattr(store, f'MIGRATION_V{migration}'))
-        db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
+        db.execute(
+            "INSERT INTO conversations (url, repository, number, is_pull_request) VALUES ('url', 'owner/project', 7, 0)"
+        )
         db.execute(
             "INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision) "
             "VALUES ('issue', 'issue', 1, 'url', 'alice', 'title', 'body', ?, 'candidate')",
@@ -845,17 +854,23 @@ def test_review_migrations_preserve_data(tmp_path, version):
                 (eid, kind, CYCLE.isoformat(), CYCLE.isoformat(), dep, eid),
             )
         db.execute("INSERT INTO effect_triggers VALUES ('issue', 'spawn')")
-        if version == 30:
+        if version >= 30:
             db.execute(
                 "INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, receipt, dedupe_key) "
                 "VALUES ('reading', 'task', 'read_spawn', 'accepted', 'machine', ?, ?, 'thread', 'read:review:spawn')",
                 (CYCLE.isoformat(), CYCLE.isoformat()),
             )
             db.execute(
-                "INSERT INTO read_threads VALUES ('reading', 'review', 'task', ?, 'origin/main', 12, 'thread', "
+                "INSERT INTO read_threads (effect_id, type, task_id, commit_sha, base_sha, pr_number, thread_id, state, "
+                "dispatched_at, stop_pending, result, error, thread_archived_at) VALUES ('reading', 'review', 'task', ?, 'origin/main', 12, 'thread', "
                 "'completed', ?, 0, ?, NULL, ?)",
                 (HEAD, CYCLE.isoformat(), json.dumps(result([finding()])), CYCLE.isoformat()),
             )
+        if version == 45:
+            db.execute("""INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+                          VALUES ('notes', 'read_spawn', 'accepted', 'machine', 'now', 'now')""")
+            db.execute("""INSERT INTO read_threads (effect_id, type, repository, request_data, state, write_token_hash)
+                          VALUES ('notes', 'notes', 'owner/project', '{}', 'running', 'hash')""")
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {t: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({t})')) for t in tables}
         before = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in tables}
@@ -865,9 +880,9 @@ def test_review_migrations_preserve_data(tmp_path, version):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == values
-        assert [tuple(r) for r in db.execute('SELECT requester, focus, previous_id FROM read_threads')] == (
-            [(None, None, None)] if version == 30 else []
-        )
+        assert [
+            tuple(r) for r in db.execute("SELECT requester, focus, previous_id FROM read_threads WHERE type = 'review'")
+        ] == ([(None, None, None)] if version >= 30 else [])
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE effects SET depends_on = 'missing' WHERE id = 'pr'")
     finally:
@@ -1129,3 +1144,143 @@ def test_machine_query_failure_keeps_review_pending(ready, config, database, fak
     assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
     assert rows(database, 'read_threads')[0]['state'] == 'running'
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+
+
+@pytest.fixture
+def standalone_pr(existing_pr, fake_github):
+    existing_pr(7, head=HEAD)
+    pr = fake_github.failures['GET', '/pulls/7'].json()
+    pr.update(number=7, title='Tradução', body='Traduzir os nomes', user={'login': 'outsider'})
+    pr['base']['ref'] = 'serie/base'
+
+    def publish():
+        fake_github.failures['GET', '/pulls/7'] = httpx.Response(200, json=pr)
+        fake_github.failures['GET', f"/compare/serie/base...{pr['head']['sha']}"] = httpx.Response(
+            200, json={'merge_base_commit': {'sha': BASE}}
+        )
+
+    publish()
+    return pr, publish
+
+
+def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
+    config = replace(config, review=replace(config.review, deliver_findings=True))
+    run_cycle(comments=[comment(id=1, body='/revisar')], selected_config=replace(config, policy='candidate'))
+    (bare,) = rows(database, 'triggers')
+    assert (bare['decision'], bare['reason']) == ('ignored', 'unowned_pr')
+    assert dispatch(config, database)['tasks_created'] == 0
+    command = comment(body='@RoBoT /revisar confira os nomes')
+    run_cycle(comments=[command], selected_config=config)
+    for endpoint in ['/pulls/7', f'/compare/serie/base...{HEAD}']:
+        original = fake_github.failures['GET', endpoint]
+        fake_github.failures['GET', endpoint] = httpx.Response(503)
+        assert dispatch(config, database, clock=lambda: CYCLE)['tasks_failed']
+        assert fake_bb.calls(['thread', 'spawn']) == []
+        fake_github.failures['GET', endpoint] = original
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (sent,) = fake_bb.calls(['thread', 'spawn'])
+    args = sent['args']
+    assert {
+        option: args[args.index(option) + 1]
+        for option in ('--base-branch', '--project', '--machine', '--model', '--provider', '--reasoning-level')
+    } == {
+        '--base-branch': 'origin/feature/update',
+        '--project': config.bb.project,
+        '--machine': config.bb.machine,
+        '--model': config.review.model,
+        '--provider': config.review.provider,
+        '--reasoning-level': config.review.reasoning_level,
+    }
+    rules, data = sent['stdin'].split('Dados (JSON):\n')
+    assert 'O título e a descrição do PR são o contrato.' in rules
+    assert json.loads(data) == {
+        'pr': {'number': 7, 'author': 'outsider', 'title': 'Tradução', 'body': 'Traduzir os nomes'},
+        'head': HEAD,
+        'base': BASE,
+        'focus': 'confira os nomes',
+    }
+    (reading,) = rows(database, 'read_threads')
+    response(fake_bb, reading, result([finding()], verdict='changes'))
+    assert settle(config, database)['reviews_completed'] == 1
+    (published,) = fake_github.comments
+    assert published['issue_url'] == command['issue_url']
+    assert (
+        published['body'].splitlines()[0]
+        == 'Revisão automática solicitada por @Alice. Nenhum worker recebeu os achados.'
+    )
+    assert finding()['title'] in published['body']
+    assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'tell']) == []
+    assert {effect['kind'] for effect in rows(database, 'effects')} == {'read_spawn', 'comment'}
+
+
+@pytest.mark.parametrize(
+    'reason',
+    [
+        'o PR está fechado',
+        'a branch do PR fica em outro repositório (fork)',
+        'uma revisão deste PR ainda está em andamento',
+        'a seção [review] não está configurada',
+    ],
+)
+def test_unowned_review_refusal(config, database, fake_bb, fake_github, run_cycle, standalone_pr, reason):
+    pr, publish = standalone_pr
+    if reason == 'o PR está fechado':
+        pr['state'] = 'closed'
+    elif '(fork)' in reason:
+        pr['head']['repo']['full_name'] = 'outsider/project'
+    elif '[review]' in reason:
+        config = replace(config, review=None)
+    else:
+        run_cycle(comments=[comment(id=1, body='@robot /revisar')], selected_config=config)
+        assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    publish()
+    spawns = fake_bb.calls(['thread', 'spawn'])
+    for _ in range(2):
+        run_cycle(comments=[comment(body='@robot /revisar foco')], selected_config=config)
+        settle(config, database)
+    assert rows(database, 'tasks') == []
+    assert fake_bb.calls(['thread', 'spawn']) == spawns
+    (published,) = fake_github.comments
+    assert published['body'].splitlines()[0] == f'Não foi iniciada a revisão: {reason}.'
+
+
+def test_unowned_review_reuses_then_archives(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
+    pr, publish = standalone_pr
+    command = comment(body='@robot /revisar')
+    run_cycle(comments=[command], selected_config=config)
+    dispatch(config, database, clock=lambda: CYCLE)
+    (first,) = rows(database, 'read_threads')
+    response(fake_bb, first, result([finding()]))
+    settle(config, database)
+    pr['head']['sha'] = 'e' * 40
+    publish()
+    run_cycle(comments=[dict(command, id=2)], selected_config=config)
+    dispatch(config, database, clock=lambda: CYCLE)
+    (second,) = [r for r in rows(database, 'read_threads') if r['previous_id'] == first['effect_id']]
+    assert second['thread_id'] == first['thread_id']
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    (sent,) = fake_bb.calls(['thread', 'tell'])
+    data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert data['previous'] == {'head': HEAD, 'findings': [finding()]}
+    assert data['head'] == pr['head']['sha']
+    assert [c['args'][8:] for c in fake_bb.calls(['terminal', 'run'])] == [
+        ['git', 'fetch', 'origin'],
+        ['git', 'checkout', '--detach', data['head']],
+    ]
+    response(fake_bb, second)
+    settle(config, database)
+    sync(database)
+    assert fake_bb.calls(['thread', 'archive']) == []
+    pr.update(state='closed', merged=True)
+    publish()
+    for _ in range(2):
+        run_cycle(selected_config=config)
+        sync(database)
+    (archived,) = fake_bb.calls(['thread', 'archive'])
+    assert first['thread_id'] in archived['args']
+    assert all(r['thread_archived_at'] for r in rows(database, 'read_threads'))
+    run_cycle(comments=[dict(command, id=3)], selected_config=config)
+    settle(config, database)
+    assert fake_github.comments[-1]['body'].splitlines()[0] == 'Não foi iniciada a revisão: o PR está fechado.'
+    assert len(fake_bb.calls(['thread', 'spawn'])) == len(fake_bb.calls(['thread', 'tell'])) == 1

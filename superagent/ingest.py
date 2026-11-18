@@ -13,6 +13,7 @@ from .github import (
     RateLimited,
     fetch_events,
     fetch_is_pull_request,
+    fetch_pr,
     fetch_task_events,
     fetch_task_pr,
     identity,
@@ -38,6 +39,14 @@ def close_conversation(db, event, started_at):
             "UPDATE tasks SET closed_at = ?, closed_reason = 'issue_closed', pr_read_pending = 0 WHERE id = ?",
             (started_at.isoformat(), task["id"]),
         )
+
+
+def close_pr_reviews(db, repository, number, now):
+    db.execute(
+        """UPDATE read_threads SET pr_closed_at = ? WHERE repository = ? AND pr_number = ?
+           AND task_id IS NULL AND state != 'pending' AND pr_closed_at IS NULL AND thread_archived_at IS NULL""",
+        (now.isoformat(), repository, number),
+    )
 
 
 def before_pr_task(db, event, task):
@@ -139,9 +148,19 @@ def apply_events(db, config, events, baseline, started_at):
             )
         ):
             decision, reason = "ignored", "plan_approval"
+        command = None
+        if decision == "candidate" and (
+            (event.kind == "pr_comment" and owner is not None)
+            or (event.kind == "comment" and event.is_pull_request and task is None)
+        ):
+            command = read_threads.review_command(event.body, config.agent_login)
+            if command and owner is None and not command['mention']:
+                if not has_mention(event.body, config.agent_login):
+                    decision, reason = "ignored", "unowned_pr"
+                command = None
         count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
-        if decision == "candidate" and event.kind == "pr_comment" and owner is not None:
-            read_threads.request_review(db, config, event, owner)
+        if command:
+            read_threads.request_review(db, config, event, owner, command['focus'])
     return count
 
 
@@ -213,6 +232,7 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
                     raise ValueError("Repositório do objeto inválido")
                 if closure:
                     stage = "close_conversation"
+                    close_pr_reviews(db, config.repository.casefold(), event.number, started_at)
                     db.execute(
                         """UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
                                   WHERE closed_at IS NULL AND pr_number = ? AND conversation_url IN
@@ -334,6 +354,22 @@ def ingest(
                         datetime.fromisoformat(state["cursor"]) - timedelta(seconds=60),
                         clock,
                     )
+                    for row in db.execute(
+                        """SELECT DISTINCT pr_number FROM read_threads WHERE repository = ? AND pr_number IS NOT NULL
+                           AND task_id IS NULL AND thread_id IS NOT NULL AND thread_archived_at IS NULL AND pr_closed_at IS NULL""",
+                        (repository,),
+                    ).fetchall():
+                        number = row["pr_number"]
+                        try:
+                            pr = fetch_pr(client, config.repository, number, clock)
+                        except RateLimited:
+                            raise
+                        except SuperagentError as error:
+                            failures.append({"pr_number": number, "error": str(error)})
+                            continue
+                        if pr["state"] == "closed" or pr["merged"]:
+                            with db:
+                                close_pr_reviews(db, repository, number, started_at)
                 tasks = db.execute(
                     """SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
                                       WHERE closed_at IS NULL AND pr_number IS NOT NULL
@@ -407,10 +443,15 @@ def ingest(
                         continue
                     if (
                         event.number not in conversation_types
-                        and config.policy in ("explicit", "router")
                         and event.author.casefold() != config.agent_login.casefold()
                         and event.author.casefold() in {author.casefold() for author in config.allowed_authors}
-                        and not has_mention(event.body, config.agent_login)
+                        and (
+                            read_threads.review_command(event.body, config.agent_login)
+                            or (
+                                config.policy in ("explicit", "router")
+                                and not has_mention(event.body, config.agent_login)
+                            )
+                        )
                         and not db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone()
                     ):
                         conversation_types[event.number] = fetch_is_pull_request(
