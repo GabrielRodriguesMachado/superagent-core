@@ -122,7 +122,7 @@ As chaves abaixo são opcionais, aceitam inteiros positivos e podem ser alterada
 | `watchdog:<motivo>` | `watchdog_warnings` | O vigia publicou 3 avisos com o motivo em 24 horas. |
 | `ci:<nome do check>` | `ci_failed_tasks` | O check falhou em 3 tarefas distintas em 7 dias. O evento `ci_failure` informa o nome em `name`. |
 
-O núcleo permite uma investigação pendente ou em andamento por instalação.
+O núcleo permite uma investigação pendente ou em andamento entre os repositórios configurados na instalação.
 Se qualquer issue anterior do mesmo sinal e repositório estiver aberta, o núcleo aguarda o fechamento.
 Se o estado da publicação ou da issue estiver incerto, o núcleo aguarda confirmação.
 

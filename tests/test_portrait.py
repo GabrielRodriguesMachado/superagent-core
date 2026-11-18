@@ -1516,6 +1516,26 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         assert dispatch(config, database, clock=lambda: CYCLE + 7 * MINUTE)['portraits_dispatched'] == 1
 
 
+def test_removed_repository_releases_investigation_slot(database, enabled, fake_bb):
+    group = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    for offset in range(3, 0, -1):
+        record_heartbeat(
+            database, group.repository_names, 'ingest', (CYCLE - offset * MINUTE).isoformat(), {'error': 'Falha'}
+        )
+    fake_bb.configure(machines=[])
+    dispatch(group.for_repository('acme/other'), database, clock=lambda: CYCLE)
+    dispatch(group, database, clock=lambda: CYCLE)
+    assert [(row['repository'], row['state']) for row in rows(database, 'read_threads')] == [
+        ('acme/other', 'pending'),
+    ]
+
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    assert [(row['repository'], row['state']) for row in rows(database, 'read_threads')] == [
+        ('acme/other', 'pending'),
+        ('owner/project', 'pending'),
+    ]
+
+
 def test_investigation_migration_preserves_v53_data(tmp_path):
     database = tmp_path / 'before-investigations.sqlite3'
     at = CYCLE.isoformat()

@@ -126,10 +126,12 @@ def with_pr(row, repository):
     return evidence
 
 
-def active(db):
+def active(db, repositories):
     return db.execute(
         """SELECT 1 FROM read_threads WHERE type = 'investigation'
-           AND (state IN ('pending', 'running') OR stop_pending = 1) LIMIT 1"""
+           AND repository IN (SELECT value FROM json_each(?))
+           AND (state IN ('pending', 'running') OR stop_pending = 1) LIMIT 1""",
+        (json.dumps(repositories),),
     ).fetchone()
 
 
@@ -179,9 +181,10 @@ def closed_history(rows, api, failures):
 
 
 def reserve(db, api, now, failures):
-    if active(db):
-        return
     config = api.config
+    repositories = config.repository_names
+    if active(db, repositories):
+        return
     repository = config.repository.casefold()
     for signal, evidence in signals(db, repository, config.portrait, now):
         rows = history(db, repository, signal)
@@ -192,7 +195,7 @@ def reserve(db, api, now, failures):
         with db:
             db.execute('BEGIN IMMEDIATE')
             # Outra execução pode reservar uma investigação enquanto a consulta ao GitHub está em andamento.
-            if active(db) or history(db, repository, signal) != rows:
+            if active(db, repositories) or history(db, repository, signal) != rows:
                 return
             portrait.reserve_reading(db, config, now, 'investigation', data)
         return
