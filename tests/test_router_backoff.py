@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, TOKEN, URL, decision, other_issue
+from helpers import CYCLE, TOKEN, URL, decision, drop_worker_columns, other_issue
 
 from superagent import store
 from superagent.route import route
@@ -235,6 +235,7 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 23')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {

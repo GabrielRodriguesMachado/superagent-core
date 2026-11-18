@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import comment, rows
-from helpers import interaction, issue
+from helpers import UNRECORDED_WORKER, interaction, issue
 from test_plans import calls
 from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
@@ -706,6 +706,7 @@ def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, h
     before = {table: rows(path, table) for table in tables}
     for task in before['tasks']:
         task['pr_read_pending'] = 0
+        task.update(UNRECORDED_WORKER)
         task['thread_archived_at'] = None
         task['memory'] = '[]'
     with store.connect(path) as db:

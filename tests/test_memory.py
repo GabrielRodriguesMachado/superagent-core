@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 from conftest import comment, restore_v16_plans, rows
-from helpers import CYCLE, MODEL, PRFeed, close, decision, issue, other_issue, turns
+from helpers import CYCLE, MODEL, PRFeed, close, decision, drop_worker_columns, issue, other_issue, turns
 from langchain_core.messages import AIMessage, ToolMessage
 from test_pr_followup import inline, pr_comment, review
 from test_router_agent import ScriptedModel, output
@@ -248,6 +248,7 @@ def test_v22_migration_preserves_existing_rows(router_worker, database):
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 21')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
@@ -570,6 +571,7 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(router_worker, dat
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 12')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {

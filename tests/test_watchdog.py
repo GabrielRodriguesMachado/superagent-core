@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from conftest import comment, dispatch_effects, restore_v16_plans, rows
-from helpers import CYCLE, TOKEN, interaction, issue
+from helpers import CYCLE, TOKEN, drop_worker_columns, interaction, issue
 from test_run import Cycles
 
 from superagent import cli, store, watchdog
@@ -415,6 +415,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 19')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
@@ -424,7 +425,11 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None, '[]') if table == 'tasks' else (*row, '[]') if table == 'router_decisions' else row
+                (*row, 0, None, '[]', None, None, None)
+                if table == 'tasks'
+                else (*row, '[]')
+                if table == 'router_decisions'
+                else row
                 for row in records
             ]
         db.execute(
@@ -682,6 +687,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
         db.execute('DROP TABLE loop_heartbeats')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 10')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}

@@ -10,6 +10,7 @@ from threading import Event as ThreadEvent
 import httpx
 import pytest
 from conftest import rows
+from helpers import UNRECORDED_WORKER
 
 from superagent import cli, publication, store
 from superagent.config import Config
@@ -302,6 +303,7 @@ def test_migrated_issue_and_page_share_cycle(config, router_config, fake_bb, fak
             table: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] for table in tables
         }
     before['conversations'][0]['channel'] = 'github'
+    before['tasks'][0].update(UNRECORDED_WORKER)
     with closing(store.connect(database)) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []

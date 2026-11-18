@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 from conftest import rows
-from helpers import interaction
+from helpers import UNRECORDED_WORKER, interaction
 from test_plans import calls
 
 from superagent import cli
@@ -153,6 +153,7 @@ def test_migration_v5_preserves_existing_data(tmp_path):
         revision.update(turn_seq=None, approval_effect_id=None)
     before['tasks'][0]['approval'] = 'before_code'
     before['tasks'][0]['last_evaluated_turn_seq'] = None
+    before['tasks'][0].update(UNRECORDED_WORKER)
     before['tasks'][0].update(
         closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None, memory='[]'
     )

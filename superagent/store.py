@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 48
+SCHEMA_VERSION = 49
 
 
 SCHEMA_V1 = """
@@ -1159,6 +1159,16 @@ COMMIT;
 """
 
 
+MIGRATION_V49 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN worker_provider TEXT;
+ALTER TABLE tasks ADD COLUMN worker_model TEXT;
+ALTER TABLE tasks ADD COLUMN worker_reasoning_level TEXT;
+PRAGMA user_version = 49;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1340,6 +1350,9 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 47
         if version == 47:
             db.executescript(MIGRATION_V48)
+            version = 48
+        if version == 48:
+            db.executescript(MIGRATION_V49)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db
@@ -1420,7 +1433,11 @@ def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
     try:
         db.row_factory = sqlite3.Row
         tasks = [
-            dict(row)
+            {
+                key: row[key]
+                for key in row.keys()
+                if key not in ('worker_provider', 'worker_model', 'worker_reasoning_level')
+            }
             for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
                    effects.machine, effects.receipt, effects.error, conversations.repository

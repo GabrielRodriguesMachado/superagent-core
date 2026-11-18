@@ -38,6 +38,13 @@ def model_usage(messages):
     return {'input_tokens': input_tokens, 'output_tokens': output_tokens}
 
 
+def estimated_cost(router, input_tokens, output_tokens):
+    return round(
+        (input_tokens * router.input_price_per_mtok + output_tokens * router.output_price_per_mtok) / 1_000_000,
+        6,
+    )
+
+
 def usage(config, database):
     if config.policy != 'router':
         raise SuperagentError('usage exige a política router.')
@@ -87,12 +94,5 @@ def usage(config, database):
         }
     )
     for row in records:
-        row['estimated_cost_usd'] = round(
-            (
-                row['input_tokens'] * config.router.input_price_per_mtok
-                + row['output_tokens'] * config.router.output_price_per_mtok
-            )
-            / 1_000_000,
-            6,
-        )
+        row['estimated_cost_usd'] = estimated_cost(config.router, row['input_tokens'], row['output_tokens'])
     return records

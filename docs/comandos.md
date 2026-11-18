@@ -18,6 +18,7 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 | `plans` | Lista as revisões de plano mais recentes em JSON. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
 | `deliveries [--state S]` | Lista as entregas de webhook, só leitura. | [Ingestão e webhook](areas/ingestao-e-webhook.md#comando-deliveries) |
 | `usage` | Lista tokens e custo estimado, só leitura. | [Custo e uso](areas/custo-e-uso.md#comando-usage) |
+| `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
 | `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
 | `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
@@ -60,6 +61,7 @@ Consulte as [chaves editáveis e as regras de gravação](configuracao.md#ediç�
 Com vários repositórios configurados, a opção é obrigatória.
 O nome deve corresponder a um repositório configurado, sem diferenciar maiúsculas.
 Com um único repositório, omitir a opção seleciona esse repositório.
+Para `metrics`, omitir `--repository` inclui todos os repositórios configurados.
 
 ```sh
 uv run python -m superagent.cli requeue 5 --repository acme/outro --requester alice --config config.toml --database superagent.sqlite3
