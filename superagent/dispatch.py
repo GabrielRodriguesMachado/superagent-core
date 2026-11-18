@@ -79,7 +79,7 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
                     {
                         "number": trigger["number"],
                         "body": f"Não posso assumir este PR: {reason}.",
-                        "github_conversation": url,
+                        "refused_conversation": url,
                     },
                 )
                 db.execute("INSERT INTO effect_triggers VALUES (?, ?)", (trigger["identity"], effect_id))
@@ -299,7 +299,7 @@ def reconcile(db, project: str, api, *, readings=False):
     effects = db.execute(
         """
         SELECT effects.*, tasks.thread_id FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
-        LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.github_conversation'))
+        LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
         LEFT JOIN read_threads ON read_threads.effect_id = effects.id
         WHERE effects.state IN ('inflight', 'uncertain')
         AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
@@ -661,7 +661,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             """
             SELECT effects.*, tasks.created_at AS task_created_at, tasks.thread_id, tasks.trigger_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
             FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
-            JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.github_conversation'))
+            JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
             LEFT JOIN triggers ON triggers.identity = tasks.trigger_id
             WHERE lower(conversations.repository) = ? AND effects.state = 'pending' AND effects.kind != 'read_spawn' ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
         """,
@@ -844,7 +844,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             """
             SELECT effects.kind, effects.state, COUNT(*) FROM effects
             LEFT JOIN tasks ON tasks.id = effects.task_id
-            LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.github_conversation'))
+            LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
             LEFT JOIN read_threads ON read_threads.effect_id = effects.id
             WHERE lower(COALESCE(conversations.repository, read_threads.repository)) = ?
             GROUP BY effects.kind, effects.state
@@ -900,7 +900,7 @@ def retry_effect(
         effect = db.execute(
             """
             SELECT effects.*, tasks.thread_id, conversations.repository FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
-            JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.github_conversation'))
+            JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
             WHERE effects.id = ?
         """,
             (effect_id,),

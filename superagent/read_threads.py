@@ -108,10 +108,10 @@ def validate(text):
     return result
 
 
-def review_command(body, login):
-    return re.fullmatch(
-        rf'(?:(?P<mention>@(?i:{re.escape(login)}))\s+)?/revisar(?:\s+(?P<focus>.*))?', body.strip(), re.DOTALL
-    )
+def review_command(body, login, *, owned=False):
+    mention = rf'@(?i:{re.escape(login)})\s+'
+    prefix = f'(?:{mention})?' if owned else mention
+    return re.fullmatch(prefix + r'/revisar(?:\s+(?P<focus>.*))?', body.strip(), re.DOTALL)
 
 
 def refuse_pr_review(db, number, url, key, reason):
@@ -120,7 +120,7 @@ def refuse_pr_review(db, number, url, key, reason):
         None,
         'comment',
         f'read:review:refused:{key}',
-        {'number': number, 'github_conversation': url, 'body': f'Não foi iniciada a revisão: {reason}.'},
+        {'number': number, 'refused_conversation': url, 'body': f'Não foi iniciada a revisão: {reason}.'},
     )
 
 
@@ -337,7 +337,7 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
                 {
                     'number': reading['pr_number'],
                     'body': comment(reading, model, result, error, heading),
-                    **({'github_conversation': reading['conversation_url']} if reading['task_id'] is None else {}),
+                    **({'refused_conversation': reading['conversation_url']} if reading['task_id'] is None else {}),
                 },
             )
         return ('failed' if error else 'completed') if changed else None

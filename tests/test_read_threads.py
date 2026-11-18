@@ -1165,7 +1165,7 @@ def standalone_pr(existing_pr, fake_github):
 
 def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
     config = replace(config, review=replace(config.review, deliver_findings=True))
-    run_cycle(comments=[comment(id=1, body='/revisar')], selected_config=replace(config, policy='candidate'))
+    run_cycle(comments=[comment(id=1, body='/revisar')], selected_config=replace(config, policy='explicit'))
     (bare,) = rows(database, 'triggers')
     assert (bare['decision'], bare['reason']) == ('ignored', 'unowned_pr')
     assert dispatch(config, database)['tasks_created'] == 0

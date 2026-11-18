@@ -1072,37 +1072,6 @@ COMMIT;
 
 MIGRATION_V46 = """
 BEGIN IMMEDIATE;
-CREATE TABLE effects_v46 (
-    id TEXT PRIMARY KEY,
-    task_id TEXT REFERENCES tasks(id),
-    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn')),
-    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain', 'rejected')),
-    machine TEXT NOT NULL,
-    receipt TEXT,
-    error TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    retry_requested_by TEXT,
-    retry_requested_at TEXT,
-    payload TEXT,
-    dedupe_key TEXT,
-    depends_on TEXT REFERENCES effects(id),
-    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
-    CHECK (task_id IS NOT NULL OR kind = 'read_spawn' OR
-           (kind = 'comment' AND json_type(payload, '$.github_conversation') IS 'text')),
-    UNIQUE (task_id, dedupe_key)
-);
-INSERT INTO effects_v46 (rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
-    retry_requested_by, retry_requested_at, payload, dedupe_key, depends_on, tell_plan)
-    SELECT rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
-        retry_requested_by, retry_requested_at,
-        CASE WHEN task_id IS NULL AND kind = 'comment' THEN
-            json_set(json_remove(payload, '$.refused_conversation'), '$.github_conversation',
-                     json_extract(payload, '$.refused_conversation')) ELSE payload END,
-        dedupe_key, depends_on, tell_plan FROM effects ORDER BY rowid;
-DROP TABLE effects;
-ALTER TABLE effects_v46 RENAME TO effects;
-CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
 CREATE TABLE read_threads_v46 (
     effect_id TEXT PRIMARY KEY REFERENCES effects(id),
     type TEXT NOT NULL,

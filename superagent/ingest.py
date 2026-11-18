@@ -148,19 +148,14 @@ def apply_events(db, config, events, baseline, started_at):
             )
         ):
             decision, reason = "ignored", "plan_approval"
-        command = None
+        count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
         if decision == "candidate" and (
             (event.kind == "pr_comment" and owner is not None)
             or (event.kind == "comment" and event.is_pull_request and task is None)
         ):
-            command = read_threads.review_command(event.body, config.agent_login)
-            if command and owner is None and not command['mention']:
-                if not has_mention(event.body, config.agent_login):
-                    decision, reason = "ignored", "unowned_pr"
-                command = None
-        count += save_event(db, event, decision, reason, owner["id"] if owner is not None else None)
-        if command:
-            read_threads.request_review(db, config, event, owner, command['focus'])
+            command = read_threads.review_command(event.body, config.agent_login, owned=owner is not None)
+            if command:
+                read_threads.request_review(db, config, event, owner, command['focus'])
     return count
 
 
