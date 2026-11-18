@@ -4,11 +4,13 @@ import os
 import signal
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from time import monotonic
 
+from . import reactions
 from .backup import backup
 from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
@@ -121,6 +123,12 @@ def run(
             outcome = {"error": str(error)}
         print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
 
+    reaction_pool = ThreadPoolExecutor(max_workers=1)
+    reaction_jobs = {}
+
+    def stopping():
+        return stopped
+
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         backup_step(before_migration=True)
@@ -165,6 +173,13 @@ def run(
                     outcome = {"error": str(error)}
                     if hasattr(error, "ingest_result"):
                         outcome["result"] = error.ingest_result
+                if step == "ingest" and not stopped and config.policy != "ignore":
+                    repo = args[0].repository
+                    job = reaction_jobs.get(repo)
+                    if job is not None and job.done():
+                        job.result()
+                    if job is None or job.running() or job.done():
+                        reaction_jobs[repo] = reaction_pool.submit(reactions.send_pending, *args, stopping=stopping)
                 print(
                     json.dumps(
                         {"time": datetime.now(UTC).isoformat(), "step": step, **repository, **outcome},
@@ -178,6 +193,8 @@ def run(
                 if remaining <= 0 or wake.wait(min(0.1, remaining)):
                     break
     finally:
+        stopped = True
+        reaction_pool.shutdown(cancel_futures=True)
         if server is not None:
             if thread is not None:
                 server.shutdown()
@@ -291,7 +308,11 @@ def main(argv=None) -> int:
         if hasattr(args, "repository"):
             config = Config.load(args.config).for_repository(args.repository)
         if args.command == "ingest":
-            result = ingest(config, args.database)
+            try:
+                result = ingest(config, args.database)
+            finally:
+                if config.policy != "ignore":
+                    reactions.send_pending(config, args.database)
         elif args.command == "route":
             result = route(config, args.database)
         elif args.command == "usage":

@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from conftest import comment, rows
+from conftest import comment, dispatch_effects, rows
 from helpers import CYCLE, MODEL, TOKEN, URL, decision, other_issue
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
@@ -62,7 +62,7 @@ def test_failure_persisted_once_per_conversation_and_attempt(
         assert result['conversations_failed'] == [{'conversation_url': URL, 'error': saved['error']}]
         assert rows(pending, 'triggers') == before
         assert rows(pending, 'router_decisions') == rows(pending, 'router_decision_events') == []
-        assert rows(pending, 'tasks') == rows(pending, 'effects') == []
+        assert rows(pending, 'tasks') == dispatch_effects(pending) == []
     assert cli.main(['usage', '--config', str(router_file), '--database', str(pending)]) == 0
     captured = capsys.readouterr()
     report, total = json.loads(captured.out)
