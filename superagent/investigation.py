@@ -147,7 +147,7 @@ def history(db, repository, signal):
                   json_extract(effects.receipt, '$.html_url') AS issue_url,
                   tasks.id AS task_id, tasks.closed_at, tasks.closed_reason
            FROM read_threads AS reading JOIN effects AS reservation ON reservation.id = reading.effect_id
-           LEFT JOIN portrait_items AS item ON item.portrait_id = reading.effect_id
+           LEFT JOIN portrait_items AS item ON item.portrait_id = reading.effect_id AND item.issue_effect_id IS NOT NULL
            LEFT JOIN effects ON effects.id = item.issue_effect_id LEFT JOIN tasks ON tasks.id = item.task_id
            WHERE reading.type = 'investigation' AND reading.repository = ?
              AND json_extract(reading.request_data, '$.signal') = ?
