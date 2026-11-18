@@ -387,7 +387,7 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
             else:
                 try:
                     if kind == 'portrait':
-                        result = portrait.validate(json_result(final, only_block=True), reading)
+                        result = portrait.validate(json_result(final, only_block=True))
                     else:
                         result = validate(final)
                 except (ValueError, RecursionError):

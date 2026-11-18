@@ -76,15 +76,19 @@ def sent_data(fake_bb):
     return json.loads(sent.split('\nDados (JSON):\n', 1)[1])
 
 
-def test_trigger_requires_threshold_configuration_and_global_slot(database, config, enabled, closed_task, fake_bb):
+@pytest.mark.parametrize('other_remains_configured', [True, False])
+def test_trigger_requires_threshold_configuration_and_global_slot(
+    database, config, enabled, closed_task, fake_bb, other_remains_configured
+):
     closed_task(1)
     assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 0
     assert rows(database, 'read_threads') == []
     closed_task(2, reason='closed')
-    other = replace(
+    group = replace(
         enabled,
         repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')),
-    ).for_repository('acme/other')
+    )
+    other = group.for_repository('acme/other')
     closed_task(1, repository='acme/other')
     closed_task(2, repository='acme/other')
 
@@ -93,11 +97,18 @@ def test_trigger_requires_threshold_configuration_and_global_slot(database, conf
     fake_bb.configure(machines=[])
     assert dispatch(other, database, clock=lambda: CYCLE)['portraits_dispatched'] == 0
     assert rows(database, 'read_threads')[0]['state'] == 'pending'
-    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 0
+    assert dispatch(group, database, clock=lambda: CYCLE)['portraits_dispatched'] == 0
 
     fake_bb.configure(machines=[{'name': 'dev-mac', 'status': 'connected'}])
+    if not other_remains_configured:
+        assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+        assert [(row['repository'], row['state']) for row in rows(database, 'read_threads')] == [
+            ('acme/other', 'pending'),
+            ('owner/project', 'running'),
+        ]
+        return
     assert dispatch(other, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
-    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 0
+    assert dispatch(group, database, clock=lambda: CYCLE)['portraits_dispatched'] == 0
     (reading,) = rows(database, 'read_threads')
     (effect,) = rows(database, 'effects')
     assert reading['repository'] == 'acme/other'
@@ -230,13 +241,21 @@ def test_period_and_request_use_completed_snapshot(database, enabled, closed_tas
 
     finish_at = CYCLE + 10 * MINUTE
     task_id = closed_task(4, closed=CYCLE + 2 * MINUTE, body='P' * 1100, reason='closed')
-    evidence, comment = add_observations(database, task_id, at=CYCLE + 5 * MINUTE)
+    evidence, _ = add_observations(database, task_id, at=CYCLE + 5 * MINUTE)
     with connect(database) as db:
-        db.execute(
+        db.executemany(
             """INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body,
                                      created_at, decision, reason, task_id)
-               VALUES ('after-close', 'comment', 9999, ?, 'alice', '', 'Observação final', ?, 'ignored', 'closed', ?)""",
-            (task_id, (CYCLE + 4 * MINUTE).isoformat(), task_id),
+               VALUES (?, 'comment', ?, ?, ?, '', ?, ?, ?, ?, ?)""",
+            [
+                (eid, number, task_id, author, text, (CYCLE + offset * MINUTE).isoformat(), decision, reason, task_id)
+                for eid, number, author, text, offset, decision, reason in (
+                    ('edit', 0, 'alice', 'Comentário editado', 1, 'candidate', None),
+                    ('bot', 9004, 'ci[bot]', 'Comentário no encerramento', 2, 'candidate', None),
+                    ('ignored', 9005, 'bob', 'Comentário ignorado', 1, 'ignored', 'author'),
+                    ('late', 9006, 'alice', 'Comentário após o encerramento', 4, 'candidate', None),
+                )
+            ],
         )
     closed_task(5, closed=CYCLE + 3 * MINUTE)
     assert dispatch(enabled, database, clock=lambda: finish_at)['portraits_dispatched'] == 1
@@ -245,6 +264,7 @@ def test_period_and_request_use_completed_snapshot(database, enabled, closed_tas
     assert data['period'] == {'since': CYCLE.isoformat(), 'until': finish_at.isoformat()}
     assert data['previous'] == {**EMPTY_RESULT, 'metrics': first['metrics'], 'period': first['period']}
     assert data['metrics'] == metrics(enabled, database, CYCLE, finish_at, 'owner/project')['owner/project']
+    assert data['metrics']['tasks']['total']['rework']['mean_person_comments'] == 2
     assert [task['issue_number'] for task in data['tasks']] == [5, 4]
     assert data['tasks'][1] == {
         'issue_number': 4,
@@ -259,7 +279,7 @@ def test_period_and_request_use_completed_snapshot(database, enabled, closed_tas
             'verdict': 'changes',
             'findings': [{'class': 'bug', 'title': 'Um erro', 'evidence': evidence}],
         },
-        'person_comments': [comment, 'Observação final'],
+        'person_comments': ['Comentário editado', 'Comentário no encerramento'],
         'ci_failures': 1,
         'conflicts': 1,
     }
@@ -283,9 +303,12 @@ def test_request_shortens_evidence_and_comments_before_dropping_tasks(database, 
     assert all(0 < len(text) < 300 and comment.startswith(text) for text in task['person_comments'])
 
 
-@pytest.mark.parametrize('valid', [True, False])
+@pytest.mark.parametrize(
+    ('candidate_type', 'measure', 'valid'),
+    [('fix', 'rework.mean_ci_failures', True), ('unknown', 'rework.mean_ci_failures', False), ('fix', '  ', False)],
+)
 def test_result_validation_and_read_only_cli(
-    database, config_file, closed_task, fake_bb, fake_github, capsys, monkeypatch, valid
+    database, config_file, closed_task, fake_bb, fake_github, capsys, monkeypatch, candidate_type, measure, valid
 ):
     closed_task(1)
     closed_task(2)
@@ -318,12 +341,12 @@ def test_result_validation_and_read_only_cli(
         'summary': '## Padrões',
         'candidates': [
             {
-                'type': 'fix' if valid else 'unknown',
+                'type': candidate_type,
                 'title': 'Reduzir falhas de CI',
                 'evidence': '[Caso](https://github.com/owner/project/issues/1)',
                 'target': 'app.py',
                 'proposal': 'Corrigir a causa do erro.',
-                'measure': 'tasks.total.rework.mean_ci_failures',
+                'measure': measure,
             }
         ],
     }

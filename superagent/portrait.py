@@ -35,7 +35,9 @@ def reserve(db, config, now):
         db.execute('BEGIN IMMEDIATE')
         if db.execute(
             """SELECT 1 FROM read_threads WHERE type = 'portrait'
-               AND (state IN ('pending', 'running') OR stop_pending = 1)"""
+               AND repository IN (SELECT value FROM json_each(?))
+               AND (state IN ('pending', 'running') OR stop_pending = 1)""",
+            (json.dumps(config.repository_names),),
         ).fetchone():
             return
         last = db.execute(
@@ -201,17 +203,7 @@ def prompt(reading):
     return render(0, count)
 
 
-def measure_names(measures, prefix=''):
-    for name, value in measures.items():
-        path = prefix + name
-        if isinstance(value, dict):
-            yield from measure_names(value, path + '.')
-        elif isinstance(value, (int, float)) or value is None:
-            yield name
-            yield path
-
-
-def validate(result, reading):
+def validate(result):
     if (
         not isinstance(result, dict)
         or set(result) != {'summary', 'candidates'}
@@ -220,7 +212,6 @@ def validate(result, reading):
         or not isinstance(result['candidates'], list)
     ):
         raise ValueError('Formato do retrato inválido.')
-    measures = set(measure_names(json.loads(reading['request_data'])['metrics']))
     fields = {'type', 'title', 'evidence', 'target', 'proposal', 'measure'}
     for candidate in result['candidates']:
         if (
@@ -229,7 +220,6 @@ def validate(result, reading):
             or any(not isinstance(value, str) or not value.strip() for value in candidate.values())
             or candidate['type'] not in CANDIDATE_TYPES
             or not re.search(r'https?://[^\s<>)\]]+', candidate['evidence'])
-            or candidate['measure'] not in measures
         ):
             raise ValueError('Formato de candidato inválido.')
     return result
