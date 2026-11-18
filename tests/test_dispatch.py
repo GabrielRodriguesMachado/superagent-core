@@ -23,6 +23,9 @@ def summary_totals(result):
         "notes_dispatched",
         "notes_completed",
         "notes_failed",
+        "portraits_dispatched",
+        "portraits_completed",
+        "portraits_failed",
     ):
         assert result.pop(key) == 0
     assert result.pop("tasks_failed") == []

@@ -874,7 +874,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         return {
             **{f"reviews_{key}": value for key, value in readings["review"].items()},
             **{f"notes_{key}": value for key, value in readings["notes"].items()},
-            **({f"portraits_{key}": value for key, value in readings["portrait"].items()} if config.portrait else {}),
+            **{f"portraits_{key}": value for key, value in readings["portrait"].items()},
             "tasks_created": created,
             "tasks_failed": failures,
             "effects_by_kind": by_kind,

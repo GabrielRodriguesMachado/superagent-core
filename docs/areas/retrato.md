@@ -15,6 +15,7 @@ max_interval_days = 30
 
 `provider` e `model` são textos não vazios. `reasoning_level` é opcional e aceita texto sem espaços. A contagem e o prazo em dias são inteiros positivos.
 Para ativar por `config set`, envie as quatro chaves obrigatórias juntas. `config unset portrait` remove a seção. Sem a seção, o despacho de retratos fica desativado.
+A saída de `dispatch` inclui `portraits_dispatched`, `portraits_completed` e `portraits_failed`. Sem a seção, os três valores são zero.
 
 ## Reserva e período
 
