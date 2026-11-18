@@ -5,7 +5,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import rows
-from helpers import CYCLE, DELIVERED, UPDATED, completed
+from helpers import CYCLE, DELIVERED, UPDATED, completed, drop_worker_columns
 from test_branch_update import poll
 from test_pr_followup import add_second_task
 
@@ -336,6 +336,7 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 28')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
@@ -345,7 +346,12 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, '[]') if table in ('tasks', 'router_decisions') else row for row in records
+                (*row, '[]', None, None, None)
+                if table == 'tasks'
+                else (*row, '[]')
+                if table == 'router_decisions'
+                else row
+                for row in records
             ]
         insert = 'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)'
         db.execute(insert, (task, 'pr_head_diverged', at().isoformat(), '{}'))

@@ -7,7 +7,7 @@ from datetime import datetime
 import httpx
 import pytest
 from conftest import comment, rows
-from helpers import completed, interaction
+from helpers import completed, drop_worker_columns, interaction
 from test_message_plans import finish
 from test_watchdog import at, failed, warnings
 
@@ -291,6 +291,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 18')
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
@@ -300,7 +301,11 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                (*row, 0, None, '[]') if table == 'tasks' else (*row, '[]') if table == 'router_decisions' else row
+                (*row, 0, None, '[]', None, None, None)
+                if table == 'tasks'
+                else (*row, '[]')
+                if table == 'router_decisions'
+                else row
                 for row in records
             ]
         for reason in ('pending_plan', 'stale_pr'):

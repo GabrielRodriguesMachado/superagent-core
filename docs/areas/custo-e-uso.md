@@ -59,6 +59,46 @@ Ela não distingue tokens de cache nem aplica preços específicos de leitura e 
 Chamadas sem uso informado não entram no custo estimado.
 Alterar os preços muda somente a estimativa; os tokens permanecem iguais.
 
+### Comando metrics
+
+```sh
+.venv/bin/python -m superagent.cli metrics --config config.toml --database superagent.sqlite3 --since 2026-11-18 --until 2026-11-19
+```
+
+`--since` e `--until` aceitam data ou data e hora ISO 8601. Uma data começa à meia-noite UTC. Uma hora sem fuso usa UTC.
+O período inclui `--since` e exclui `--until`. Se faltar `--until`, o comando usa o instante da consulta.
+O JSON tem uma chave por repositório configurado. `--repository NOME` seleciona um repositório sem distinguir maiúsculas.
+O comando abre o banco em modo somente leitura, sem migrações. Ele dispensa acesso ao GitHub, ao BB e ao modelo.
+
+Cada repositório tem quatro blocos.
+
+- `volume` conta criações pela data de criação da tarefa. Conta encerramentos pela data registrada pelo núcleo.
+  O grupo `merged` inclui tarefas encerradas por merge. `closed` inclui as demais, inclusive as encerradas pelo fechamento da issue.
+- `tasks.total` e `tasks.by_worker` medem somente as tarefas encerradas no período. As atividades dessas tarefas podem ter começado antes do período.
+  Ao reservar o envio do spawn, o núcleo grava o provedor, o modelo e o esforço usados no envio. O esforço pode ser nulo.
+  Tarefas sem registro do worker formam um grupo com `provider`, `model` e `reasoning_level` nulos.
+- `health` conta ocorrências do vigia por motivo e pelo horário da primeira observação, que pode preceder a publicação do aviso.
+  Conta efeitos por tipo e estado atual `uncertain` ou `rejected`, quando seu `updated_at` cai no período.
+  Uma reconciliação pode alterar `updated_at` enquanto o efeito continua `uncertain`.
+- `router` conta decisões de triagem por ação, incluindo decisões inválidas. Conta como falha uma decisão com erro ou uma falha de execução registrada.
+  Soma tokens conhecidos dessas duas fontes e aplica o mesmo cálculo de custo de `usage` aos totais do período.
+  Se houver tokens e a configuração não tiver preços, o custo é `null`.
+
+Cada grupo em `tasks` também informa o número de tarefas.
+
+- `plans` traz a média de revisões por tarefa e conta as tarefas com mais de uma revisão.
+- `median_minutes` traz três medianas. A primeira vai da criação até o `updated_at` do primeiro comentário de plano aceito.
+  A segunda vai do registro da aprovação da revisão entregue até o `updated_at` do primeiro comentário de entrega aceito.
+  A terceira vai da criação até o encerramento das tarefas `merged`.
+- `first_automatic_review` considera o primeiro registro de revisão automática de cada tarefa sem solicitante humano.
+  Conta tarefas com revisão, vereditos `approve`, achados por classe e revisões em estado `failed`.
+- `rework` calcula quatro médias por tarefa. Conta entregas com commit e comentário aceito, uma vez por entrega mesmo com vários destinos.
+  Conta eventos de comentário ou revisão depois da primeira entrega e até o encerramento, com autor diferente de `agent_login` e decisão diferente de `ignored`.
+  Conta falhas de CI e conflitos pelos eventos registrados para a tarefa. Uma falha anterior no contexto de um PR assumido pode não ter evento da tarefa.
+
+Se faltar um dado necessário, a observação fica fora da média ou mediana. Sem observações, a medida retorna `null`.
+Um grupo sem registros retorna contagens zero.
+
 ## Configuração
 
 Os preços vêm de `input_price_per_mtok` e `output_price_per_mtok`, na tabela `[router]`, descrita em [triagem](triagem.md).
@@ -72,5 +112,6 @@ Os preços vêm de `input_price_per_mtok` e `output_price_per_mtok`, na tabela `
 ## Onde está no código
 
 - `superagent/usage.py`: soma dos tokens e comando `usage`.
+- `superagent/metrics.py`: medidas por período do comando `metrics`.
 - `superagent/route.py`, `superagent/worker_summary.py` e `superagent/memory.py`: registro dos tokens de cada chamada.
 - `tests/test_usage.py`: testes da área.

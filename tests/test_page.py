@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 from conftest import comment, rows
-from helpers import issue
+from helpers import UNRECORDED_WORKER, drop_worker_columns, issue
 from test_message_plans import finish
 
 from superagent import cli, store
@@ -736,6 +736,7 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
             DROP TABLE memory_requests;
             PRAGMA user_version = 37;
         ''')
+        drop_worker_columns(db)
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {
             table: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] for table in tables
@@ -750,6 +751,8 @@ def test_person_and_round_readings_preserve_migrated_history(page_api, database)
                     assert row.pop('author') is None
                     assert row.pop('reason') is None
                     assert row.pop('written_at') is None
+            if table == 'tasks':
+                expected = [row | UNRECORDED_WORKER for row in expected]
             assert actual == expected
     assert request(PART_PATH, method='PUT', data=EDIT)[0] == 200
     status, versions = request(PART_PATH + '/versions')
@@ -1273,6 +1276,8 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
             db.executescript(getattr(store, f'MIGRATION_V{migration}'))
         for table, records in before.items():
             for record in records:
+                if table == 'tasks':
+                    record = {key: value for key, value in record.items() if key not in UNRECORDED_WORKER}
                 if table == 'read_threads':
                     record = {key: value for key, value in record.items() if key != 'pr_closed_at'}
                 db.execute(
@@ -1289,6 +1294,8 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
+            if table == 'tasks':
+                records = [row | UNRECORDED_WORKER for row in records]
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] == records
         visits = [dict(row) for row in db.execute('SELECT * FROM task_visits')]
         assert visits and (
@@ -1660,6 +1667,7 @@ def test_memory_request(page_api, database):
     with closing(connect(database)) as db, db:
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 41')
         before = {
             name: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name} ORDER BY rowid')]
@@ -1672,6 +1680,8 @@ def test_memory_request(page_api, database):
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for name, expected in before.items():
+            if name == 'tasks':
+                expected = [row | UNRECORDED_WORKER for row in expected]
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name} ORDER BY rowid')] == expected
         (saved,) = db.execute('SELECT * FROM memory_requests').fetchall()
     assert (saved['login'], saved['repository'], saved['slug'], saved['title']) == (
@@ -2060,6 +2070,7 @@ def test_linear_reads(page_api, message_route, database, config, fake_linear):
     # Exercita a migração real com dados existentes antes de ler os cards.
     with closing(connect(database)) as db, db:
         db.execute('DROP TABLE linear_cards')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 42')
         before = {
             name: [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name}')]
@@ -2069,6 +2080,8 @@ def test_linear_reads(page_api, message_route, database, config, fake_linear):
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for name, expected in before.items():
+            if name == 'tasks':
+                expected = [row | UNRECORDED_WORKER for row in expected]
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {name}')] == expected
     fake_linear.failures['CORE-2'] = 200
     body = 'Leia https://linear.app/equipe/issue/CORE-1 https://linear.app/equipe/issue/CORE-2'

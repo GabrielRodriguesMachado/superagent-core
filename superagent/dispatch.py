@@ -753,6 +753,12 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     """,
                         (datetime.now(UTC).isoformat(), effect["id"], effect["payload"]),
                     ).rowcount
+                    if claimed and effect["kind"] == "spawn":
+                        db.execute(
+                            """UPDATE tasks SET worker_provider = ?, worker_model = ?, worker_reasoning_level = ?
+                               WHERE id = ?""",
+                            (config.bb.provider, config.bb.model, config.bb.reasoning_level, effect["task_id"]),
+                        )
                     if claimed and pr_snapshot is not None:
                         adopted_pr["start_commit"], pr_context = pr_snapshot
                         adopted_pr["context"] = pr_context

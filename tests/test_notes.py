@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 from conftest import rows
-from helpers import CYCLE, interaction
+from helpers import CYCLE, UNRECORDED_WORKER, drop_worker_columns, interaction
 
 from superagent import bb, notes, publication, store
 from superagent.config import Config, NotesConfig, ReviewConfig, SuperagentError
@@ -676,6 +676,8 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
     for table in ('tasks', 'router_decisions'):
         for row in before[table]:
             row['memory'] = '[]'
+    for row in before['tasks']:
+        row.update(UNRECORDED_WORKER)
     assert migrated == before
 
 
@@ -1132,6 +1134,7 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 34')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
@@ -1140,6 +1143,8 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             after = [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')]
+            if table == 'tasks':
+                values = [row | UNRECORDED_WORKER for row in values]
             if table == 'read_threads':
                 assert all(row.pop('write_token_hash') is None for row in after)
             if table == 'subject_versions':
@@ -1168,6 +1173,7 @@ def test_v36_migration_preserves_subject_versions(reading, database):
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 35')
     before = rows(database, 'subject_versions')
     with store.connect(database) as db:

@@ -10,7 +10,7 @@ from threading import Event
 
 import pytest
 from conftest import rows
-from helpers import MEMORY_READ_INSTRUCTION, MODEL, URL, decision, issue
+from helpers import MEMORY_READ_INSTRUCTION, MODEL, UNRECORDED_WORKER, URL, decision, drop_worker_columns, issue
 from langchain_core.messages import AIMessage, ToolMessage
 from test_router_agent import ScriptedModel, output
 
@@ -458,6 +458,7 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
         db.execute('DROP TABLE conversation_messages')
         db.execute('DROP TABLE linear_cards')
         db.execute('DROP TABLE memory_requests')
+        drop_worker_columns(db)
         db.execute('PRAGMA user_version = 33')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
@@ -478,4 +479,7 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
                         page['issues'] = [f"{old['repository']}#{issue}" for issue in page['issues']]
                         assert json.loads(actual['data']) == page
                         actual['data'] = old['data']
-            assert after == before[table]
+            expected = before[table]
+            if table == 'tasks':
+                expected = [row | UNRECORDED_WORKER for row in expected]
+            assert after == expected

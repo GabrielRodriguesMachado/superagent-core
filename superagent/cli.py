@@ -16,6 +16,7 @@ from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
 from .ingest import Reconciliation, ingest
 from .memory import forget, list_notes
+from .metrics import metrics, utc_datetime
 from .plans import approve, sync
 from .route import requeue, require_router_dependencies, route
 from .status import format_status, record_heartbeat, status
@@ -39,6 +40,13 @@ def positive_port(value):
     if port > 65535:
         raise argparse.ArgumentTypeError("--webhook-port deve estar entre 1 e 65535.")
     return port
+
+
+def iso_datetime(value):
+    try:
+        return utc_datetime(value)
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError('Informe uma data ou data e hora ISO 8601.') from None
 
 
 def format_tasks(tasks, now):
@@ -298,6 +306,12 @@ def main(argv=None) -> int:
     usage_parser = commands.add_parser("usage", help="Lista tokens e custo estimado em JSON, só leitura")
     usage_parser.add_argument("--config", **config_option)
     usage_parser.add_argument("--database", **database_option)
+    metrics_parser = commands.add_parser("metrics", help="Resume as medidas do período em JSON, só leitura")
+    metrics_parser.add_argument("--config", **config_option)
+    metrics_parser.add_argument("--database", **database_option)
+    metrics_parser.add_argument("--since", required=True, type=iso_datetime)
+    metrics_parser.add_argument("--until", type=iso_datetime)
+    metrics_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
     requeue_parser = commands.add_parser(
         "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
     )
@@ -382,7 +396,7 @@ def main(argv=None) -> int:
             print(str(error), file=sys.stderr)
             return 1
     try:
-        if hasattr(args, "repository"):
+        if hasattr(args, "repository") and args.command != "metrics":
             config = Config.load(args.config).for_repository(args.repository)
         if args.command == "ingest":
             try:
@@ -394,6 +408,10 @@ def main(argv=None) -> int:
             result = route(config, args.database)
         elif args.command == "usage":
             result = usage(config, args.database)
+        elif args.command == "metrics":
+            result = metrics(
+                Config.load(args.config), args.database, args.since, args.until or datetime.now(UTC), args.repository
+            )
         elif args.command == "status":
             result = status(Config.load(args.config), args.database, args.interval, datetime.now(UTC))
             if not args.json:

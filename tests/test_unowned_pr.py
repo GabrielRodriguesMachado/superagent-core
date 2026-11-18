@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from conftest import BASELINE, comment, dispatch_effects, rows
-from helpers import CYCLE, TOKEN, PRFeed, completed, interaction, issue
+from helpers import CYCLE, TOKEN, UNRECORDED_WORKER, PRFeed, completed, interaction, issue
 from test_pr_followup import PR_URL, check, inline, review
 
 from superagent import store
@@ -395,6 +395,7 @@ def test_v18_preserves_rows_order_and_references(tmp_path):
         record['memory'] = '[]'
     for task in before['tasks']:
         task['pr_read_pending'] = 0
+        task.update(UNRECORDED_WORKER)
         task['thread_archived_at'] = None
         task['memory'] = '[]'
     with store.connect(path) as db:
@@ -431,6 +432,7 @@ def test_v44_preserves_tasks_and_effects(tmp_path):
         db.execute("INSERT INTO effect_triggers VALUES (?, 'spawn')", (event.identity,))
         assert db.execute('PRAGMA user_version').fetchone()[0] == 43
     before = {table: rows(path, table) for table in ('tasks', 'effects', 'triggers', 'effect_triggers')}
+    before['tasks'][0].update(UNRECORDED_WORKER)
     with store.connect(path) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
