@@ -2,7 +2,7 @@ import json
 import os
 import re
 import shutil
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -10,6 +10,8 @@ from tempfile import NamedTemporaryFile
 import tomli_w
 
 from .config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, Config, SuperagentError, read_toml
+
+BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
 
 SCALAR_TYPES = {
     "approval": str,
@@ -141,6 +143,26 @@ def edit_list(data, args):
     return before, after
 
 
+def _prune_backups(path):
+    prefix = f"{path.name}."
+    copies = []
+    with os.scandir(path.parent) as entries:
+        for entry in entries:
+            name = entry.name
+            if not name.startswith(prefix) or not name.endswith(".bak"):
+                continue
+            timestamp = name.removeprefix(prefix).removesuffix(".bak")
+            try:
+                created = datetime.strptime(timestamp, BACKUP_TIMESTAMP)
+            except ValueError:
+                continue
+            if created.strftime(BACKUP_TIMESTAMP) == timestamp and entry.is_file(follow_symlinks=False):
+                copies.append(name)
+    for name in sorted(copies, reverse=True)[5:]:
+        with suppress(OSError):
+            path.with_name(name).unlink()
+
+
 def write_changes(path, edit):
     path = path.resolve()
     with ExitStack() as stack:
@@ -158,9 +180,11 @@ def write_changes(path, edit):
             tomli_w.dump(data, file)
         Config.load(candidate)
         shutil.copymode(path, candidate)
-        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+        timestamp = datetime.now(UTC).strftime(BACKUP_TIMESTAMP)
         os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
         os.replace(candidate, path)
+    with suppress(OSError):
+        _prune_backups(path)
     return edits, True
 
 
