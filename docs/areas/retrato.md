@@ -112,7 +112,7 @@ Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo
 ## Investigação por sinal
 
 Com `[portrait]`, cada `dispatch` consulta cinco sinais no banco do repositório selecionado.
-As chaves abaixo são opcionais, aceitam inteiros positivos e podem ser alteradas com `config set --config ARQUIVO portrait.<chave> VALOR`.
+Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `config set --config ARQUIVO portrait.<chave> VALOR` para alterá-los.
 
 | Sinal | Chave | Condição com o valor padrão |
 | --- | --- | --- |
@@ -123,8 +123,11 @@ As chaves abaixo são opcionais, aceitam inteiros positivos e podem ser alterada
 | `ci:<nome do check>` | `ci_failed_tasks` | O check falhou em 3 tarefas distintas em 7 dias. O evento `ci_failure` informa o nome em `name`. |
 
 O núcleo permite uma investigação pendente ou em andamento entre os repositórios configurados na instalação.
-Se qualquer issue anterior do mesmo sinal e repositório estiver aberta, o núcleo aguarda o fechamento.
-Se o estado da publicação ou da issue estiver incerto, o núcleo aguarda confirmação.
+Para o mesmo sinal e repositório, o núcleo espera `investigation_interval_hours` horas desde a última reserva. O padrão é 24 horas.
+O intervalo vale para qualquer desfecho, inclusive se a investigação falhar ou a issue fechar.
+Se uma proposta tem tarefa, o candidato bloqueia o sinal enquanto seu desfecho é `open`. O encerramento da tarefa libera a proposta, com ou sem merge.
+Um relato ou uma proposta ainda sem tarefa bloqueia o sinal enquanto sua issue está aberta no GitHub.
+Se o estado da publicação ou da issue que precisa consultar estiver incerto, o núcleo aguarda confirmação.
 
 A thread usa o projeto BB do repositório e os parâmetros da rodada do retrato.
 O pedido traz o sinal, as evidências do banco e os desfechos das investigações anteriores desse sinal. Cada texto de evidência tem até 300 caracteres.

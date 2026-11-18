@@ -36,10 +36,11 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 | Texto | `portrait.provider`, `portrait.model`, `portrait.reasoning_level` |
 | Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
 | Inteiro | `portrait.loop_failure_cycles`, `portrait.uncertain_minutes`, `portrait.read_failure_threads`, `portrait.watchdog_warnings`, `portrait.ci_failed_tasks` |
+| Inteiro | `portrait.investigation_interval_hours` |
 | Decimal | `router.input_price_per_mtok`, `router.output_price_per_mtok` |
 | Booleano (`true` ou `false`) | `review.deliver_findings`, `machines.<nome>.network` |
 
-Os cinco [limiares de investigação](areas/retrato.md#investigação-por-sinal) de `[portrait]` têm valores padrão. Omitir uma chave usa o padrão.
+Os [limiares e o intervalo de investigação](areas/retrato.md#investigação-por-sinal) de `[portrait]` têm valores padrão. Omitir uma chave usa o padrão.
 
 Use `config authors` para os autores e `config repositories` para os repositórios adicionais.
 O CLI recusa mudanças em `agent_login` e `repository`. Cada operação deve produzir um TOML válido, inclusive nas tabelas com chaves obrigatórias.

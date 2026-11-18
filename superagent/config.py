@@ -58,6 +58,7 @@ PORTRAIT_SIGNAL_LIMITS = {
     'read_failure_threads',
     'watchdog_warnings',
     'ci_failed_tasks',
+    'investigation_interval_hours',
 }
 
 
@@ -73,6 +74,7 @@ class PortraitConfig:
     read_failure_threads: int = 2
     watchdog_warnings: int = 3
     ci_failed_tasks: int = 3
+    investigation_interval_hours: int = 24
 
 
 @dataclass(frozen=True)

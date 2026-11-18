@@ -1427,11 +1427,16 @@ def test_investigation_ci_signal_counts_distinct_tasks_in_seven_days(database, e
     assert evidence[tasks[3]]['error'] == 'e' * 295 + ' erro'
 
 
-@pytest.mark.parametrize('proposes_fix', [True, False], ids=['fix', 'report'])
+@pytest.mark.parametrize('outcome', ['merged', 'closed', 'report', 'failed'])
 def test_investigation_reserves_one_and_publishes_through_portrait(
-    database, enabled, closed_task, proposes_fix, fake_bb, fake_github
+    database, enabled, closed_task, outcome, fake_bb, fake_github
 ):
     config = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    interval = DAY
+    if outcome == 'closed':
+        config = replace(config, portrait=replace(config.portrait, investigation_interval_hours=2))
+        interval = timedelta(hours=2)
+    proposes_fix = outcome in ('merged', 'closed')
     other = config.for_repository('acme/other')
     for offset in range(3, 0, -1):
         record_heartbeat(
@@ -1471,32 +1476,35 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         database,
         fake_bb,
         CYCLE + MINUTE,
-        EMPTY_RESULT
-        | {
-            'candidates': [candidate('fix')] if proposes_fix else [],
-        },
+        EMPTY_RESULT | {'candidates': [candidate('fix')] if proposes_fix else []},
+        extra='Resposta fora do bloco.' if outcome == 'failed' else '',
     )
     for offset in range(1, 4):
         dispatch(config, database, clock=lambda: CYCLE + offset * MINUTE)
-    (opened,) = fake_github.issues['owner/project']
-    assert 'Sinal: loop:ingest.' in opened['body']
+    (finished,) = rows(database, 'read_threads')
+    assert finished['state'] == ('failed' if outcome == 'failed' else 'completed')
+    assert status(config, database, None, CYCLE)['counts']['active_investigations'] == 0
+    opened = None
+    if outcome != 'failed':
+        (opened,) = fake_github.issues['owner/project']
+        assert 'Sinal: loop:ingest.' in opened['body']
     if proposes_fix:
         task = next(task for task in rows(database, 'tasks') if task['conversation_url'] == opened['url'])
         assert task['approval'] == 'at_pr'
         assert '--plan' not in fake_bb.calls(['thread', 'spawn'])[-1]['args']
-        with connect(database) as db:
-            db.execute(
-                "UPDATE tasks SET closed_at = ?, closed_reason = 'merged' WHERE id = ?",
-                ((CYCLE + 4 * MINUTE).isoformat(), task['id']),
-            )
-    else:
+    elif outcome == 'report':
         assert opened['title'] == 'Investigação: loop:ingest'
         assert all(task['conversation_url'] != opened['url'] for task in rows(database, 'tasks'))
-    dispatch(config, database, clock=lambda: CYCLE + 5 * MINUTE)
-    (completed,) = rows(database, 'read_threads')
-    assert completed['state'] == 'completed'
-    assert status(config, database, None, CYCLE)['counts']['active_investigations'] == 0
-    opened.update(state='closed', closed_at=(CYCLE + 5 * MINUTE).isoformat())
+
+    def close_task(at):
+        with connect(database) as db:
+            db.execute(
+                'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = ?',
+                (at.isoformat(), outcome, task['id']),
+            )
+
+    if outcome == 'merged':
+        close_task(CYCLE + 4 * MINUTE)
     record_heartbeat(
         database,
         ('owner/project',),
@@ -1504,16 +1512,30 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         (CYCLE + 5 * MINUTE).isoformat(),
         {'error': 'Falha na leitura novamente'},
     )
-    dispatch(config, database, clock=lambda: CYCLE + 6 * MINUTE)
+    repeat_at = CYCLE + interval
+    dispatch(config, database, clock=lambda: repeat_at - timedelta(seconds=1))
+    assert rows(database, 'read_threads') == [finished]
+    if outcome in ('closed', 'report'):
+        if outcome == 'closed':
+            opened.update(state='closed', closed_at=repeat_at.isoformat())
+        dispatch(config, database, clock=lambda: repeat_at)
+        assert rows(database, 'read_threads') == [finished]
+        repeat_at += MINUTE
+        if outcome == 'closed':
+            opened.update(state='open', closed_at=None)
+            close_task(repeat_at)
+        else:
+            opened.update(state='closed', closed_at=repeat_at.isoformat())
+    dispatch(config, database, clock=lambda: repeat_at)
     assert [row['type'] for row in rows(database, 'read_threads')] == ['investigation', 'investigation']
     (previous,) = sent_data(fake_bb)['previous']
     assert previous['id'] == running['effect_id']
-    assert previous['outcome'] == ('merged' if proposes_fix else 'closed')
-    assert previous['issue_url'] == opened['html_url']
-    assert len(fake_github.posts('/issues')) == 1
+    assert previous['outcome'] == {'closed': 'refused', 'report': 'closed'}.get(outcome, outcome)
+    assert previous.get('issue_url') == (opened['html_url'] if opened else None)
+    assert len(fake_github.posts('/issues')) == int(outcome != 'failed')
     if proposes_fix:
-        closed_task(2, closed=CYCLE + 6 * MINUTE)
-        assert dispatch(config, database, clock=lambda: CYCLE + 7 * MINUTE)['portraits_dispatched'] == 1
+        closed_task(2, closed=repeat_at)
+        assert dispatch(config, database, clock=lambda: repeat_at + MINUTE)['portraits_dispatched'] == 1
 
 
 def test_removed_repository_releases_investigation_slot(database, enabled, fake_bb):

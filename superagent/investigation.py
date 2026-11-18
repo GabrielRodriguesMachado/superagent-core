@@ -137,13 +137,15 @@ def active(db, repositories):
 
 def history(db, repository, signal):
     return db.execute(
-        """SELECT reading.effect_id AS id, reading.state, reading.error,
+        """SELECT reading.effect_id AS id, reading.state, reading.error, reservation.created_at AS reserved_at,
                   json_extract(reading.result, '$.summary') AS summary,
                   CASE WHEN item.position >= 0 THEN
                        json_extract(reading.result, '$.candidates[' || item.position || '].title') END AS title,
                   effects.state AS issue_state, json_extract(effects.receipt, '$.number') AS issue_number,
-                  json_extract(effects.receipt, '$.html_url') AS issue_url, tasks.closed_reason
-           FROM read_threads AS reading LEFT JOIN portrait_items AS item ON item.portrait_id = reading.effect_id
+                  json_extract(effects.receipt, '$.html_url') AS issue_url,
+                  tasks.id AS task_id, tasks.closed_at, tasks.closed_reason
+           FROM read_threads AS reading JOIN effects AS reservation ON reservation.id = reading.effect_id
+           LEFT JOIN portrait_items AS item ON item.portrait_id = reading.effect_id
            LEFT JOIN effects ON effects.id = item.issue_effect_id LEFT JOIN tasks ON tasks.id = item.task_id
            WHERE reading.type = 'investigation' AND reading.repository = ?
              AND json_extract(reading.request_data, '$.signal') = ?
@@ -162,19 +164,22 @@ def closed_history(rows, api, failures):
         if row['issue_state'] == 'rejected':
             outcome = 'failed'
         elif row['issue_state'] == 'accepted':
-            if api.blocked_until():
-                return None
-            number = row['issue_number']
-            if number is None:
-                return None
-            try:
-                issue, _ = api.request('GET', f'/issues/{number}')
-                if issue_state(issue) == 'open':
+            if row['task_id'] is not None:
+                if row['closed_at'] is None:
                     return None
-            except SuperagentError as error:
-                failures.append({'issue_number': number, 'error': watchdog.redact(str(error))})
-                return None
-            outcome = {None: 'closed', 'merged': 'merged'}.get(row['closed_reason'], 'refused')
+                outcome = 'merged' if row['closed_reason'] == 'merged' else 'refused'
+            else:
+                number = row['issue_number']
+                if number is None or api.blocked_until():
+                    return None
+                try:
+                    issue, _ = api.request('GET', f'/issues/{number}')
+                    if issue_state(issue) == 'open':
+                        return None
+                except SuperagentError as error:
+                    failures.append({'issue_number': number, 'error': watchdog.redact(str(error))})
+                    return None
+                outcome = 'closed'
             entry['issue_url'] = row['issue_url']
         previous.append(entry | {'outcome': outcome})
     return previous
@@ -186,8 +191,12 @@ def reserve(db, api, now, failures):
     if active(db, repositories):
         return
     repository = config.repository.casefold()
-    for signal, evidence in signals(db, repository, config.portrait, now):
+    settings = config.portrait
+    interval = settings.investigation_interval_hours * 3600
+    for signal, evidence in signals(db, repository, settings, now):
         rows = history(db, repository, signal)
+        if rows and (now - utc_datetime(rows[0]['reserved_at'])).total_seconds() < interval:
+            continue
         previous = closed_history(rows, api, failures)
         if previous is None:
             continue
@@ -197,7 +206,7 @@ def reserve(db, api, now, failures):
             # Outra execução pode reservar uma investigação enquanto a consulta ao GitHub está em andamento.
             if active(db, repositories) or history(db, repository, signal) != rows:
                 return
-            portrait.reserve_reading(db, config, now, 'investigation', data)
+            portrait.reserve_reading(db, config, api.clock(), 'investigation', data)
         return
 
 
