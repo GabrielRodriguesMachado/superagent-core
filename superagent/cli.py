@@ -180,17 +180,18 @@ def run(
                     candidate = Config.load(config_path)
                     if candidate.policy == "router":
                         require_router_dependencies()
-                    changes.record_reload(database, config, candidate, clock())
+                    outcome = {"result": "Configuração relida."}
+                    try:
+                        changes.record_reload(database, config, candidate, clock())
+                    except (OSError, sqlite3.Error):
+                        outcome["error"] = "Falha ao gravar as mudanças da configuração."
                 except SuperagentError as error:
                     outcome = {"error": str(error)}
-                except (OSError, sqlite3.Error):
-                    outcome = {"error": "Falha ao gravar as mudanças da configuração."}
                 else:
                     config = candidate
                     configs, reconciliations = cycle_repositories(config, reconciliations)
                     if server is not None:
                         server.config = config
-                    outcome = {"result": "Configuração relida."}
                 print(
                     json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
                     flush=True,
