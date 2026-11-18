@@ -71,7 +71,7 @@ A issue confirmada recebe a exceção ao filtro `self`. Pessoas autorizadas pode
 
 O candidato fica `open` após o recibo, `merged` quando a tarefa encerra com merge e `refused` quando encerra sem merge.
 Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR, em ordem do mais recente ao mais antigo. Cada texto tem até 300 caracteres.
-Se a leitura desses comentários falhar, o próximo retrato que usa a recusa aguarda a leitura para incluir os comentários no pedido.
+Se a leitura falhar, o próximo retrato inclui o desfecho da recusa e os comentários que o núcleo já guardou.
 Em `metrics`, `tasks.portrait` reúne as tarefas desta origem. `tasks.total` e `tasks.by_worker` excluem esse grupo.
 
 ## Consulta

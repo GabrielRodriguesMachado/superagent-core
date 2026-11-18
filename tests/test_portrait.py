@@ -569,11 +569,17 @@ def test_portrait_records_merge_and_refusal_in_following_history(database, enabl
     for index in range(5):
         seed_completed_portrait(database, f'old-{index}')
     seed_completed_portrait(database, 'other', 'acme/other')
-    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate('fix'), candidate('rule')])
+    portrait_id = complete_portrait(
+        database,
+        enabled,
+        closed_task,
+        fake_bb,
+        [candidate('fix'), candidate('rule'), candidate('fix', title='Sem acesso')],
+    )
     dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
     dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
     task_by_url = {task['conversation_url']: task['id'] for task in rows(database, 'tasks')}
-    _, refused = fake_github.issues['owner/project']
+    _, refused, unavailable = fake_github.issues['owner/project']
     with connect(database) as db:
         for position, opened in enumerate(fake_github.issues['owner/project']):
             number = 2000 + position
@@ -606,13 +612,12 @@ def test_portrait_records_merge_and_refusal_in_following_history(database, enabl
     ingest(enabled, database, transport=fake_github.transport, clock=lambda: CYCLE + 10 * MINUTE)
     closed_task(3, closed=CYCLE + 5 * MINUTE)
     closed_task(4, closed=CYCLE + 6 * MINUTE)
-    comments_route = ('GET', '/issues/1001/comments')
-    fake_github.failures[comments_route] = httpx.Response(503)
-    pending = dispatch(enabled, database, clock=lambda: CYCLE + 11 * MINUTE)
-    assert pending['portraits_dispatched'] == 0
-    assert any(item['task_id'] == task_by_url[refused['url']] for item in pending['tasks_failed'])
-    del fake_github.failures[comments_route]
-    assert dispatch(enabled, database, clock=lambda: CYCLE + 11 * MINUTE)['portraits_dispatched'] == 1
+    fake_github.failures['GET', f"/issues/{unavailable['number']}/comments"] = httpx.Response(404)
+    result = dispatch(enabled, database, clock=lambda: CYCLE + 11 * MINUTE)
+    assert result['portraits_dispatched'] == 1
+    (failure,) = result['tasks_failed']
+    assert failure['task_id'] == task_by_url[unavailable['url']]
+    assert 'HTTP 404' in failure['error']
     data = sent_data(fake_bb)
     history = data['candidate_history']
     assert [entry['portrait_id'] for entry in history] == [portrait_id, 'old-4', 'old-3', 'old-2', 'old-1']
@@ -620,6 +625,7 @@ def test_portrait_records_merge_and_refusal_in_following_history(database, enabl
     assert history[0]['candidates'] == [
         {'type': 'fix', 'title': 'Proposta fix', 'outcome': 'merged', 'refused_comments': []},
         {'type': 'rule', 'title': 'Proposta rule', 'outcome': 'refused', 'refused_comments': comments},
+        {'type': 'fix', 'title': 'Sem acesso', 'outcome': 'refused', 'refused_comments': []},
     ]
     refused_candidate = next(row for row in rows(database, 'portrait_items') if row['position'] == 1)
     assert json.loads(refused_candidate['refused_comments']) == comments

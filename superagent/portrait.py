@@ -98,18 +98,11 @@ def reserve(db, config, now):
             return
 
         history = db.execute(
-            """SELECT effect_id, result,
-                      EXISTS (
-                          SELECT 1 FROM portrait_items JOIN tasks ON tasks.id = portrait_items.task_id
-                          WHERE portrait_id = read_threads.effect_id AND tasks.closed_at IS NOT NULL
-                          AND tasks.closed_reason != 'merged' AND refused_comments IS NULL
-                      ) AS refusal_pending
-               FROM read_threads WHERE type = 'portrait' AND repository = ? AND state = 'completed'
+            """SELECT effect_id, result FROM read_threads
+               WHERE type = 'portrait' AND repository = ? AND state = 'completed'
                ORDER BY rowid DESC LIMIT 5""",
             (repository,),
         ).fetchall()
-        if any(row['refusal_pending'] for row in history):
-            return
         measures, cases = repository_metrics(db, config, repository, since, now)
         previous = None
         if completed:
