@@ -76,6 +76,29 @@ Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN`, `SUPERAGENT_OAUTH_CLIENT_SECRET` e `
 O núcleo chama `bb`, mas uma máquina remota precisa do CLI de máquina e da porta local de autenticação do daemon.
 Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda seu número em `/run/bb-proxy-port` e encaminha os argumentos.
 
+## Consultas de outra máquina
+
+Na máquina de origem, use [superagent-remoto](../remoto/superagent-remoto) com Python 3.11 ou posterior.
+Para chamar o roteiro pelo nome, coloque-o no `PATH`.
+No arquivo local `~/.config/superagent/instalacoes.toml`, cadastre a VPS com o nome da máquina no BB e os caminhos no contêiner.
+Use `SUPERAGENT_INSTALACOES` para selecionar outro arquivo.
+
+```toml
+[piloto]
+command = ["bb", "terminal", "run", "--machine", "vps-superagent", "--cwd", "/app", "--json", "--"]
+python = "/app/.venv/bin/python"
+config = "/data/config.toml"
+database = "/data/state.sqlite3"
+```
+
+```sh
+superagent-remoto piloto status --interval 60
+```
+
+Os segredos do núcleo ficam fora do ambiente do terminal do BB no contêiner.
+Use o atalho com `status`, `config`, `usage`, `tasks`, `effects`, `plans`, `triggers`, `deliveries` e `version`, que dispensam esses segredos.
+Consulte a [referência dos comandos](../../docs/comandos.md#uso-remoto-pelo-bb).
+
 ## Atualização do servidor BB
 
 Depois de atualizar o servidor BB, confira se a máquina da VPS continua conectada.

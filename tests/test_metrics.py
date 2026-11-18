@@ -169,9 +169,11 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
                 (url, repository),
             )
         trigger('before', 'comment', 'a', at('01:29'))
-        trigger('between-destinations', 'comment', 'a', f'{DAY}T01:30:30+00:00')
-        trigger('review-on-pr', 'review', 'pr-a', at('02:00'), external_id=2)
-        trigger('page-message', 'page_message', 'a', at('03:00'))
+        for version in ('original', 'first-edit', 'second-edit'):
+            trigger(f'between-destinations:{version}', 'comment', 'a', f'{DAY}T01:30:30+00:00', external_id=42)
+        trigger('review-on-pr', 'review', 'pr-a', at('02:00'), external_id=42)
+        trigger('page-message', 'page_message', 'a', at('03:00'), external_id=0)
+        trigger('second-page-message', 'page_message', 'a', at('03:05'), external_id=0)
         trigger('agent', 'pr_comment', 'pr-a', at('02:10'), author='ROBOT')
         trigger('ignored', 'review_comment', 'pr-a', at('03:15'), ignored='author')
         trigger('after-close', 'comment', 'a', at('06:01'))
@@ -260,12 +262,12 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
     main = result['owner/project']
     assert main['volume'] == {'created': 3, 'closed': {'merged': 3, 'closed': 1}}
     assert main['tasks']['total'] == expected_group(
-        4, (1.25, 1), (20, 50, 240), (3, 1, 1, (2, 1, 1, 1)), (1, 1, 0.5, 0.25)
+        4, (1.25, 1), (20, 50, 240), (3, 1, 1, (2, 1, 1, 1)), (1, 4 / 3, 0.5, 0.25)
     )
     workers = {(row['provider'], row['model'], row['reasoning_level']): row for row in main['tasks']['by_worker']}
     assert set(workers) == {worker_a, worker_b, no_worker}
     for worker, expected in (
-        (worker_a, expected_group(2, (1.5, 1), (15, 65, 300), (2, 0, 1, (2, 1, 1, 1)), (1.5, 1.5, 1, 0.5))),
+        (worker_a, expected_group(2, (1.5, 1), (15, 65, 300), (2, 0, 1, (2, 1, 1, 1)), (1.5, 2, 1, 0.5))),
         (worker_b, expected_group(1, (1, 0), (40, 50, 180), (1, 1, 0, (0, 0, 0, 0)), (1, 0, 0, 0))),
         (no_worker, expected_group(1, (1, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (0, None, 0, 0))),
     ):

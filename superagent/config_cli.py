@@ -50,7 +50,7 @@ OPTIONAL = {
 }
 
 
-def add_commands(commands):
+def add_commands(commands, config_option):
     config = commands.add_parser("config", help="Consulta e altera a configuração TOML")
     actions = config.add_subparsers(dest="action", required=True)
     for action in ("show", "check", "set", "unset", "authors", "repositories"):
@@ -59,12 +59,12 @@ def add_commands(commands):
             operations = parser.add_subparsers(dest="operation", required=True)
             for operation in ("add", "remove"):
                 command = operations.add_parser(operation)
-                command.add_argument("--config", type=Path, required=True)
+                command.add_argument("--config", **config_option)
                 command.add_argument("name", metavar="LOGIN" if action == "authors" else "DONO/NOME")
                 if action == "repositories" and operation == "add":
                     command.add_argument("--project", required=True)
         else:
-            parser.add_argument("--config", type=Path, required=True)
+            parser.add_argument("--config", **config_option)
             if action in ("set", "unset"):
                 parser.add_argument("key")
             if action == "set":

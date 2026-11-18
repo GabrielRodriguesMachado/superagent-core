@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+
+def print_output(output, exit_code):
+    while True:
+        try:
+            payload = json.loads(output)
+        except ValueError:
+            break
+        if not isinstance(payload, dict):
+            break
+        if payload.get("ok") is False:
+            error = payload.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
+            print(
+                message if isinstance(message, str) and message else "O terminal do BB retornou erro.", file=sys.stderr
+            )
+            return 1
+        if type(payload.get("exitCode")) is not int or not isinstance(payload.get("output"), str):
+            break
+        if payload.get("truncated") is True:
+            print("O terminal do BB cortou a saída.", file=sys.stderr)
+        output = payload["output"]
+        exit_code = payload["exitCode"]
+
+    if isinstance(output, bytes):
+        sys.stdout.buffer.write(output)
+    else:
+        sys.stdout.write(output)
+    return exit_code
+
+
+def usage_error(message):
+    print(message, file=sys.stderr)
+    return 2
+
+
+def main(arguments):
+    if len(arguments) < 2:
+        return usage_error("Uso: superagent-remoto INSTALAÇÃO ARGUMENTOS...")
+    name, *arguments = arguments
+
+    path = Path(os.environ.get("SUPERAGENT_INSTALACOES", "~/.config/superagent/instalacoes.toml")).expanduser()
+    try:
+        with path.open("rb") as file:
+            installations = tomllib.load(file)
+    except FileNotFoundError:
+        return usage_error(f"Arquivo de instalações ausente: {path}")
+    except (OSError, ValueError):
+        return usage_error(f"Não foi possível ler o TOML de instalações: {path}")
+
+    if name not in installations:
+        return usage_error(f"Instalação desconhecida: {name}")
+    installation = installations[name]
+    if not isinstance(installation, dict):
+        return usage_error(f"A instalação {name!r} precisa ser uma tabela.")
+
+    command = installation.get("command")
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(arg, str) for arg in command)
+        or not command[0]
+    ):
+        return usage_error(f"A instalação {name!r} precisa de command como lista de textos com um executável.")
+    for field in ("python", "config", "database"):
+        if not isinstance(installation.get(field), str) or not installation[field]:
+            return usage_error(f"A instalação {name!r} precisa de {field} como texto não vazio.")
+
+    argv = [
+        *command,
+        "env",
+        f"SUPERAGENT_CONFIG={installation['config']}",
+        f"SUPERAGENT_DATABASE={installation['database']}",
+        installation["python"],
+        "-m",
+        "superagent.cli",
+        *arguments,
+    ]
+    try:
+        result = subprocess.run(argv, check=False, stdout=subprocess.PIPE)
+    except (OSError, ValueError):
+        print("Falha ao executar o prefixo da instalação.", file=sys.stderr)
+        return 1
+    return print_output(result.stdout, result.returncode)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

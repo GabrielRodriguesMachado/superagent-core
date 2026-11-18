@@ -43,10 +43,11 @@ def task_observations(db, task, repository, agent_login):
                 approval = comment['approval_requested_at']
 
     closed_at = utc_datetime(task['closed_at'])
-    comments = None if first_delivery is None else 0
+    comments = set()
     ci_failures = conflicts = 0
     for event in db.execute(
-        """SELECT triggers.kind, triggers.task_id, triggers.created_at, triggers.author, triggers.decision
+        """SELECT triggers.kind, triggers.task_id, triggers.created_at, triggers.author, triggers.decision,
+                  CASE WHEN triggers.kind = 'page_message' THEN triggers.identity ELSE triggers.external_id END AS comment_id
            FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
            WHERE triggers.kind IN ('ci_failure', 'pr_conflict', 'comment', 'pr_comment',
                                    'review_comment', 'review', 'page_message')
@@ -64,7 +65,7 @@ def task_observations(db, task, repository, agent_login):
             and event['author'].casefold() != agent_login
             and first_delivery < utc_datetime(event['created_at']) <= closed_at
         ):
-            comments += 1
+            comments.add((event['kind'], event['comment_id']))
 
     review = db.execute(
         """SELECT state, result FROM read_threads
@@ -80,7 +81,7 @@ def task_observations(db, task, repository, agent_login):
         'review_state': review['state'] if review else None,
         'review_result': json.loads(review['result']) if review and review['result'] else {},
         'deliveries': len(deliveries),
-        'person_comments': comments,
+        'person_comments': len(comments) if first_delivery is not None else None,
         'ci_failures': ci_failures,
         'conflicts': conflicts,
     }

@@ -191,6 +191,26 @@ def test_status_interval(config_file, database, monkeypatch, capsys):
     assert [line.strip().split(':')[0] for line in lines if 'atrasado' in line] == ['ingest']
 
 
+def test_status_paths_from_environment(config_file, database, monkeypatch, capsys, tmp_path):
+    args = ["status", "--json"]
+    monkeypatch.setenv("SUPERAGENT_CONFIG", str(config_file))
+    monkeypatch.setenv("SUPERAGENT_DATABASE", str(database))
+    assert cli.main(args) == 0
+    assert "owner/project" in json.loads(capsys.readouterr().out)["repositories"]
+
+    monkeypatch.setenv("SUPERAGENT_CONFIG", str(tmp_path / "missing.toml"))
+    monkeypatch.setenv("SUPERAGENT_DATABASE", str(tmp_path / "missing.sqlite3"))
+    assert cli.main([*args, "--config", str(config_file), "--database", str(database)]) == 0
+    assert "owner/project" in json.loads(capsys.readouterr().out)["repositories"]
+
+    monkeypatch.delenv("SUPERAGENT_CONFIG")
+    monkeypatch.delenv("SUPERAGENT_DATABASE")
+    with pytest.raises(SystemExit) as error:
+        cli.main(args)
+    assert error.value.code == 2
+    assert "the following arguments are required: --config, --database" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "content",
     [
