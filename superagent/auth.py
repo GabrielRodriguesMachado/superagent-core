@@ -34,7 +34,7 @@ def session_login(db, handler):
     if (
         session is not None
         and datetime.fromisoformat(session['expires_at']) > datetime.now(UTC)
-        and session['login'].casefold() in {author.casefold() for author in handler.server.allowed_authors}
+        and session['login'].casefold() in {author.casefold() for author in handler.config.allowed_authors}
     ):
         return session['login']
     return None
@@ -107,7 +107,7 @@ def callback(handler, query):
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         handler.respond(502)
         return
-    if login.casefold() not in {author.casefold() for author in server.allowed_authors}:
+    if login.casefold() not in {author.casefold() for author in handler.config.allowed_authors}:
         handler.respond(
             403, headers=[('Content-Type', 'text/plain; charset=utf-8')], body='Esta conta não tem acesso.'.encode()
         )

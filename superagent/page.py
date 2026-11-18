@@ -265,7 +265,7 @@ def handle(handler):
     ):
         handler.respond_json(404)
         return
-    repositories = server.repositories
+    repositories = handler.config.repository_names
     try:
         with closing(sqlite3.connect(Path(server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -276,13 +276,13 @@ def handle(handler):
             if path == '/api/conversation':
                 from .conversation import read_conversation
 
-                data = read_conversation(db, login, repositories, server.router)
+                data = read_conversation(db, login, repositories, handler.config.router)
             elif path == '/api/repositories':
                 data = repositories
             elif path in ('/api/tasks', '/api/me/threads'):
                 data = []
                 for item in task_items(db, repositories):
-                    status = thread_status(db, item, login, server.agent_login)
+                    status = thread_status(db, item, login, handler.config.agent_login)
                     item['unseen'] = status['unseen']
                     if path == '/api/me/threads':
                         if not status['following'] or (item['closed_at'] is not None and not status['unseen']):
@@ -298,7 +298,7 @@ def handle(handler):
             elif task:
                 data = task_detail(db, repositories, task[1])
                 if data is not None:
-                    status = thread_status(db, data, login, server.agent_login)
+                    status = thread_status(db, data, login, handler.config.agent_login)
                     data.update(following=status['following'], unseen=status['unseen'])
             elif path == '/api/memory/index':
                 data = memory_index(db, repositories, metadata=True)
@@ -376,7 +376,7 @@ def write_thread(handler, task_action):
             task = db.execute(
                 '''SELECT tasks.id FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                    WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
-                (task_action[1], json.dumps(handler.server.repositories)),
+                (task_action[1], json.dumps(handler.config.repository_names)),
             ).fetchone()
             if task is None:
                 handler.respond_json(404)
@@ -414,7 +414,7 @@ def write_task(handler, task_action):
                           conversations.number, conversations.is_pull_request
                    FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                    WHERE tasks.id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
-                (task_action[1], json.dumps(handler.server.repositories)),
+                (task_action[1], json.dumps(handler.config.repository_names)),
             ).fetchone()
             if task is None:
                 handler.respond_json(404)
@@ -482,11 +482,11 @@ def write_conversation(handler):
                 handler.respond_json(400)
                 return
             if repository is not None and (
-                not isinstance(repository, str) or repository.casefold() not in handler.server.repositories
+                not isinstance(repository, str) or repository.casefold() not in handler.config.repository_names
             ):
                 handler.respond_json(400)
                 return
-            if handler.server.policy != 'router':
+            if handler.config.policy != 'router':
                 handler.respond_json(409)
                 return
             db.execute(
@@ -520,7 +520,7 @@ def write_memory_request(handler, subject):
             if not isinstance(instruction, str) or not 1 <= len(instruction) <= 2000:
                 handler.respond_json(400)
                 return
-            if repository not in handler.server.repositories:
+            if repository not in handler.config.repository_names:
                 handler.respond_json(404)
                 return
             db.execute('BEGIN IMMEDIATE')
@@ -531,7 +531,7 @@ def write_memory_request(handler, subject):
             if part is None:
                 handler.respond_json(404)
                 return
-            if part['data'] is None or handler.server.notes is None:
+            if part['data'] is None or handler.config.notes is None:
                 handler.respond_json(409)
                 return
             db.execute(
@@ -583,7 +583,7 @@ def write(handler):
             if request is None:
                 return
             login, data = request
-            if repository not in handler.server.repositories:
+            if repository not in handler.config.repository_names:
                 handler.respond_json(404)
                 return
             db.execute('BEGIN IMMEDIATE')

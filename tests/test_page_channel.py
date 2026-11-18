@@ -242,7 +242,7 @@ def test_page_delivery_and_pr_closure(database, config_file, fake_bb, fake_githu
     assert task['closed_at'] is not None and task['closed_reason'] == ('merged' if merged else 'closed')
 
 
-def test_page_task_api_includes_thread(page_plan, database, monkeypatch):
+def test_page_task_api_includes_thread(page_plan, database, config, monkeypatch):
     monkeypatch.setenv('SUPERAGENT_OAUTH_CLIENT_ID', 'test-client')
     monkeypatch.setenv('SUPERAGENT_OAUTH_CLIENT_SECRET', 'test-secret')
     now = datetime.now(UTC)
@@ -257,7 +257,7 @@ def test_page_task_api_includes_thread(page_plan, database, monkeypatch):
                 (now + timedelta(days=1)).isoformat(),
             ),
         )
-    server = WebhookServer(0, database, ('owner/project',), 'test-webhook-secret', ThreadEvent(), ('alice',))
+    server = WebhookServer(0, database, config, 'test-webhook-secret', ThreadEvent())
     thread = server.start()
     try:
         responses = []

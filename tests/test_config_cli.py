@@ -1,0 +1,104 @@
+import json
+import tomllib
+from datetime import datetime
+
+import pytest
+
+from superagent.cli import main
+
+
+def test_show_and_check(config_file, capsys):
+    args = ["--config", str(config_file)]
+    content = config_file.read_bytes()
+    assert main(["config", "show", *args]) == 0
+    assert json.loads(capsys.readouterr().out) == tomllib.loads(content.decode())
+    assert main(["config", "check", *args]) == 0
+    assert config_file.read_bytes() == content
+    config_file.write_text("approval = 3")
+    assert main(["config", "check", *args]) == 1
+    assert "github.ci_fix_attempts" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "key,text,value",
+    [
+        ("bb.model", "novo-modelo", "novo-modelo"),
+        ("github.ci_fix_attempts", "7", 7),
+        ("machines.dev-mac.network", "true", True),
+    ],
+)
+def test_set(config_file, capsys, key, text, value):
+    original = config_file.read_bytes()
+    expected = tomllib.loads(original.decode())
+    table = expected
+    *parents, name = key.split(".")
+    for part in parents:
+        table = table[part]
+    before = table.get(name)
+    table[name] = value
+    assert main(["config", "set", "--config", str(config_file), key, text]) == 0
+    assert json.loads(capsys.readouterr().out) == {"antes": before, "depois": value}
+    assert tomllib.loads(config_file.read_text()) == expected
+    (backup,) = config_file.parent.glob("config.toml.*.bak")
+    datetime.strptime(backup.name, "config.toml.%Y%m%dT%H%M%S.%fZ.bak")
+    assert backup.read_bytes() == original
+
+
+def test_unset(config_file, capsys):
+    config_file.write_text('page_public_url = "https://time.example"\n' + config_file.read_text())
+    args = ["config", "unset", "--config", str(config_file)]
+    assert main([*args, "page_public_url"]) == 0
+    assert "page_public_url" not in tomllib.loads(config_file.read_text())
+    assert json.loads(capsys.readouterr().out) == {"antes": "https://time.example", "depois": None}
+    before = config_file.read_bytes()
+    assert main([*args, "bb.model"]) == 1
+    assert "obrigatória" in capsys.readouterr().err
+    assert config_file.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "key,value,message",
+    [
+        ("approval", "x", "Configuração TOML inválida"),
+        ("github.ci_fix_attempts", "-1", "Configuração TOML inválida"),
+        ("agent_login", "outro", "agent_login"),
+        ("repository", "outro/repo", "repository"),
+        ("bb.desconhecida", "x", "Chave desconhecida"),
+    ],
+)
+def test_refused_set(config_file, capsys, key, value, message):
+    original = config_file.read_bytes()
+    files = set(config_file.parent.iterdir())
+    assert main(["config", "set", "--config", str(config_file), key, value]) == 1
+    assert message in capsys.readouterr().err
+    assert config_file.read_bytes() == original
+    assert set(config_file.parent.iterdir()) == files
+
+
+@pytest.mark.parametrize(
+    "action,name,extra",
+    [
+        ("authors", "Bob", []),
+        ("repositories", "Acme/Outro", ["--project", "proj_2"]),
+    ],
+)
+def test_add_remove(config_file, capsys, action, name, extra):
+    for operation in ("add", "remove"):
+        args = ["config", action, operation, "--config", str(config_file)]
+        options = extra if operation == "add" else []
+        assert main([*args, name, *options]) == 0
+        change = json.loads(capsys.readouterr().out)
+        assert change["antes"] != change["depois"]
+        data = tomllib.loads(config_file.read_text())
+        if action == "authors":
+            assert data["allowed_authors"] == (["alice", name] if operation == "add" else ["alice"])
+        else:
+            assert data["repositories"] == ({name: {"project": "proj_2"}} if operation == "add" else {})
+        original = config_file.read_bytes()
+        files = set(config_file.parent.iterdir())
+        stat = config_file.stat()
+        assert main([*args, name.lower(), *options]) == 0
+        assert "Nada mudou" in capsys.readouterr().out
+        assert config_file.read_bytes() == original
+        assert (config_file.stat().st_ino, config_file.stat().st_mtime_ns) == (stat.st_ino, stat.st_mtime_ns)
+        assert set(config_file.parent.iterdir()) == files

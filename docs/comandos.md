@@ -5,6 +5,7 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 
 | Comando | O que faz | Detalhes |
 | --- | --- | --- |
+| `config` | Mostra, confere e altera o arquivo TOML. | [Abaixo](#config) |
 | `run` | Executa os passos em laço. | [Laço contínuo](areas/laco-continuo.md) |
 | `ingest` | Executa um ciclo de ingestão. | [Ingestão e webhook](areas/ingestao-e-webhook.md) |
 | `route` | Executa um ciclo de triagem pelo router. | [Triagem](areas/triagem.md) |
@@ -26,6 +27,31 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 
 `approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
+
+## config
+
+No contêiner, use um dos subcomandos abaixo após `python -m superagent.cli`:
+
+```sh
+config show --config ARQUIVO
+config check --config ARQUIVO
+config set --config ARQUIVO CHAVE VALOR
+config unset --config ARQUIVO CHAVE
+config authors add LOGIN --config ARQUIVO
+config authors remove LOGIN --config ARQUIVO
+config repositories add DONO/NOME --project ID --config ARQUIVO
+config repositories remove DONO/NOME --config ARQUIVO
+```
+
+`show` confere o arquivo e imprime suas chaves e valores em JSON. `check` retorna 0 se o arquivo for válido.
+Se a configuração for inválida, o comando retorna 1 e indica as chaves a conferir.
+`set` interpreta o valor conforme o tipo da chave. `unset` remove uma chave opcional.
+Por exemplo, `config set --config /data/config.toml bb.model novo-modelo` grava o modelo. O laço usa esse valor nos spawns a partir da releitura.
+
+Uma alteração imprime os valores `antes` e `depois` em JSON.
+As listas comparam nomes sem diferenciar maiúsculas. Acrescentar uma entrada existente ou remover uma ausente informa `Nada mudou.` e retorna 0.
+O repositório principal não pode ser removido.
+Consulte as [chaves editáveis e as regras de gravação](configuracao.md#edição-pelo-cli).
 
 ## Seleção do repositório
 

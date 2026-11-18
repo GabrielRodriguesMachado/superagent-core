@@ -22,33 +22,15 @@ BODY_LIMIT = 5_000_000
 
 
 class WebhookServer(ThreadingHTTPServer):
-    def __init__(
-        self,
-        port,
-        database,
-        repositories,
-        secret,
-        wake,
-        allowed_authors=(),
-        agent_login='',
-        *,
-        policy='explicit',
-        router=None,
-        notes=None,
-    ):
+    def __init__(self, port, database, config, secret, wake):
         self.database = database
-        self.repositories = tuple(name.casefold() for name in repositories)
+        self.config = config
         self.secret = secret.encode()
         self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
         self.oauth_client_id = os.environ.get('SUPERAGENT_OAUTH_CLIENT_ID', '')
         self.oauth_client_secret = os.environ.get('SUPERAGENT_OAUTH_CLIENT_SECRET', '')
         self.web_dir = os.environ.get('SUPERAGENT_WEB_DIR', '')
-        self.allowed_authors = allowed_authors
-        self.agent_login = agent_login
         self.wake = wake
-        self.policy = policy
-        self.router = router
-        self.notes = notes
         db = connect(database)
         db.close()
         super().__init__(("", port), WebhookHandler)
@@ -65,6 +47,10 @@ class WebhookServer(ThreadingHTTPServer):
 
 
 class WebhookHandler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        self.config = self.server.config
+        return super().parse_request()
+
     def log_message(self, format, *args):
         pass
 
@@ -116,7 +102,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
         ):
             self.respond_json(401)
             return
-        repositories = self.server.repositories
+        repositories = self.config.repository_names
         with closing(sqlite3.connect(Path(self.server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             if path == '/memory/index':
@@ -188,7 +174,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 reading = db.execute(
                     """SELECT * FROM read_threads WHERE type = 'notes' AND state = 'running'
                        AND repository IN (SELECT value FROM json_each(?)) AND write_token_hash = ?""",
-                    (json.dumps(self.server.repositories), token_hash),
+                    (json.dumps(self.config.repository_names), token_hash),
                 ).fetchone()
                 if reading is None:
                     self.respond_json(403)
@@ -252,7 +238,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             content = body.decode("utf-8")
             payload = json.loads(content)
             repository = payload["repository"]["full_name"]
-            if not isinstance(repository, str) or repository.casefold() not in self.server.repositories:
+            if not isinstance(repository, str) or repository.casefold() not in self.config.repository_names:
                 self.respond(422)
                 return
         except (ValueError, KeyError, TypeError, RecursionError):

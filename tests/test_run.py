@@ -38,7 +38,7 @@ def arguments(config_file, database):
 
 
 def test_two_cycles(config_file, database, monkeypatch, capsys):
-    cycles = Cycles(2, lambda: config_file.write_text('configuração alterada durante execução'))
+    cycles = Cycles(2)
     monkeypatch.setattr(cli, 'Event', lambda: cycles)
 
     class Clock:
@@ -74,7 +74,7 @@ def test_two_cycles(config_file, database, monkeypatch, capsys):
     assert TOKEN not in output
 
 
-def test_wait_preserves_full_interval(config, database, monkeypatch):
+def test_wait_preserves_full_interval(config_file, database, monkeypatch):
     elapsed = 0
     waits = []
     cycles = []
@@ -100,7 +100,7 @@ def test_wait_preserves_full_interval(config, database, monkeypatch):
     monkeypatch.setattr(cli, 'sync', lambda *_: {})
     monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
 
-    assert cli.run(config, database, 2) == 0
+    assert cli.run(config_file, database, 2) == 0
     assert cycles == [0, 2]
 
 
@@ -352,7 +352,7 @@ def test_backup_cli_defaults_and_explicit_values(config_file, database, tmp_path
     assert calls[0]['backup_keep'] == keep
 
 
-def test_run_checks_backup_each_cycle_without_copying_each_cycle(config, database, tmp_path, monkeypatch, capsys):
+def test_run_checks_backup_each_cycle_without_copying_each_cycle(config_file, database, tmp_path, monkeypatch, capsys):
     directory = tmp_path / 'backups'
     now = CYCLE
 
@@ -370,7 +370,7 @@ def test_run_checks_backup_each_cycle_without_copying_each_cycle(config, databas
     monkeypatch.setattr(cli, 'ingest', ingest)
     monkeypatch.setattr(cli, 'sync', lambda *_: {})
     monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
-    assert cli.run(config, database, 30, backup_dir=directory, backup_interval=60, clock=lambda: now) == 0
+    assert cli.run(config_file, database, 30, backup_dir=directory, backup_interval=60, clock=lambda: now) == 0
     assert observed == [1, 1, 2]
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     copies = [line for line in logs if line['step'] == 'backup']
@@ -385,7 +385,7 @@ def test_run_checks_backup_each_cycle_without_copying_each_cycle(config, databas
 @pytest.mark.parametrize('version', [28, 29, 30])
 @pytest.mark.parametrize('with_webhook', [False, True])
 def test_startup_backup_precedes_migration_even_with_recent_copy(
-    config, tmp_path, monkeypatch, capsys, version, with_webhook
+    config_file, tmp_path, monkeypatch, capsys, version, with_webhook
 ):
     database = tmp_path / 'legacy.sqlite3'
     directory = tmp_path / 'backups'
@@ -428,7 +428,7 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
     monkeypatch.setattr(cli, 'dispatch', lambda *_: {})
     assert (
         cli.run(
-            config,
+            config_file,
             database,
             60,
             backup_dir=directory,
@@ -446,7 +446,7 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
 
 @pytest.mark.parametrize('failure', ['permission', 'integrity'])
 def test_backup_failure_logs_cleans_and_retries_without_blocking_steps(
-    config, database, tmp_path, monkeypatch, capsys, failure
+    config_file, database, tmp_path, monkeypatch, capsys, failure
 ):
     directory = tmp_path / 'backups'
     failing = True
@@ -484,7 +484,7 @@ def test_backup_failure_logs_cleans_and_retries_without_blocking_steps(
             return {}
 
         monkeypatch.setattr(cli, step, execute)
-    assert cli.run(config, database, 60, backup_dir=directory, clock=lambda: CYCLE) == 0
+    assert cli.run(config_file, database, 60, backup_dir=directory, clock=lambda: CYCLE) == 0
     assert calls == ['ingest', 'sync', 'dispatch'] * 2
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     errors = [line for line in logs if 'error' in line]
@@ -494,7 +494,7 @@ def test_backup_failure_logs_cleans_and_retries_without_blocking_steps(
 
 @pytest.mark.parametrize('enabled, exists', [(False, True), (True, False)])
 def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
-    config, database, tmp_path, monkeypatch, capsys, enabled, exists
+    config_file, database, tmp_path, monkeypatch, capsys, enabled, exists
 ):
     if not exists:
         database.unlink()
@@ -503,7 +503,7 @@ def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
     monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
     for step in ('ingest', 'sync', 'dispatch'):
         monkeypatch.setattr(cli, step, lambda *_: {})
-    assert cli.run(config, database, 60, backup_dir=directory if enabled else None) == 0
+    assert cli.run(config_file, database, 60, backup_dir=directory if enabled else None) == 0
     assert set(tmp_path.iterdir()) == before
     assert not directory.exists()
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -511,12 +511,8 @@ def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
     assert all('error' not in line for line in logs)
 
 
-def test_run_steps_and_reconciliation_per_repository(multi_config, database, monkeypatch, capsys):
-    from dataclasses import replace
-
-    from superagent.config import RouterConfig
-
-    config = replace(multi_config, policy='router', router=RouterConfig('test:model', 10, 10, 0, 0))
+def test_run_steps_and_reconciliation_per_repository(router_file, database, monkeypatch, capsys):
+    router_file.write_text(router_file.read_text() + '\n[repositories."acme/other"]\nproject = "proj_other"\n')
     monkeypatch.setattr(cli, 'require_router_dependencies', lambda: None)
     monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-secret')
 
@@ -556,7 +552,7 @@ def test_run_steps_and_reconciliation_per_repository(multi_config, database, mon
         return {}
 
     monkeypatch.setattr(cli, 'sync', sync_step)
-    assert cli.run(config, database, 60, webhook_port=0, reconcile_interval=600) == 0
+    assert cli.run(router_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
     expected = [
         ('ingest', 'owner/project', 'proj_test'),
         ('ingest', 'acme/other', 'proj_other'),
@@ -570,3 +566,74 @@ def test_run_steps_and_reconciliation_per_repository(multi_config, database, mon
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [(line['step'], line.get('repository')) for line in lines] == [(step, repo) for step, repo, _ in expected]
     assert reconciliations['owner/project'] is not reconciliations['acme/other']
+
+
+def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb, monkeypatch, capsys):
+    import hashlib
+    import secrets
+    from http.client import HTTPConnection
+
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', secrets.token_urlsafe())
+    monkeypatch.setenv('SUPERAGENT_OAUTH_CLIENT_ID', 'client')
+    monkeypatch.setenv('SUPERAGENT_OAUTH_CLIENT_SECRET', secrets.token_urlsafe())
+    token = secrets.token_urlsafe()
+    now = datetime.now(UTC)
+    with closing(store.connect(database)) as db, db:
+        db.execute(
+            'INSERT INTO sessions VALUES (?, ?, ?, ?)',
+            (
+                hashlib.sha256(token.encode()).hexdigest(),
+                'bob',
+                now.isoformat(),
+                (now + timedelta(days=1)).isoformat(),
+            ),
+        )
+
+    server_port = None
+    start = cli.WebhookServer.start
+
+    def start_server(server):
+        nonlocal server_port
+        server_port = server.server_port
+        return start(server)
+
+    monkeypatch.setattr(cli.WebhookServer, 'start', start_server)
+    statuses = []
+
+    def after_cycle():
+        with closing(HTTPConnection('127.0.0.1', server_port, timeout=3)) as client:
+            client.request('GET', '/api/me', headers={'Cookie': 'superagent_session=' + token})
+            statuses.append(client.getresponse().status)
+        if len(statuses) == 1:
+            config_file.write_text(
+                config_file.read_text()
+                .replace('claude-haiku-5-5', 'novo-modelo')
+                .replace('["alice"]', '["alice", "bob"]')
+            )
+        elif len(statuses) == 2:
+            config_file.write_text('approval = "inválido"')
+
+    cycles = Cycles(4, after_cycle)
+    cycles.clear = lambda: None
+    monkeypatch.setattr(cli, 'Event', lambda: cycles)
+
+    def ingest_issue(config, path, **kwargs):
+        n = 7 + len(statuses)
+        event = issue(id=n, number=n, url=f'https://api.github.com/repos/owner/project/issues/{n}')
+        return run_cycle([event], selected_config=config)[0]
+
+    monkeypatch.setattr(cli, 'ingest', ingest_issue)
+    assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
+    assert statuses == [401, 200, 200, 200]
+    spawns = [call['args'] for call in fake_bb.calls(['thread', 'spawn'])]
+    assert [args[args.index('--model') + 1] for args in spawns] == [
+        'claude-haiku-5-5',
+        'novo-modelo',
+        'novo-modelo',
+        'novo-modelo',
+    ]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    steps = ['ingest', 'sync', 'dispatch']
+    assert [line['step'] for line in lines] == steps + ['config'] + steps + ['config'] + steps * 2
+    assert lines[3]['result'] == 'Configuração relida.'
+    assert 'Configuração TOML inválida' in lines[7]['error']

@@ -2,6 +2,7 @@ import hashlib
 import json
 import secrets
 from contextlib import closing
+from dataclasses import replace
 from http.client import HTTPConnection
 from threading import Event
 
@@ -65,7 +66,8 @@ def group_memory(database, multi_config, monkeypatch):
             ('outside/project', 'external', 'notes-2', json.dumps(PAGE | {'slug': 'external'})),
         )
         db.execute('INSERT INTO task_records VALUES (?, ?, ?)', ('history-2', 'notes-2', json.dumps(RECORD)))
-    server = WebhookServer(0, database, (*multi_config.repository_names, 'acme/idle'), secrets.token_urlsafe(), Event())
+    config = replace(multi_config, repositories=(*multi_config.repository_projects, ('acme/idle', 'proj_idle')))
+    server = WebhookServer(0, database, config, secrets.token_urlsafe(), Event())
     thread = server.start()
 
     def request(method, path, data=None, *, repository=None):

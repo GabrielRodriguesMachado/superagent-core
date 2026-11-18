@@ -3,6 +3,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
@@ -29,9 +30,7 @@ def oauth(monkeypatch, fake_github):
 
 @pytest.fixture
 def server(database, config, oauth):
-    server = WebhookServer(
-        0, database, config.repository_names, secrets.token_urlsafe(), Event(), config.allowed_authors
-    )
+    server = WebhookServer(0, database, config, secrets.token_urlsafe(), Event())
     thread = server.start()
     try:
         yield server
@@ -74,13 +73,13 @@ def assert_cookie(morsel, path, max_age):
 @pytest.mark.parametrize(
     'client_id,client_secret', [(None, None), (None, 'present'), ('present', None), ('', 'present'), ('present', '')]
 )
-def test_without_configuration(database, monkeypatch, client_id, client_secret):
+def test_without_configuration(database, config, monkeypatch, client_id, client_secret):
     for name, value in [('SUPERAGENT_OAUTH_CLIENT_ID', client_id), ('SUPERAGENT_OAUTH_CLIENT_SECRET', client_secret)]:
         if value is None:
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, value)
-    server = WebhookServer(0, database, ('owner/project',), secrets.token_urlsafe(), Event())
+    server = WebhookServer(0, database, config, secrets.token_urlsafe(), Event())
     thread = server.start()
     try:
         for method, path in [
@@ -203,7 +202,7 @@ def test_session_no_longer_valid(server, database, invalidated_by):
         with store.connect(database) as db:
             db.execute('UPDATE sessions SET expires_at = ?', ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(),))
     else:
-        server.allowed_authors = ()
+        server.config = replace(server.config, allowed_authors=())
     response, body, _ = request(server, '/api/me', cookies=credential)
     assert response.status == 401 and 'error' in json.loads(body)
 

@@ -5,7 +5,7 @@ from threading import Event
 from superagent.webhook import WebhookServer
 
 
-def test_serve_front(database, tmp_path, monkeypatch):
+def test_serve_front(database, config, tmp_path, monkeypatch):
     root = tmp_path / 'web'
     (root / 'assets').mkdir(parents=True)
     (root / 'index.html').write_text('<h1>Superagent</h1>')
@@ -19,7 +19,7 @@ def test_serve_front(database, tmp_path, monkeypatch):
             monkeypatch.setenv('SUPERAGENT_WEB_DIR', str(root))
         else:
             monkeypatch.delenv('SUPERAGENT_WEB_DIR', raising=False)
-        server = WebhookServer(0, database, ('owner/project',), 'test-secret', Event())
+        server = WebhookServer(0, database, config, 'test-secret', Event())
         thread = server.start()
         try:
             with closing(HTTPConnection('127.0.0.1', server.server_port, timeout=3)) as connection:
