@@ -35,6 +35,7 @@ Após uma falha, a próxima reserva exige um encerramento posterior ao instante 
 A thread usa o projeto BB do repositório, a máquina de `[bb]` e uma worktree a partir de `origin/<branch padrão>`. Roda sem plano, com prazo de `watchdog.stale_minutes`.
 O pedido contém as medidas de `metrics`, o último retrato concluído e os casos do período. A lista de casos exclui tarefas originadas de candidatos.
 O campo `subjects` lista o `slug` e o título de cada parte ativa da memória no repositório do retrato.
+O campo `router_clues` lista as decisões com pistas de erro na triagem.
 O pedido inclui também tipo, título, desfecho e comentários de recusa dos candidatos dos cinco retratos concluídos mais recentes do mesmo repositório.
 A thread só pode retomar uma proposta recusada quando os dados trazem evidência nova.
 Cada caso traz identificação, pedido, encerramento, revisões do plano, primeira revisão automática, comentários de pessoas após a primeira entrega e contagens de CI e conflitos.
@@ -52,12 +53,31 @@ Cada tipo de candidato define o alvo da proposta.
 - `fix` propõe uma correção de código ou teste. O alvo é o arquivo.
 - `lesson` usa como alvo um slug de `subjects`. O campo `proposal` contém o texto da lição, com até 500 caracteres.
 - `config` usa como alvo uma das [chaves observadas na releitura](../configuracao.md#mudanças-observadas-na-releitura). O campo `proposal` contém somente o valor.
-- `eval_case` propõe um caso novo em `evals/triagem/cases.jsonl` para uma decisão errada do router na triagem demonstrada pelos dados.
+- `eval_case` propõe um [caso de avaliação da triagem](#casos-de-avaliação-da-triagem). O alvo é o identificador de uma decisão em `router_clues`.
 
 Se a evidência não sustentar nenhum tipo de candidato, a thread registra a evidência apenas no resumo. Uma lista vazia é válida.
 O núcleo aceita qualquer texto não vazio em `measure`.
 Uma resposta inválida encerra a rodada como falha. Quando a rodada conclui com sucesso, o núcleo guarda o resultado no SQLite e reserva as publicações.
 Somente novas conclusões reservam publicações.
+
+### Casos de avaliação da triagem
+
+`router_clues` inclui decisões do repositório no período com contexto guardado e pelo menos uma pista:
+
+- `marked` indica uma marca gravada por [`router-error`](triagem.md#marcar-um-erro-do-router).
+- `requeued` indica que alguém devolveu à triagem eventos da decisão.
+- `repeated` indica que, após um `ignore`, o router decidiu `start_task` na mesma conversa.
+- `closed_unmerged` indica que a tarefa iniciada pela decisão encerrou sem merge.
+
+Cada item traz identificador, link, título, pedido de até 1.000 caracteres, ação, motivo e pistas.
+Se houver marca, o item inclui as ações esperadas e a nota, quando informada.
+Se um retrato anterior já registrou um candidato `eval_case` para a decisão, a decisão fica fora das pistas.
+O campo `proposal` traz um texto com um objeto JSON com `acceptable` e `note`. A lista contém as ações aceitas, e a nota explica o caso.
+Se `evals/triagem/cases.jsonl` existir na worktree, a thread pode propor o caso. Se `closed_unmerged` for a única pista, a thread cita outra evidência nos dados.
+O núcleo monta a linha JSONL com o ID da decisão, as pistas como tags, o contexto guardado, as ações aceitas e a nota.
+A issue traz a linha em um bloco de código e pede para acrescentá-la ao arquivo.
+O contexto traz `objects: {}` porque o núcleo não guarda as consultas do router.
+O núcleo exige um alvo em `router_clues`, ações válidas e uma linha de até 40.000 caracteres. Se algum requisito falhar, o candidato fica `skipped` e o núcleo não abre issue.
 
 ## Issues e tarefas dos candidatos
 

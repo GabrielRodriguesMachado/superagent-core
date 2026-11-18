@@ -28,6 +28,7 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
 | `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
 | `requeue NÚMERO --requester LOGIN` | Devolve à triagem eventos ignorados ou com decisão inválida. | [Triagem](areas/triagem.md#nova-triagem-com-requeue) |
+| `router-error --config ARQUIVO --database BANCO --repository NOME --number N --expected AÇÃO [--note TEXTO] --requester LOGIN` | Marca a decisão mais recente do router. Repita `--expected` para aceitar mais de uma ação. | [Triagem](areas/triagem.md#marcar-um-erro-do-router) |
 | `notes` | Lista as notas soltas em JSON, só leitura. | [Memória](areas/memoria.md) |
 | `forget NOTE_ID --requester LOGIN` | Remove uma nota solta, com auditoria. | [Memória](areas/memoria.md) |
 | `version` | Informa o commit em execução. | [Abaixo](#version) |

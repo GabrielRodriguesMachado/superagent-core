@@ -13,11 +13,13 @@ from .fast_path import visible_text
 from .github import PublicationAPI, issue_state, normalize
 from .metrics import repository_metrics, utc_datetime
 from .recall import current_subjects
+from .route import ACTIONS
 from .store import save_event
 
 CANDIDATE_TYPES = ('rule', 'fix', 'lesson', 'config', 'eval_case')
 ISSUE_TYPES = ('rule', 'fix', 'eval_case')
 PROPOSAL_TYPES = ('lesson', 'config')
+EVAL_CASES = 'evals/triagem/cases.jsonl'
 ROUTER_WARNING = r'''A avaliação da triagem não foi rodada. Rode a avaliação antes de decidir, com o comando de
 `docs/areas/avaliacao.md`. Informe o modelo em avaliação em `--model`.
 
@@ -42,8 +44,11 @@ Tipos de candidato:
 - lesson: lição para um assunto da lista subjects. O alvo é o slug. Escreva a lição em proposal, com até 500 caracteres.
 - config: troca do valor de uma chave da configuração do núcleo. O alvo é uma destas chaves: CONFIG_KEYS.
   Escreva somente o valor proposto em proposal.
-- eval_case: caso novo para a avaliação da triagem do router em evals/triagem/cases.jsonl. O alvo é esse arquivo.
-  Só proponha esse tipo quando os dados mostrarem uma decisão errada do router na triagem.
+- eval_case: caso novo para a avaliação da triagem do router. Só proponha se o arquivo
+  evals/triagem/cases.jsonl existir nesta pasta de trabalho e os dados mostrarem uma decisão errada.
+  O alvo é o ID de uma decisão de router_clues. Em proposal, escreva um texto com um objeto JSON:
+  {"acceptable":["start_task","ask"],"note":"Nota curta sobre o erro."}. As ações são start_task, ask ou ignore.
+  Se closed_unmerged for a única pista, cite outra evidência nos dados.
 
 Só inclua um candidato quando a evidência nos dados sustentar um desses tipos.
 Se a evidência não se encaixar em nenhum tipo, registre-a apenas no resumo. Uma lista vazia é válida.
@@ -51,7 +56,7 @@ Se a evidência não se encaixar em nenhum tipo, registre-a apenas no resumo. Um
 A última mensagem deve conter só um bloco ```json com summary (texto em Markdown) e candidates (lista de objetos).
 Cada objeto tem type, title, evidence (texto com links), target conforme o tipo, proposal e measure (nome de uma medida de metrics).
 Para rule, fix e eval_case, use repository (dono/repo) se o alvo estiver em outro repositório configurado.
-Em proposal, dê o texto exato da regra ou da lição, o sintoma e a causa da correção, o valor proposto ou o caso.
+Em proposal, dê o texto exato da regra ou da lição, o sintoma e a causa da correção, o valor proposto ou os dados do caso.
 Escolha em measure a medida que deve mudar.
 Consulte o histórico de candidatos. Não repita uma proposta recusada sem evidência nova.
 
@@ -99,6 +104,72 @@ def comparisons(db, config, repository, now):
         after_metrics, _ = repository_metrics(db, config, repository, applied_at + timedelta(microseconds=1), now)
         result.append({'change': change, 'before': before_metrics, 'after': after_metrics})
     return result
+
+
+def router_clues(db, repository, since, until):
+    rows = db.execute(
+        """SELECT decision.id, decision.action, decision.reason, details.context, details.error_mark,
+                  conversations.number, conversations.is_pull_request,
+                  EXISTS (
+                      SELECT 1 FROM router_decisions AS later
+                      WHERE later.conversation_url = decision.conversation_url
+                        AND later.rowid > decision.rowid AND later.action = 'start_task'
+                        AND decision.action = 'ignore'
+                  ) AS repeated,
+                  EXISTS (
+                      SELECT 1 FROM tasks WHERE tasks.conversation_url = decision.conversation_url
+                        AND tasks.trigger_id = json_extract(details.context, '$.pending_event_ids[#-1]')
+                        AND decision.action = 'start_task' AND tasks.closed_at IS NOT NULL
+                        AND tasks.closed_reason != 'merged'
+                  ) AS closed_unmerged,
+                  EXISTS (
+                      SELECT 1 FROM router_requeues AS requeue, json_each(requeue.event_ids) AS event
+                      WHERE requeue.conversation_url = decision.conversation_url AND decision.id = (
+                          SELECT previous.id FROM router_decision_events AS link
+                          JOIN router_decisions AS previous ON previous.id = link.decision_id
+                          WHERE link.trigger_id = event.value AND previous.created_at <= requeue.created_at
+                            AND previous.action IN ('ignore', 'invalid')
+                          ORDER BY previous.rowid DESC LIMIT 1
+                      )
+                  ) AS requeued
+           FROM router_decisions AS decision JOIN conversations ON conversations.url = decision.conversation_url
+           JOIN router_decision_details AS details ON details.decision_id = decision.id
+           WHERE lower(conversations.repository) = ? AND decision.created_at >= ? AND decision.created_at < ?
+             AND details.context IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM read_threads, json_each(read_threads.result, '$.candidates') AS candidate
+                 WHERE read_threads.type = 'portrait' AND read_threads.state = 'completed'
+                   AND read_threads.repository = ?
+                   AND json_extract(candidate.value, '$.type') = 'eval_case'
+                   AND json_extract(candidate.value, '$.target') = decision.id
+             )
+           ORDER BY decision.rowid DESC""",
+        (repository, since.isoformat(), until.isoformat(), repository),
+    )
+    clues = []
+    for row in rows:
+        mark = json.loads(row['error_mark']) if row['error_mark'] is not None else {}
+        tags = ['marked'] if mark else []
+        tags.extend(tag for tag in ('requeued', 'repeated', 'closed_unmerged') if row[tag])
+        if not tags:
+            continue
+        context = json.loads(row['context'])
+        last_pending = context['pending_event_ids'][-1]
+        request = next(event for event in reversed(context['events']) if event['identity'] == last_pending)
+        title = next((event['title'] for event in reversed(context['events']) if event['kind'] == 'issue'), '')
+        path = 'pull' if row['is_pull_request'] else 'issues'
+        clues.append(
+            {
+                'id': row['id'],
+                'url': f"https://github.com/{repository}/{path}/{row['number']}",
+                'title': title,
+                'request': request['body'][:1000],
+                'action': row['action'],
+                'reason': row['reason'],
+                'clues': tags,
+                **mark,
+            }
+        )
+    return clues
 
 
 def reserve(db, config, now):
@@ -186,6 +257,7 @@ def reserve(db, config, now):
             'metrics': measures,
             'previous': previous,
             'changes': comparisons(db, config, repository, now),
+            'router_clues': router_clues(db, repository, since, now),
             'candidate_history': [
                 {
                     'portrait_id': row['effect_id'],
@@ -368,11 +440,46 @@ def valid_numbers(numbers):
     )
 
 
+def eval_case_line(db, clue, proposal):
+    if clue is None:
+        return None
+    try:
+        proposed = json.loads(proposal)
+    except ValueError:
+        return None
+    if not isinstance(proposed, dict):
+        return None
+    acceptable = proposed.get('acceptable')
+    note = proposed.get('note')
+    if (
+        not isinstance(acceptable, list)
+        or not acceptable
+        or any(action not in ACTIONS for action in acceptable)
+        or not isinstance(note, str)
+        or not note.strip()
+    ):
+        return None
+    (stored,) = db.execute(
+        'SELECT context FROM router_decision_details WHERE decision_id = ?', (clue['id'],)
+    ).fetchone()
+    case = {
+        'id': f"router-{clue['id']}",
+        'tags': clue['clues'],
+        'context': json.loads(stored),
+        'acceptable': acceptable,
+        'note': note,
+    }
+    line = json.dumps(case, ensure_ascii=False, separators=(',', ':'))
+    return line if len(line) <= 40000 else None
+
+
 def record_candidates(db, reading, result, config):
     portrait_id = reading['effect_id']
     source = reading['repository']
+    data = json.loads(reading['request_data'])
+    clues = {clue['id']: clue for clue in data.get('router_clues', [])}
     if not result['candidates']:
-        period = json.loads(reading['request_data'])['period']
+        period = data['period']
         since = utc_datetime(period['since']).date()
         until = utc_datetime(period['until']).date()
         effect_id = publication.enqueue(
@@ -399,6 +506,7 @@ def record_candidates(db, reading, result, config):
         effect_id = None
         outcome = None
         current = ''
+        proposal = candidate['proposal']
         instructions = 'Fechar o PR sem merge recusa a proposta.'
         eligible = repository in config.repository_names
         if direct:
@@ -424,6 +532,11 @@ def record_candidates(db, reading, result, config):
                         eligible = proposed != value
             if not eligible:
                 outcome = 'skipped'
+        if eligible and kind == 'eval_case':
+            line = eval_case_line(db, clues.get(target), proposal)
+            eligible = line is not None
+            if eligible:
+                proposal = f'Acrescente esta linha a `{EVAL_CASES}`:\n\n```json\n{line}\n```'
         router_warning = ''
         if (kind == 'config' and target == 'router.model') or (
             kind in ('rule', 'fix') and target == 'superagent/router_agent.py'
@@ -442,7 +555,7 @@ def record_candidates(db, reading, result, config):
                     'title': candidate['title'],
                     'body': (
                         f"## O que se repete\n\n{candidate['evidence']}\n\n"
-                        f"## Mudança proposta\n\nAlvo: {target}\n\n{current}{candidate['proposal']}\n\n"
+                        f"## Mudança proposta\n\nAlvo: {target}\n\n{current}{proposal}\n\n"
                         f"## Medida\n\n{candidate['measure']}\n\n"
                         f"{router_warning}{origin}{separator}{instructions}"
                     ),

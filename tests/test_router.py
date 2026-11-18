@@ -360,13 +360,22 @@ def test_daily_limit_utc_and_next_day(pending, router_config, run_cycle):
 
 def test_audit_and_events_arriving_during_call(pending, router_config, run_cycle):
     before = rows(pending, 'triggers')[0]
+    sent = {}
 
     def decide(model, context):
+        sent.update(context)
         run_cycle(comments=[comment(body='Novo detalhe')], selected_config=router_config)
         return decision('ignore', reason='Não pede trabalho.')
 
     route(router_config, pending, decide=decide, clock=lambda: CYCLE)
     (saved,) = rows(pending, 'router_decisions')
+    (details,) = rows(pending, 'router_decision_details')
+    assert details['decision_id'] == saved['id']
+    assert details['error_mark'] is None
+    context = json.loads(details['context'])
+    assert context == sent | {'objects': {}}
+    assert context['events'] == [before]
+    assert context['pending_event_ids'] == [before['identity']]
     assert saved == {
         'id': saved['id'],
         'conversation_url': URL,

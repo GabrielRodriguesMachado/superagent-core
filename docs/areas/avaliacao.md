@@ -13,7 +13,10 @@ O executor em `evals/triagem/run.py` mede a triagem antes de mudar o prompt ou o
 Ele chama `router_agent.decide` e `route.validate_decision`, sem modelo juiz, banco, publicação ou execução de tarefas.
 A rodada paga não integra o pytest nem o CI. Os testes do executor usam uma função de triagem simulada.
 
-O conjunto real fica em `evals/triagem/cases.jsonl`; o coordenador escreve os casos e o usuário os revisa.
+O conjunto real fica em `evals/triagem/cases.jsonl`. Uma pessoa pode escrever um caso ou revisar uma proposta do retrato.
+Para uma proposta válida, o núcleo abre uma issue com a linha JSONL pronta para acrescentar ao arquivo.
+A linha usa o contexto guardado na decisão do router e traz `objects: {}`. O núcleo não guarda as consultas feitas durante a decisão.
+Veja [como o retrato propõe casos](retrato.md#casos-de-avaliação-da-triagem).
 Esse arquivo é separado dos três exemplos sintéticos em [examples.jsonl](../../evals/triagem/examples.jsonl), usados pelos testes.
 Cada linha contém um objeto JSON em UTF-8 com estes campos:
 
