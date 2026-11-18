@@ -217,12 +217,14 @@ def test_closed_task_suppresses_work_and_closes_watchdog(
         clock=lambda: cycle_at(task),
     )
     if state == 'closed':
-        assert [call['args'] for call in fake_bb.calls()[len(bb_before) :]] == [
+        show, interactions, messages, cleanup, archive = [call['args'] for call in fake_bb.calls()[len(bb_before) :]]
+        assert [show, interactions, messages, archive] == [
             ['thread', 'show', task['thread_id'], '--json'],
             ['thread', 'interactions', 'list', task['thread_id'], '--json'],
             ['thread', 'messages', task['thread_id'], '--all', '--json'],
             ['thread', 'archive', task['thread_id'], '--json'],
         ]
+        assert cleanup[:2] == ['terminal', 'run']
         assert fake_github.calls == github_before
         assert [effect['kind'] for effect in dispatch_effects(database)] == ['spawn']
         assert rows(database, 'worker_summaries') == summaries == []

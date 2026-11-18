@@ -2,6 +2,7 @@ import json
 import os
 import signal
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -175,6 +176,16 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
             if not behavior:
                 state["commit"] = command[3]
                 state_path.write_text(json.dumps(state))
+        elif command[:2] == ["sh", "-c"] and command[3:4] == ["clean-thread-storage"]:
+            behavior = state.get("storage_cleanup", {})
+            output = ""
+            if not behavior:
+                plugin = state_path.parent / ".bb-machines/bb.test/plugins/environment-git-worktree"
+                cwd = plugin / "host-data/worktrees" / f"{Path(command[4]).name}-1" / "project"
+                cwd.mkdir(parents=True, exist_ok=True)
+                completed = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+                behavior = {"exit": completed.returncode}
+                output = completed.stdout + completed.stderr
         elif command == ["git", "push", "-u", "origin", "HEAD"] or (
             command[:7] == ["env", "LC_ALL=C", "git", "push", "--porcelain", "-u", "origin"]
             and command[7].startswith("HEAD:refs/heads/")
@@ -199,7 +210,10 @@ elif args[:2] == ["thread", "spawn"]:
     behavior = state.get("spawn", {})
     if behavior.get("create", True):
         state["spawn_count"] = state.get("spawn_count", len(state["threads"])) + 1
-        thread = {"id": f"thr_test_{state['spawn_count']}", "title": args[args.index("--title") + 1]}
+        thread = {
+            "id": behavior.get("thread_id", f"thr_test_{state['spawn_count']}"),
+            "title": args[args.index("--title") + 1],
+        }
         thread["providerId"] = args[args.index("--provider") + 1]
         state["threads"].append(thread)
         state_path.write_text(json.dumps(state))

@@ -100,7 +100,9 @@ def test_message_capture_requires_plan_turn(worker, database, fake_bb, condition
     assert sync(database)['revisions_created'] == 0
     assert rows(database, 'plan_revisions') == []
     assert effects(database, 'comment') == []
-    assert fake_bb.calls(['terminal', 'run']) == []
+    assert [call['args'][-2:] for call in fake_bb.calls(['terminal', 'run'])] == (
+        [['clean-thread-storage', worker['thread_id']]] if condition == 'closed' else []
+    )
 
 
 @pytest.mark.parametrize('dirty,count,warn', [('', 0, False), (' M app.py', 0, True), ('', 1, True)])

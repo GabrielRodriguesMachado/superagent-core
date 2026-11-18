@@ -217,7 +217,15 @@ def test_sync_closed_task_archives_without_reading_error_log(worker, database, f
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (CYCLE.isoformat(),))
     before = fake_bb.calls()
-    assert sync(database)['tasks_failed'] == []
+    result = sync(database)
+    assert result['threads_archived'] == 1
+    assert result['tasks_failed'] == [
+        {
+            'task_id': worker['id'],
+            'thread_id': worker['thread_id'],
+            'error': 'Limpeza: Ambiente da thread inválido.',
+        }
+    ]
     assert [call['args'] for call in fake_bb.calls()[len(before) :]] == [
         ['thread', 'show', worker['thread_id'], '--json'],
         ['thread', 'interactions', 'list', worker['thread_id'], '--json'],

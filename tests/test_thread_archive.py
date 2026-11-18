@@ -46,13 +46,86 @@ def test_closed_task_archived_once(closed_task, database, fake_bb, reason, statu
         ['thread', 'archive', closed_task['thread_id'], '--json']
     ]
     assert result['threads_archived'] == 1
-    assert result['tasks_failed'] == []
+    if status == 'error':
+        assert result['tasks_failed'] == [
+            {
+                'task_id': closed_task['id'],
+                'thread_id': closed_task['thread_id'],
+                'error': 'Limpeza: Ambiente da thread inválido.',
+            }
+        ]
+    else:
+        assert result['tasks_failed'] == []
     assert rows(database, 'tasks')[0]['thread_archived_at'] == NOW.isoformat()
     assert fake_bb.state()['threads'][0]['archivedAt'] is not None
     assert fake_bb.calls(['thread', 'archive'])[0]['archives'][closed_task['id']] is None
     before = fake_bb.calls()
     for _ in range(2):
         assert sync(database)['threads_archived'] == 0
+    assert fake_bb.calls() == before
+
+
+@pytest.fixture
+def task_with_storage(closed_tasks, fake_bb, tmp_path):
+    thread_id = 'thr_ab12cd34ef'
+    fake_bb.configure(
+        spawn={'thread_id': thread_id},
+        environments={thread_id: {'id': 'env_cleanup', 'branchName': 'bb/worker', 'path': '/work/worker'}},
+    )
+    task = closed_tasks()[0]
+    storage = tmp_path / '.bb-machines/bb.test/thread-storage' / thread_id
+    storage.mkdir(parents=True)
+    (storage / 'report.json').write_text('{}')
+    return task, storage
+
+
+def test_cleans_thread_storage_before_archive(task_with_storage, database, fake_bb):
+    task, storage = task_with_storage
+    thread_id = task['thread_id']
+    neighbor = storage.with_name('thr_ab12cd34ff')
+    neighbor.mkdir()
+    report = neighbor / 'report.json'
+    report.write_text('{}')
+    (storage / 'other-thread').symlink_to(neighbor, target_is_directory=True)
+    before = len(fake_bb.calls())
+
+    result = sync(database)
+
+    assert result['threads_archived'] == 1 and result['tasks_failed'] == []
+    assert not storage.exists()
+    assert report.read_text() == '{}'
+    messages, cleanup, archive = [
+        call['args']
+        for call in fake_bb.calls()[before:]
+        if call['args'][:2] in (['thread', 'messages'], ['terminal', 'run'], ['thread', 'archive'])
+    ]
+    assert messages == ['thread', 'messages', thread_id, '--all', '--json']
+    assert cleanup[:4] == ['terminal', 'run', '--environment', 'env_cleanup']
+    assert cleanup[-1] == thread_id
+    assert archive == ['thread', 'archive', thread_id, '--json']
+
+
+def test_archives_thread_when_storage_cleanup_fails(task_with_storage, database, fake_bb, bb_token_usage):
+    task, storage = task_with_storage
+    event, counters = bb_token_usage
+    fake_bb.configure(storage_cleanup={'exit': 1}, logs={task['thread_id']: [event | {'seq': 1}]})
+
+    result = sync(database, clock=lambda: NOW)
+
+    assert result['threads_archived'] == 1
+    assert result['tasks_failed'] == [
+        {
+            'task_id': task['id'],
+            'thread_id': task['thread_id'],
+            'error': 'Limpeza: Comando no terminal do BB não concluiu com sucesso.',
+        }
+    ]
+    assert (storage / 'report.json').is_file()
+    (saved,) = rows(database, 'tasks')
+    assert saved['thread_archived_at'] == NOW.isoformat()
+    assert {key: saved[key] for key in counters} == counters
+    before = fake_bb.calls()
+    assert sync(database)['threads_archived'] == 0
     assert fake_bb.calls() == before
 
 
