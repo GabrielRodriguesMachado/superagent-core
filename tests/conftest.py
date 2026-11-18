@@ -196,6 +196,34 @@ def fake_bb(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def bb_token_usage():
+    event = {
+        'type': 'thread/tokenUsage/updated',
+        'data': {
+            'tokenUsage': {
+                'total': {
+                    'totalTokens': 32690387,
+                    'inputTokens': 32624308,
+                    'cacheReadInputTokens': 32351744,
+                    'cacheWriteInputTokens': 72000,
+                    'outputTokens': 66079,
+                    'reasoningOutputTokens': 10000,
+                },
+            },
+        },
+    }
+    expected = {
+        'thread_total_tokens': 32690387,
+        'thread_input_tokens': 32624308,
+        'thread_cache_read_tokens': 32351744,
+        'thread_cache_write_tokens': 72000,
+        'thread_output_tokens': 66079,
+        'thread_reasoning_output_tokens': 10000,
+    }
+    return event, expected
+
+
+@pytest.fixture
 def config_file(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text('''repository = "owner/project"

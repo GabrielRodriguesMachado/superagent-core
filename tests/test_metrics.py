@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 
-from helpers import UNRECORDED_WORKER, drop_worker_columns
+from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns
 
 from superagent import bb, cli
 from superagent.dispatch import dispatch
@@ -57,10 +57,19 @@ def test_worker_migration_preserves_existing_tasks(pending_task):
     with closing(connect(pending_task)) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
-        assert snapshot(db) == before | {'tasks': [before['tasks'][0] + (None, None, None)]}
+        assert snapshot(db) == before | {
+            'tasks': [before['tasks'][0] + tuple((UNRECORDED_WORKER | UNRECORDED_TOKENS).values())]
+        }
 
 
-def expected_group(tasks, plans, medians, review, rework):
+def expected_token_usage(count=0, values=(None,) * 5):
+    return {
+        'tasks_with_usage': count,
+        'mean': dict(zip(('total', 'output', 'cache_read', 'cache_write', 'input'), values, strict=True)),
+    }
+
+
+def expected_group(tasks, plans, medians, review, rework, *, worker_tokens=None, review_tokens=None):
     mean_revisions, revised = plans
     first_plan, first_delivery, merge = medians
     reviewed, approved, failed, classes = review
@@ -86,6 +95,10 @@ def expected_group(tasks, plans, medians, review, rework):
             'mean_person_comments': comments,
             'mean_ci_failures': ci,
             'mean_conflicts': conflicts,
+        },
+        'tokens': {
+            'worker': worker_tokens if worker_tokens is not None else expected_token_usage(),
+            'first_automatic_review': review_tokens if review_tokens is not None else expected_token_usage(),
         },
     }
 
@@ -123,6 +136,11 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (task, task, f'origin:{task}', created, closed, reason, pr, *worker),
             )
+        db.executemany(
+            """UPDATE tasks SET thread_total_tokens = ?, thread_output_tokens = ?, thread_cache_read_tokens = ?, thread_cache_write_tokens = ?,
+                                thread_input_tokens = ?, thread_reasoning_output_tokens = 0 WHERE id = ?""",
+            ((100, 10, 70, 0, 90, 'a'), (200, 40, 120, 6, 160, 'b')),
+        )
 
         def effect(task, key, time, *, kind='comment', state='accepted', payload=None):
             effect_id = f'{task}:{key}'
@@ -205,6 +223,16 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
                    VALUES (?, 'review', ?, 'reviewed-commit', 71, ?, ?, ?)""",
                 (effect_id, task, state, requester, json.dumps(result) if verdict else None),
             )
+        db.executemany(
+            """UPDATE read_threads SET thread_total_tokens = ?, thread_output_tokens = ?, thread_cache_read_tokens = ?, thread_cache_write_tokens = ?,
+                                       thread_input_tokens = ?, thread_reasoning_output_tokens = 0 WHERE effect_id = ?""",
+            (
+                (1000, 100, 500, 1, 900, 'a:read:manual:spawn'),
+                (50, 10, 30, 2, 40, 'a:read:auto:spawn'),
+                (2000, 200, 600, 3, 1800, 'a:read:later:spawn'),
+                (150, 20, 80, 8, 130, 'c:read:auto:spawn'),
+            ),
+        )
 
         effect('a', 'push:rejected', at('05:00'), kind='push', state='rejected')
         effect('outside', 'tell:inflight', at('04:20'), kind='tell', state='inflight')
@@ -263,14 +291,42 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
     assert set(result) == {'owner/project', 'owner/other'}
     main = result['owner/project']
     assert main['volume'] == {'created': 3, 'closed': {'merged': 3, 'closed': 1}}
+    worker_usage = expected_token_usage(2, (150, 25, 95, 3, 125))
     assert main['tasks']['total'] == expected_group(
-        4, (1.25, 1), (20, 50, 240), (3, 1, 1, (2, 1, 1, 1)), (1, 4 / 3, 0.5, 0.25)
+        4,
+        (1.25, 1),
+        (20, 50, 240),
+        (3, 1, 1, (2, 1, 1, 1)),
+        (1, 4 / 3, 0.5, 0.25),
+        worker_tokens=worker_usage,
+        review_tokens=expected_token_usage(2, (100, 15, 55, 5, 85)),
     )
     workers = {(row['provider'], row['model'], row['reasoning_level']): row for row in main['tasks']['by_worker']}
     assert set(workers) == {worker_a, worker_b, no_worker}
     for worker, expected in (
-        (worker_a, expected_group(2, (1.5, 1), (15, 65, 300), (2, 0, 1, (2, 1, 1, 1)), (1.5, 2, 1, 0.5))),
-        (worker_b, expected_group(1, (1, 0), (40, 50, 180), (1, 1, 0, (0, 0, 0, 0)), (1, 0, 0, 0))),
+        (
+            worker_a,
+            expected_group(
+                2,
+                (1.5, 1),
+                (15, 65, 300),
+                (2, 0, 1, (2, 1, 1, 1)),
+                (1.5, 2, 1, 0.5),
+                worker_tokens=worker_usage,
+                review_tokens=expected_token_usage(1, (50, 10, 30, 2, 40)),
+            ),
+        ),
+        (
+            worker_b,
+            expected_group(
+                1,
+                (1, 0),
+                (40, 50, 180),
+                (1, 1, 0, (0, 0, 0, 0)),
+                (1, 0, 0, 0),
+                review_tokens=expected_token_usage(1, (150, 20, 80, 8, 130)),
+            ),
+        ),
         (no_worker, expected_group(1, (1, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (0, None, 0, 0))),
     ):
         assert workers[worker] == dict(zip(('provider', 'model', 'reasoning_level'), worker, strict=True)) | expected

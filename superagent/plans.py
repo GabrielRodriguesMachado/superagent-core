@@ -193,23 +193,38 @@ def archive_closed_threads(db, failures, clock):
             break
         try:
             thread = bb.show_thread(task["thread_id"])["thread"]
-            if thread.get("archivedAt") is None:
-                if thread["status"] not in ("idle", "error") or bb.pending_interactions(task["thread_id"]):
-                    bb.stop(task["thread_id"])
-                    continue
+            needs_archive = thread.get("archivedAt") is None
+            if needs_archive and (
+                thread["status"] not in ("idle", "error") or bb.pending_interactions(task["thread_id"])
+            ):
+                bb.stop(task["thread_id"])
+                continue
+            try:
+                tokens = bb.thread_token_usage(task["thread_id"])
+            except bb.BBError:
+                tokens = None
+            if needs_archive:
                 # Uma chamada sem recibo também pode ter arquivado a thread no BB.
                 attempts += 1
                 bb.archive(task["thread_id"])
                 archived += 1
+            values = (clock().isoformat(), *(tokens if tokens is not None else (None,) * 6))
             with db:
                 if not task["is_reading"]:
                     db.execute(
-                        "UPDATE tasks SET thread_archived_at = ? WHERE id = ?", (clock().isoformat(), task["id"])
+                        """UPDATE tasks SET thread_archived_at = ?, thread_total_tokens = ?, thread_input_tokens = ?,
+                                  thread_cache_read_tokens = ?, thread_cache_write_tokens = ?, thread_output_tokens = ?,
+                                  thread_reasoning_output_tokens = ?
+                           WHERE id = ? AND thread_archived_at IS NULL""",
+                        (*values, task["id"]),
                     )
                 else:
                     db.execute(
-                        "UPDATE read_threads SET thread_archived_at = ? WHERE thread_id = ? AND thread_archived_at IS NULL",
-                        (clock().isoformat(), task["thread_id"]),
+                        """UPDATE read_threads SET thread_archived_at = ?, thread_total_tokens = ?, thread_input_tokens = ?,
+                                  thread_cache_read_tokens = ?, thread_cache_write_tokens = ?, thread_output_tokens = ?,
+                                  thread_reasoning_output_tokens = ?
+                           WHERE thread_id = ? AND thread_archived_at IS NULL""",
+                        (*values, task["thread_id"]),
                     )
         except bb.BBError as failure:
             failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})

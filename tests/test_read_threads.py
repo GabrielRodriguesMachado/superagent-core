@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, interaction, issue
+from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, interaction, issue
 from test_worker_summary import route_summary
 
 from superagent import bb, store
@@ -761,7 +761,7 @@ def test_review_command_before_delivered_commit(ready, config, database, fake_bb
     )
 
 
-def test_closed_task_archives_both_threads(reading, config, database, fake_bb, run_cycle):
+def test_closed_task_archives_both_threads(reading, config, database, fake_bb, run_cycle, bb_token_usage):
     response(fake_bb, reading)
     settle(config, database)
     run_cycle(
@@ -769,13 +769,22 @@ def test_closed_task_archives_both_threads(reading, config, database, fake_bb, r
         selected_config=config,
     )
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    event, counters = bb_token_usage
+    logs = fake_bb.state()['logs']
+    events = logs[reading['thread_id']]
+    events.append(event | {'seq': events[-1]['seq'] + 1})
+    fake_bb.configure(logs=logs)
     with sqlite3.connect(database) as db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
     cycle = sync(database, clock=lambda: CYCLE)
     assert cycle['threads_archived'] == 2
-    assert [(r['thread_id'], r['thread_archived_at']) for r in rows(database, 'read_threads')] == [
+    readings = rows(database, 'read_threads')
+    assert [(r['thread_id'], r['thread_archived_at']) for r in readings] == [
         (reading['thread_id'], CYCLE.isoformat())
     ] * 2
+    assert [{key: r[key] for key in counters} for r in readings] == [counters, counters]
+    (worker,) = rows(database, 'tasks')
+    assert {key: worker[key] for key in counters} == UNRECORDED_TOKENS
     assert sorted(c['args'][2] for c in fake_bb.calls(['thread', 'archive'])) == ['thr_test_1', 'thr_test_2']
     calls = fake_bb.calls()
     assert sync(database)['threads_archived'] == 0
@@ -827,7 +836,7 @@ def test_valid_review_config(config_file, effort):
     assert config.review == ReviewConfig('codex', 'model', 'high' if effort else None)
 
 
-@pytest.mark.parametrize('version', [29, 30, 45, 46, 47, 49])
+@pytest.mark.parametrize('version', [29, 30, 45, 46, 47, 49, 55])
 def test_review_migrations_preserve_data(tmp_path, version):
     path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
@@ -887,6 +896,11 @@ def test_review_migrations_preserve_data(tmp_path, version):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == values
+        for table in ('tasks', 'read_threads'):
+            assert all(
+                {key: row[key] for key in UNRECORDED_TOKENS} == UNRECORDED_TOKENS
+                for row in db.execute(f'SELECT * FROM {table}')
+            )
         assert [
             tuple(r) for r in db.execute("SELECT requester, focus, previous_id FROM read_threads WHERE type = 'review'")
         ] == ([(None, None, None)] if version >= 30 else [])

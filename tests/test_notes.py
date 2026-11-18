@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 from conftest import rows
-from helpers import CYCLE, UNRECORDED_WORKER, drop_worker_columns, interaction
+from helpers import CYCLE, UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, interaction
 
 from superagent import bb, notes, publication, store
 from superagent.config import Config, NotesConfig, ReviewConfig, SuperagentError
@@ -666,6 +666,7 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
     assert rows(path, 'repository_notes') == before['repository_notes']
     for row in before['read_threads']:
         row['write_token_hash'] = None
+        row.update(UNRECORDED_TOKENS)
         row['pr_closed_at'] = None
         if row['effect_id'] == 'active-notes':
             row.update(
@@ -677,7 +678,7 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
         for row in before[table]:
             row['memory'] = '[]'
     for row in before['tasks']:
-        row.update(UNRECORDED_WORKER)
+        row.update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
     assert migrated == before
 
 
@@ -1145,6 +1146,8 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
             after = [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')]
             if table == 'tasks':
                 values = [row | UNRECORDED_WORKER for row in values]
+            if table in ('tasks', 'read_threads'):
+                values = [row | UNRECORDED_TOKENS for row in values]
             if table == 'read_threads':
                 assert all(row.pop('write_token_hash') is None for row in after)
             if table == 'subject_versions':

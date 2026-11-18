@@ -7,7 +7,7 @@ import httpx
 import pytest
 from conftest import BASELINE, comment, rows
 from fake_github import Crash
-from helpers import CYCLE, TOKEN, UNRECORDED_WORKER, issue, other_issue
+from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, issue, other_issue
 
 from superagent import cli, reactions, store
 from superagent.config import ReviewConfig
@@ -97,7 +97,7 @@ def test_reread_and_restart_keep_one_reaction(config, config_file, tmp_path, fak
                       VALUES (8, 'spawn', 'spawn', 'old', 'accepted', 'dev', 'thread', 'now', 'now')""")
         db.execute("INSERT INTO effect_triggers VALUES (?, 'spawn')", (event.identity,))
     before = {table: rows(path, table) for table in ('tasks', 'effects', 'triggers', 'effect_triggers')}
-    before['tasks'][0].update(UNRECORDED_WORKER)
+    before['tasks'][0].update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
     ingest(config, path, clock=lambda: BASELINE)
     assert {table: rows(path, table) for table in before} == before
     fake_github.issues['owner/project'] = [issue()]

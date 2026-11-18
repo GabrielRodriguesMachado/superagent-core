@@ -220,6 +220,7 @@ def test_closed_task_suppresses_work_and_closes_watchdog(
         assert [call['args'] for call in fake_bb.calls()[len(bb_before) :]] == [
             ['thread', 'show', task['thread_id'], '--json'],
             ['thread', 'interactions', 'list', task['thread_id'], '--json'],
+            ['thread', 'messages', task['thread_id'], '--all', '--json'],
             ['thread', 'archive', task['thread_id'], '--json'],
         ]
         assert fake_github.calls == github_before

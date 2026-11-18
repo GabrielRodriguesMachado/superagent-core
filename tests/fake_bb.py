@@ -70,6 +70,7 @@ elif args[:2] in (
     ["thread", "archive"],
     ["thread", "queue"],
     ["thread", "log"],
+    ["thread", "messages"],
 ):
     action = args[1]
     behavior = state.get(action, {})
@@ -113,6 +114,9 @@ elif args[:2] in (
             thread["archivedAt"] = 1794528000000
     elif action == "queue":
         response = queue
+    elif action == "messages":
+        assert args[3:] == ["--all", "--json"]
+        response = events
     else:
         after = int(args[args.index("--after-seq") + 1])
         response = [event for event in events if event["seq"] > after][:100]

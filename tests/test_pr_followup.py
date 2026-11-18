@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from conftest import BASELINE, comment, rows
-from helpers import CYCLE, TOKEN, UNRECORDED_WORKER, completed, interaction, issue
+from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, completed, interaction, issue
 from test_autonomy import next_completed
 from test_publication import effects, pushes
 
@@ -767,7 +767,7 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     expected['tasks'][0].update(
         closed_at=None, closed_reason=None, pr_read_pending=0, thread_archived_at=None, memory='[]'
     )
-    expected['tasks'][0].update(UNRECORDED_WORKER)
+    expected['tasks'][0].update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
     for trigger in expected['triggers']:
         trigger.update(task_id=None, path=None, line=None)
     for effect in expected['effects']:
@@ -1541,7 +1541,7 @@ def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
             assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
-                    (*row, 0, None, '[]', None, None, None)
+                    (*row, 0, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                     if table == 'tasks'
                     else (*row, '[]')
                     if table == 'router_decisions'

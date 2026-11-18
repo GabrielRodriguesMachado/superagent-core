@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import BASELINE, comment, dispatch_effects, rows
-from helpers import CYCLE, MODEL, UNRECORDED_WORKER, URL, PRFeed, decision, issue, other_issue
+from helpers import CYCLE, MODEL, UNRECORDED_TOKENS, UNRECORDED_WORKER, URL, PRFeed, decision, issue, other_issue
 from test_pr_followup import PR_URL
 from test_run import Cycles
 
@@ -607,7 +607,7 @@ def test_v10_preserves_populated_v9(tmp_path):
         conversation['channel'] = 'github'
     for task in before['tasks']:
         task['pr_read_pending'] = 0
-        task.update(UNRECORDED_WORKER)
+        task.update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
         task['thread_archived_at'] = None
         task['memory'] = '[]'
     for plan in before['plan_revisions']:

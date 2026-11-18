@@ -12,6 +12,16 @@ UPDATED = 'b' * 40
 BASE = 'c' * 40
 CYCLE_ISO = CYCLE.isoformat()
 UNRECORDED_WORKER = dict.fromkeys(('worker_provider', 'worker_model', 'worker_reasoning_level'))
+UNRECORDED_TOKENS = dict.fromkeys(
+    (
+        'thread_total_tokens',
+        'thread_input_tokens',
+        'thread_cache_read_tokens',
+        'thread_cache_write_tokens',
+        'thread_output_tokens',
+        'thread_reasoning_output_tokens',
+    )
+)
 MEMORY_READ_INSTRUCTION = (
     'A memória do time guarda o estado atual de cada área do sistema e o que cada tarefa antiga mudou. '
     'O campo memory_index lista os assuntos que existem. Antes de planejar, alterar ou revisar uma área '
@@ -28,6 +38,10 @@ def drop_worker_columns(db):
 
 
 def drop_investigation_schema(db):
+    for table in ('tasks', 'read_threads'):
+        for _, name, *_ in db.execute(f'PRAGMA table_info({table})').fetchall():
+            if name in UNRECORDED_TOKENS:
+                db.execute(f'ALTER TABLE {table} DROP COLUMN {name}')
     db.execute('DROP TRIGGER track_inserted_uncertain_effect')
     db.execute('DROP TRIGGER track_uncertain_effect')
     db.execute('DROP TABLE uncertain_effects')

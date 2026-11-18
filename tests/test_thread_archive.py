@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 from conftest import rows
-from helpers import drop_worker_columns, interaction, issue
+from helpers import UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 
 from superagent import bb, store
 from superagent.dispatch import dispatch
@@ -56,16 +56,45 @@ def test_closed_task_archived_once(closed_task, database, fake_bb, reason, statu
     assert fake_bb.calls() == before
 
 
-def test_already_archived_only_records(closed_task, database, fake_bb):
+@pytest.mark.parametrize('has_usage', [True, False])
+def test_worker_records_tokens_at_archive(closed_task, database, fake_bb, bb_token_usage, has_usage):
+    event, counters = bb_token_usage
+    thread_id = closed_task['thread_id']
+    logs = [{'seq': 1, 'type': 'turn/completed', 'data': {}}]
+    if has_usage:
+        older = {'tokenUsage': {'total': event['data']['tokenUsage']['total'] | {'totalTokens': 1}}}
+        logs[0:0] = [event | {'seq': 0, 'data': older}]
+        logs.extend([event | {'seq': 2}, {'seq': 3, 'type': 'turn/completed', 'data': {}}])
+    fake_bb.configure(logs={thread_id: logs})
+
+    result = sync(database, clock=lambda: NOW)
+
+    assert result['threads_archived'] == 1 and result['tasks_failed'] == []
+    (task,) = rows(database, 'tasks')
+    assert task['thread_archived_at'] == NOW.isoformat()
+    assert {key: task[key] for key in counters} == (counters if has_usage else UNRECORDED_TOKENS)
+    assert fake_bb.state()['threads'][0]['archivedAt'] is not None
+    assert [call['args'][1:3] for call in fake_bb.calls() if call['args'][1] in ('messages', 'archive')] == [
+        ['messages', thread_id],
+        ['archive', thread_id],
+    ]
+
+
+def test_already_archived_only_records(closed_task, database, fake_bb, bb_token_usage):
+    event, counters = bb_token_usage
+    thread_id = closed_task['thread_id']
     threads = fake_bb.state()['threads']
     threads[0]['archivedAt'] = 1794528000000
-    fake_bb.configure(threads=threads)
+    fake_bb.configure(threads=threads, logs={thread_id: [event | {'seq': 1}]})
     before = len(fake_bb.calls())
     result = sync(database, clock=lambda: NOW)
     assert result['threads_archived'] == 0 and result['tasks_failed'] == []
-    assert rows(database, 'tasks')[0]['thread_archived_at'] == NOW.isoformat()
+    (task,) = rows(database, 'tasks')
+    assert task['thread_archived_at'] == NOW.isoformat()
+    assert {key: task[key] for key in counters} == counters
     assert [call['args'] for call in fake_bb.calls()[before:]] == [
-        ['thread', 'show', closed_task['thread_id'], '--json']
+        ['thread', 'show', thread_id, '--json'],
+        ['thread', 'messages', thread_id, '--all', '--json'],
     ]
     before = fake_bb.calls()
     sync(database)

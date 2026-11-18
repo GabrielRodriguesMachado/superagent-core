@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 55
+SCHEMA_VERSION = 56
 
 
 SCHEMA_V1 = """
@@ -1430,6 +1430,25 @@ COMMIT;
 """
 
 
+MIGRATION_V56 = """
+BEGIN IMMEDIATE;
+ALTER TABLE tasks ADD COLUMN thread_total_tokens INTEGER;
+ALTER TABLE tasks ADD COLUMN thread_input_tokens INTEGER;
+ALTER TABLE tasks ADD COLUMN thread_cache_read_tokens INTEGER;
+ALTER TABLE tasks ADD COLUMN thread_cache_write_tokens INTEGER;
+ALTER TABLE tasks ADD COLUMN thread_output_tokens INTEGER;
+ALTER TABLE tasks ADD COLUMN thread_reasoning_output_tokens INTEGER;
+ALTER TABLE read_threads ADD COLUMN thread_total_tokens INTEGER;
+ALTER TABLE read_threads ADD COLUMN thread_input_tokens INTEGER;
+ALTER TABLE read_threads ADD COLUMN thread_cache_read_tokens INTEGER;
+ALTER TABLE read_threads ADD COLUMN thread_cache_write_tokens INTEGER;
+ALTER TABLE read_threads ADD COLUMN thread_output_tokens INTEGER;
+ALTER TABLE read_threads ADD COLUMN thread_reasoning_output_tokens INTEGER;
+PRAGMA user_version = 56;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1640,6 +1659,9 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 54
         if version == 54:
             db.executescript(MIGRATION_V55)
+            version = 55
+        if version == 55:
+            db.executescript(MIGRATION_V56)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

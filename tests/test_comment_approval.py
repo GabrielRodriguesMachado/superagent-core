@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import comment, rows
-from helpers import CYCLE, UNRECORDED_WORKER, PRFeed, completed, interaction, issue
+from helpers import CYCLE, UNRECORDED_TOKENS, UNRECORDED_WORKER, PRFeed, completed, interaction, issue
 from test_plans import calls
 from test_pr_followup import PR_URL
 from test_publication import effects
@@ -243,7 +243,7 @@ def test_v9_preserves_populated_v8_database(tmp_path):
         conversation['channel'] = 'github'
     for task in before['tasks']:
         task['pr_read_pending'] = 0
-        task.update(UNRECORDED_WORKER)
+        task.update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
         task['thread_archived_at'] = None
         task['memory'] = '[]'
     for plan in before['plan_revisions']:
