@@ -19,6 +19,26 @@ def test_show_and_check(config_file, capsys):
     assert "github.ci_fix_attempts" in capsys.readouterr().err
 
 
+def test_config_show_path_from_environment(config_file, monkeypatch, capsys, tmp_path):
+    args = ["config", "show"]
+    expected = tomllib.loads(config_file.read_text())
+    monkeypatch.setenv("SUPERAGENT_CONFIG", str(config_file))
+    monkeypatch.setenv("SUPERAGENT_DATABASE", str(tmp_path / "missing.sqlite3"))
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+
+    monkeypatch.setenv("SUPERAGENT_CONFIG", str(tmp_path / "missing.toml"))
+    assert main([*args, "--config", str(config_file)]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+
+    monkeypatch.delenv("SUPERAGENT_CONFIG")
+    monkeypatch.delenv("SUPERAGENT_DATABASE")
+    with pytest.raises(SystemExit) as error:
+        main(args)
+    assert error.value.code == 2
+    assert "the following arguments are required: --config" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "key,text,value",
     [

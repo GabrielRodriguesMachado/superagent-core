@@ -1,6 +1,6 @@
 # Configuração
 
-O núcleo lê um arquivo TOML, informado em `--config`, e variáveis de ambiente.
+O núcleo lê o arquivo TOML indicado por `--config` ou `SUPERAGENT_CONFIG`, além das variáveis de ambiente.
 O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 
 ## Arquivo TOML
@@ -96,6 +96,9 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 
 | Variável | Quando é necessária | Efeito |
 | --- | --- | --- |
+| `SUPERAGENT_CONFIG` | Ao omitir `--config` em um comando que aceita a opção. | Indica o caminho do arquivo TOML no ambiente do CLI. |
+| `SUPERAGENT_DATABASE` | Ao omitir `--database` em um comando que aceita a opção. | Indica o caminho do banco SQLite no ambiente do CLI. |
+| `SUPERAGENT_INSTALACOES` | Opcional, para o [atalho remoto](comandos.md#uso-remoto-pelo-bb). | Seleciona o arquivo local de instalações no lugar de `~/.config/superagent/instalacoes.toml`. |
 | `SUPERAGENT_GITHUB_TOKEN` | Em toda consulta ou escrita no GitHub. | Token da conta do agente. Com `policy = "ignore"`, a ingestão não consulta o GitHub. |
 | `BB_SERVER_URL` | No ambiente de execução do núcleo. | Seleciona o servidor BB que o CLI `bb` usa. |
 | `SUPERAGENT_LINEAR_API_KEY` | Opcional, para ler cards citados em mensagens humanas da página. | Sem ela, o núcleo não consulta o Linear nem expõe cards nas leituras. A chave permanece no núcleo. |
