@@ -45,7 +45,15 @@ Se a rodada exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
 Use `repository` no candidato quando o alvo estiver em outro repositório configurado. Se o campo estiver ausente ou nulo, vale o repositório do retrato.
-Os tipos aceitos são `rule`, `fix`, `lesson`, `config` e `eval_case`. Uma lista vazia é válida.
+Cada tipo de candidato define o alvo da proposta.
+
+- `rule` propõe uma regra para os agentes do repositório. O alvo é o `AGENTS.md` do repositório ou um texto fixo do núcleo.
+- `fix` propõe uma correção de código ou teste. O alvo é o arquivo.
+- `lesson` propõe uma lição para um assunto existente na memória do time. O alvo é o assunto.
+- `config` propõe trocar o valor de uma chave da configuração do núcleo. O alvo é a chave.
+- `eval_case` propõe um caso novo em `evals/triagem/cases.jsonl` para uma decisão errada do router na triagem demonstrada pelos dados.
+
+Se a evidência não sustentar nenhum tipo de candidato, a thread registra a evidência apenas no resumo. Uma lista vazia é válida.
 O núcleo aceita qualquer texto não vazio em `measure`.
 Uma resposta inválida encerra a rodada como falha. Quando a rodada conclui com sucesso, o núcleo guarda o resultado no SQLite e reserva as publicações.
 Somente novas conclusões reservam publicações.
