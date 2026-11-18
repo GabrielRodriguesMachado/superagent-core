@@ -52,6 +52,8 @@ Este exemplo consulta o estado de um laço com intervalo de 60 segundos.
 .venv/bin/python -m superagent.cli status --config config.toml --database superagent.sqlite3 --interval 60
 ```
 
+Para consultar o estado de outra máquina, use o [atalho remoto pelo BB](../comandos.md#uso-remoto-pelo-bb).
+
 Ao terminar cada passo, `run` grava a batida no banco. Cada par de repositório e passo conserva apenas o último instante UTC e a contagem de falhas daquela execução.
 O laço soma as falhas informadas no resultado do passo. Se o passo lançar `SuperagentError`, soma também esse erro, inclusive quando a ingestão devolver um resultado parcial.
 O `sync` executa uma vez e registra o mesmo instante e total global de falhas em cada repositório.

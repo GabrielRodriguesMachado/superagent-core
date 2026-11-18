@@ -2,6 +2,8 @@
 
 Todos os comandos são subcomandos de `python -m superagent.cli`. Exemplo: `uv run python -m superagent.cli tasks --database superagent.sqlite3`.
 Os comandos que leem a configuração recebem `--config`. Os comandos que abrem o banco recebem `--database`.
+O CLI usa `SUPERAGENT_CONFIG` e `SUPERAGENT_DATABASE` quando você omite a opção correspondente.
+Se você informar a opção, o CLI usa o caminho da opção.
 
 | Comando | O que faz | Detalhes |
 | --- | --- | --- |
@@ -28,6 +30,32 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 
 `approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
+
+## Uso remoto pelo BB
+
+Na máquina de origem, use o roteiro [superagent-remoto](../deploy/remoto/superagent-remoto) com Python 3.11 ou posterior.
+Para chamar o roteiro pelo nome, coloque-o no `PATH`.
+Cadastre a instalação em `~/.config/superagent/instalacoes.toml`.
+Para usar outro arquivo, defina `SUPERAGENT_INSTALACOES` com o caminho desejado.
+
+```toml
+[piloto]
+command = ["bb", "terminal", "run", "--machine", "vps-superagent", "--cwd", "/app", "--json", "--"]
+python = "/app/.venv/bin/python"
+config = "/data/config.toml"
+database = "/data/state.sqlite3"
+```
+
+```sh
+superagent-remoto piloto status --interval 60
+```
+
+O roteiro usa os caminhos do contêiner e repassa os argumentos ao CLI.
+Ele imprime a saída do comando e devolve seu código de saída.
+Quando o BB corta a saída, o roteiro avisa no erro padrão.
+
+Os segredos do núcleo ficam fora do ambiente do terminal do BB no contêiner.
+Use o atalho com `status`, `config`, `usage`, `tasks`, `effects`, `plans`, `triggers`, `deliveries` e `version`, que dispensam esses segredos.
 
 ## config
 
