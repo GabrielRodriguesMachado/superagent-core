@@ -92,7 +92,7 @@ O núcleo marca `skipped` sem abrir issue se o slug não existir nesse repositó
 O mesmo vale se a chave não for permitida ou se o valor já estiver em uso.
 O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em `router.model` e para `rule` ou `fix` em `superagent/router_agent.py`.
 O aviso inclui o comando de [avaliação da triagem](avaliacao.md).
-Se a lista estiver vazia, o núcleo abre uma issue de relato no repositório do retrato.
+Se a lista não tiver candidatos dentro do formato, o núcleo abre uma issue de relato no repositório do retrato.
 O título é `Retrato de AAAA-MM-DD a AAAA-MM-DD: nenhuma mudança proposta`, com datas em UTC. O corpo contém o resumo. O relato fica sem tarefa.
 
 Cada publicação usa um efeito `issue` com chave única por retrato e candidato ou relato. Após envio incerto, o despacho procura o marcador no GitHub para reconciliar o efeito.
@@ -161,7 +161,7 @@ A thread lê o código, confirma a causa e responde com `summary` e `candidates`
 Cada candidato `rule`, `fix` ou `eval_case` segue o fluxo do retrato, com uma issue e uma tarefa sem plano.
 O núcleo grava `skipped` para candidatos fora do formato e os omite do histórico da investigação.
 Na investigação, o alvo de `eval_case` é o arquivo `evals/triagem/cases.jsonl`.
-Com a lista vazia, o núcleo publica uma issue de relato com o sinal no título. Todas as issues indicam o sinal no corpo.
+Se a lista não tiver candidatos dentro do formato, o núcleo publica uma issue de relato com o sinal no título. Todas as issues indicam o sinal no corpo.
 O retrato mantém seu próprio gatilho e período. A contagem do gatilho exclui as tarefas geradas por investigações.
 
 ## Consulta

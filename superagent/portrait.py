@@ -507,33 +507,13 @@ def record_candidates(db, reading, result, config):
     origin = f'Origem: retrato {portrait_id} de {source}.'
     if signal is not None:
         origin = f'Origem: investigação {portrait_id} de {source}. Sinal: {signal}.'
-    if not result['candidates']:
-        if signal is not None:
-            title = f'Investigação: {signal}'
-            body = f"{result['summary']}\n\n{origin}"
-        else:
-            period = data['period']
-            since = utc_datetime(period['since']).date()
-            until = utc_datetime(period['until']).date()
-            title = f'Retrato de {since} a {until}: nenhuma mudança proposta'
-            body = f"{result['summary']}\n\nO retrato {portrait_id} não propõe mudanças."
-        effect_id = publication.enqueue(
-            db,
-            None,
-            'issue',
-            f'portrait:{portrait_id}:report',
-            {
-                'repository': source,
-                'title': title,
-                'body': body,
-            },
-        )
-        record_item(db, portrait_id, -1, effect_id)
     investigation_repository = source if reading['type'] == 'investigation' else None
+    has_valid_candidate = False
     for position, candidate in enumerate(result['candidates']):
         if not valid_candidate(candidate, investigation_repository):
             record_item(db, portrait_id, position, None, 'skipped')
             continue
+        has_valid_candidate = True
         kind = candidate['type']
         target = candidate['target']
         direct = kind in PROPOSAL_TYPES
@@ -597,6 +577,30 @@ def record_candidates(db, reading, result, config):
                 },
             )
         record_item(db, portrait_id, position, effect_id, outcome)
+
+    if has_valid_candidate:
+        return
+    if signal is not None:
+        title = f'Investigação: {signal}'
+        body = f"{result['summary']}\n\n{origin}"
+    else:
+        period = data['period']
+        since = utc_datetime(period['since']).date()
+        until = utc_datetime(period['until']).date()
+        title = f'Retrato de {since} a {until}: nenhuma mudança proposta'
+        body = f"{result['summary']}\n\nO retrato {portrait_id} não propõe mudanças."
+    effect_id = publication.enqueue(
+        db,
+        None,
+        'issue',
+        f'portrait:{portrait_id}:report',
+        {
+            'repository': source,
+            'title': title,
+            'body': body,
+        },
+    )
+    record_item(db, portrait_id, -1, effect_id)
 
 
 def record_item(db, portrait_id, position, effect_id, outcome=None):

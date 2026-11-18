@@ -537,6 +537,18 @@ def test_portrait_completes_with_malformed_candidates(
     assert [(item['type'], item['outcome']) for item in history['candidates']] == [('rule', 'open'), ('fix', 'open')]
     assert [clue['id'] for clue in data['router_clues']] == ['new-clue']
 
+    result = {'summary': 'Sem proposta válida', 'candidates': [proposed[0], proposed[2], proposed[4]]}
+    report_id = finish_round(database, fake_bb, CYCLE + 4 * MINUTE, result)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)['portraits_completed'] == 1
+    dispatch(enabled, database, clock=lambda: CYCLE + 5 * MINUTE)
+
+    _, _, report = fake_github.issues['owner/project']
+    assert report['title'] == 'Retrato de 2026-01-02 a 2026-01-02: nenhuma mudança proposta'
+    assert report['body'].startswith(f'Sem proposta válida\n\nO retrato {report_id} não propõe mudanças.')
+    assert all(task['conversation_url'] != report['url'] for task in rows(database, 'tasks'))
+    detail = portrait.read(database, portrait_id=report_id)
+    assert [item['outcome'] for item in detail['result']['candidates']] == ['skipped', 'skipped', 'skipped']
+
 
 @pytest.fixture
 def saved_router_decision(database, enabled):
