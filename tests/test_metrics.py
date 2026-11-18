@@ -218,10 +218,12 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
             payload={'repository': 'owner/other'},
         )
         warning = effect('a', 'watchdog:pending_plan', at('04:10'))
+        thread_warning = effect('b', 'watchdog:thread_error', at('02:50'))
         db.executemany(
             'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, effect_id) VALUES (?, ?, ?, ?, ?)',
             (
                 ('outside', 'thread_error', at('04:10'), '{}', None),
+                ('b', 'thread_error', at('02:30'), '{}', thread_warning),
                 ('a', 'pending_plan', '2026-11-17T23:50:00+00:00', '{}', warning),
                 ('other', 'pending_plan', at('01:20'), '{}', None),
             ),
@@ -272,7 +274,9 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
         (no_worker, expected_group(1, (1, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (0, None, 0, 0))),
     ):
         assert workers[worker] == dict(zip(('provider', 'model', 'reasoning_level'), worker, strict=True)) | expected
-    assert {k: v for k, v in main['health']['watchdog_by_reason'].items() if v} == {'thread_error': 1}
+    assert {k: v for k, v in main['health']['watchdog_by_reason'].items() if any(v.values())} == {
+        'thread_error': {'occurrences': 2, 'warnings': 1},
+    }
     assert {
         state: {k: v for k, v in kinds.items() if v}
         for state, kinds in main['health']['effects_by_state_and_kind'].items()
@@ -292,7 +296,9 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
         'total': other_total,
         'by_worker': [{'provider': 'claude-code', 'model': 'model-two', 'reasoning_level': None, **other_total}],
     }
-    assert {k: v for k, v in other['health']['watchdog_by_reason'].items() if v} == {'pending_plan': 1}
+    assert {k: v for k, v in other['health']['watchdog_by_reason'].items() if any(v.values())} == {
+        'pending_plan': {'occurrences': 1, 'warnings': 0},
+    }
     assert {
         state: {k: v for k, v in kinds.items() if v}
         for state, kinds in other['health']['effects_by_state_and_kind'].items()
@@ -332,7 +338,8 @@ def test_metrics_empty_period_has_zero_counts_and_null_measures(pending_task, co
         'by_worker': [],
     }
     assert result['health']['watchdog_by_reason'] == dict.fromkeys(
-        ('thread_error', 'pending_command', 'uncertain_effect', 'pending_plan', 'stale_pr', 'pr_head_diverged'), 0
+        ('thread_error', 'pending_command', 'uncertain_effect', 'pending_plan', 'stale_pr', 'pr_head_diverged'),
+        {'occurrences': 0, 'warnings': 0},
     )
     assert result['health']['effects_by_state_and_kind'] == {
         state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction'), 0)

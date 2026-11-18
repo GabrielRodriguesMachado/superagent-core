@@ -77,8 +77,10 @@ Cada repositório tem quatro blocos.
 - `tasks.total` e `tasks.by_worker` medem somente as tarefas encerradas no período. As atividades dessas tarefas podem ter começado antes do período.
   Ao reservar o envio do spawn, o núcleo grava o provedor, o modelo e o esforço usados no envio. O esforço pode ser nulo.
   Tarefas sem registro do worker formam um grupo com `provider`, `model` e `reasoning_level` nulos.
-- `health` conta ocorrências do vigia por motivo e pelo horário da primeira observação, que pode preceder a publicação do aviso.
-  Conta efeitos por tipo e estado atual `uncertain` ou `rejected`, quando seu `updated_at` cai no período.
+- Em `health.watchdog_by_reason`, `occurrences` conta, por motivo, todas as ocorrências do vigia com `first_seen_at` no período.
+  `warnings` conta, entre essas ocorrências, as que têm `effect_id`.
+  O horário da primeira observação pode preceder a publicação do aviso.
+  O bloco `health` também conta efeitos por tipo e estado atual `uncertain` ou `rejected`, quando seu `updated_at` cai no período.
   Uma reconciliação pode alterar `updated_at` enquanto o efeito continua `uncertain`.
 - `router` conta decisões de triagem por ação, incluindo decisões inválidas. Conta como falha uma decisão com erro ou uma falha de execução registrada.
   Soma tokens conhecidos dessas duas fontes e aplica o mesmo cálculo de custo de `usage` aos totais do período.
