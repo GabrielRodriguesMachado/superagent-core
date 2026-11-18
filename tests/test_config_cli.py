@@ -37,11 +37,54 @@ def test_set(config_file, capsys, key, text, value):
     before = table.get(name)
     table[name] = value
     assert main(["config", "set", "--config", str(config_file), key, text]) == 0
-    assert json.loads(capsys.readouterr().out) == {"antes": before, "depois": value}
+    assert json.loads(capsys.readouterr().out) == {key: {"antes": before, "depois": value}}
     assert tomllib.loads(config_file.read_text()) == expected
     (backup,) = config_file.parent.glob("config.toml.*.bak")
     datetime.strptime(backup.name, "config.toml.%Y%m%dT%H%M%S.%fZ.bak")
     assert backup.read_bytes() == original
+
+
+def test_set_creates_review_section(config_file, capsys):
+    original = config_file.read_bytes()
+    expected = tomllib.loads(original.decode())
+    assert "review" not in expected
+    expected["review"] = {"provider": "codex", "model": "meu-modelo"}
+    args = ["config", "set", "--config", str(config_file)]
+    assert main([*args, "review.provider", "codex", "review.model", "meu-modelo"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "review.provider": {"antes": None, "depois": "codex"},
+        "review.model": {"antes": None, "depois": "meu-modelo"},
+    }
+    assert tomllib.loads(config_file.read_text()) == expected
+    (backup,) = config_file.parent.glob("config.toml.*.bak")
+    datetime.strptime(backup.name, "config.toml.%Y%m%dT%H%M%S.%fZ.bak")
+    assert backup.read_bytes() == original
+
+
+def test_set_batch_refuses_invalid_pair(config_file, capsys):
+    original = config_file.read_bytes()
+    files = set(config_file.parent.iterdir())
+    args = ["config", "set", "--config", str(config_file)]
+    assert main([*args, "bb.model", "novo-modelo", "github.ci_fix_attempts", "x"]) == 1
+    assert "Valor inválido para github.ci_fix_attempts." in capsys.readouterr().err
+    assert config_file.read_bytes() == original
+    assert set(config_file.parent.iterdir()) == files
+
+
+@pytest.mark.parametrize(
+    "arguments,message",
+    [
+        (["bb.model", "novo-modelo", "github.ci_fix_attempts"], "pares CHAVE VALOR"),
+        (["bb.model", "novo-modelo", "bb.model", "outro-modelo"], "mesma chave"),
+    ],
+)
+def test_set_refuses_invalid_arguments(config_file, capsys, arguments, message):
+    original = config_file.read_bytes()
+    files = set(config_file.parent.iterdir())
+    assert main(["config", "set", "--config", str(config_file), *arguments]) == 1
+    assert message in capsys.readouterr().err
+    assert config_file.read_bytes() == original
+    assert set(config_file.parent.iterdir()) == files
 
 
 def test_unset(config_file, capsys):

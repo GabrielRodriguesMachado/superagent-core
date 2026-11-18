@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,37 +66,41 @@ def add_commands(commands):
                     command.add_argument("--project", required=True)
         else:
             parser.add_argument("--config", type=Path, required=True)
-            if action in ("set", "unset"):
-                parser.add_argument("key")
             if action == "set":
-                parser.add_argument("value")
+                parser.add_argument("key", nargs="?", metavar="CHAVE")
+                parser.add_argument(
+                    "values", nargs="*", metavar="ARG", help="Valor da chave e pares CHAVE VALOR adicionais"
+                )
+            if action == "unset":
+                parser.add_argument("key")
 
 
-def edit_scalar(data, args):
-    if args.key in ("agent_login", "repository"):
-        raise SuperagentError(f"{args.key} não pode ser alterada pelo CLI.")
-    machine = re.fullmatch(r"machines\.(.+)\.(network|permission_mode)", args.key, re.DOTALL)
-    path = ("machines", *machine.groups()) if machine else args.key.split(".")
-    key = "machines.*." + path[-1] if machine else args.key
-    if key not in SCALAR_TYPES and not (args.action == "unset" and key in OPTIONAL):
-        raise SuperagentError(f"Chave desconhecida ou não editável: {args.key}.")
-    if args.action == "unset" and key not in OPTIONAL:
-        raise SuperagentError(f"A chave {args.key} é obrigatória.")
+def edit_scalar(data, key, text=None):
+    if key in ("agent_login", "repository"):
+        raise SuperagentError(f"{key} não pode ser alterada pelo CLI.")
+    machine = re.fullmatch(r"machines\.(.+)\.(network|permission_mode)", key, re.DOTALL)
+    path = ("machines", *machine.groups()) if machine else key.split(".")
+    scalar = "machines.*." + path[-1] if machine else key
+    unsetting = text is None
+    if scalar not in SCALAR_TYPES and not (unsetting and scalar in OPTIONAL):
+        raise SuperagentError(f"Chave desconhecida ou não editável: {key}.")
+    if unsetting and scalar not in OPTIONAL:
+        raise SuperagentError(f"A chave {key} é obrigatória.")
     table = data
     for part in path[:-1]:
-        if part not in table and args.action == "unset":
+        if part not in table and unsetting:
             return None, None
         table = table.setdefault(part, {})
     name = path[-1]
     before = table.get(name)
-    if args.action == "unset":
+    if unsetting:
         table.pop(name, None)
         return before, None
-    kind = SCALAR_TYPES[key]
+    kind = SCALAR_TYPES[scalar]
     try:
-        value = {"true": True, "false": False}[args.value.lower()] if kind is bool else kind(args.value)
+        value = {"true": True, "false": False}[text.lower()] if kind is bool else kind(text)
     except (ValueError, KeyError):
-        raise SuperagentError(f"Valor inválido para {args.key}.") from None
+        raise SuperagentError(f"Valor inválido para {key}.") from None
     table[name] = value
     return before, value
 
@@ -138,27 +143,48 @@ def execute(args):
         Config.from_toml(data)
         print(json.dumps(data, ensure_ascii=False))
         return
+    if args.action == "set":
+        if args.key is None or len(args.values) % 2 == 0:
+            raise SuperagentError("Informe um ou mais pares CHAVE VALOR.")
+        keys = [args.key, *args.values[1::2]]
+        if len(set(keys)) != len(keys):
+            raise SuperagentError("A mesma chave foi informada mais de uma vez.")
 
     with ExitStack() as stack:
         data = read_toml(path)
         try:
-            if args.action in ("authors", "repositories"):
-                before, after = edit_list(data, args)
+            if args.action == "set":
+                result = {}
+                for key, value in zip(keys, args.values[::2], strict=True):
+                    before, after = edit_scalar(data, key, value)
+                    result[key] = {"antes": before, "depois": after}
+                changes = result.values()
             else:
-                before, after = edit_scalar(data, args)
+                if args.action == "unset":
+                    before, after = edit_scalar(data, args.key)
+                else:
+                    before, after = edit_list(data, args)
+                result = {"antes": before, "depois": after}
+                changes = (result,)
         except (KeyError, TypeError, AttributeError):
             raise SuperagentError(INVALID_CONFIG) from None
-        if type(before) is type(after) and before == after:
+        if all(
+            type(change["antes"]) is type(change["depois"]) and change["antes"] == change["depois"]
+            for change in changes
+        ):
             Config.from_toml(data)
-            print("Nada mudou.")
-            return
-        with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-            candidate = Path(file.name)
-            stack.callback(candidate.unlink, missing_ok=True)
-            tomli_w.dump(data, file)
-        Config.load(candidate)
-        shutil.copymode(path, candidate)
-        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-        os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
-        os.replace(candidate, path)
-    print(json.dumps({"antes": before, "depois": after}, ensure_ascii=False, default=str))
+            if args.action != "set":
+                print("Nada mudou.")
+                return
+            print("Nada mudou.", file=sys.stderr)
+        else:
+            with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+                candidate = Path(file.name)
+                stack.callback(candidate.unlink, missing_ok=True)
+                tomli_w.dump(data, file)
+            Config.load(candidate)
+            shutil.copymode(path, candidate)
+            timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+            os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
+            os.replace(candidate, path)
+    print(json.dumps(result, ensure_ascii=False, default=str))

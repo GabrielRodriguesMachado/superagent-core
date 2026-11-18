@@ -39,10 +39,19 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 Use `config authors` para os autores e `config repositories` para os repositórios adicionais.
 O CLI recusa mudanças em `agent_login` e `repository`. Cada operação deve produzir um TOML válido, inclusive nas tabelas com chaves obrigatórias.
 
+Passe um ou mais pares `CHAVE VALOR` ao `config set`. Para ligar `[review]` em um comando, informe o provedor e o modelo:
+
+```sh
+config set --config /data/config.toml review.provider codex review.model meu-modelo
+```
+
+`set` reúne todos os pares em um candidato e valida o resultado uma vez. Se uma chave se repetir ou algum par for recusado, o comando retorna 1.
+Se todos os valores forem iguais aos atuais, o comando dispensa a gravação.
+
 O comando valida o arquivo temporário antes de guardar a versão anterior ao lado do original.
-A cópia leva o nome do arquivo, a data e a hora UTC, e a extensão `.bak`.
+Por gravação, o comando cria uma cópia com o nome do arquivo, a data e a hora UTC, e a extensão `.bak`.
 Em seguida, o comando substitui o original de forma atômica. A regravação pode remover comentários do TOML.
-Se a validação falhar, o original fica intacto e o comando não cria cópia.
+Se algum argumento, par ou candidato for recusado, o original fica intacto e o comando não cria cópia.
 Os segredos ficam exclusivamente nas variáveis de ambiente.
 
 ### Repositórios

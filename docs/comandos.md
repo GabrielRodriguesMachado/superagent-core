@@ -36,7 +36,7 @@ No contêiner, use um dos subcomandos abaixo após `python -m superagent.cli`:
 ```sh
 config show --config ARQUIVO
 config check --config ARQUIVO
-config set --config ARQUIVO CHAVE VALOR
+config set --config ARQUIVO CHAVE VALOR [CHAVE VALOR ...]
 config unset --config ARQUIVO CHAVE
 config authors add LOGIN --config ARQUIVO
 config authors remove LOGIN --config ARQUIVO
@@ -46,10 +46,20 @@ config repositories remove DONO/NOME --config ARQUIVO
 
 `show` confere o arquivo e imprime suas chaves e valores em JSON. `check` retorna 0 se o arquivo for válido.
 Se a configuração for inválida, o comando retorna 1 e indica as chaves a conferir.
-`set` interpreta o valor conforme o tipo da chave. `unset` remove uma chave opcional.
+`set` interpreta cada valor conforme o tipo da chave. `unset` remove uma chave opcional.
 Por exemplo, `config set --config /data/config.toml bb.model novo-modelo` grava o modelo. O laço usa esse valor nos spawns a partir da releitura.
 
-Uma alteração imprime os valores `antes` e `depois` em JSON.
+Para ligar a revisão automática, informe as duas chaves obrigatórias de `[review]` no mesmo comando:
+
+```sh
+config set --config /data/config.toml review.provider codex review.model meu-modelo
+```
+
+Em caso de sucesso, `set` imprime um objeto JSON com uma entrada por chave, cada uma com `antes` e `depois`.
+Se todos os valores forem iguais aos atuais, o comando informa `Nada mudou.` em stderr e dispensa a gravação.
+Se faltar um valor ou uma chave se repetir, o comando retorna 1 e preserva o arquivo.
+Se o comando recusar um par ou o TOML final, também retorna 1 e preserva o arquivo.
+`unset`, `authors` e `repositories` imprimem `antes` e `depois` em JSON quando gravam uma alteração.
 As listas comparam nomes sem diferenciar maiúsculas. Acrescentar uma entrada existente ou remover uma ausente informa `Nada mudou.` e retorna 0.
 O repositório principal não pode ser removido.
 Consulte as [chaves editáveis e as regras de gravação](configuracao.md#edição-pelo-cli).
