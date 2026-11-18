@@ -524,6 +524,7 @@ def test_run_without_backup_or_database_creates_no_directory_or_backup_log(
     directory = tmp_path / 'backups'
     before = set(tmp_path.iterdir())
     monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    monkeypatch.setattr(cli.reactions, 'send_pending', lambda *args, **kwargs: None)
     for step in ('ingest', 'sync', 'dispatch'):
         monkeypatch.setattr(cli, step, lambda *_: {})
     assert cli.run(config_file, database, 60, backup_dir=directory if enabled else None) == 0
