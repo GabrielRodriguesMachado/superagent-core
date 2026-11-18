@@ -395,6 +395,12 @@ def test_result_validation_and_read_only_cli(
         'error': reading['error'],
     }
     assert database.read_bytes() == before
+    if valid:
+        with connect(database) as db:
+            assert db.execute("UPDATE effects SET state = 'rejected' WHERE kind = 'issue'").rowcount == 1
+        assert cli.main(['portraits', '--id', eid]) == 0
+        result['candidates'][0]['outcome'] = 'failed'
+        assert json.loads(capsys.readouterr().out)['result'] == result
     assert cli.main(['config', 'unset', '--config', str(config_file), 'portrait']) == 0
     assert Config.load(config_file).portrait is None
 
@@ -476,8 +482,8 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
     assert [(item['outcome'], item['issue_url']) for item in detail['result']['candidates']] == [
         ('open', 'https://github.com/owner/project/issues/1000'),
         ('open', 'https://github.com/owner/project/issues/1001'),
-        ('skipped', None),
-        ('skipped', None),
+        (None, None),
+        (None, None),
         ('open', 'https://github.com/owner/project/issues/1002'),
     ]
 
@@ -637,7 +643,7 @@ def test_portrait_without_candidates_opens_report_without_task(database, enabled
     with pytest.raises(Crash):
         dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
     (report,) = fake_github.issues['owner/project']
-    assert report['title'] == f'Retrato de {(CYCLE - 2 * MINUTE).isoformat()} a {CYCLE.isoformat()}'
+    assert report['title'] == 'Retrato de 2026-01-01 a 2026-01-02: nenhuma mudança proposta'
     assert report['body'].startswith(f'Resumo\n\nO retrato {portrait_id} não propõe mudanças.')
     fake_github.failures['GET', '/issues/comments'] = httpx.Response(
         200, json=[comment(issue_url=report['url'], body='@robot leia este relato.')]
@@ -691,6 +697,8 @@ def test_portrait_issue_migration_preserves_data_without_retroactive_publication
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert {table: rows(database, table) for table in before} == before
+    legacy = portrait.read(database, portrait_id='legacy')
+    assert legacy['result']['candidates'][0]['outcome'] is None
     dispatch(enabled, database, clock=lambda: CYCLE)
     assert rows(database, 'portrait_items') == []
     assert all(effect['kind'] != 'issue' for effect in rows(database, 'effects'))

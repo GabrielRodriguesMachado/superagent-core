@@ -62,14 +62,17 @@ Somente novas conclusões reservam publicações.
 
 O núcleo usa a conta do agente para abrir uma issue por candidato `rule`, `fix` ou `eval_case` no repositório de destino.
 O corpo traz, nesta ordem, a evidência com links, o alvo e a proposta, a medida e a origem. Fechar o PR sem merge recusa a proposta.
-Os tipos `lesson` e `config` ficam no retrato. Se o repositório do candidato estiver fora da configuração, o núcleo marca `skipped`.
-Se a lista estiver vazia, o núcleo abre uma issue de relato no repositório do retrato. O relato traz o período no título e o resumo no corpo, indica a ausência de proposta e fica sem tarefa.
+Se o destino de um candidato `rule`, `fix` ou `eval_case` estiver fora da configuração, o núcleo marca `skipped`.
+Os candidatos `lesson` e `config` ficam no retrato com desfecho nulo. Candidatos de retratos concluídos antes da publicação de propostas também têm desfecho nulo.
+Se a lista estiver vazia, o núcleo abre uma issue de relato no repositório do retrato.
+O título é `Retrato de AAAA-MM-DD a AAAA-MM-DD: nenhuma mudança proposta`, com datas em UTC. O corpo contém o resumo. O relato fica sem tarefa.
 
 Cada publicação usa um efeito `issue` com chave única por retrato e candidato ou relato. Após envio incerto, o despacho procura o marcador no GitHub para reconciliar o efeito.
 Ao confirmar uma issue de proposta, o núcleo registra o corpo como pedido de origem. O despacho cria uma tarefa com `approval = 'at_pr'` e guarda o vínculo com o candidato.
 A issue confirmada recebe a exceção ao filtro `self`. Pessoas autorizadas podem escrever na issue e no PR. A decisão de merge cabe à pessoa.
 
 O candidato fica `open` após o recibo, `merged` quando a tarefa encerra com merge e `refused` quando encerra sem merge.
+Se o efeito `issue` terminar em `rejected`, o desfecho fica `failed`.
 Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR, em ordem do mais recente ao mais antigo. Cada texto tem até 300 caracteres.
 Se a leitura falhar, o próximo retrato inclui o desfecho da recusa e os comentários que o núcleo já guardou.
 Em `metrics`, `tasks.portrait` reúne as tarefas desta origem. `tasks.total` e `tasks.by_worker` excluem esse grupo.

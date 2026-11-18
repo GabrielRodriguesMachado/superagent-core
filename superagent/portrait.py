@@ -261,6 +261,8 @@ def record_candidates(db, reading, result, config):
     source = reading['repository']
     if not result['candidates']:
         period = json.loads(reading['request_data'])['period']
+        since = utc_datetime(period['since']).date()
+        until = utc_datetime(period['until']).date()
         effect_id = publication.enqueue(
             db,
             None,
@@ -268,7 +270,7 @@ def record_candidates(db, reading, result, config):
             f'portrait:{portrait_id}:report',
             {
                 'repository': source,
-                'title': f"Retrato de {period['since']} a {period['until']}",
+                'title': f'Retrato de {since} a {until}: nenhuma mudança proposta',
                 'body': f"{result['summary']}\n\nO retrato {portrait_id} não propõe mudanças.",
             },
         )
@@ -374,7 +376,8 @@ def candidates(db, portrait_id, result):
     stored = {
         row['position']: row
         for row in db.execute(
-            """SELECT position, issue_effect_id, effects.receipt, tasks.closed_reason, tasks.closed_at, refused_comments
+            """SELECT position, issue_effect_id, effects.state AS issue_state, effects.receipt,
+                      tasks.closed_reason, tasks.closed_at, refused_comments
                FROM portrait_items LEFT JOIN effects ON effects.id = issue_effect_id
                LEFT JOIN tasks ON tasks.id = portrait_items.task_id WHERE portrait_id = ?""",
             (portrait_id,),
@@ -383,12 +386,15 @@ def candidates(db, portrait_id, result):
     enriched = []
     for position, candidate in enumerate(result['candidates']):
         row = stored.get(position)
-        outcome = 'skipped'
+        outcome = None
         issue = None
         comments = []
-        if row and row['issue_effect_id']:
-            outcome = None
-            if row['receipt']:
+        if row and candidate['type'] in ISSUE_TYPES:
+            if row['issue_effect_id'] is None:
+                outcome = 'skipped'
+            elif row['issue_state'] == 'rejected':
+                outcome = 'failed'
+            elif row['receipt']:
                 issue = json.loads(row['receipt'])['html_url']
                 outcome = 'open'
             if row['closed_at']:
