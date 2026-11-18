@@ -134,6 +134,8 @@ O commit de resposta não recebe outra revisão sozinho: um autor permitido pode
 
 ## Configuração
 
+Para criar `[review]` pelo CLI, passe `review.provider` e `review.model` no [mesmo comando](../configuracao.md#edição-pelo-cli).
+
 ```toml
 [review]
 provider = "codex"
