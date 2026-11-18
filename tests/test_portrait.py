@@ -553,7 +553,7 @@ def test_portrait_sends_router_clues_for_its_period(
     router_config,
     saved_router_decision,
 ):
-    mark = {'expected': ['start_task', 'ask'], 'note': 'A equipe pode atender ao pedido.'}
+    mark = {'expected': ['start_task', 'ask'], 'note': 'á' * 300 + 'Trecho excedente.'}
     saved_router_decision('marked', 11, is_pr=True, body='á' * 1001, mark=mark)
     saved_router_decision('old-ignore', 12, when=CYCLE - 3 * MINUTE)
     saved_router_decision('requeued', 12)
@@ -567,6 +567,13 @@ def test_portrait_sends_router_clues_for_its_period(
     saved_router_decision('already-proposed', 16, mark=mark)
     saved_router_decision('other-repository', 17, mark=mark, repository='acme/other')
     saved_router_decision('outside-period', 18, mark=mark, when=CYCLE - 2 * DAY)
+    for index in range(17):
+        saved_router_decision(
+            f'additional-{index}',
+            20 + index,
+            when=CYCLE - timedelta(seconds=100 + index),
+            mark={'expected': ['ask']},
+        )
     seed_completed_portrait(database, 'old')
     for index in range(5):
         seed_completed_portrait(database, f'recent-{index}')
@@ -592,13 +599,15 @@ def test_portrait_sends_router_clues_for_its_period(
         )
     assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
 
-    clues = {clue['id']: clue for clue in sent_data(fake_bb)['router_clues']}
+    sent_clues = sent_data(fake_bb)['router_clues']
+    assert len(sent_clues) == 20
+    clues = {clue['id']: clue for clue in sent_clues}
     assert {decision: clue['clues'] for decision, clue in clues.items()} == {
         'marked': ['marked'],
         'requeued': ['requeued'],
         'repeated': ['repeated'],
         'closed-unmerged': ['closed_unmerged'],
-    }
+    } | {f'additional-{index}': ['marked'] for index in range(16)}
     assert clues['marked'] == {
         'id': 'marked',
         'url': 'https://github.com/owner/project/pull/11',
@@ -608,6 +617,7 @@ def test_portrait_sends_router_clues_for_its_period(
         'reason': 'Motivo do router.',
         'clues': ['marked'],
         **mark,
+        'note': 'á' * 300,
     }
     assert 'expected' not in clues['requeued'] and 'note' not in clues['requeued']
     prompt = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):')[0]

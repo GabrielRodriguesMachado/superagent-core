@@ -142,7 +142,7 @@ def router_clues(db, repository, since, until):
                    AND json_extract(candidate.value, '$.type') = 'eval_case'
                    AND json_extract(candidate.value, '$.target') = decision.id
              )
-           ORDER BY decision.rowid DESC""",
+           ORDER BY decision.created_at DESC, decision.rowid DESC""",
         (repository, since.isoformat(), until.isoformat(), repository),
     )
     clues = []
@@ -152,6 +152,8 @@ def router_clues(db, repository, since, until):
         tags.extend(tag for tag in ('requeued', 'repeated', 'closed_unmerged') if row[tag])
         if not tags:
             continue
+        if note := mark.get('note'):
+            mark['note'] = note[:300]
         context = json.loads(row['context'])
         last_pending = context['pending_event_ids'][-1]
         request = next(event for event in reversed(context['events']) if event['identity'] == last_pending)
@@ -169,6 +171,8 @@ def router_clues(db, repository, since, until):
                 **mark,
             }
         )
+        if len(clues) == 20:
+            break
     return clues
 
 

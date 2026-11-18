@@ -62,7 +62,7 @@ Somente novas conclusões reservam publicações.
 
 ### Casos de avaliação da triagem
 
-`router_clues` inclui decisões do repositório no período com contexto guardado e pelo menos uma pista:
+`router_clues` inclui até 20 decisões do repositório no período. O núcleo seleciona as mais recentes com contexto guardado e pelo menos uma pista.
 
 - `marked` indica uma marca gravada por [`router-error`](triagem.md#marcar-um-erro-do-router).
 - `requeued` indica que alguém devolveu à triagem eventos da decisão.
@@ -70,7 +70,7 @@ Somente novas conclusões reservam publicações.
 - `closed_unmerged` indica que a tarefa iniciada pela decisão encerrou sem merge.
 
 Cada item traz identificador, link, título, pedido de até 1.000 caracteres, ação, motivo e pistas.
-Se houver marca, o item inclui as ações esperadas e a nota, quando informada.
+Se houver marca, o item inclui as ações esperadas. Se houver nota, o item inclui seus primeiros 300 caracteres.
 Se um retrato anterior já registrou um candidato `eval_case` para a decisão, a decisão fica fora das pistas.
 O campo `proposal` traz um texto com um objeto JSON com `acceptable` e `note`. A lista contém as ações aceitas, e a nota explica o caso.
 Se `evals/triagem/cases.jsonl` existir na worktree, a thread pode propor o caso. Se `closed_unmerged` for a única pista, a thread cita outra evidência nos dados.
