@@ -8,7 +8,7 @@ from .config import SuperagentError
 from .github import RateLimited
 from .worker_summary import FINAL_TEXT_LIMIT, bounded_text
 
-KINDS = ("comment", "push", "pr")
+KINDS = ("comment", "push", "pr", "issue")
 
 
 def read_payload(config, section):
@@ -368,6 +368,17 @@ def marker(effect):
 
 
 def find_receipt(api, effect):
+    if effect["kind"] == "issue":
+        receipt = api.find_issue_receipt(marker(effect))
+        if (
+            receipt is None
+            and api.db.execute(
+                "SELECT 1 FROM portrait_items WHERE issue_effect_id = ? AND conversation_url IS NOT NULL",
+                (effect["id"],),
+            ).fetchone()
+        ):
+            raise SuperagentError("Issue do efeito já observada, mas seu marcador não consta na consulta.")
+        return receipt
     payload = json.loads(effect["payload"])
     if effect["kind"] == "comment":
         if 'conversation_url' in payload:
@@ -383,6 +394,13 @@ def find_receipt(api, effect):
 
 def send(db, api, effect):
     payload = json.loads(effect["payload"])
+    if effect["kind"] == "issue":
+        if effect["retry_requested_at"] and (receipt := find_receipt(api, effect)):
+            return receipt
+        item, _ = api.request(
+            "POST", "/issues", body={"title": payload["title"], "body": payload["body"] + "\n\n" + marker(effect)}
+        )
+        return api.issue_receipt(item)
     if effect["kind"] == "push":
         # HEAD é mutável entre a preparação e o envio; não publique outro commit como recibo deste efeito.
         if bb.head_commit(payload["environment"]) != payload["commit"]:

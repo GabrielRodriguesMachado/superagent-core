@@ -294,6 +294,7 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
     other_total = expected_group(1, (0, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (0, None, 1, 0))
     assert other['tasks'] == {
         'total': other_total,
+        'portrait': expected_group(0, (None, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (None, None, None, None)),
         'by_worker': [{'provider': 'claude-code', 'model': 'model-two', 'reasoning_level': None, **other_total}],
     }
     assert {k: v for k, v in other['health']['watchdog_by_reason'].items() if any(v.values())} == {
@@ -335,6 +336,7 @@ def test_metrics_empty_period_has_zero_counts_and_null_measures(pending_task, co
     assert result['volume'] == {'created': 0, 'closed': {'merged': 0, 'closed': 0}}
     assert result['tasks'] == {
         'total': expected_group(0, (None, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (None, None, None, None)),
+        'portrait': expected_group(0, (None, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (None, None, None, None)),
         'by_worker': [],
     }
     assert result['health']['watchdog_by_reason'] == dict.fromkeys(
@@ -342,7 +344,7 @@ def test_metrics_empty_period_has_zero_counts_and_null_measures(pending_task, co
         {'occurrences': 0, 'warnings': 0},
     )
     assert result['health']['effects_by_state_and_kind'] == {
-        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction'), 0)
+        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue'), 0)
         for state in ('uncertain', 'rejected')
     }
     assert result['router'] == {

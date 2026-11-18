@@ -158,13 +158,17 @@ def check_response(response: httpx.Response, now: datetime, accepted=(200,)):
         raise SuperagentError(f"GitHub HTTP {response.status_code}: consulta não concluída.")
 
 
-def fetch_list(client, endpoint, params, clock, *, key=None):
+def fetch_list(client, endpoint, params, clock, *, key=None, repository_pages=False):
     items = []
-    url = httpx.URL(endpoint, params=params)
+    expected = httpx.URL(endpoint)
+    url = expected.copy_merge_params(params)
+    alias = r"/repositories/[0-9]+/" + re.escape(expected.path.split("/", 4)[-1])
     while url:
         # Link é entrada externa e não pode encaminhar a credencial a outro destino.
         parsed = httpx.URL(url)
-        if parsed.copy_with(query=None) != httpx.URL(endpoint):
+        if repository_pages and re.fullmatch(alias, parsed.path):
+            parsed = parsed.copy_with(path=expected.path)
+        if parsed.copy_with(query=None) != expected:
             raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
         response = client.get(parsed, timeout=30, follow_redirects=False)
         check_response(response, clock())
@@ -709,6 +713,93 @@ class PublicationAPI:
         if not isinstance(items, list):
             raise SuperagentError("Lista de PRs do GitHub inválida.")
         return self.receipt(items[0], "number") if items else None
+
+    def issue_receipt(self, item):
+        receipt = self.receipt(item, "number")
+        url = item.get("url")
+        expected = f"{self.endpoint}/issues/{receipt['number']}"
+        if type(receipt["number"]) is not int or not isinstance(url, str) or url.casefold() != expected.casefold():
+            raise SuperagentError("Recibo de issue inválido.")
+        user = item.get("user")
+        author = user.get("login") if isinstance(user, dict) else None
+        if isinstance(author, str) and author.casefold() != self.config.agent_login.casefold():
+            raise SuperagentError("A issue não pertence à conta configurada do agente.")
+        created_at = item.get("created_at")
+        try:
+            created_at = datetime.fromisoformat(created_at)
+            if created_at.tzinfo is None:
+                created_at = None
+        except (TypeError, ValueError):
+            created_at = None
+        return receipt | {
+            "url": url,
+            "id": item.get("id") if type(item.get("id")) is int else None,
+            "created_at": created_at.isoformat() if created_at else None,
+            "author": self.config.agent_login,
+        }
+
+    def find_issue_receipt(self, marker):
+        login = self.config.agent_login
+        with self.client() as client:
+            for item in fetch_list(
+                client,
+                self.endpoint + "/issues",
+                {"state": "all", "creator": login, "per_page": 100},
+                self.clock,
+                repository_pages=True,
+            ):
+                if (
+                    isinstance(item, dict)
+                    and "pull_request" not in item
+                    and isinstance(item.get("user"), dict)
+                    and isinstance(item["user"].get("login"), str)
+                    and item["user"]["login"].casefold() == login.casefold()
+                    and isinstance(item.get("body"), str)
+                    and item["body"].endswith(marker)
+                ):
+                    return self.issue_receipt(item)
+        return None
+
+    def refusal_comments(self, issue_number, pr_number, closed_at):
+        cutoff = datetime.fromisoformat(closed_at)
+        sources = [(f"/issues/{issue_number}/comments", "created_at")]
+        if pr_number is not None:
+            sources.extend(
+                [
+                    (f"/issues/{pr_number}/comments", "created_at"),
+                    (f"/pulls/{pr_number}/comments", "created_at"),
+                    (f"/pulls/{pr_number}/reviews", "submitted_at"),
+                ]
+            )
+        comments = []
+        with self.client() as client:
+            for suffix, timestamp in sources:
+                for item in fetch_list(
+                    client, self.endpoint + suffix, {"per_page": 100}, self.clock, repository_pages=True
+                ):
+                    if not isinstance(item, dict) or not isinstance(item.get("user"), dict):
+                        continue
+                    user = item["user"]
+                    login, body, when = user.get("login"), item.get("body"), item.get(timestamp)
+                    if (
+                        user.get("type") not in (None, "User")
+                        or not isinstance(login, str)
+                        or not login
+                        or login.casefold() == self.config.agent_login.casefold()
+                        or login.casefold().endswith("[bot]")
+                        or not isinstance(body, str)
+                        or not body.strip()
+                        or not isinstance(when, str)
+                    ):
+                        continue
+                    try:
+                        when = datetime.fromisoformat(when)
+                    except ValueError:
+                        continue
+                    if when.tzinfo is not None and when <= cutoff:
+                        comments.append((when, body[:300]))
+        comments.sort(key=lambda comment: comment[0], reverse=True)
+        return [body for _, body in comments[:3]]
 
     def comment_receipt(self, payload, marker):
         suffix = f"/issues/{payload['number']}/comments"

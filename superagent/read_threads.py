@@ -285,7 +285,7 @@ def comment(reading, model, result, error, heading):
     return introduction + '\n\n'.join(parts)
 
 
-def finish(db, reading, *, result=None, error=None, deliver_findings=False):
+def finish(db, reading, config, *, result=None, error=None):
     with db:
         changed = db.execute(
             '''UPDATE read_threads SET state = ?, result = ?, error = ?, stop_pending = (thread_id IS NOT NULL AND ? IS NOT NULL)
@@ -298,6 +298,8 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
                 reading['effect_id'],
             ),
         ).rowcount
+        if changed and reading['type'] == 'portrait' and not error:
+            portrait.record_candidates(db, reading, result, config)
         if changed and reading['type'] == 'notes':
             db.execute(
                 '''UPDATE memory_requests SET state = ?, result = ?, error = ? WHERE effect_id = ?''',
@@ -308,7 +310,7 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
             model = json.loads(reading['payload'])['model']
             suffix = f":{reading['effect_id']}" if reading['requester'] else ''
             heading = 'Revisão automática em modo sombra. O worker não recebeu os achados.'
-            if reading['task_id'] is not None and not error and deliver_findings:
+            if reading['task_id'] is not None and not error and config.review and config.review.deliver_findings:
                 findings = [f for f in result['findings'] if f['class'] in ('bug', 'missing_test', 'unnecessary_code')]
                 heading = 'Revisão automática. Nenhum achado exige resposta do worker.'
                 if findings:
@@ -346,17 +348,18 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
         return ('failed' if error else 'completed') if changed else None
 
 
-def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
+def collect(db, reading, config, now):
+    kind = reading['type']
     if kind not in ('review', 'notes', 'portrait'):
         raise SuperagentError('Tipo de thread de leitura desconhecido.')
     if reading['state'] == 'failed':
         stop(db, reading)
         return
-    deadline = datetime.fromisoformat(reading['dispatched_at']) + timedelta(minutes=stale_minutes)
+    deadline = datetime.fromisoformat(reading['dispatched_at']) + timedelta(minutes=config.stale_minutes)
     thread_id = reading['thread_id']
     if thread_id is None:
         if now >= deadline:
-            return finish(db, reading, error='Prazo da revisão vencido; disparo sem recibo.')
+            return finish(db, reading, config, error='Prazo da revisão vencido; disparo sem recibo.')
         return
     thread = bb.show_thread(thread_id)['thread']
     interactions = bb.pending_interactions(thread_id)
@@ -380,6 +383,7 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                 return finish(
                     db,
                     reading,
+                    config,
                     result=final[:2000]
                     if final is not None and notes.memory_request(db, reading['effect_id']) is not None
                     else None,
@@ -396,7 +400,7 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
         if result is None and error is None and now >= deadline:
             error = 'Prazo da revisão vencido.'
     if result is not None or error is not None:
-        return finish(db, reading, result=result, error=error, deliver_findings=deliver_findings)
+        return finish(db, reading, config, result=result, error=error)
 
 
 def stop(db, reading):
@@ -462,14 +466,7 @@ def dispatch(db, config, api, clock, failures):
         totals = counts[kind]
         try:
             if reading['state'] in ('running', 'failed'):
-                outcome = collect(
-                    db,
-                    reading,
-                    reading['type'],
-                    config.stale_minutes,
-                    clock(),
-                    deliver_findings=config.review is not None and config.review.deliver_findings,
-                )
+                outcome = collect(db, reading, config, clock())
                 if outcome:
                     totals[outcome] += 1
                 if outcome == 'failed' and reading['thread_id'] is not None:
@@ -516,7 +513,7 @@ def dispatch(db, config, api, clock, failures):
                     else:
                         request = portrait.prompt(reading)
                 except SuperagentError as failure:
-                    if finish(db, reading, error=str(failure)):
+                    if finish(db, reading, config, error=str(failure)):
                         totals['failed'] += 1
                     continue
                 base_branch = base
@@ -533,7 +530,7 @@ def dispatch(db, config, api, clock, failures):
                     base = pr.get('base') if isinstance(pr, dict) else None
                     base = base.get('ref') if isinstance(base, dict) else None
                     if not isinstance(base, str) or not re.fullmatch('[A-Za-z0-9._/-]+', base):
-                        if finish(db, reading, error='Referência base do PR inválida.'):
+                        if finish(db, reading, config, error='Referência base do PR inválida.'):
                             totals['failed'] += 1
                         continue
                     base = f'origin/{base}'
@@ -551,7 +548,7 @@ def dispatch(db, config, api, clock, failures):
                 try:
                     request = prompt(db, reading, config, base, marker, contract)
                 except SuperagentError as failure:
-                    if finish(db, reading, error=str(failure)):
+                    if finish(db, reading, config, error=str(failure)):
                         totals['failed'] += 1
                     continue
                 title = f"Review PR #{reading['pr_number']} · {reading['effect_id']}"

@@ -143,7 +143,7 @@ def health(db, repository):
     ):
         watchdog_by_reason[reason] = {'occurrences': occurrences, 'warnings': warnings}
     effects = {
-        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction'), 0)
+        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue'), 0)
         for state in ('uncertain', 'rejected')
     }
     for state, kind, count in db.execute(
@@ -220,23 +220,29 @@ def repository_metrics(db, config, repository, since, until):
     closed = {'merged': 0, 'closed': 0}
     cases = []
     workers = defaultdict(list)
+    portrait_tasks = []
     agent_login = config.agent_login.casefold()
     for task in db.execute(
         """SELECT tasks.id, tasks.conversation_url, pr_number, created_at, closed_at, closed_reason,
-                  worker_provider, worker_model, worker_reasoning_level,
+                  worker_provider, worker_model, worker_reasoning_level, portrait_items.task_id AS portrait_task,
                   (SELECT COUNT(*) FROM plan_revisions WHERE task_id = tasks.id) AS plan_revisions
            FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+           LEFT JOIN portrait_items ON portrait_items.task_id = tasks.id
            WHERE lower(repository) = ? AND in_period(closed_at) ORDER BY tasks.rowid""",
         (repository,),
     ):
         closed['merged' if task['closed_reason'] == 'merged' else 'closed'] += 1
         observations = task_observations(db, task, repository, agent_login)
+        if task['portrait_task']:
+            portrait_tasks.append(observations)
+            continue
         cases.append((task, observations))
         workers[task['worker_provider'], task['worker_model'], task['worker_reasoning_level']].append(observations)
     return {
         'volume': {'created': created, 'closed': closed},
         'tasks': {
             'total': summarize_tasks([observations for _, observations in cases]),
+            'portrait': summarize_tasks(portrait_tasks),
             'by_worker': [
                 {'provider': provider, 'model': model, 'reasoning_level': effort, **summarize_tasks(group)}
                 for (provider, model, effort), group in workers.items()

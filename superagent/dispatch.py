@@ -60,11 +60,16 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
                 continue
         with db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute(
-                """SELECT 1 FROM triggers WHERE identity = ? AND decision = 'candidate' AND task_id IS NULL
-                   AND NOT EXISTS (SELECT 1 FROM tasks WHERE conversation_url = ?)""",
-                (trigger["identity"], url),
-            ).fetchone():
+            origin = db.execute(
+                """SELECT portrait_items.issue_effect_id FROM triggers
+                   LEFT JOIN portrait_items ON portrait_items.conversation_url = triggers.conversation_url
+                   WHERE identity = ? AND decision = 'candidate' AND triggers.task_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM tasks WHERE conversation_url = ?)
+                   AND (portrait_items.issue_effect_id IS NULL OR (portrait_items.position >= 0
+                        AND triggers.kind = 'issue' AND lower(triggers.author) = ?))""",
+                (trigger["identity"], url, config.agent_login.casefold()),
+            ).fetchone()
+            if origin is None:
                 continue
             if reason:
                 db.execute(
@@ -111,11 +116,16 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
                     trigger["conversation_url"],
                     trigger["identity"],
                     now,
-                    config.approval,
+                    'at_pr' if origin['issue_effect_id'] else config.approval,
                     json.dumps(memory),
                     trigger["number"] if target else None,
                 ),
             )
+            if origin['issue_effect_id']:
+                db.execute(
+                    'UPDATE portrait_items SET task_id = ? WHERE issue_effect_id = ?',
+                    (task_id, origin['issue_effect_id']),
+                )
             effect_id = str(uuid4())
             db.execute(
                 """
@@ -265,6 +275,8 @@ def accept(db, effect, receipt):
             )
         if changed and effect["kind"] == "pr":
             db.execute("UPDATE tasks SET pr_number = ? WHERE id = ?", (receipt["number"], effect["task_id"]))
+        if changed and effect["kind"] == "issue":
+            portrait.admit_issue(db, effect, receipt)
         if changed and effect["kind"] in ("push", "pr"):
             payload = json.loads(effect["payload"])
             if "review" in payload:
@@ -302,7 +314,8 @@ def reconcile(db, project: str, api, *, readings=False):
         LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
         LEFT JOIN read_threads ON read_threads.effect_id = effects.id
         WHERE effects.state IN ('inflight', 'uncertain')
-        AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
+        AND lower(COALESCE(conversations.repository, read_threads.repository,
+                           CASE WHEN effects.kind = 'issue' THEN json_extract(effects.payload, '$.repository') END)) = ?
         AND (read_threads.type IS NOT 'portrait' OR ?)
         AND COALESCE(dedupe_key LIKE 'read:%', 0) = ? ORDER BY effects.rowid
     """,
@@ -653,8 +666,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         failures = []
-        created = create_tasks(db, config, api, failures=failures)
         reconcile(db, config.bb.project, api)
+        created = create_tasks(db, config, api, failures=failures)
         watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
         create_tells(db, config.ci_fix_attempts, config.repository)
         failures.extend(publication.create_deliveries(db, api))
@@ -662,9 +675,12 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             """
             SELECT effects.*, tasks.created_at AS task_created_at, tasks.thread_id, tasks.trigger_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
             FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
-            JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
+            LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
             LEFT JOIN triggers ON triggers.identity = tasks.trigger_id
-            WHERE lower(conversations.repository) = ? AND effects.state = 'pending' AND effects.kind != 'read_spawn' ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
+            WHERE lower(COALESCE(conversations.repository,
+                                 CASE WHEN effects.kind = 'issue' THEN json_extract(effects.payload, '$.repository') END)) = ?
+                AND effects.state = 'pending' AND effects.kind != 'read_spawn'
+            ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
         """,
             (config.repository.casefold(),),
         ).fetchall()
@@ -844,6 +860,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
                     accept(db, effect, thread_id)
         reconcile(db, config.bb.project, api, readings=True)
         notes.reserve(db, config, clock())
+        portrait.collect_refusals(db, api, failures)
         if config.portrait is not None:
             portrait.reserve(db, config, clock())
         readings = read_threads.dispatch(db, config, api, clock, failures)
@@ -855,7 +872,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
             LEFT JOIN tasks ON tasks.id = effects.task_id
             LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
             LEFT JOIN read_threads ON read_threads.effect_id = effects.id
-            WHERE lower(COALESCE(conversations.repository, read_threads.repository)) = ?
+            WHERE lower(COALESCE(conversations.repository, read_threads.repository,
+                                 CASE WHEN effects.kind = 'issue' THEN json_extract(effects.payload, '$.repository') END)) = ?
             GROUP BY effects.kind, effects.state
         """,
             (config.repository.casefold(),),
@@ -909,9 +927,12 @@ def retry_effect(
     try:
         effect = db.execute(
             """
-            SELECT effects.*, tasks.thread_id, conversations.repository FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
-            JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
-            WHERE effects.id = ?
+            SELECT effects.*, tasks.thread_id,
+                   COALESCE(conversations.repository,
+                            CASE WHEN effects.kind = 'issue' THEN json_extract(effects.payload, '$.repository') END) AS repository
+            FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
+            LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
+            WHERE effects.id = ? AND (conversations.url IS NOT NULL OR effects.kind = 'issue')
         """,
             (effect_id,),
         ).fetchone()
