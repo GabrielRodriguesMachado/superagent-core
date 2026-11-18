@@ -112,7 +112,11 @@ Em `metrics`, `tasks.portrait` reúne as tarefas dos candidatos do retrato e das
 Quando a tarefa de um candidato `rule`, `fix` ou `eval_case` encerra com merge, o núcleo registra uma mudança em teste no repositório do candidato.
 O registro usa o tipo, o título, a proposta e a medida do candidato. A mudança passa a valer no instante do encerramento da tarefa.
 Ao aplicar uma lição, o núcleo registra uma mudança em teste do tipo `lesson` para o repositório.
-O núcleo também registra as trocas observadas na [releitura da configuração](../configuracao.md#mudanças-observadas-na-releitura), com tipo `config` e medida nula.
+O núcleo guarda no banco os últimos valores das [chaves observadas da configuração](../configuracao.md#mudanças-observadas-na-releitura).
+Na primeira partida sem valores guardados, `run` só guarda os valores carregados.
+Na partida ou numa releitura válida, cada chave com valor diferente gera uma mudança `config` por repositório configurado, com medida nula.
+O registro usa o instante da partida ou da releitura. Se a gravação falhar, o núcleo adota a configuração válida e segue.
+Use [`changes add`](../comandos.md#changes-add) para registrar uma troca histórica com seu próprio instante. O comando só grava no banco.
 
 Na reserva, o núcleo inclui as mudanças em teste do repositório com pelo menos `every_closed_tasks` tarefas encerradas após a mudança e antes da reserva.
 Essa contagem inclui encerramentos com ou sem merge e tarefas originadas de candidatos. O gatilho da rodada segue a contagem descrita em [Reserva e período](#reserva-e-período).

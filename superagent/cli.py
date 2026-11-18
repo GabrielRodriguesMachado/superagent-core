@@ -49,6 +49,12 @@ def iso_datetime(value):
         raise argparse.ArgumentTypeError('Informe uma data ou data e hora ISO 8601.') from None
 
 
+def config_change_value(key, text):
+    if text == 'null' and (key in config_cli.OPTIONAL or key in ('review.provider', 'review.model', 'router.model')):
+        return None
+    return config_cli.scalar_value(key, text, config_cli.SCALAR_TYPES[key])
+
+
 def format_tasks(tasks, now):
     labels = {
         "thread_error": "thread em erro",
@@ -103,6 +109,7 @@ def run(
     backup_keep=7,
     clock=lambda: datetime.now(UTC),
 ) -> int:
+    startup_at = clock()
     version = file_version(config_path)
     config = Config.load(config_path)
     if config.policy == "router":
@@ -149,6 +156,13 @@ def run(
             outcome = {"error": str(error)}
         print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
 
+    def observe_config(config, instant, *, source):
+        try:
+            changes.record_config(database, config, instant, source=source)
+        except (SuperagentError, OSError, sqlite3.Error):
+            return {"error": "Falha ao gravar as mudanças da configuração."}
+        return {}
+
     reaction_pool = ThreadPoolExecutor(max_workers=1)
     reaction_jobs = {}
 
@@ -173,6 +187,14 @@ def run(
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
         while not stopped:
+            backup_step()
+            if startup_at is not None:
+                if outcome := observe_config(config, startup_at, source="na partida do núcleo"):
+                    print(
+                        json.dumps({"time": startup_at.isoformat(), "step": "config", **outcome}, ensure_ascii=False),
+                        flush=True,
+                    )
+                startup_at = None
             current = file_version(config_path)
             if current != version:
                 version = current
@@ -180,11 +202,9 @@ def run(
                     candidate = Config.load(config_path)
                     if candidate.policy == "router":
                         require_router_dependencies()
-                    outcome = {"result": "Configuração relida."}
-                    try:
-                        changes.record_reload(database, config, candidate, clock())
-                    except (OSError, sqlite3.Error):
-                        outcome["error"] = "Falha ao gravar as mudanças da configuração."
+                    outcome = {"result": "Configuração relida."} | observe_config(
+                        candidate, clock(), source="na releitura da configuração"
+                    )
                 except SuperagentError as error:
                     outcome = {"error": str(error)}
                 else:
@@ -196,7 +216,6 @@ def run(
                     json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
                     flush=True,
                 )
-            backup_step()
             if reconciliations:
                 wake.clear()
             for step, function, args in (
@@ -322,10 +341,15 @@ def main(argv=None) -> int:
     portrait_selection = portraits_parser.add_mutually_exclusive_group()
     portrait_selection.add_argument("--repository", help="Repositório configurado; por padrão, todos")
     portrait_selection.add_argument("--id", help="Identificador do retrato ou da investigação")
-    changes_parser = commands.add_parser("changes", help="Lista mudanças em teste e conferidas em JSON, só leitura")
+    changes_parser = commands.add_parser("changes", help="Lista ou registra mudanças em teste em JSON")
+    changes_parser.add_argument("changes_action", nargs="?", choices=("add",))
     changes_parser.add_argument("--config", **config_option)
     changes_parser.add_argument("--database", **database_option)
     changes_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
+    changes_parser.add_argument("--key", choices=changes.CONFIG_FIELDS)
+    changes_parser.add_argument("--before")
+    changes_parser.add_argument("--after")
+    changes_parser.add_argument("--at", type=iso_datetime)
     requeue_parser = commands.add_parser(
         "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
     )
@@ -388,6 +412,13 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.command == "portraits" and args.id is None and args.config is None:
         portraits_parser.error("Informe --config para listar os retratos e as investigações.")
+    if args.command == "changes":
+        add_options = (args.key, args.before, args.after, args.at)
+        if args.changes_action == "add":
+            if any(value is None for value in add_options):
+                changes_parser.error("changes add exige --key, --before, --after e --at.")
+        elif any(value is not None for value in add_options):
+            changes_parser.error("Use --key, --before, --after e --at com changes add.")
     if args.command == "version":
         print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
         return 0
@@ -447,7 +478,19 @@ def main(argv=None) -> int:
                     else (config.for_repository(args.repository).repository.casefold(),)
                 )
                 if args.command == "changes":
-                    result = changes.read(args.database, repositories)
+                    if args.changes_action == "add":
+                        if args.at > datetime.now(UTC):
+                            raise SuperagentError("--at não pode estar no futuro.")
+                        result = changes.add_config(
+                            args.database,
+                            repositories,
+                            args.key,
+                            config_change_value(args.key, args.before),
+                            config_change_value(args.key, args.after),
+                            args.at,
+                        )
+                    else:
+                        result = changes.read(args.database, repositories)
                 else:
                     result = portrait.read(args.database, repositories=repositories)
         elif args.command == "status":
