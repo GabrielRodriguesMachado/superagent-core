@@ -129,6 +129,14 @@ def run(
     def stopping():
         return stopped
 
+    def finished_reaction_errors(jobs):
+        errors = []
+        while jobs and jobs[0].done():
+            job = jobs.pop(0)
+            if not job.cancelled() and (error := job.exception()) is not None:
+                errors.append(type(error).__name__)
+        return errors
+
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         backup_step(before_migration=True)
@@ -174,12 +182,15 @@ def run(
                     if hasattr(error, "ingest_result"):
                         outcome["result"] = error.ingest_result
                 if step == "ingest" and not stopped and config.policy != "ignore":
-                    repo = args[0].repository
-                    job = reaction_jobs.get(repo)
-                    if job is not None and job.done():
-                        job.result()
-                    if job is None or job.running() or job.done():
-                        reaction_jobs[repo] = reaction_pool.submit(reactions.send_pending, *args, stopping=stopping)
+                    jobs = reaction_jobs.setdefault(args[0].repository, [])
+                    errors = finished_reaction_errors(jobs)
+                    if not jobs or jobs[-1].running() or jobs[-1].done():
+                        try:
+                            jobs.append(reaction_pool.submit(reactions.send_pending, *args, stopping=stopping))
+                        except Exception as error:
+                            errors.append(type(error).__name__)
+                    if errors:
+                        outcome.setdefault("result", {})["reactions_failed"] = errors
                 print(
                     json.dumps(
                         {"time": datetime.now(UTC).isoformat(), "step": step, **repository, **outcome},
@@ -195,6 +206,19 @@ def run(
     finally:
         stopped = True
         reaction_pool.shutdown(cancel_futures=True)
+        for repo, jobs in reaction_jobs.items():
+            if errors := finished_reaction_errors(jobs):
+                print(
+                    json.dumps(
+                        {
+                            "time": clock().isoformat(),
+                            "step": "reactions",
+                            "repository": repo,
+                            "result": {"reactions_failed": errors},
+                        }
+                    ),
+                    flush=True,
+                )
         if server is not None:
             if thread is not None:
                 server.shutdown()

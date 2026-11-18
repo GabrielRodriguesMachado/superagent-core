@@ -8,7 +8,7 @@ from .store import connect
 
 
 def enqueue(db, event):
-    if event.kind == 'issue' and not event.is_pull_request and event.closed_at is None:
+    if event.kind == 'issue' and not event.is_pull_request:
         target = f'/issues/{event.number}'
     elif event.kind in ('comment', 'pr_comment'):
         target = f'/issues/comments/{event.external_id}'

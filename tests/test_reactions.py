@@ -17,6 +17,7 @@ from superagent.ingest import ingest
 
 def test_reacts_to_accepted_items(delivered, database, fake_github, run_cycle, feed, router_config, existing_pr):
     pr_url = 'https://api.github.com/repos/owner/project/issues/12'
+    feed.issues = [other_issue(16, title='@robot', state='closed', closed_at=CYCLE.isoformat())]
     feed.comments = [
         comment(id=10, body='Continue.'),
         comment(id=11, body='/aprovar'),
@@ -35,6 +36,7 @@ def test_reacts_to_accepted_items(delivered, database, fake_github, run_cycle, f
     triggers = {item['external_id']: item for item in rows(database, 'triggers')}
     assert triggers[11]['reason'] == 'plan_approval'
     assert triggers[9]['decision'] == 'router_pending'
+    assert triggers[16]['decision'] == 'candidate'
     assert triggers[12]['kind'] == 'pr_comment' and triggers[14]['kind'] == 'review_comment'
     assert {row['pr_number']: row['task_id'] for row in rows(database, 'read_threads')} == {
         12: triggers[12]['task_id'],
@@ -45,6 +47,7 @@ def test_reacts_to_accepted_items(delivered, database, fake_github, run_cycle, f
     targets = [
         '/issues/7',
         '/issues/9',
+        '/issues/16',
         '/issues/comments/10',
         '/issues/comments/11',
         '/issues/comments/12',
