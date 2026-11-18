@@ -1010,7 +1010,8 @@ def verdict_for(change_id, verdict='keep', **details):
 
 def test_portrait_compares_only_ready_changes_once(database, enabled, closed_task, fake_bb, monkeypatch):
     updated = replace(enabled, bb=replace(enabled.bb, model='novo', provider='codex'))
-    changes.record_reload(database, enabled, updated, CYCLE)
+    changes.record_config(database, enabled, CYCLE - MINUTE, source='na partida do núcleo')
+    changes.record_config(database, updated, CYCLE, source='na releitura da configuração')
     closed_task(1, closed=CYCLE - 2 * MINUTE, reason='closed')
     closed_task(2, closed=CYCLE - 2 * MINUTE)
     closed_task(3, closed=CYCLE - MINUTE)
@@ -1064,7 +1065,8 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(
     database, enabled, closed_task, fake_bb, fake_github, malformed
 ):
     updated = replace(enabled, bb=replace(enabled.bb, model='novo'))
-    changes.record_reload(database, enabled, updated, CYCLE)
+    changes.record_config(database, enabled, CYCLE - MINUTE, source='na partida do núcleo')
+    changes.record_config(database, updated, CYCLE, source='na releitura da configuração')
     closed_task(1, closed=CYCLE + MINUTE)
     closed_task(2, closed=CYCLE + 2 * MINUTE)
     first = CYCLE + 3 * MINUTE
@@ -1120,7 +1122,10 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(
 def test_changes_cli_lists_state_and_verdict_without_writing(config_file, database, capsys):
     config_file.write_text(config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n')
     config = Config.load(config_file)
-    changes.record_reload(database, config, replace(config, bb=replace(config.bb, model='novo')), CYCLE)
+    changes.record_config(database, config, CYCLE - MINUTE, source='na partida do núcleo')
+    changes.record_config(
+        database, replace(config, bb=replace(config.bb, model='novo')), CYCLE, source='na releitura da configuração'
+    )
     change_id = next(row['id'] for row in rows(database, 'changes') if row['repository'] == 'acme/outro')
     verdict = verdict_for(change_id, 'inconclusive')
     seed_completed_portrait(database, 'checked', 'acme/outro')
@@ -1143,6 +1148,25 @@ def test_changes_cli_lists_state_and_verdict_without_writing(config_file, databa
     assert cli.main(['portraits', '--database', str(database), '--id', 'checked']) == 0
     assert json.loads(capsys.readouterr().out)['result']['verdicts'] == [verdict]
     assert database.read_bytes() == snapshot
+
+
+def test_config_observation_migration_preserves_v55_changes(tmp_path):
+    database = tmp_path / 'legacy.sqlite3'
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 56):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute(
+            '''INSERT INTO changes (repository, type, title, description, target, applied_at, config_values)
+               VALUES ('owner/project', 'config', 'Modelo', 'Troca de modelo', 'bb.model', ?, ?)''',
+            (CYCLE.isoformat(), json.dumps({'before': 'modelo antigo', 'after': 'modelo novo'})),
+        )
+    before = rows(database, 'changes')
+    assert len(before) == 1
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('SELECT * FROM observed_config').fetchall() == []
+    assert rows(database, 'changes') == before
 
 
 def test_change_migration_preserves_portraits_and_tasks(database, closed_task):

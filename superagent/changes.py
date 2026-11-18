@@ -39,24 +39,54 @@ def observed_values(config):
     return {key: read(config) for key, read in CONFIG_FIELDS.items()}
 
 
-def record_reload(database, previous, current, now):
-    before = observed_values(previous)
-    records = []
-    for key, after in observed_values(current).items():
-        if before[key] != after:
-            values = json.dumps({'before': before[key], 'after': after}, ensure_ascii=False)
-            records.append((f'Alterar {key}', f'Troca de {key} na releitura da configuração.', key, values))
-    if records:
-        with closing(connect(database)) as db, db:
-            db.executemany(
-                """INSERT INTO changes (repository, type, title, description, target, config_values, applied_at)
-                   VALUES (?, 'config', ?, ?, ?, ?, ?)""",
-                (
-                    (repository, *record, now.isoformat())
-                    for record in records
-                    for repository in current.repository_names
-                ),
-            )
+def config_values(before, after):
+    return json.dumps({'before': before, 'after': after}, ensure_ascii=False)
+
+
+def insert_config(db, repository, key, values, applied_at, description):
+    return db.execute(
+        """INSERT INTO changes (repository, type, title, description, target, config_values, applied_at)
+           VALUES (?, 'config', ?, ?, ?, ?, ?) RETURNING *""",
+        (repository, f'Alterar {key}', description, key, values, applied_at),
+    ).fetchone()
+
+
+def record_config(database, config, now, *, source):
+    current = observed_values(config)
+    applied_at = now.isoformat()
+    with closing(connect(database)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        previous = db.execute('SELECT values_json FROM observed_config WHERE id = 1').fetchone()
+        if previous is not None:
+            before = json.loads(previous['values_json'])
+            for key, after in current.items():
+                if before[key] != after:
+                    values = config_values(before[key], after)
+                    for repository in config.repository_names:
+                        insert_config(db, repository, key, values, applied_at, f'Troca de {key} {source}.')
+        db.execute(
+            '''INSERT INTO observed_config (id, values_json) VALUES (1, ?)
+               ON CONFLICT(id) DO UPDATE SET values_json = excluded.values_json''',
+            (json.dumps(current, ensure_ascii=False),),
+        )
+
+
+def add_config(database, repositories, key, before, after, instant):
+    values = config_values(before, after)
+    applied_at = instant.isoformat()
+    created = []
+    with closing(connect(database)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        for repository in repositories:
+            existing = db.execute(
+                """SELECT 1 FROM changes WHERE repository = ? AND type = 'config'
+                   AND target = ? AND config_values = ? AND applied_at = ? LIMIT 1""",
+                (repository, key, values, applied_at),
+            ).fetchone()
+            if existing is None:
+                row = insert_config(db, repository, key, values, applied_at, f'Troca de {key} registrada à mão.')
+                created.append(record(row))
+    return created
 
 
 def record(row):
