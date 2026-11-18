@@ -139,6 +139,7 @@ every_merged_tasks = 2
         'uncertain_effects': 2,
         'active_reviews': 2,
         'active_notes': 1,
+        'active_portraits': 0,
     }
     empty_steps = dict.fromkeys(('ingest', 'route', 'sync', 'dispatch'))
     assert report['repositories'] == {
@@ -162,6 +163,7 @@ every_merged_tasks = 2
         'Efeitos incertos: 2',
         'Revisões em andamento: 2',
         'Rodadas de notas em andamento: 1',
+        'Rodadas de retrato em andamento: 0',
     ):
         assert line in header.splitlines()
     principal, other = repositories.split('acme/other')

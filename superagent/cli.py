@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 
-from . import config_cli, reactions
+from . import config_cli, portrait, reactions
 from .backup import backup
 from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
@@ -312,6 +312,12 @@ def main(argv=None) -> int:
     metrics_parser.add_argument("--since", required=True, type=iso_datetime)
     metrics_parser.add_argument("--until", type=iso_datetime)
     metrics_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
+    portraits_parser = commands.add_parser("portraits", help="Consulta retratos em JSON, só leitura")
+    portraits_parser.add_argument("--config", **(config_option | {"required": False}))
+    portraits_parser.add_argument("--database", **database_option)
+    portrait_selection = portraits_parser.add_mutually_exclusive_group()
+    portrait_selection.add_argument("--repository", help="Repositório configurado; por padrão, todos")
+    portrait_selection.add_argument("--id", help="Identificador do retrato")
     requeue_parser = commands.add_parser(
         "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
     )
@@ -364,6 +370,8 @@ def main(argv=None) -> int:
     for command_parser in (ingest_parser, route_parser, dispatch_parser, usage_parser, requeue_parser, forget_parser):
         command_parser.add_argument("--repository", help="Repositório configurado; obrigatório quando houver vários")
     args = parser.parse_args(argv)
+    if args.command == "portraits" and args.id is None and args.config is None:
+        portraits_parser.error("Informe --config para listar os retratos.")
     if args.command == "version":
         print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
         return 0
@@ -396,7 +404,7 @@ def main(argv=None) -> int:
             print(str(error), file=sys.stderr)
             return 1
     try:
-        if hasattr(args, "repository") and args.command != "metrics":
+        if hasattr(args, "repository") and args.command not in ("metrics", "portraits"):
             config = Config.load(args.config).for_repository(args.repository)
         if args.command == "ingest":
             try:
@@ -412,6 +420,17 @@ def main(argv=None) -> int:
             result = metrics(
                 Config.load(args.config), args.database, args.since, args.until or datetime.now(UTC), args.repository
             )
+        elif args.command == "portraits":
+            if args.id is not None:
+                result = portrait.read(args.database, portrait_id=args.id)
+            else:
+                config = Config.load(args.config)
+                repositories = (
+                    config.repository_names
+                    if args.repository is None
+                    else (config.for_repository(args.repository).repository.casefold(),)
+                )
+                result = portrait.read(args.database, repositories=repositories)
         elif args.command == "status":
             result = status(Config.load(args.config), args.database, args.interval, datetime.now(UTC))
             if not args.json:

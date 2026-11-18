@@ -32,6 +32,11 @@ SCALAR_TYPES = {
     "notes.model": str,
     "notes.reasoning_level": str,
     "notes.every_merged_tasks": int,
+    "portrait.provider": str,
+    "portrait.model": str,
+    "portrait.reasoning_level": str,
+    "portrait.every_closed_tasks": int,
+    "portrait.max_interval_days": int,
     "watchdog.stale_minutes": int,
     "watchdog.pr_stale_minutes": int,
     "machines.*.permission_mode": str,
@@ -43,10 +48,12 @@ OPTIONAL = {
     "review.reasoning_level",
     "review.deliver_findings",
     "notes.reasoning_level",
+    "portrait.reasoning_level",
     "watchdog.pr_stale_minutes",
     "machines.*.network",
     "review",
     "notes",
+    "portrait",
 }
 
 

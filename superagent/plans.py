@@ -184,7 +184,7 @@ def archive_closed_threads(db, failures, clock):
                           UNION ALL
                           SELECT NULL, read_threads.thread_id, 1, effects.created_at, read_threads.rowid
                           FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
-                          WHERE type = 'notes' AND read_threads.state IN ('completed', 'failed')
+                          WHERE type IN ('notes', 'portrait') AND read_threads.state IN ('completed', 'failed')
                             AND read_threads.thread_id IS NOT NULL AND read_threads.thread_archived_at IS NULL
                           ORDER BY closed_at, position""").fetchall()
     for task in tasks:

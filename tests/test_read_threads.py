@@ -827,7 +827,7 @@ def test_valid_review_config(config_file, effort):
     assert config.review == ReviewConfig('codex', 'model', 'high' if effort else None)
 
 
-@pytest.mark.parametrize('version', [29, 30, 45, 46, 47])
+@pytest.mark.parametrize('version', [29, 30, 45, 46, 47, 49])
 def test_review_migrations_preserve_data(tmp_path, version):
     path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
@@ -866,11 +866,18 @@ def test_review_migrations_preserve_data(tmp_path, version):
                 "'completed', ?, 0, ?, NULL, ?)",
                 (HEAD, CYCLE.isoformat(), json.dumps(result([finding()])), CYCLE.isoformat()),
             )
-        if version == 45:
+        if version in (45, 49):
             db.execute("""INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
                           VALUES ('notes', 'read_spawn', 'accepted', 'machine', 'now', 'now')""")
             db.execute("""INSERT INTO read_threads (effect_id, type, repository, request_data, state, write_token_hash)
                           VALUES ('notes', 'notes', 'owner/project', '{}', 'running', 'hash')""")
+        if version == 49:
+            db.execute("UPDATE read_threads SET pr_closed_at = ? WHERE effect_id = 'reading'", (CYCLE.isoformat(),))
+            db.execute(
+                """INSERT INTO memory_requests (id, login, repository, slug, title, instruction, created_at, state, effect_id)
+                   VALUES ('request', 'alice', 'owner/project', 'contexto', 'Contexto', 'Confira', ?, 'running', 'notes')""",
+                (CYCLE.isoformat(),),
+            )
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {t: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({t})')) for t in tables}
         before = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in tables}
