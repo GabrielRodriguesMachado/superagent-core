@@ -474,7 +474,7 @@ def test_memory_agent_three_sync_calls(monkeypatch):
     monkeypatch.setattr(ScriptedModel, 'ainvoke', forbidden)
     context = {'closed_reason': 'closed', 'events': [], 'existing_notes': []}
     assert [router_agent.remember(MODEL, context).value for _ in range(3)] == [['Nota']] * 3
-    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})] * 3 and model.responses == []
+    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 120})] * 3 and model.responses == []
     for offered in model.offered:
         names = {t['name'] for t in offered}
         assert names == {'read_file', 'RepositoryMemory'}

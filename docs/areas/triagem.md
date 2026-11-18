@@ -61,7 +61,7 @@ O contexto contém:
 
 O chamador fornece as leituras. A função não consulta GitHub, BB nem banco para montar o contexto.
 O agente recebe `recall`, `search_tasks`, `previous_exchanges` e a leitura do backend virtual, sem ferramentas de escrita ou subagentes.
-Ele mantém o prazo de 30 segundos por requisição, nenhuma tentativa automática e o teto de 120 passos.
+Ele mantém o prazo de 120 segundos por requisição, nenhuma tentativa automática e o teto de 120 passos.
 O resultado contém a decisão estruturada e o consumo de tokens disponível.
 
 Todas as decisões exigem `action` e `reason` não vazio:
@@ -193,7 +193,7 @@ Esse pedido permite reconhecer solicitações repetidas quando o título da issu
 A lista mantém somente tarefas abertas do repositório configurado, na ordem de criação, sem novas consultas externas.
 Esses campos ficam na triagem; o pedido ao worker e os contextos de resumo e memória permanecem iguais.
 O agente usa `invoke`, no caminho síncrono, sem criar laços de eventos.
-Cada requisição ao modelo usa prazo de 30 segundos, sem retry automático. Não há prazo global para a decisão.
+Cada requisição ao modelo usa prazo de 120 segundos, sem retry automático. Não há prazo global para a decisão.
 Cada decisão usa `recursion_limit = 120` no LangGraph somente como teto contra laços sem fim, incluindo ferramentas e middleware.
 Esse limite permite a leitura das ferramentas e a resposta estruturada, mas interrompe ciclos repetidos de ferramentas.
 Uma decisão pode usar várias chamadas ao modelo; o limite diário continua contando decisões gravadas por conversa.

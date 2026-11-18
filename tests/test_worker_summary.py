@@ -321,7 +321,7 @@ def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
         ).value
         for _ in range(3)
     ] == [{'summary': 'Resumo'}] * 3
-    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})] * 3
+    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 120})] * 3
     for tools in model.offered:
         names = {tool['name'] for tool in tools}
         assert names == {'read_file', 'WorkerSummary'}
