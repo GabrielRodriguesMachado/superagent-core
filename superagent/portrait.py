@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from . import changes, config_cli, publication
 from .config import SuperagentError
+from .fast_path import visible_text
 from .github import PublicationAPI, issue_state, normalize
 from .metrics import repository_metrics, utc_datetime
 from .recall import current_subjects
@@ -312,7 +313,6 @@ def validate(result, reading):
             or any(not isinstance(candidate[key], str) or not candidate[key].strip() for key in fields)
             or (candidate.get('repository') is not None and not isinstance(candidate['repository'], str))
             or candidate['type'] not in CANDIDATE_TYPES
-            or (candidate['type'] == 'lesson' and len(candidate['proposal']) > 500)
             or not re.search(r'https?://[^\s<>)\]]+', candidate['evidence'])
         ):
             raise ValueError('Formato de candidato inválido.')
@@ -406,7 +406,9 @@ def record_candidates(db, reading, result, config):
             outcome = 'pending'
             instructions = 'Comentar `/aprovar` aplica a proposta. Fechar a issue recusa.'
             if kind == 'lesson':
-                eligible = any(part['slug'] == target for part in current_subjects(db, (source,)))
+                eligible = len(candidate['proposal']) <= 500 and any(
+                    part['slug'] == target for part in current_subjects(db, (source,))
+                )
             else:
                 eligible = target in changes.CONFIG_FIELDS
                 if eligible:
@@ -526,7 +528,7 @@ def proposal_event(db, config, event):
     if (
         event.kind == 'comment'
         and item['outcome'] in ('pending', 'failed')
-        and event.body.strip() == '/aprovar'
+        and visible_text(event.body).strip().casefold() == '/aprovar'
         and event.author.casefold() != config.agent_login.casefold()
         and event.author.casefold() in {author.casefold() for author in config.allowed_authors}
     ):

@@ -65,7 +65,8 @@ O núcleo usa a conta do agente para abrir uma issue por candidato `rule`, `fix`
 O corpo traz, nesta ordem, a evidência com links, o alvo e a proposta, a medida e a origem. Fechar o PR sem merge recusa a proposta.
 Se o destino de um candidato `rule`, `fix` ou `eval_case` estiver fora da configuração, o núcleo marca `skipped`.
 O núcleo publica `lesson` e `config` no repositório do retrato. O corpo inclui evidência, alvo, proposta e, para `config`, o valor atual.
-O núcleo marca `skipped` sem abrir issue se o slug não existir nesse repositório, se a chave não for permitida ou se o valor já estiver em uso.
+O núcleo marca `skipped` sem abrir issue se o slug não existir nesse repositório ou se a lição exceder 500 caracteres.
+O mesmo vale se a chave não for permitida ou se o valor já estiver em uso.
 O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em `router.model` e para `rule` ou `fix` em `superagent/router_agent.py`.
 O aviso inclui o comando de [avaliação da triagem](avaliacao.md).
 Se a lista estiver vazia, o núcleo abre uma issue de relato no repositório do retrato.
@@ -78,7 +79,8 @@ A issue confirmada recebe a exceção ao filtro `self`. Pessoas autorizadas pode
 O candidato fica `open` após o recibo. Se a proposta tem tarefa, o candidato fica `merged` com merge ou `refused` no encerramento sem merge.
 Se o efeito `issue` terminar em `rejected`, o desfecho fica `failed`.
 Issues de `lesson` e `config` ficam sem tarefa. A última linha informa que comentar `/aprovar` aplica a proposta e fechar a issue recusa.
-Se uma pessoa em `allowed_authors` escrever somente `/aprovar`, o despacho confirma que a issue está aberta e aplica a proposta. Os demais comentários ficam sem resposta.
+Para uma pessoa em `allowed_authors`, vale a mesma [regra de texto visível](planos-e-aprovacao.md#aprovação-por-comentário) dos planos.
+Com `/aprovar` válido, o despacho confirma que a issue está aberta e aplica a proposta. Os demais comentários ficam sem resposta.
 Após aplicar, o núcleo grava `applied`, publica o que gravou e fecha a issue. Se a aplicação falhar, grava `failed`, publica o motivo e mantém a issue aberta.
 Cada novo `/aprovar` autorizado tenta de novo após uma falha. Se a issue fechar sem aplicação, o núcleo grava `refused`.
 Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR, se houver. Ordena pelo mais recente primeiro e limita cada texto a 300 caracteres.

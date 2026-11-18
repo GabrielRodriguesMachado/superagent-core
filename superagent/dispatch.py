@@ -66,9 +66,6 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
                    WHERE identity = ? AND decision = 'candidate' AND triggers.task_id IS NULL
                    AND NOT EXISTS (SELECT 1 FROM tasks WHERE conversation_url = ?)
                    AND (portrait_items.issue_effect_id IS NULL OR (portrait_items.position >= 0
-                        AND NOT EXISTS (SELECT 1 FROM portrait_proposals AS proposal
-                            WHERE proposal.portrait_id = portrait_items.portrait_id
-                            AND proposal.position = portrait_items.position)
                         AND triggers.kind = 'issue' AND lower(triggers.author) = ?))""",
                 (trigger["identity"], url, config.agent_login.casefold()),
             ).fetchone()

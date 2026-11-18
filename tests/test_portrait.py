@@ -969,6 +969,7 @@ def test_portrait_publishes_valid_proposals_in_its_repository(database, enabled,
         candidate('lesson', target='ci', proposal='Isole os workers.', repository='acme/other'),
         candidate('config', target='github.ci_fix_attempts', proposal='4', repository='acme/other'),
         candidate('lesson', target='outside'),
+        candidate('lesson', target='ci', proposal='á' * 501),
         candidate('config', target='agent_login', proposal='outra-conta'),
         candidate('config', target='watchdog.stale_minutes', proposal=f'0{group.stale_minutes}'),
     ]
@@ -992,6 +993,7 @@ def test_portrait_publishes_valid_proposals_in_its_repository(database, enabled,
         'skipped',
         'skipped',
         'skipped',
+        'skipped',
     ]
 
 
@@ -1010,7 +1012,7 @@ def test_approval_appends_lesson_and_notes_and_cli_preserve_it(
     (opened,) = fake_github.issues['owner/project']
     at = CYCLE + 4 * MINUTE
     poll_proposals(enabled, database, fake_github, CYCLE + 2 * MINUTE)
-    approval = proposal_comment(opened, 801)
+    approval = proposal_comment(opened, 801, body='/Aprovar\n<!-- texto oculto -->')
     queue_comment(database, opened, approval)
     queue_comment(database, opened, approval, delivery_id='duplicate')
     poll_proposals(enabled, database, fake_github, at)
@@ -1143,7 +1145,7 @@ def test_proposal_requires_allowed_author_and_exact_command(database, enabled, c
     poll_proposals(enabled, database, fake_github, CYCLE + 2 * MINUTE)
     queue_comment(database, opened, proposal_comment(opened, 801, author='mallory'))
     queue_comment(database, opened, proposal_comment(opened, 802, body='@robot /aprovar'))
-    queue_comment(database, opened, proposal_comment(opened, 803, body='/aprovar\n<!-- texto oculto -->'))
+    queue_comment(database, opened, proposal_comment(opened, 803, body='/aprovar agora'))
     poll_proposals(enabled, database, fake_github, CYCLE + 4 * MINUTE)
     dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)
     assert opened['state'] == 'open' and len(rows(database, 'subject_versions')) == 1

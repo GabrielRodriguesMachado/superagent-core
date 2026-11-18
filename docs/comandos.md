@@ -35,7 +35,7 @@ Se você informar a opção, o CLI usa o caminho da opção.
 `approve`, `retry` e `recover` retornam JSON. Recusas retornam `ok: false`, mensagem clara e código 1.
 Uma chamada de aprovação com resultado incerto retorna o registro com `approval_state: "uncertain"`; `sync` fará a conferência.
 
-Para propostas `lesson` e `config` do retrato, use `/aprovar` como único texto do comentário na issue aberta. O núcleo exige um autor em `allowed_authors`.
+Para propostas `lesson` e `config`, use `/aprovar` como único texto visível do comentário na issue aberta. O núcleo exige um autor em `allowed_authors`.
 O comando `portraits --id ID` mostra o desfecho. O comando `memoria subject SLUG` devolve as lições da parte depois da aplicação.
 
 ## Uso remoto pelo BB
