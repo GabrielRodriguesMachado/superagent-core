@@ -43,7 +43,13 @@ Nas políticas `explicit` e `router`, comentários de autores permitidos sem men
 A ingestão usa os metadados do lote ou do banco; se faltarem, consulta a issue no GitHub.
 Falhas nessa consulta preservam o cursor e os eventos anteriores; limites da API mantêm o adiamento existente.
 
-Quando uma conversa de PR gera um candidato, o despacho confere o PR no GitHub antes de criar a tarefa.
+Na conversa de um PR, um comentário iniciado por `@agente /revisar` reserva a revisão para um autor permitido.
+A ingestão confirma o tipo da conversa quando ele falta no lote e no banco.
+Se o PR estiver sem tarefa, o comando dispensa a adoção. Outros eventos continuam sujeitos às regras da triagem.
+O webhook de fechamento e a consulta periódica identificam o fim dos PRs com thread de revisor aberta.
+Para esses revisores, basta consultar o estado do PR. O arquivamento ocorre no `sync`.
+
+Quando uma conversa de PR gera um candidato à adoção, o despacho confere o PR no GitHub antes de criar a tarefa.
 A regra vale para eventos admitidos por consulta periódica e por webhook.
 O PR deve estar aberto, com a branch no mesmo repositório e a base na branch padrão.
 Se uma condição falhar, o núcleo registra a recusa e comenta o motivo no PR. Reler o evento não repete o comentário.

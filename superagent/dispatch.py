@@ -39,7 +39,8 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
         FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
         WHERE lower(conversations.repository) = ?
         AND (conversations.channel = 'github' OR triggers.kind = 'page_request') AND decision = 'candidate'
-        AND task_id IS NULL AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.conversation_url = triggers.conversation_url)
+        AND task_id IS NULL AND NOT EXISTS (SELECT 1 FROM effect_triggers WHERE trigger_id = triggers.identity)
+        AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.conversation_url = triggers.conversation_url)
         ORDER BY created_at, triggers.rowid
         """,
         (config.repository.casefold(),),

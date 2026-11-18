@@ -666,6 +666,7 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
     assert rows(path, 'repository_notes') == before['repository_notes']
     for row in before['read_threads']:
         row['write_token_hash'] = None
+        row['pr_closed_at'] = None
         if row['effect_id'] == 'active-notes':
             row.update(
                 state='failed',

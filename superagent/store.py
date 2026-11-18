@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 
 
 SCHEMA_V1 = """
@@ -1070,6 +1070,46 @@ COMMIT;
 """
 
 
+MIGRATION_V46 = """
+BEGIN IMMEDIATE;
+CREATE TABLE read_threads_v46 (
+    effect_id TEXT PRIMARY KEY REFERENCES effects(id),
+    type TEXT NOT NULL,
+    task_id TEXT REFERENCES tasks(id),
+    commit_sha TEXT,
+    base_sha TEXT,
+    pr_number INTEGER,
+    thread_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'completed', 'failed')),
+    dispatched_at TEXT,
+    stop_pending INTEGER NOT NULL DEFAULT 0 CHECK (stop_pending IN (0, 1)),
+    result TEXT,
+    error TEXT,
+    thread_archived_at TEXT,
+    requester TEXT,
+    focus TEXT,
+    previous_id TEXT REFERENCES read_threads(effect_id),
+    repository TEXT,
+    request_data TEXT,
+    write_token_hash TEXT,
+    pr_closed_at TEXT,
+    CHECK ((type = 'notes' AND task_id IS NULL AND pr_number IS NULL AND repository IS NOT NULL AND request_data IS NOT NULL)
+        OR (type = 'review' AND task_id IS NOT NULL AND pr_number IS NOT NULL AND commit_sha IS NOT NULL)
+        OR (type = 'review' AND task_id IS NULL AND pr_number IS NOT NULL AND repository IS NOT NULL AND requester IS NOT NULL))
+);
+INSERT INTO read_threads_v46 (rowid, effect_id, type, task_id, commit_sha, base_sha, pr_number, thread_id,
+    state, dispatched_at, stop_pending, result, error, thread_archived_at, requester, focus, previous_id,
+    repository, request_data, write_token_hash)
+    SELECT rowid, effect_id, type, task_id, commit_sha, base_sha, pr_number, thread_id,
+        state, dispatched_at, stop_pending, result, error, thread_archived_at, requester, focus, previous_id,
+        repository, request_data, write_token_hash FROM read_threads ORDER BY rowid;
+DROP TABLE read_threads;
+ALTER TABLE read_threads_v46 RENAME TO read_threads;
+PRAGMA user_version = 46;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1237,6 +1277,11 @@ def connect(path: Path) -> sqlite3.Connection:
         if version == 44:
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V45)
+            db.execute("PRAGMA foreign_keys = ON")
+            version = 45
+        if version == 45:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V46)
             db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")

@@ -303,14 +303,26 @@ def ci_failure_body(checks):
             omitted += 1
 
 
-def fetch_task_pr(client, repository, task, clock):
-    endpoint = f"https://api.github.com/repos/{repository}"
+def fetch_pr(client, repository, number, clock):
     try:
-        response = client.get(f"{endpoint}/pulls/{task['pr_number']}", timeout=30, follow_redirects=False)
+        response = client.get(
+            f"https://api.github.com/repos/{repository}/pulls/{number}", timeout=30, follow_redirects=False
+        )
         check_response(response, clock())
         pr = response.json()
         if pr["state"] not in ("open", "closed") or not isinstance(pr["merged"], bool):
-            raise ValueError("Estado do PR inválido")
+            raise ValueError
+        return pr
+    except httpx.HTTPError:
+        raise SuperagentError("Falha de comunicação com o GitHub.") from None
+    except (ValueError, TypeError, KeyError):
+        raise SuperagentError("Resposta inválida do GitHub.") from None
+
+
+def fetch_task_pr(client, repository, task, clock):
+    endpoint = f"https://api.github.com/repos/{repository}"
+    pr = fetch_pr(client, repository, task['pr_number'], clock)
+    try:
         delivered = task["last_delivered_commit"]
         head = (pr.get("head") or {}).get("sha")
         base = pr.get("base") or {}
@@ -616,12 +628,8 @@ class PublicationAPI:
                 context["ci_failure"] = json.loads(failure)
             return start_commit, context
 
-    def adoption_target(self, number, is_pull_request):
+    def local_pr(self, number):
         try:
-            if is_pull_request is None:
-                issue, _ = self.request("GET", f"/issues/{number}")
-                if not issue_is_pull_request(issue, self.config.repository, number):
-                    return None, None
             pr, _ = self.request("GET", f"/pulls/{number}")
             if pr["state"] == "closed":
                 return None, "o PR está fechado"
@@ -638,10 +646,39 @@ class PublicationAPI:
                 raise ValueError
             if not re.fullmatch(r"[0-9a-f]{40}", head["sha"]):
                 raise ValueError
-            if base != self.default_branch():
-                return None, "a base do PR não é a branch padrão"
-            return {"branch": head["ref"], "base": base}, None
+            return pr, None
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def adoption_target(self, number, is_pull_request):
+        try:
+            if is_pull_request is None:
+                issue, _ = self.request("GET", f"/issues/{number}")
+                if not issue_is_pull_request(issue, self.config.repository, number):
+                    return None, None
+            pr, reason = self.local_pr(number)
+            if reason:
+                return None, reason
+            if pr["base"]["ref"] != self.default_branch():
+                return None, "a base do PR não é a branch padrão"
+            return {"branch": pr["head"]["ref"], "base": pr["base"]["ref"]}, None
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def review_diff(self, pr):
+        try:
+            contract = {"title": pr["title"], "body": pr["body"], "author": pr["user"]["login"]}
+            if contract["body"] is None:
+                contract["body"] = ""
+            if not all(isinstance(contract[key], str) for key in ("title", "body", "author")):
+                raise ValueError
+            base = quote(pr["base"]["ref"], safe="")
+            comparison, _ = self.request("GET", f"/compare/{base}...{pr['head']['sha']}", params={"per_page": 1})
+            ancestor = comparison["merge_base_commit"]["sha"]
+            if not re.fullmatch(r"[0-9a-f]{40}", ancestor):
+                raise ValueError
+            return contract, ancestor
+        except (KeyError, TypeError, ValueError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
     def push_receipt(self, payload):

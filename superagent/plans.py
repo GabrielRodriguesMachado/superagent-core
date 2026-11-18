@@ -178,6 +178,10 @@ def archive_closed_threads(db, failures, clock):
                             AND read_threads.thread_archived_at IS NULL
                           GROUP BY tasks.id, read_threads.thread_id
                           UNION ALL
+                          SELECT NULL, thread_id, 1, MIN(pr_closed_at), MIN(rowid) FROM read_threads
+                          WHERE pr_closed_at IS NOT NULL AND thread_id IS NOT NULL AND thread_archived_at IS NULL
+                          GROUP BY thread_id
+                          UNION ALL
                           SELECT NULL, read_threads.thread_id, 1, effects.created_at, read_threads.rowid
                           FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
                           WHERE type = 'notes' AND read_threads.state IN ('completed', 'failed')
