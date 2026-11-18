@@ -632,6 +632,9 @@ def write(handler):
                     handler.respond_json(400)
                     return
                 content = json.loads(versions[version - 1]['data'])
+                latest = next(row['data'] for row in reversed(versions) if row['data'] is not None)
+                if lessons := json.loads(latest).get('lessons'):
+                    content['lessons'] = lessons
                 reason = f'Restaurada a versão {version}: {reason}'
             else:
                 content = None

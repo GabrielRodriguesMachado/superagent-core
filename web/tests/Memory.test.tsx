@@ -18,6 +18,7 @@ const part: SubjectPart = {
   description: "Interfaces do serviço.",
   state: "O núcleo coordena tarefas. Expõe uma API.",
   evidence: "superagent/page.py:67",
+  lessons: [],
   written_at: "2026-11-16T12:00:00Z",
   versions: 4,
   issues: ["time/projeto#12"],
@@ -326,6 +327,11 @@ test("Assuntos: agrupa partes, ordena pela gravação mais recente e filtra repo
 
 test("Parte e versões: frases, leitura sob demanda, diferenças e remoção", async () => {
   navigate("#/a/servicos/time%2Fprojeto");
+  const lesson = {
+    text: "Isole as fixtures por worker.",
+    date: "2026-11-18T12:00:00Z",
+    issue_url: "https://github.com/time/projeto/issues/19",
+  };
   const before: SubjectVersion = {
     ...part,
     title: "Título antigo",
@@ -358,7 +364,7 @@ test("Parte e versões: frases, leitura sob demanda, diferenças e remoção", a
   const fetch = mockApi({
     "/api/memory/subjects/servicos": {
       body: [
-        part,
+        { ...part, lessons: [lesson] },
         { ...part, repository: "time/outro", title: "Outro serviço" },
       ],
     },
@@ -376,6 +382,11 @@ test("Parte e versões: frases, leitura sob demanda, diferenças e remoção", a
   expect(screen.getByText("O núcleo coordena tarefas.").tagName).toBe("P");
   expect(screen.getByText("Expõe uma API.").tagName).toBe("P");
   expect(screen.getByText(part.evidence)).toBeInTheDocument();
+  expect(screen.getByText(lesson.text)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Issue da proposta/ })).toHaveAttribute(
+    "href",
+    lesson.issue_url,
+  );
   expect(
     screen.getByRole("link", { name: /Ficha do serviço/ }),
   ).toHaveAttribute("href", "#/f/time/projeto/12");

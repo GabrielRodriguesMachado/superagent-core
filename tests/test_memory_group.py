@@ -197,6 +197,7 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
         'title': 'CI',
         'description': 'Verificações',
         'state': 'Executa testes.',
+        'lessons': [],
         'issues': [],
         'records': [],
         'author': None,
@@ -210,6 +211,7 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
             'title': 'CI de B',
             'description': 'Verificações de B',
             'state': 'Executa testes e lint.',
+            'lessons': [],
             'issues': [],
             'records': [],
             'author': None,
@@ -225,12 +227,14 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
             'repository': 'owner/project',
             'title': 'CI',
             'state': 'Executa testes.',
+            'lessons': [],
             'records': [],
         },
         'acme/other': {
             'repository': 'acme/other',
             'title': 'CI de B',
             'state': 'Executa testes e lint.',
+            'lessons': [],
             'records': [],
         },
     }
@@ -239,8 +243,13 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
     assert document['subject'] == 'ci'
     assert len(document['parts']) == 2
     assert {part['repository']: part for part in document['parts']} == {
-        'owner/project': {'repository': 'owner/project', 'title': 'CI', 'state': 'Executa testes.'},
-        'acme/other': {'repository': 'acme/other', 'title': 'CI de B', 'state': 'Executa testes e lint.'},
+        'owner/project': {'repository': 'owner/project', 'title': 'CI', 'state': 'Executa testes.', 'lessons': []},
+        'acme/other': {
+            'repository': 'acme/other',
+            'title': 'CI de B',
+            'state': 'Executa testes e lint.',
+            'lessons': [],
+        },
     }
     assert group_memory('DELETE', '/memory/subjects/acme/other/ci', repository='acme/other')[0] == 200
     assert group_memory('GET', '/memory/subjects/ci') == (200, [part_a])

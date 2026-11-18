@@ -20,19 +20,22 @@ def record_merge(db, task_id):
     )
 
 
+CONFIG_FIELDS = {
+    'bb.provider': lambda config: config.bb.provider,
+    'bb.model': lambda config: config.bb.model,
+    'bb.reasoning_level': lambda config: config.bb.reasoning_level,
+    'review.provider': lambda config: getattr(config.review, 'provider', None),
+    'review.model': lambda config: getattr(config.review, 'model', None),
+    'review.reasoning_level': lambda config: getattr(config.review, 'reasoning_level', None),
+    'router.model': lambda config: getattr(config.router, 'model', None),
+    'github.ci_fix_attempts': lambda config: config.ci_fix_attempts,
+    'watchdog.stale_minutes': lambda config: config.stale_minutes,
+    'watchdog.pr_stale_minutes': lambda config: config.pr_stale_minutes,
+}
+
+
 def observed_values(config):
-    return {
-        'bb.provider': config.bb.provider,
-        'bb.model': config.bb.model,
-        'bb.reasoning_level': config.bb.reasoning_level,
-        'review.provider': getattr(config.review, 'provider', None),
-        'review.model': getattr(config.review, 'model', None),
-        'review.reasoning_level': getattr(config.review, 'reasoning_level', None),
-        'router.model': getattr(config.router, 'model', None),
-        'github.ci_fix_attempts': config.ci_fix_attempts,
-        'watchdog.stale_minutes': config.stale_minutes,
-        'watchdog.pr_stale_minutes': config.pr_stale_minutes,
-    }
+    return {key: read(config) for key, read in CONFIG_FIELDS.items()}
 
 
 def record_reload(database, previous, current, now):

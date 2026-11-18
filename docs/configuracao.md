@@ -68,6 +68,10 @@ O laço registra a mudança no banco e mantém o arquivo intacto. Consulte os re
 - `router.model` e `github.ci_fix_attempts`.
 - `watchdog.stale_minutes` e `watchdog.pr_stale_minutes`.
 
+Uma [proposta de configuração do retrato](areas/retrato.md#issues-e-tarefas-dos-candidatos) só pode alterar uma dessas chaves.
+Quando a proposta recebe aprovação, o núcleo usa a mesma validação, cópia datada e troca atômica de `config set`.
+Se a validação recusar o valor, o arquivo atual continua em uso. Quando a troca conclui, o laço adota o valor no próximo ciclo.
+
 ### Repositórios
 
 `repository` e `[bb].project` definem o primeiro repositório e seu projeto do BB.

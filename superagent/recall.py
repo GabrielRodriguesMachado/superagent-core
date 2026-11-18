@@ -20,7 +20,7 @@ MEMORY_READ_RULE = (
 
 def current_subjects(db, repositories):
     return [
-        json.loads(row['data']) | {'repository': row['repository']}
+        {'lessons': []} | json.loads(row['data']) | {'repository': row['repository']}
         for row in db.execute(
             '''SELECT repository, data FROM subject_versions WHERE rowid IN (
                 SELECT MAX(rowid) FROM subject_versions
@@ -91,7 +91,7 @@ def memory_document(db, repositories, id):
     kind, _, key = id.partition(':')
     if kind == 'subject':
         parts = [
-            {field: page[field] for field in ('repository', 'title', 'state')}
+            {field: page[field] for field in ('repository', 'title', 'state', 'lessons')}
             for page in current_subjects(db, repositories)
             if page['slug'] == key
         ]
@@ -198,7 +198,9 @@ class RepositoryObjects:
                             (json.dumps(page['issues']), json.dumps(self.repositories)),
                         )
                     ]
-                    parts.append({key: page[key] for key in ('repository', 'title', 'state')} | {'records': records})
+                    parts.append(
+                        {key: page[key] for key in ('repository', 'title', 'state', 'lessons')} | {'records': records}
+                    )
                 return {'id': id, 'parts': parts} if parts else None
             return self._event(db, id, match[6], match[7])
 

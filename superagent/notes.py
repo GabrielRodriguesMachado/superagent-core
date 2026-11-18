@@ -248,6 +248,13 @@ def write_subject(db, reading, repository, slug, subject, *, remove=False):
             )
         ):
             raise ValueError('Formato de página inválido.')
+        prior = db.execute(
+            '''SELECT data FROM subject_versions WHERE repository = ? AND slug = ? AND data IS NOT NULL
+               ORDER BY rowid DESC LIMIT 1''',
+            (repository, slug),
+        ).fetchone()
+        if prior is not None and (lessons := json.loads(prior['data']).get('lessons')):
+            subject = subject | {'lessons': lessons}
     db.execute(
         'INSERT INTO subject_versions (repository, slug, effect_id, data, reason) VALUES (?, ?, ?, ?, ?)',
         (

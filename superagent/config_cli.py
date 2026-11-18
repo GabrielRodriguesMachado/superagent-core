@@ -78,6 +78,13 @@ def add_commands(commands, config_option):
                 parser.add_argument("key")
 
 
+def scalar_value(key, text, kind):
+    try:
+        return {"true": True, "false": False}[text.lower()] if kind is bool else kind(text)
+    except (ValueError, KeyError):
+        raise SuperagentError(f"Valor inválido para {key}.") from None
+
+
 def edit_scalar(data, key, text=None):
     if key in ("agent_login", "repository"):
         raise SuperagentError(f"{key} não pode ser alterada pelo CLI.")
@@ -99,11 +106,7 @@ def edit_scalar(data, key, text=None):
     if unsetting:
         table.pop(name, None)
         return before, None
-    kind = SCALAR_TYPES[scalar]
-    try:
-        value = {"true": True, "false": False}[text.lower()] if kind is bool else kind(text)
-    except (ValueError, KeyError):
-        raise SuperagentError(f"Valor inválido para {key}.") from None
+    value = scalar_value(key, text, SCALAR_TYPES[scalar])
     table[name] = value
     return before, value
 
@@ -136,8 +139,35 @@ def edit_list(data, args):
     return before, after
 
 
+def write_changes(path, edit):
+    path = path.resolve()
+    with ExitStack() as stack:
+        data = read_toml(path)
+        try:
+            edits = edit(data)
+        except (KeyError, TypeError, AttributeError):
+            raise SuperagentError(INVALID_CONFIG) from None
+        if all(type(before) is type(after) and before == after for before, after in edits.values()):
+            Config.from_toml(data)
+            return edits, False
+        with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+            candidate = Path(file.name)
+            stack.callback(candidate.unlink, missing_ok=True)
+            tomli_w.dump(data, file)
+        Config.load(candidate)
+        shutil.copymode(path, candidate)
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+        os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
+        os.replace(candidate, path)
+    return edits, True
+
+
+def set_values(path, pairs):
+    return write_changes(path, lambda data: {key: edit_scalar(data, key, value) for key, value in pairs})
+
+
 def execute(args):
-    path = args.config.resolve()
+    path = args.config
     if args.action == "check":
         Config.load(path)
         return
@@ -152,39 +182,14 @@ def execute(args):
         keys = args.pairs[::2]
         if len(set(keys)) != len(keys):
             raise SuperagentError("A mesma chave foi informada mais de uma vez.")
-
-    with ExitStack() as stack:
-        data = read_toml(path)
-        try:
-            if args.action == "set":
-                result = {}
-                for key, value in zip(keys, args.pairs[1::2], strict=True):
-                    before, after = edit_scalar(data, key, value)
-                    result[key] = {"antes": before, "depois": after}
-                changes = result.values()
-            else:
-                if args.action == "unset":
-                    before, after = edit_scalar(data, args.key)
-                else:
-                    before, after = edit_list(data, args)
-                result = {"antes": before, "depois": after}
-                changes = (result,)
-        except (KeyError, TypeError, AttributeError):
-            raise SuperagentError(INVALID_CONFIG) from None
-        if all(
-            type(change["antes"]) is type(change["depois"]) and change["antes"] == change["depois"]
-            for change in changes
-        ):
-            Config.from_toml(data)
-            print("Nada mudou.")
-            return
-        with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-            candidate = Path(file.name)
-            stack.callback(candidate.unlink, missing_ok=True)
-            tomli_w.dump(data, file)
-        Config.load(candidate)
-        shutil.copymode(path, candidate)
-        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-        os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
-        os.replace(candidate, path)
-    print(json.dumps(result, ensure_ascii=False, default=str))
+        edits, changed = set_values(path, zip(keys, args.pairs[1::2], strict=True))
+    else:
+        edits, changed = write_changes(
+            path,
+            lambda data: {None: edit_scalar(data, args.key) if args.action == "unset" else edit_list(data, args)},
+        )
+    if not changed:
+        print("Nada mudou.")
+        return
+    result = {key: {"antes": before, "depois": after} for key, (before, after) in edits.items()}
+    print(json.dumps(result if args.action == "set" else result[None], ensure_ascii=False, default=str))

@@ -97,6 +97,7 @@ def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, 
         'push': {'accepted': 1, 'pending': 0, 'uncertain': 0},
         'pr': {'accepted': 1, 'pending': 0, 'uncertain': 0},
         'issue': {'accepted': 0, 'pending': 0, 'uncertain': 0},
+        'close_issue': {'accepted': 0, 'pending': 0, 'uncertain': 0},
         'read_spawn': {'accepted': 0, 'pending': 0, 'uncertain': 0},
     }
     terminal = fake_bb.calls(['terminal', 'run'])

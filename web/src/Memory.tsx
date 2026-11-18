@@ -443,6 +443,21 @@ function PartView({
           <p key={index}>{text}</p>
         ))}
       </div>
+      {part.lessons.length > 0 && (
+        <section className="memory-section">
+          <h2>Lições</h2>
+          <ul>
+            {part.lessons.map((lesson) => (
+              <li key={lesson.issue_url}>
+                <p>{lesson.text}</p>
+                <a href={lesson.issue_url}>
+                  Issue da proposta · <time dateTime={lesson.date}>{date(lesson.date)}</time>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="memory-section">
         <h2>Sobre esta versão</h2>
         <dl className="metadata">

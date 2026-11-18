@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .config import SuperagentError
 
-SCHEMA_VERSION = 52
+SCHEMA_VERSION = 53
 
 
 SCHEMA_V1 = """
@@ -1279,6 +1279,82 @@ COMMIT;
 """
 
 
+MIGRATION_V53 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v53 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue', 'close_issue')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain', 'rejected')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    CHECK (kind != 'reaction' OR task_id IS NULL),
+    CHECK (task_id IS NOT NULL OR kind IN ('read_spawn', 'reaction', 'issue', 'close_issue') OR
+           (kind = 'comment' AND (json_type(payload, '$.refused_conversation') IS 'text'
+                                 OR json_type(payload, '$.repository') IS 'text'))),
+    CHECK (kind NOT IN ('issue', 'close_issue') OR (task_id IS NULL AND dedupe_key IS NOT NULL
+           AND json_type(payload, '$.repository') IS 'text')),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v53 (rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
+    retry_requested_by, retry_requested_at, payload, dedupe_key, depends_on, tell_plan)
+    SELECT rowid, * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v53 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE UNIQUE INDEX reaction_target ON effects(json_extract(payload, '$.repository'), dedupe_key) WHERE kind = 'reaction';
+CREATE UNIQUE INDEX portrait_issue_key ON effects(dedupe_key) WHERE kind = 'issue';
+
+CREATE TABLE changes_v53 (
+    id INTEGER PRIMARY KEY,
+    repository TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('rule', 'fix', 'eval_case', 'config', 'lesson')),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    target TEXT NOT NULL,
+    applied_at TEXT NOT NULL,
+    measure TEXT,
+    config_values TEXT,
+    task_id TEXT UNIQUE REFERENCES tasks(id),
+    checked_portrait_id TEXT REFERENCES read_threads(effect_id)
+);
+INSERT INTO changes_v53 SELECT * FROM changes;
+DROP TABLE changes;
+ALTER TABLE changes_v53 RENAME TO changes;
+
+CREATE TABLE IF NOT EXISTS portrait_proposals (
+    portrait_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'skipped', 'applied', 'failed', 'refused')),
+    refused_at TEXT,
+    PRIMARY KEY (portrait_id, position),
+    FOREIGN KEY (portrait_id, position) REFERENCES portrait_items(portrait_id, position)
+);
+CREATE TABLE IF NOT EXISTS portrait_approvals (
+    issue_effect_id TEXT NOT NULL REFERENCES portrait_items(issue_effect_id),
+    comment_id INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    processed INTEGER NOT NULL DEFAULT 0 CHECK (processed IN (0, 1)),
+    PRIMARY KEY (issue_effect_id, comment_id)
+);
+CREATE UNIQUE INDEX portrait_response_key ON effects(dedupe_key)
+    WHERE kind = 'close_issue' OR (kind = 'comment' AND task_id IS NULL
+                                  AND json_type(payload, '$.repository') IS 'text');
+
+PRAGMA user_version = 53;
+COMMIT;
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     try:
@@ -1476,6 +1552,11 @@ def connect(path: Path) -> sqlite3.Connection:
             version = 51
         if version == 51:
             db.executescript(MIGRATION_V52)
+            version = 52
+        if version == 52:
+            db.execute("PRAGMA foreign_keys = OFF")
+            db.executescript(MIGRATION_V53)
+            db.execute("PRAGMA foreign_keys = ON")
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

@@ -213,6 +213,12 @@ def issue_is_pull_request(item, repository, number):
     return event.is_pull_request
 
 
+def issue_state(item):
+    if not isinstance(item, dict) or item.get("state") not in ("open", "closed"):
+        raise SuperagentError("Estado da issue de proposta inválido.")
+    return item["state"]
+
+
 def fetch_is_pull_request(client, repository, number, clock):
     try:
         response = client.get(

@@ -1,7 +1,12 @@
 import json
+import signal
 import sqlite3
+import subprocess
+import tomllib
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
@@ -9,14 +14,16 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, issue
 
-from superagent import changes, cli, portrait
+from superagent import changes, cli, notes, portrait, store
 from superagent.config import Config, PortraitConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.ingest import Reconciliation, ingest
 from superagent.metrics import metrics
 from superagent.plans import sync
+from superagent.recall import RepositoryObjects, memory_document
 from superagent.status import status
 from superagent.store import SCHEMA_VERSION, connect
+from superagent.webhook import WebhookServer
 
 MINUTE = timedelta(minutes=1)
 DAY = timedelta(days=1)
@@ -482,8 +489,8 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
     assert [(item['outcome'], item['issue_url']) for item in detail['result']['candidates']] == [
         ('open', 'https://github.com/owner/project/issues/1000'),
         ('open', 'https://github.com/owner/project/issues/1001'),
-        (None, None),
-        (None, None),
+        ('skipped', None),
+        ('skipped', None),
         ('open', 'https://github.com/owner/project/issues/1002'),
     ]
 
@@ -907,3 +914,336 @@ def test_change_migration_preserves_portraits_and_tasks(database, closed_task):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert {table: rows(database, table) for table in before} == before
     assert rows(database, 'changes') == []
+
+
+SUBJECT = {'title': 'CI', 'description': 'Verificações', 'state': 'Usa Ruff.', 'issues': [], 'evidence': 'tests/'}
+
+
+def add_subject(database, repository='owner/project', slug='ci', **fields):
+    with connect(database) as db:
+        db.execute(
+            'INSERT INTO subject_versions (repository, slug, data) VALUES (?, ?, ?)',
+            (repository, slug, json.dumps(SUBJECT | {'slug': slug} | fields)),
+        )
+
+
+def queue_proposal_event(database, identity, event_type, payload):
+    with connect(database) as db:
+        db.execute(
+            '''INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at)
+               VALUES (?, ?, 'owner/project', ?, ?)''',
+            (identity, event_type, json.dumps(payload), (CYCLE + 3 * MINUTE).isoformat()),
+        )
+
+
+def proposal_comment(opened, comment_id, body='/aprovar', author='Alice'):
+    return comment(
+        id=comment_id,
+        issue_url=opened['url'],
+        body=body,
+        user={'login': author, 'type': 'User'},
+        created_at=(CYCLE + 3 * MINUTE).isoformat(),
+    )
+
+
+def queue_comment(database, opened, item, delivery_id=None):
+    queue_proposal_event(
+        database,
+        delivery_id or str(item['id']),
+        'issue_comment',
+        {'action': 'created', 'issue': opened, 'comment': item},
+    )
+
+
+def poll_proposals(config, database, fake_github, at):
+    result = ingest(config, database, transport=fake_github.transport, clock=lambda: at)
+    assert not result.get('deliveries_failed')
+    assert not result.get('tasks_failed')
+
+
+def test_portrait_publishes_valid_proposals_in_its_repository(database, enabled, closed_task, fake_bb, fake_github):
+    add_subject(database)
+    add_subject(database, 'acme/other', 'outside')
+    group = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    proposals = [
+        candidate('lesson', target='ci', proposal='Isole os workers.', repository='acme/other'),
+        candidate('config', target='github.ci_fix_attempts', proposal='4', repository='acme/other'),
+        candidate('lesson', target='outside'),
+        candidate('config', target='agent_login', proposal='outra-conta'),
+        candidate('config', target='watchdog.stale_minutes', proposal=f'0{group.stale_minutes}'),
+    ]
+    portrait_id = complete_portrait(database, group, closed_task, fake_bb, proposals)
+    assert sent_data(fake_bb)['subjects'] == [{'slug': 'ci', 'title': 'CI'}]
+    for offset in (2, 3):
+        dispatch(group, database, clock=lambda: CYCLE + offset * MINUTE)
+    assert set(fake_github.issues) == {'owner/project'}
+    lesson, setting = fake_github.issues['owner/project']
+    for issue_data, proposal in zip((lesson, setting), proposals[:2], strict=True):
+        text = issue_data['body'].split('\n\n<!-- superagent-effect:')[0]
+        assert all(proposal[key] in text for key in ('evidence', 'target', 'proposal'))
+        assert text.splitlines()[-1] == 'Comentar `/aprovar` aplica a proposta. Fechar a issue recusa.'
+    assert 'Valor atual: 3' in setting['body'] and 'Valor atual:' not in lesson['body']
+    assert len(rows(database, 'tasks')) == 2
+    assert [
+        result['outcome'] for result in portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    ] == [
+        'open',
+        'open',
+        'skipped',
+        'skipped',
+        'skipped',
+    ]
+
+
+def test_approval_appends_lesson_and_notes_and_cli_preserve_it(
+    database, enabled, closed_task, fake_bb, fake_github, monkeypatch, tmp_path
+):
+    prior = {
+        'text': 'Confira o trabalho mais recente.',
+        'date': CYCLE.isoformat(),
+        'issue_url': 'https://github.com/owner/project/issues/12',
+    }
+    add_subject(database, lessons=[prior])
+    result = candidate('lesson', target='ci', proposal='Isole as fixtures por worker.')
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [result])
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    (opened,) = fake_github.issues['owner/project']
+    at = CYCLE + 4 * MINUTE
+    poll_proposals(enabled, database, fake_github, CYCLE + 2 * MINUTE)
+    approval = proposal_comment(opened, 801)
+    queue_comment(database, opened, approval)
+    queue_comment(database, opened, approval, delivery_id='duplicate')
+    poll_proposals(enabled, database, fake_github, at)
+    for _ in range(2):
+        dispatch(enabled, database, clock=lambda: at)
+    versions = rows(database, 'subject_versions')
+    lessons = [prior, {'text': result['proposal'], 'date': at.isoformat(), 'issue_url': opened['html_url']}]
+    assert len(versions) == 2
+    assert versions[-1]['author'] == 'Alice'
+    assert json.loads(versions[-1]['data'])['lessons'] == lessons
+    assert opened['state'] == 'closed'
+    (reply,) = fake_github.comments
+    assert result['proposal'] in reply['body']
+    (reply_effect, closure) = [
+        effect for effect in rows(database, 'effects') if effect['kind'] in ('comment', 'close_issue')
+    ]
+    assert closure['depends_on'] == reply_effect['id']
+    assert closure['state'] == reply_effect['state'] == 'accepted'
+    assert closure['receipt'] and reply_effect['receipt']
+    (patch,) = [call for call in fake_github.calls if call['method'] == 'PATCH']
+    assert patch['states'][closure['id']] == 'inflight' and patch['states'][reply_effect['id']] == 'accepted'
+    (change,) = rows(database, 'changes')
+    assert (change['type'], change['target'], change['description']) == ('lesson', 'ci', result['proposal'])
+    assert change['repository'] == 'owner/project' and change['checked_portrait_id'] is None
+    (outcome,) = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    assert outcome['outcome'] == 'applied'
+
+    with connect(database) as db:
+        db.execute(
+            '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+               VALUES ('notes-later', 'read_spawn', 'accepted', 'dev-mac', ?, ?)''',
+            (at.isoformat(), at.isoformat()),
+        )
+        db.execute(
+            '''INSERT INTO read_threads (effect_id, type, state, repository, request_data)
+               VALUES ('notes-later', 'notes', 'running', 'owner/project', ?)''',
+            (json.dumps({'tasks': [{'repository': 'owner/project'}]}),),
+        )
+        reading = db.execute("SELECT * FROM read_threads WHERE effect_id = 'notes-later'").fetchone()
+        notes.write_subject(db, reading, 'owner/project', 'ci', SUBJECT | {'state': 'Usa Ruff e pytest.'})
+        part = memory_document(db, enabled.repository_names, 'subject:ci')['parts'][0]
+        assert part['state'] == 'Usa Ruff e pytest.' and part['lessons'] == lessons
+    assert RepositoryObjects(database, enabled).get('subject:ci')['parts'][0]['lessons'] == lessons
+
+    monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', 'memory-test')
+    server = WebhookServer(0, database, enabled, 'webhook-test', Event())
+    thread = server.start()
+    monkeypatch.setenv('SUPERAGENT_MEMORY_URL', f'http://127.0.0.1:{server.server_port}')
+    script = Path(__file__).resolve().parents[1] / 'deploy' / 'worker' / 'memoria'
+    try:
+        contents = subprocess.check_output(['sh', str(script), 'subject', 'ci'], cwd=tmp_path, timeout=5)
+        (part,) = json.loads(contents)
+        assert part['lessons'] == lessons and part['state'] == 'Usa Ruff e pytest.'
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_config_proposal_applies_with_backup_and_reload_or_reports_failure(
+    database, enabled, config_file, closed_task, fake_bb, fake_github, monkeypatch
+):
+    config = replace(Config.load(config_file), portrait=enabled.portrait)
+    original = config_file.read_bytes()
+    portrait_id = complete_portrait(
+        database,
+        config,
+        closed_task,
+        fake_bb,
+        [
+            candidate('config', target='bb.model', proposal='novo-modelo'),
+            candidate('config', target='watchdog.stale_minutes', proposal='0'),
+        ],
+    )
+    dispatch(config, database, clock=lambda: CYCLE + 2 * MINUTE)
+    valid, invalid = fake_github.issues['owner/project']
+    poll_proposals(config, database, fake_github, CYCLE + 2 * MINUTE)
+    queue_comment(database, valid, proposal_comment(valid, 801))
+    queue_comment(database, invalid, proposal_comment(invalid, 802))
+
+    models = []
+    now = CYCLE + 4 * MINUTE
+
+    class Cycles:
+        def wait(self, _timeout):
+            nonlocal now
+            now += MINUTE
+            if len(models) == 2:
+                signal.raise_signal(signal.SIGTERM)
+            return True
+
+    def ingest_cycle(current, path):
+        models.append(current.bb.model)
+        return ingest(current, path, transport=fake_github.transport, clock=lambda: now)
+
+    monkeypatch.setattr(cli, 'Event', Cycles)
+    monkeypatch.setattr(cli, 'ingest', ingest_cycle)
+    assert cli.run(config_file, database, 60, clock=lambda: now) == 0
+    assert models == ['claude-haiku-5-5', 'novo-modelo']
+    (backup,) = config_file.parent.glob('config.toml.*.bak')
+    assert backup.read_bytes() == original
+    expected = tomllib.loads(original.decode())
+    expected['bb']['model'] = 'novo-modelo'
+    assert tomllib.loads(config_file.read_text()) == expected
+    assert valid['state'] == 'closed' and invalid['state'] == 'open'
+    success, failure = fake_github.comments
+    assert 'novo-modelo' in success['body']
+    assert 'Falha ao aplicar' in failure['body'] and 'inteiros maiores que zero' in failure['body']
+    applied = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    assert [item['outcome'] for item in applied] == ['applied', 'failed']
+    (change,) = rows(database, 'changes')
+    assert change['type'] == 'config' and change['target'] == 'bb.model'
+    assert json.loads(change['config_values']) == {'before': 'claude-haiku-5-5', 'after': 'novo-modelo'}
+
+    queue_comment(database, invalid, proposal_comment(invalid, 803))
+    poll_proposals(config, database, fake_github, now)
+    dispatch(config, database, clock=lambda: now)
+    assert len(fake_github.comments) == 3
+    assert 'Falha ao aplicar' in fake_github.comments[-1]['body']
+    assert invalid['state'] == 'open'
+    assert list(config_file.parent.glob('config.toml.*.bak')) == [backup]
+    assert len(rows(database, 'changes')) == 1
+
+
+def test_proposal_requires_allowed_author_and_exact_command(database, enabled, closed_task, fake_bb, fake_github):
+    add_subject(database)
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate('lesson', target='ci')])
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    (opened,) = fake_github.issues['owner/project']
+    poll_proposals(enabled, database, fake_github, CYCLE + 2 * MINUTE)
+    queue_comment(database, opened, proposal_comment(opened, 801, author='mallory'))
+    queue_comment(database, opened, proposal_comment(opened, 802, body='@robot /aprovar'))
+    queue_comment(database, opened, proposal_comment(opened, 803, body='/aprovar\n<!-- texto oculto -->'))
+    poll_proposals(enabled, database, fake_github, CYCLE + 4 * MINUTE)
+    dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)
+    assert opened['state'] == 'open' and len(rows(database, 'subject_versions')) == 1
+    assert fake_github.comments == [] and len(rows(database, 'tasks')) == 2
+    assert rows(database, 'changes') == []
+    (proposal,) = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    assert proposal['outcome'] == 'open'
+
+
+@pytest.mark.parametrize('source', ['api', 'webhook'])
+def test_closed_proposal_records_refusal_with_person_comments(
+    database, enabled, closed_task, fake_bb, fake_github, source
+):
+    add_subject(database)
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate('lesson', target='ci')])
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    (opened,) = fake_github.issues['owner/project']
+    poll_proposals(enabled, database, fake_github, CYCLE + 2 * MINUTE)
+    fake_github.comments.extend(
+        [
+            proposal_comment(opened, 801, body='Prefiro manter o estado atual.'),
+            proposal_comment(opened, 802, author='robot'),
+        ]
+    )
+    opened.update(state='closed', closed_at=(CYCLE + 4 * MINUTE).isoformat())
+    if source == 'webhook':
+        queue_proposal_event(database, 'closed', 'issues', {'action': 'closed', 'issue': opened})
+        reconciliation = Reconciliation(600, CYCLE)
+    else:
+        reconciliation = None
+    result = ingest(
+        enabled,
+        database,
+        transport=fake_github.transport,
+        clock=lambda: CYCLE + 5 * MINUTE,
+        reconciliation=reconciliation,
+    )
+    assert result.get('deliveries_processed') == (1 if source == 'webhook' else None)
+    dispatch(enabled, database, clock=lambda: CYCLE + 5 * MINUTE)
+    (proposal,) = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    assert proposal['outcome'] == 'refused'
+    assert proposal['refused_comments'] == ['Prefiro manter o estado atual.']
+    assert len(rows(database, 'subject_versions')) == 1 and len(rows(database, 'tasks')) == 2
+
+
+def test_router_evaluation_warning_is_limited_to_requested_candidates(
+    database, enabled, closed_task, fake_bb, fake_github
+):
+    add_subject(database)
+    proposals = [
+        candidate('config', target='router.model', proposal='anthropic:novo-modelo'),
+        candidate('rule', target='superagent/router_agent.py'),
+        candidate('fix', target='superagent/router_agent.py'),
+        candidate('rule', target='AGENTS.md'),
+        candidate('fix'),
+        candidate('config', target='bb.model', proposal='novo-modelo'),
+        candidate('lesson', target='ci'),
+        candidate('eval_case', target='evals/triagem/cases.jsonl'),
+    ]
+    complete_portrait(database, enabled, closed_task, fake_bb, proposals)
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    expected = (True, True, True, False, False, False, False, False)
+    for opened, includes_warning in zip(fake_github.issues['owner/project'], expected, strict=True):
+        assert ('A avaliação da triagem não foi rodada.' in opened['body']) is includes_warning
+        assert ('python -m evals.triagem.run' in opened['body']) is includes_warning
+
+
+def test_proposal_migration_preserves_v52_rows(tmp_path):
+    database = tmp_path / 'before-proposals.sqlite3'
+    with sqlite3.connect(database) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 53):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute(
+            '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+               VALUES ('old', 'read_spawn', 'accepted', 'dev-mac', ?, ?)''',
+            (CYCLE.isoformat(), CYCLE.isoformat()),
+        )
+        result = {'summary': 'Retrato antigo', 'candidates': [candidate('lesson', target='ci')]}
+        db.execute(
+            '''INSERT INTO read_threads (effect_id, type, state, repository, request_data, result)
+               VALUES ('old', 'portrait', 'completed', 'owner/project', ?, ?)''',
+            (json.dumps({'period': {}, 'metrics': {}}), json.dumps(result)),
+        )
+        db.execute("INSERT INTO portrait_items (portrait_id, position) VALUES ('old', 0)")
+        db.execute(
+            '''INSERT INTO changes (repository, type, title, description, target, applied_at, checked_portrait_id)
+               VALUES ('owner/project', 'config', 'Troca', 'Novo modelo', 'bb.model', ?, 'old')''',
+            (CYCLE.isoformat(),),
+        )
+        db.execute(
+            '''INSERT INTO subject_versions (repository, slug, data, author, written_at)
+               VALUES ('owner/project', 'ci', ?, 'alice', ?)''',
+            (json.dumps(SUBJECT | {'slug': 'ci'}), CYCLE.isoformat()),
+        )
+    tables = ('effects', 'read_threads', 'portrait_items', 'changes', 'subject_versions')
+    before = {table: rows(database, table) for table in tables}
+    with connect(database) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert {table: rows(database, table) for table in tables} == before
+    (legacy,) = portrait.read(database, portrait_id='old')['result']['candidates']
+    assert legacy['outcome'] is None and legacy['issue_url'] is None

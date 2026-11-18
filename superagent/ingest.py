@@ -74,9 +74,16 @@ def apply_events(db, config, events, baseline, started_at):
         if event.kind == "issue" and event.repository.casefold() == repository:
             if not event.is_pull_request:
                 portrait.observe_issue(db, config, event.conversation_url, event.author, event.body)
+                if event.closed_at is not None:
+                    portrait.refuse_proposal(db, event.conversation_url, event.closed_at.isoformat())
             if event.closed_at is not None:
                 close_conversation(db, event, started_at)
     for event in events:
+        if event.repository.casefold() == repository and event.kind in ('issue', 'comment'):
+            proposal_count = portrait.proposal_event(db, config, event)
+            if proposal_count is not None:
+                count += proposal_count
+                continue
         if (
             event.author.casefold() == config.agent_login.casefold()
             and db.execute(
@@ -474,6 +481,11 @@ def ingest(
                             )
                         )
                         and not db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone()
+                        and not db.execute(
+                            '''SELECT 1 FROM portrait_items JOIN portrait_proposals USING (portrait_id, position)
+                               WHERE conversation_url = ?''',
+                            (event.conversation_url,),
+                        ).fetchone()
                     ):
                         conversation_types[event.number] = fetch_is_pull_request(
                             client, config.repository, event.number, clock
