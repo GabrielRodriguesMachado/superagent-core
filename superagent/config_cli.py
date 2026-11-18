@@ -2,7 +2,6 @@ import json
 import os
 import re
 import shutil
-import sys
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,7 +50,7 @@ OPTIONAL = {
 }
 
 
-def add_commands(commands):
+def add_commands(commands, config_option):
     config = commands.add_parser("config", help="Consulta e altera a configuração TOML")
     actions = config.add_subparsers(dest="action", required=True)
     for action in ("show", "check", "set", "unset", "authors", "repositories"):
@@ -60,18 +59,15 @@ def add_commands(commands):
             operations = parser.add_subparsers(dest="operation", required=True)
             for operation in ("add", "remove"):
                 command = operations.add_parser(operation)
-                command.add_argument("--config", type=Path, required=True)
+                command.add_argument("--config", **config_option)
                 command.add_argument("name", metavar="LOGIN" if action == "authors" else "DONO/NOME")
                 if action == "repositories" and operation == "add":
                     command.add_argument("--project", required=True)
         else:
-            parser.add_argument("--config", type=Path, required=True)
+            parser.add_argument("--config", **config_option)
             if action == "set":
-                parser.add_argument("key", nargs="?", metavar="CHAVE")
-                parser.add_argument(
-                    "values", nargs="*", metavar="ARG", help="Valor da chave e pares CHAVE VALOR adicionais"
-                )
-            if action == "unset":
+                parser.add_argument("pairs", nargs="*", metavar="CHAVE VALOR")
+            elif action == "unset":
                 parser.add_argument("key")
 
 
@@ -144,9 +140,9 @@ def execute(args):
         print(json.dumps(data, ensure_ascii=False))
         return
     if args.action == "set":
-        if args.key is None or len(args.values) % 2 == 0:
+        if not args.pairs or len(args.pairs) % 2:
             raise SuperagentError("Informe um ou mais pares CHAVE VALOR.")
-        keys = [args.key, *args.values[1::2]]
+        keys = args.pairs[::2]
         if len(set(keys)) != len(keys):
             raise SuperagentError("A mesma chave foi informada mais de uma vez.")
 
@@ -155,7 +151,7 @@ def execute(args):
         try:
             if args.action == "set":
                 result = {}
-                for key, value in zip(keys, args.values[::2], strict=True):
+                for key, value in zip(keys, args.pairs[1::2], strict=True):
                     before, after = edit_scalar(data, key, value)
                     result[key] = {"antes": before, "depois": after}
                 changes = result.values()
@@ -173,18 +169,15 @@ def execute(args):
             for change in changes
         ):
             Config.from_toml(data)
-            if args.action != "set":
-                print("Nada mudou.")
-                return
-            print("Nada mudou.", file=sys.stderr)
-        else:
-            with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-                candidate = Path(file.name)
-                stack.callback(candidate.unlink, missing_ok=True)
-                tomli_w.dump(data, file)
-            Config.load(candidate)
-            shutil.copymode(path, candidate)
-            timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-            os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
-            os.replace(candidate, path)
+            print("Nada mudou.")
+            return
+        with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+            candidate = Path(file.name)
+            stack.callback(candidate.unlink, missing_ok=True)
+            tomli_w.dump(data, file)
+        Config.load(candidate)
+        shutil.copymode(path, candidate)
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+        os.link(path, path.with_name(f"{path.name}.{timestamp}.bak"))
+        os.replace(candidate, path)
     print(json.dumps(result, ensure_ascii=False, default=str))
