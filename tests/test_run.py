@@ -662,15 +662,15 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
 
     monkeypatch.setattr(cli.WebhookServer, 'start', start_server)
     observation_attempts = []
-    record_reload = cli.changes.record_reload
+    record_config = cli.changes.record_config
 
-    def observe_reload(path, previous, current, instant):
-        observation_attempts.append((previous.bb.model, current.bb.model))
-        if len(observation_attempts) == 1:
+    def observe_config(path, current, instant, *, source):
+        observation_attempts.append(current.bb.model)
+        if current.bb.model == 'novo-modelo':
             raise sqlite3.OperationalError('database is locked')
-        record_reload(path, previous, current, instant)
+        record_config(path, current, instant, source=source)
 
-    monkeypatch.setattr(cli.changes, 'record_reload', observe_reload)
+    monkeypatch.setattr(cli.changes, 'record_config', observe_config)
     statuses = []
 
     def after_cycle():
@@ -698,7 +698,7 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
     monkeypatch.setattr(cli, 'ingest', ingest_issue)
     assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
     assert statuses == [401, 200, 200, 200, 200]
-    assert observation_attempts == [('claude-haiku-5-5', 'novo-modelo')]
+    assert observation_attempts == ['claude-haiku-5-5', 'novo-modelo']
     assert rows(database, 'changes') == []
     spawns = [call['args'] for call in fake_bb.calls(['thread', 'spawn'])]
     assert [args[args.index('--model') + 1] for args in spawns] == [
@@ -715,6 +715,36 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
     assert reloaded['result'] == 'Configuração relida.'
     assert reloaded['error'] == 'Falha ao gravar as mudanças da configuração.'
     assert 'Configuração TOML inválida' in invalid['error']
+
+
+def test_run_records_config_changes_on_startup(config_file, database, monkeypatch):
+    original = config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n'
+    config_file.write_text(original)
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    for step in ('ingest', 'sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {})
+    monkeypatch.setattr(cli.reactions, 'send_pending', lambda *_, **__: [])
+    monkeypatch.setattr(cli, 'record_heartbeat', lambda *_: None)
+
+    missing = database.with_name('missing.sqlite3')
+    assert cli.run(config_file, missing, 60, clock=lambda: CYCLE) == 0
+    assert not missing.exists()
+
+    assert cli.run(config_file, database, 60, clock=lambda: CYCLE) == 0
+    assert rows(database, 'changes') == []
+
+    config_file.write_text(original.replace('claude-haiku-5-5', 'novo-modelo'))
+    restarted_at = CYCLE + timedelta(hours=1)
+    assert cli.run(config_file, database, 60, clock=lambda: restarted_at) == 0
+    records = rows(database, 'changes')
+    assert len(records) == 2
+    assert {row['repository'] for row in records} == {'owner/project', 'acme/outro'}
+    for row in records:
+        assert (row['type'], row['target'], row['applied_at']) == ('config', 'bb.model', restarted_at.isoformat())
+        assert json.loads(row['config_values']) == {'before': 'claude-haiku-5-5', 'after': 'novo-modelo'}
+
+    assert cli.run(config_file, database, 60, clock=lambda: restarted_at + timedelta(hours=1)) == 0
+    assert rows(database, 'changes') == records
 
 
 def test_run_records_observed_config_changes(config_file, database, monkeypatch):
@@ -737,11 +767,15 @@ def test_run_records_observed_config_changes(config_file, database, monkeypatch)
     monkeypatch.setattr(cli.reactions, 'send_pending', lambda *_, **__: [])
     assert cli.run(config_file, database, 60, clock=lambda: CYCLE) == 0
     assert counts == [0, 2, 2]
-    records = {row['repository']: row for row in rows(database, 'changes')}
-    assert records.keys() == {'owner/project', 'acme/outro'}
-    for row in records.values():
+    records = rows(database, 'changes')
+    assert {row['repository'] for row in records} == {'owner/project', 'acme/outro'}
+    for row in records:
         assert row['type'] == 'config' and row['target'] == 'bb.model'
         assert row['applied_at'] == CYCLE.isoformat()
         assert row['measure'] is None and row['checked_portrait_id'] is None
         assert json.loads(row['config_values']) == {'before': 'claude-haiku-5-5', 'after': 'novo-modelo'}
     assert config_file.read_text() == changed_authors
+
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    assert cli.run(config_file, database, 60, clock=lambda: CYCLE + timedelta(hours=1)) == 0
+    assert rows(database, 'changes') == records

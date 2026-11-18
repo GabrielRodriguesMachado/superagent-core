@@ -318,12 +318,9 @@ def test_request_shortens_evidence_and_comments_before_dropping_tasks(database, 
     assert all(0 < len(text) < 300 and comment.startswith(text) for text in task['person_comments'])
 
 
-@pytest.mark.parametrize(
-    ('candidate_type', 'measure', 'valid'),
-    [('fix', 'rework.mean_ci_failures', True), ('unknown', 'rework.mean_ci_failures', False), ('fix', '  ', False)],
-)
+@pytest.mark.parametrize('valid', [True, False], ids=['with-summary', 'missing-summary'])
 def test_result_validation_and_read_only_cli(
-    database, config_file, closed_task, fake_bb, fake_github, capsys, monkeypatch, candidate_type, measure, valid
+    database, config_file, closed_task, fake_bb, fake_github, capsys, monkeypatch, valid
 ):
     closed_task(1)
     closed_task(2)
@@ -352,19 +349,9 @@ def test_result_validation_and_read_only_cli(
     config = Config.load(config_file)
     assert config.portrait == PortraitConfig('codex', 'portrait-model', 2, 7, 'high')
     assert dispatch(config, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
-    result = {
-        'summary': '## Padrões',
-        'candidates': [
-            {
-                'type': candidate_type,
-                'title': 'Reduzir falhas de CI',
-                'evidence': '[Caso](https://github.com/owner/project/issues/1)',
-                'target': 'app.py',
-                'proposal': 'Corrigir a causa do erro.',
-                'measure': measure,
-            }
-        ],
-    }
+    result = {'candidates': [candidate('fix', title='Reduzir falhas de CI')]}
+    if valid:
+        result['summary'] = '## Padrões'
     eid = finish_round(database, fake_bb, CYCLE + MINUTE, result)
     state = 'completed' if valid else 'failed'
     assert dispatch(config, database, clock=lambda: CYCLE + MINUTE)[f'portraits_{state}'] == 1
@@ -495,6 +482,72 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
         ('skipped', None),
         ('skipped', None),
     ]
+
+
+def test_portrait_completes_with_malformed_candidates(
+    database, enabled, closed_task, fake_bb, fake_github, capsys, saved_router_decision
+):
+    missing_field = candidate('fix', title='Sem medida')
+    del missing_field['measure']
+    proposed = [
+        candidate('unknown'),
+        candidate('rule'),
+        missing_field,
+        candidate('fix'),
+        candidate('eval_case', evidence='Sem link', target='new-clue'),
+    ]
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, proposed)
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+
+    assert [post['body']['title'] for post in fake_github.posts('/issues')] == ['Proposta rule', 'Proposta fix']
+    (reading,) = rows(database, 'read_threads')
+    assert json.loads(reading['result']) == {'summary': 'Resumo', 'candidates': proposed}
+    assert {row['position']: row['outcome'] for row in rows(database, 'portrait_proposals')} == {
+        0: 'skipped',
+        2: 'skipped',
+        4: 'skipped',
+    }
+    assert cli.main(['portraits', '--database', str(database), '--id', portrait_id]) == 0
+    detail = json.loads(capsys.readouterr().out)
+    assert detail['state'] == 'completed'
+    assert [item['outcome'] for item in detail['result']['candidates']] == [
+        'skipped',
+        'open',
+        'skipped',
+        'open',
+        'skipped',
+    ]
+    for position in (0, 2, 4):
+        assert detail['result']['candidates'][position] == proposed[position] | {
+            'outcome': 'skipped',
+            'issue_url': None,
+            'refused_comments': [],
+        }
+    (listing,) = portrait.read(database, repositories=enabled.repository_names)
+    assert listing['candidate_counts'] == {'rule': 1, 'fix': 1, 'lesson': 0, 'config': 0, 'eval_case': 0}
+
+    saved_router_decision('new-clue', 11, when=CYCLE + MINUTE, mark={'expected': ['ask']})
+    closed_task(3, closed=CYCLE + MINUTE)
+    closed_task(4, closed=CYCLE + 2 * MINUTE)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)['portraits_dispatched'] == 1
+    data = sent_data(fake_bb)
+    assert data['previous']['candidates'] == [proposed[1], proposed[3]]
+    (history,) = data['candidate_history']
+    assert history['portrait_id'] == portrait_id
+    assert [(item['type'], item['outcome']) for item in history['candidates']] == [('rule', 'open'), ('fix', 'open')]
+    assert [clue['id'] for clue in data['router_clues']] == ['new-clue']
+
+    result = {'summary': 'Sem proposta válida', 'candidates': [proposed[0], proposed[2], proposed[4]]}
+    report_id = finish_round(database, fake_bb, CYCLE + 4 * MINUTE, result)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)['portraits_completed'] == 1
+    dispatch(enabled, database, clock=lambda: CYCLE + 5 * MINUTE)
+
+    _, _, report = fake_github.issues['owner/project']
+    assert report['title'] == 'Retrato de 2026-01-02 a 2026-01-02: nenhuma mudança proposta'
+    assert report['body'].startswith(f'Sem proposta válida\n\nO retrato {report_id} não propõe mudanças.')
+    assert all(task['conversation_url'] != report['url'] for task in rows(database, 'tasks'))
+    detail = portrait.read(database, portrait_id=report_id)
+    assert [item['outcome'] for item in detail['result']['candidates']] == ['skipped', 'skipped', 'skipped']
 
 
 @pytest.fixture
@@ -957,7 +1010,8 @@ def verdict_for(change_id, verdict='keep', **details):
 
 def test_portrait_compares_only_ready_changes_once(database, enabled, closed_task, fake_bb, monkeypatch):
     updated = replace(enabled, bb=replace(enabled.bb, model='novo', provider='codex'))
-    changes.record_reload(database, enabled, updated, CYCLE)
+    changes.record_config(database, enabled, CYCLE - MINUTE, source='na partida do núcleo')
+    changes.record_config(database, updated, CYCLE, source='na releitura da configuração')
     closed_task(1, closed=CYCLE - 2 * MINUTE, reason='closed')
     closed_task(2, closed=CYCLE - 2 * MINUTE)
     closed_task(3, closed=CYCLE - MINUTE)
@@ -1006,9 +1060,13 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     assert sent_data(fake_bb)['changes'] == []
 
 
-def test_portrait_requires_verdict_and_keeps_removal_candidate(database, enabled, closed_task, fake_bb):
+@pytest.mark.parametrize('malformed', [False, True], ids=['valid-reversal', 'malformed-reversal'])
+def test_portrait_requires_verdict_and_keeps_removal_candidate(
+    database, enabled, closed_task, fake_bb, fake_github, malformed
+):
     updated = replace(enabled, bb=replace(enabled.bb, model='novo'))
-    changes.record_reload(database, enabled, updated, CYCLE)
+    changes.record_config(database, enabled, CYCLE - MINUTE, source='na partida do núcleo')
+    changes.record_config(database, updated, CYCLE, source='na releitura da configuração')
     closed_task(1, closed=CYCLE + MINUTE)
     closed_task(2, closed=CYCLE + 2 * MINUTE)
     first = CYCLE + 3 * MINUTE
@@ -1018,7 +1076,11 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(database, enabled
     remove = candidate(
         'config', title='Restaurar modelo anterior', target='bb.model', proposal='Restaurar claude-haiku-5-5.'
     )
-    response = EMPTY_RESULT | {'candidates': [remove]}
+    other_candidates = []
+    if malformed:
+        remove['evidence'] = 'Sem link'
+        other_candidates = [candidate('lesson', target='missing-subject')]
+    response = EMPTY_RESULT | {'candidates': [*other_candidates, remove]}
     failed_id = finish_round(database, fake_bb, first + MINUTE, response)
     assert dispatch(updated, database, clock=lambda: first + MINUTE)['portraits_failed'] == 1
     failed = portrait.read(database, portrait_id=failed_id)
@@ -1034,21 +1096,36 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(database, enabled
     assert item['change']['id'] == change_id
     assert item['after']['volume']['closed'] == {'merged': 3, 'closed': 0}
     verdict = verdict_for(
-        change_id, 'remove', candidate_index=0, numbers={'volume.closed.merged': {'before': 0, 'after': 3}}
+        change_id,
+        'remove',
+        candidate_index=len(other_candidates),
+        numbers={'volume.closed.merged': {'before': 0, 'after': 3}},
     )
     portrait_id = finish_round(database, fake_bb, second + MINUTE, response | {'verdicts': [verdict]})
     assert dispatch(updated, database, clock=lambda: second + MINUTE)['portraits_completed'] == 1
     detail = portrait.read(database, portrait_id=portrait_id)
     assert detail['result']['verdicts'] == [verdict]
-    assert detail['result']['candidates'] == [remove | {'outcome': None, 'issue_url': None, 'refused_comments': []}]
+    outcome = 'skipped' if malformed else None
+    assert detail['result']['candidates'][verdict['candidate_index']] == remove | {
+        'outcome': outcome,
+        'issue_url': None,
+        'refused_comments': [],
+    }
     (checked,) = changes.read(database, ('owner/project',))
     assert checked['state'] == 'checked' and checked['verdict'] == verdict
+    dispatch(updated, database, clock=lambda: second + 2 * MINUTE)
+    assert [post['body']['title'] for post in fake_github.posts('/issues')] == (
+        [] if malformed else ['Restaurar modelo anterior']
+    )
 
 
 def test_changes_cli_lists_state_and_verdict_without_writing(config_file, database, capsys):
     config_file.write_text(config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n')
     config = Config.load(config_file)
-    changes.record_reload(database, config, replace(config, bb=replace(config.bb, model='novo')), CYCLE)
+    changes.record_config(database, config, CYCLE - MINUTE, source='na partida do núcleo')
+    changes.record_config(
+        database, replace(config, bb=replace(config.bb, model='novo')), CYCLE, source='na releitura da configuração'
+    )
     change_id = next(row['id'] for row in rows(database, 'changes') if row['repository'] == 'acme/outro')
     verdict = verdict_for(change_id, 'inconclusive')
     seed_completed_portrait(database, 'checked', 'acme/outro')
@@ -1071,6 +1148,25 @@ def test_changes_cli_lists_state_and_verdict_without_writing(config_file, databa
     assert cli.main(['portraits', '--database', str(database), '--id', 'checked']) == 0
     assert json.loads(capsys.readouterr().out)['result']['verdicts'] == [verdict]
     assert database.read_bytes() == snapshot
+
+
+def test_config_observation_migration_preserves_v55_changes(tmp_path):
+    database = tmp_path / 'legacy.sqlite3'
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 56):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute(
+            '''INSERT INTO changes (repository, type, title, description, target, applied_at, config_values)
+               VALUES ('owner/project', 'config', 'Modelo', 'Troca de modelo', 'bb.model', ?, ?)''',
+            (CYCLE.isoformat(), json.dumps({'before': 'modelo antigo', 'after': 'modelo novo'})),
+        )
+    before = rows(database, 'changes')
+    assert len(before) == 1
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('SELECT * FROM observed_config').fetchall() == []
+    assert rows(database, 'changes') == before
 
 
 def test_change_migration_preserves_portraits_and_tasks(database, closed_task):
@@ -1609,7 +1705,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         config = replace(config, portrait=replace(config.portrait, investigation_interval_hours=2))
         interval = timedelta(hours=2)
     proposals = {
-        'merged': [candidate('fix')],
+        'merged': ['Candidato sem campos', candidate('fix')],
         'closed': [candidate('eval_case', target='evals/triagem/cases.jsonl')],
     }.get(outcome, [])
     other = config.for_repository('acme/other')
@@ -1667,6 +1763,15 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         task = next(task for task in rows(database, 'tasks') if task['conversation_url'] == opened['url'])
         assert task['approval'] == 'at_pr'
         assert '--plan' not in fake_bb.calls(['thread', 'spawn'])[-1]['args']
+        if outcome == 'merged':
+            assert opened['title'] == 'Proposta fix'
+            detail = portrait.read(database, portrait_id=finished['effect_id'])['result']
+            assert detail['candidates'][0] == {
+                'candidate': 'Candidato sem campos',
+                'outcome': 'skipped',
+                'issue_url': None,
+                'refused_comments': [],
+            }
     elif outcome == 'report':
         assert opened['title'] == 'Investigação: loop:ingest'
         assert all(task['conversation_url'] != opened['url'] for task in rows(database, 'tasks'))
@@ -1679,7 +1784,13 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
             )
 
     if outcome == 'merged':
-        close_task(CYCLE + 4 * MINUTE)
+        with connect(database) as db:
+            db.execute('UPDATE tasks SET pr_number = 201 WHERE id = ?', (task['id'],))
+        fake_github.failures['GET', '/pulls/201'] = httpx.Response(200, json={'state': 'closed', 'merged': True})
+        result = ingest(config, database, transport=fake_github.transport, clock=lambda: CYCLE + 4 * MINUTE)
+        assert not result['tasks_failed']
+        (applied,) = rows(database, 'changes')
+        assert (applied['type'], applied['title'], applied['task_id']) == ('fix', 'Proposta fix', task['id'])
     if new_evidence:
         record_heartbeat(
             database,

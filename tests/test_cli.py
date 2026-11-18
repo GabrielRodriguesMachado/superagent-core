@@ -17,6 +17,47 @@ from superagent.ingest import ingest
 from superagent.store import connect, list_tasks
 
 
+def test_changes_add_records_history_for_selected_repositories_once(config_file, database, capsys):
+    config_file.write_text(config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n')
+    original = config_file.read_bytes()
+    command = [
+        'changes',
+        'add',
+        '--config',
+        str(config_file),
+        '--database',
+        str(database),
+        '--before',
+        'null',
+        '--after',
+        '60',
+    ]
+    key = ['--key', 'watchdog.pr_stale_minutes']
+    at = ['--at', '2026-01-01T21:00:00-03:00']
+    assert cli.main([*command, *key, *at, '--repository', 'ACME/OUTRO']) == 0
+    (selected,) = json.loads(capsys.readouterr().out)
+    assert selected['repository'] == 'acme/outro'
+    assert selected['type'] == 'config' and selected['target'] == 'watchdog.pr_stale_minutes'
+    assert selected['applied_at'] == CYCLE.isoformat()
+    assert selected['config_values'] == {'before': None, 'after': 60}
+
+    assert cli.main([*command, *key, *at]) == 0
+    (remaining,) = json.loads(capsys.readouterr().out)
+    assert remaining == selected | {'id': remaining['id'], 'repository': 'owner/project'}
+    assert cli.main([*command, *key, *at]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+    with pytest.raises(SystemExit) as error:
+        cli.main([*command, '--key', 'github.policy', *at])
+    assert error.value.code == 2
+    assert 'github.policy' in capsys.readouterr().err
+    assert cli.main([*command, *key, '--at', '9999-01-01T00:00:00Z']) == 1
+    assert 'não pode estar no futuro' in capsys.readouterr().err
+
+    assert [row['id'] for row in rows(database, 'changes')] == [selected['id'], remaining['id']]
+    assert config_file.read_bytes() == original
+
+
 @pytest.mark.parametrize("commit, expected", [("abc123", "abc123"), (None, None), ("", None)])
 def test_cli_version(commit, expected, monkeypatch, capsys, tmp_path):
     if commit is None:

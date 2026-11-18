@@ -356,6 +356,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "portrait_proposals",
             "portrait_approvals",
             "changes",
+            "observed_config",
             "task_records",
             "subject_versions",
             "sessions",

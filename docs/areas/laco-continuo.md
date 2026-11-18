@@ -29,6 +29,10 @@ Os comandos individuais continuam disponíveis e podem executar junto do laço, 
 
 ### Saída de cada passo
 
+Se a gravação dos valores observados ou das mudanças falhar na partida, `run` imprime uma linha JSON com `step` igual a `config`.
+A linha traz o instante da partida em `time` e `Falha ao gravar as mudanças da configuração.` em `error`.
+O núcleo segue com a configuração carregada.
+
 Quando o arquivo muda, o laço registra uma linha JSON com `step` igual a `config`.
 Se a releitura tiver sucesso, `result` informa `Configuração relida.`.
 Se a releitura falhar, `error` informa o motivo e o ciclo segue com a última configuração válida.

@@ -64,8 +64,10 @@ Os segredos ficam exclusivamente nas variáveis de ambiente.
 
 ### Mudanças observadas na releitura
 
-`run` compara os valores das chaves abaixo quando adota uma configuração relida. Para cada valor alterado, registra uma mudança em teste por repositório configurado.
-O registro guarda a chave em `target`, os valores anterior e novo em `config_values` e o instante da releitura.
+Na partida e em cada releitura válida, `run` compara os valores das chaves abaixo com os últimos valores guardados no banco.
+Se o banco ainda não tiver valores guardados, `run` só guarda os valores observados.
+Para cada valor alterado, `run` registra uma mudança `config` por repositório configurado.
+O registro guarda a chave em `target`, os valores anterior e novo em `config_values` e o instante da partida ou da releitura.
 Um valor opcional ausente aparece como `null`.
 O laço registra a mudança no banco e mantém o arquivo intacto. Consulte os registros com [`changes`](comandos.md) e a conferência no [retrato](areas/retrato.md#mudanças-em-teste).
 
