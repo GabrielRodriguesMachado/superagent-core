@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import bb, changes, notes, portrait, publication, watchdog
+from . import bb, changes, investigation, notes, portrait, publication, watchdog
 from .config import BBConfig, SuperagentError
 from .recall import MEMORY_READ_RULE, worker_memory_index
 from .worker_summary import CUT_MARKER, bounded_text
@@ -298,8 +298,9 @@ def finish(db, reading, config, *, result=None, error=None):
                 reading['effect_id'],
             ),
         ).rowcount
-        if changed and reading['type'] == 'portrait' and not error:
-            changes.mark_checked(db, reading['effect_id'], result.get('verdicts', []))
+        if changed and reading['type'] in ('portrait', 'investigation') and not error:
+            if reading['type'] == 'portrait':
+                changes.mark_checked(db, reading['effect_id'], result.get('verdicts', []))
             portrait.record_candidates(db, reading, result, config)
         if changed and reading['type'] == 'notes':
             db.execute(
@@ -351,7 +352,7 @@ def finish(db, reading, config, *, result=None, error=None):
 
 def collect(db, reading, config, now):
     kind = reading['type']
-    if kind not in ('review', 'notes', 'portrait'):
+    if kind not in ('review', 'notes', 'portrait', 'investigation'):
         raise SuperagentError('Tipo de thread de leitura desconhecido.')
     if reading['state'] == 'failed':
         stop(db, reading)
@@ -391,12 +392,15 @@ def collect(db, reading, config, now):
                 )
             else:
                 try:
-                    if kind == 'portrait':
+                    if kind in ('portrait', 'investigation'):
                         result = portrait.validate(json_result(final, only_block=True), reading)
                     else:
                         result = validate(final)
                 except (ValueError, RecursionError):
-                    error = 'Resultado do retrato inválido.' if kind == 'portrait' else 'Resultado da revisão inválido.'
+                    source = {'portrait': 'do retrato', 'review': 'da revisão', 'investigation': 'da investigação'}[
+                        kind
+                    ]
+                    error = f'Resultado {source} inválido.'
             break
         if result is None and error is None and now >= deadline:
             error = 'Prazo da revisão vencido.'
@@ -440,7 +444,12 @@ def review_environment(thread_id, settings, previous_model):
 def dispatch(db, config, api, clock, failures):
     from .dispatch import accept, record_failure
 
-    sections = {'review': config.review, 'notes': config.notes, 'portrait': config.portrait}
+    sections = {
+        'review': config.review,
+        'notes': config.notes,
+        'portrait': config.portrait,
+        'investigation': config.portrait,
+    }
     counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in sections}
     readings = db.execute(
         '''SELECT read_threads.*, effects.payload, triggers.conversation_url,
@@ -457,7 +466,7 @@ def dispatch(db, config, api, clock, failures):
                             WHERE tasks.closed_at IS NULL AND read_threads.pr_closed_at IS NULL
                               AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
                               AND (read_threads.type != 'notes' OR ?)
-                              AND (read_threads.type != 'portrait' OR ?)
+                              AND (read_threads.type NOT IN ('portrait', 'investigation') OR ?)
                               AND (read_threads.state IN ('pending', 'running') OR read_threads.stop_pending = 1)
                             ORDER BY read_threads.rowid''',
         (config.repository.casefold(), config.notes is not None, config.portrait is not None),
@@ -505,14 +514,16 @@ def dispatch(db, config, api, clock, failures):
                 continue
             head = reading['commit_sha']
             base_branch = head
-            if kind in ('notes', 'portrait'):
+            if kind in ('notes', 'portrait', 'investigation'):
                 base = 'origin/' + api.default_branch()
                 try:
                     if kind == 'notes':
                         write_token = secrets.token_urlsafe(32)
                         request = notes.prompt(db, reading, write_token)
-                    else:
+                    elif kind == 'portrait':
                         request = portrait.prompt(reading)
+                    else:
+                        request = investigation.prompt(reading)
                 except SuperagentError as failure:
                     if finish(db, reading, config, error=str(failure)):
                         totals['failed'] += 1

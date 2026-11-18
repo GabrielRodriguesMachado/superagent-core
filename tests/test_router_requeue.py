@@ -495,11 +495,11 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
 
 
-def test_router_context_migration_preserves_v53_decisions(tmp_path):
+def test_router_context_migration_preserves_v54_decisions(tmp_path):
     database = tmp_path / 'router-before-context.sqlite3'
     with sqlite3.connect(database) as db:
         db.executescript(store.SCHEMA_V1)
-        for version in range(2, 54):
+        for version in range(2, 55):
             db.executescript(getattr(store, f'MIGRATION_V{version}'))
         db.execute(
             'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 7, 0)',

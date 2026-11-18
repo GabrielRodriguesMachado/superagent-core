@@ -8,6 +8,9 @@ Ele vale para todas as políticas, inclusive `ignore`, e não usa modelo.
 ## Como funciona hoje
 
 Durante o despacho, o vigia avalia e enfileira avisos somente para tarefas do repositório selecionado.
+Com `[portrait]`, o despacho usa os avisos publicados nas últimas 24 horas para o [sinal de investigação](retrato.md#investigação-por-sinal) `watchdog:<motivo>`.
+Um aviso entra nessa contagem quando o efeito tem recibo.
+Se a data da publicação estiver indisponível, o despacho usa a data da confirmação.
 
 ### Avisos de bloqueio
 

@@ -5,7 +5,7 @@ import subprocess
 import tomllib
 from contextlib import closing
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 
@@ -13,20 +13,20 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, issue
+from helpers import CYCLE, drop_investigation_schema, issue
 
 from evals.triagem.run import validate_case
 from superagent import changes, cli, notes, portrait, store
 from superagent.config import Config, PortraitConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
-from superagent.github import normalize
+from superagent.github import normalize, pr_event
 from superagent.ingest import Reconciliation, ingest
 from superagent.metrics import metrics
 from superagent.plans import sync
 from superagent.recall import RepositoryObjects, memory_document
 from superagent.route import conversation_context, requeue
-from superagent.status import status
-from superagent.store import SCHEMA_VERSION, connect
+from superagent.status import record_heartbeat, status
+from superagent.store import SCHEMA_VERSION, connect, save_event
 from superagent.webhook import WebhookServer
 
 MINUTE = timedelta(minutes=1)
@@ -858,6 +858,7 @@ def test_portrait_issue_migration_preserves_data_without_retroactive_publication
         table: rows(database, table) for table in ('effects', 'tasks', 'read_threads', 'triggers', 'conversations')
     }
     with sqlite3.connect(database) as db:
+        drop_investigation_schema(db)
         db.execute('DROP TABLE portrait_items')
         db.execute('DROP INDEX portrait_issue_key')
         db.execute('PRAGMA user_version = 50')
@@ -1066,6 +1067,7 @@ def test_change_migration_preserves_portraits_and_tasks(database, closed_task):
     task_id = closed_task(1)
     seed_completed_portrait(database, 'legacy')
     with sqlite3.connect(database) as db:
+        drop_investigation_schema(db)
         db.execute("INSERT INTO portrait_items (portrait_id, position, task_id) VALUES ('legacy', 0, ?)", (task_id,))
         db.execute('DROP TABLE changes')
         db.execute('PRAGMA user_version = 51')
@@ -1409,3 +1411,357 @@ def test_proposal_migration_preserves_v52_rows(tmp_path):
     assert {table: rows(database, table) for table in tables} == before
     (legacy,) = portrait.read(database, portrait_id='old')['result']['candidates']
     assert legacy['outcome'] is None and legacy['issue_url'] is None
+
+
+def test_investigation_loop_signal_resets_after_success(database, config, enabled, fake_bb):
+    def beat(cycle, outcome):
+        record_heartbeat(database, ('OWNER/PROJECT',), 'ingest', (CYCLE + cycle * MINUTE).isoformat(), outcome)
+
+    failure = {'result': {'tasks_failed': [{'error': 'Erro na leitura'}] * 4}}
+    beat(-6, failure)
+    beat(-5, failure)
+    assert rows(database, 'loop_heartbeats')[0]['consecutive_failures'] == 2
+    beat(-4, {'result': {'tasks_failed': []}})
+    assert rows(database, 'loop_heartbeats')[0]['consecutive_failures'] == 0
+    beat(-3, failure)
+    beat(-2, failure)
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    assert not rows(database, 'read_threads')
+    beat(-1, failure)
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert not rows(database, 'read_threads')
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    data = sent_data(fake_bb)
+    assert data['signal'] == 'loop:ingest'
+    (evidence,) = data['evidence']
+    assert (evidence['finished_at'], evidence['consecutive_failures'], evidence['failures']) == (
+        (CYCLE - MINUTE).isoformat(),
+        3,
+        4,
+    )
+    assert 'Erro na leitura' in evidence['error']
+
+
+def test_investigation_uncertain_signal_uses_time_in_state(database, enabled, closed_task, fake_bb):
+    task = closed_task(1)
+    since = (CYCLE - 30 * MINUTE).isoformat()
+    with connect(database) as db:
+        db.execute(
+            """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+               VALUES ('spawn-uncertain', ?, 'spawn', 'inflight', 'dev-mac', ?, ?)""",
+            (task, (CYCLE - DAY).isoformat(), since),
+        )
+        db.execute("UPDATE effects SET state = 'uncertain', error = 'Sem recibo' WHERE id = 'spawn-uncertain'")
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    assert not rows(database, 'read_threads')
+    assert rows(database, 'effects')[0]['updated_at'] != since
+    dispatch(enabled, database, clock=lambda: CYCLE + MINUTE)
+    data = sent_data(fake_bb)
+    assert data['signal'] == 'uncertain:spawn'
+    (evidence,) = data['evidence']
+    assert (evidence['id'], evidence['uncertain_since'], evidence['pr_url']) == (
+        'spawn-uncertain',
+        since,
+        'https://github.com/owner/project/pull/101',
+    )
+    assert evidence['error']
+
+
+def test_investigation_read_signal_checks_latest_readings(database, enabled, fake_bb):
+    def reading(number, state, repository='owner/project'):
+        at = (CYCLE + (number - 5) * MINUTE).isoformat()
+        with connect(database) as db:
+            db.execute(
+                """INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+                   VALUES (?, 'read_spawn', 'accepted', 'dev-mac', ?, ?)""",
+                (str(number), at, at),
+            )
+            db.execute(
+                """INSERT INTO read_threads (effect_id, type, state, repository, requester, pr_number, error)
+                   VALUES (?, 'review', ?, ?, 'alice', ?, ?)""",
+                (str(number), state, repository, number, 'Falha na revisão' if state == 'failed' else None),
+            )
+
+    reading(1, 'failed')
+    reading(2, 'completed')
+    reading(3, 'failed')
+    reading(4, 'failed', 'acme/other')
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    assert not fake_bb.calls(['thread', 'spawn'])
+    reading(5, 'failed')
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    data = sent_data(fake_bb)
+    assert data['signal'] == 'read:review'
+    assert {row['effect_id'] for row in data['evidence']} == {'3', '5'}
+    assert all(row['error'] == 'Falha na revisão' for row in data['evidence'])
+
+
+def test_investigation_watchdog_signal_counts_published_warnings_in_24h(
+    database, enabled, closed_task, fake_bb, fake_github
+):
+    config = replace(enabled, portrait=replace(enabled.portrait, every_closed_tasks=10))
+    now = datetime.now(UTC) + MINUTE
+    tasks = [closed_task(number, closed=now - MINUTE) for number in range(1, 5)]
+    for index, task in enumerate(tasks):
+        at = (now - MINUTE).isoformat()
+        state = {0: 'inflight', 3: 'pending'}.get(index, 'accepted')
+        with connect(database) as db:
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, receipt, payload,
+                                        dedupe_key)
+                   VALUES (?, ?, 'comment', ?, '', ?, ?, ?, ?, ?)""",
+                (
+                    f'warning-{index}',
+                    task,
+                    state,
+                    at,
+                    at,
+                    json.dumps({'id': 100 + index}) if state == 'accepted' else None,
+                    '{"number":7,"body":"Thread em erro"}',
+                    f'watchdog:{index}',
+                ),
+            )
+            db.execute(
+                """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, effect_id)
+                   VALUES (?, 'thread_error', ?, '{}', ?)""",
+                (task, at, f'warning-{index}'),
+            )
+    old_publication = (now - DAY - MINUTE).isoformat()
+    fake_github.comments.append(
+        {
+            'id': 100,
+            'user': {'login': 'robot'},
+            'issue_url': 'https://api.github.com/repos/owner/project/issues/7',
+            'html_url': 'https://github.com/owner/project/issues/7#issuecomment-100',
+            'body': 'Thread em erro\n\n<!-- superagent-effect: warning-0 -->',
+            'created_at': old_publication,
+        }
+    )
+    dispatch(config, database, clock=lambda: now)
+    assert not rows(database, 'read_threads')
+    reconciled = next(effect for effect in rows(database, 'effects') if effect['id'] == 'warning-0')
+    assert reconciled['state'] == 'accepted'
+    assert json.loads(reconciled['receipt'])['created_at'] == old_publication
+    with connect(database) as db:
+        db.execute("""UPDATE effects SET state = 'accepted', receipt = '{"id":103}' WHERE id = 'warning-3'""")
+    dispatch(config, database, clock=lambda: now)
+    data = sent_data(fake_bb)
+    assert data['signal'] == 'watchdog:thread_error'
+    assert {row['id'] for row in data['evidence']} == {'warning-1', 'warning-2', 'warning-3'}
+
+
+def test_investigation_ci_signal_counts_distinct_tasks_in_seven_days(database, enabled, closed_task, fake_bb):
+    config = replace(enabled, portrait=replace(enabled.portrait, every_closed_tasks=10))
+    tasks = {number: closed_task(number) for number in range(1, 4)}
+    check_url = 'https://github.com/owner/project/actions/runs/123'
+
+    def failure(number, version, at):
+        task = tasks[number]
+        body = json.dumps(
+            [
+                {'name': 'docker', 'html_url': None if number == 2 else check_url, 'log_tail': 'e' * 401 + ' erro'},
+                {'name': None},
+                {'omitted_checks': 1},
+            ]
+        )
+        event = pr_event('ci_failure', 'owner/project', 100 + number, task, [version], body, at.isoformat())
+        with connect(database) as db:
+            save_event(db, event, 'ignored', 'closed', task)
+
+    failure(1, 'a', CYCLE - 2 * MINUTE)
+    failure(1, 'b', CYCLE - MINUTE)
+    failure(2, 'a', CYCLE - MINUTE)
+    failure(3, 'a', CYCLE - 7 * DAY - MINUTE)
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert not rows(database, 'read_threads')
+    failure(3, 'b', CYCLE - MINUTE)
+    dispatch(config, database, clock=lambda: CYCLE)
+    data = sent_data(fake_bb)
+    assert data['signal'] == 'ci:docker'
+    evidence = {row['task_id']: row for row in data['evidence']}
+    assert len(data['evidence']) == len(evidence) == 3
+    assert evidence[tasks[1]]['pr_url'] == 'https://github.com/owner/project/pull/101'
+    assert evidence[tasks[1]]['check_url'] == check_url
+    assert evidence[tasks[2]]['check_url'] is None
+    assert evidence[tasks[3]]['error'] == 'e' * 295 + ' erro'
+
+
+@pytest.mark.parametrize('outcome', ['merged', 'closed', 'report', 'failed'])
+def test_investigation_reserves_one_and_publishes_through_portrait(
+    database, enabled, closed_task, outcome, fake_bb, fake_github
+):
+    config = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    interval = DAY
+    if outcome == 'closed':
+        config = replace(config, portrait=replace(config.portrait, investigation_interval_hours=2))
+        interval = timedelta(hours=2)
+    proposals = {
+        'merged': [candidate('fix')],
+        'closed': [candidate('eval_case', target='evals/triagem/cases.jsonl')],
+    }.get(outcome, [])
+    other = config.for_repository('acme/other')
+    for offset in range(3, 0, -1):
+        record_heartbeat(
+            database,
+            config.repository_names,
+            'ingest',
+            (CYCLE - offset * MINUTE).isoformat(),
+            {'error': 'Falha na leitura'},
+        )
+    closed_task(1)
+    fake_bb.configure(machines=[])
+    dispatch(config, database, clock=lambda: CYCLE)
+    (pending,) = rows(database, 'read_threads')
+    assert (pending['type'], pending['state']) == ('investigation', 'pending')
+    assert status(config, database, None, CYCLE)['counts']['active_investigations'] == 1
+    dispatch(other, database, clock=lambda: CYCLE)
+    assert rows(database, 'read_threads') == [pending]
+    fake_bb.configure(machines=[{'name': 'dev-mac', 'status': 'connected'}])
+    dispatch(config, database, clock=lambda: CYCLE)
+    dispatch(config, database, clock=lambda: CYCLE)
+    dispatch(other, database, clock=lambda: CYCLE)
+    (running,) = rows(database, 'read_threads')
+    assert running['state'] == 'running'
+    assert portrait.read(database, repositories=config.repository_names)[0]['signal'] == 'loop:ingest'
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    for flag, value in {
+        '--project': 'proj_test',
+        '--provider': 'codex',
+        '--model': 'portrait-model',
+        '--reasoning-level': 'high',
+        '--base-branch': 'origin/main',
+    }.items():
+        assert spawn['args'][spawn['args'].index(flag) + 1] == value
+    assert '--plan' not in spawn['args']
+    assert sent_data(fake_bb)['previous'] == []
+    finish_round(
+        database,
+        fake_bb,
+        CYCLE + MINUTE,
+        EMPTY_RESULT | {'candidates': proposals},
+        extra='Resposta fora do bloco.' if outcome == 'failed' else '',
+    )
+    for offset in range(1, 4):
+        dispatch(config, database, clock=lambda: CYCLE + offset * MINUTE)
+    (finished,) = rows(database, 'read_threads')
+    assert finished['state'] == ('failed' if outcome == 'failed' else 'completed')
+    assert status(config, database, None, CYCLE)['counts']['active_investigations'] == 0
+    opened = None
+    if outcome != 'failed':
+        (opened,) = fake_github.issues['owner/project']
+        assert 'Sinal: loop:ingest.' in opened['body']
+    if proposals:
+        task = next(task for task in rows(database, 'tasks') if task['conversation_url'] == opened['url'])
+        assert task['approval'] == 'at_pr'
+        assert '--plan' not in fake_bb.calls(['thread', 'spawn'])[-1]['args']
+    elif outcome == 'report':
+        assert opened['title'] == 'Investigação: loop:ingest'
+        assert all(task['conversation_url'] != opened['url'] for task in rows(database, 'tasks'))
+
+    def close_task(at):
+        with connect(database) as db:
+            db.execute(
+                'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = ?',
+                (at.isoformat(), outcome, task['id']),
+            )
+
+    if outcome == 'merged':
+        close_task(CYCLE + 4 * MINUTE)
+    record_heartbeat(
+        database,
+        ('owner/project',),
+        'ingest',
+        (CYCLE + 5 * MINUTE).isoformat(),
+        {'error': 'Falha na leitura novamente'},
+    )
+    repeat_at = CYCLE + interval
+    dispatch(config, database, clock=lambda: repeat_at - timedelta(seconds=1))
+    assert rows(database, 'read_threads') == [finished]
+    if outcome in ('closed', 'report'):
+        if outcome == 'closed':
+            opened.update(state='closed', closed_at=repeat_at.isoformat())
+        dispatch(config, database, clock=lambda: repeat_at)
+        assert rows(database, 'read_threads') == [finished]
+        repeat_at += MINUTE
+        if outcome == 'closed':
+            opened.update(state='open', closed_at=None)
+            close_task(repeat_at)
+        else:
+            opened.update(state='closed', closed_at=repeat_at.isoformat())
+    dispatch(config, database, clock=lambda: repeat_at)
+    assert [row['type'] for row in rows(database, 'read_threads')] == ['investigation', 'investigation']
+    (previous,) = sent_data(fake_bb)['previous']
+    assert previous['id'] == running['effect_id']
+    assert previous['outcome'] == {'closed': 'refused', 'report': 'closed'}.get(outcome, outcome)
+    assert previous.get('issue_url') == (opened['html_url'] if opened else None)
+    assert len(fake_github.posts('/issues')) == int(outcome != 'failed')
+    if proposals:
+        closed_task(2, closed=repeat_at)
+        assert dispatch(config, database, clock=lambda: repeat_at + MINUTE)['portraits_dispatched'] == 1
+
+
+def test_removed_repository_releases_investigation_slot(database, enabled, fake_bb):
+    group = replace(enabled, repositories=(('owner/project', 'proj_test'), ('acme/other', 'proj_other')))
+    for offset in range(3, 0, -1):
+        record_heartbeat(
+            database, group.repository_names, 'ingest', (CYCLE - offset * MINUTE).isoformat(), {'error': 'Falha'}
+        )
+    fake_bb.configure(machines=[])
+    dispatch(group.for_repository('acme/other'), database, clock=lambda: CYCLE)
+    dispatch(group, database, clock=lambda: CYCLE)
+    assert [(row['repository'], row['state']) for row in rows(database, 'read_threads')] == [
+        ('acme/other', 'pending'),
+    ]
+
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    assert [(row['repository'], row['state']) for row in rows(database, 'read_threads')] == [
+        ('acme/other', 'pending'),
+        ('owner/project', 'pending'),
+    ]
+
+
+def test_investigation_migration_preserves_v53_data(tmp_path):
+    database = tmp_path / 'before-investigations.sqlite3'
+    at = CYCLE.isoformat()
+    with sqlite3.connect(database) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 54):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'ingest', ?, 4)", (at,))
+        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'dispatch', ?, 0)", (at,))
+        db.execute(
+            """INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
+               VALUES ('legacy', 'read_spawn', 'uncertain', 'dev-mac', ?, ?)""",
+            (at, at),
+        )
+        db.execute(
+            """INSERT INTO read_threads (rowid, effect_id, type, state, repository, request_data)
+               VALUES (8, 'legacy', 'portrait', 'running', 'owner/project', '{}')"""
+        )
+        db.execute("INSERT INTO portrait_items (portrait_id, position) VALUES ('legacy', 0)")
+    tables = ('effects', 'read_threads', 'portrait_items')
+    before = {table: rows(database, table) for table in tables}
+    with connect(database) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert not db.execute('PRAGMA foreign_key_check').fetchall()
+        assert db.execute('SELECT rowid FROM read_threads').fetchone()[0] == 8
+    assert {table: rows(database, table) for table in tables} == before
+    assert rows(database, 'uncertain_effects') == [{'effect_id': 'legacy', 'since': at}]
+    assert rows(database, 'loop_heartbeats') == [
+        {
+            'repository': 'owner/project',
+            'step': 'ingest',
+            'finished_at': at,
+            'failures': 4,
+            'consecutive_failures': 1,
+            'error': None,
+        },
+        {
+            'repository': 'owner/project',
+            'step': 'dispatch',
+            'finished_at': at,
+            'failures': 0,
+            'consecutive_failures': 0,
+            'error': None,
+        },
+    ]

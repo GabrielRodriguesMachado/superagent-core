@@ -3,20 +3,30 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 
+from . import watchdog
 from .store import connect
 from .worker_summary import daily_calls
 
 
 def record_heartbeat(database, repositories, step, finished_at, outcome):
     failures = int('error' in outcome)
+    errors = [outcome['error']] if 'error' in outcome else []
     for key, value in outcome.get('result', {}).items():
         if key.endswith('_failed'):
             failures += len(value) if isinstance(value, list) else value
+            if isinstance(value, list):
+                errors.extend(item.get('error') if isinstance(item, dict) else item for item in value)
+    detail = '\n'.join(error for error in errors if isinstance(error, str))
+    if detail:
+        detail = watchdog.redact(detail)[:300]
     with closing(connect(database)) as db, db:
         db.executemany(
-            """INSERT INTO loop_heartbeats (repository, step, finished_at, failures) VALUES (?, ?, ?, ?)
-               ON CONFLICT(repository, step) DO UPDATE SET finished_at = excluded.finished_at, failures = excluded.failures""",
-            ((repo, step, finished_at, failures) for repo in repositories),
+            """INSERT INTO loop_heartbeats (repository, step, finished_at, failures, consecutive_failures, error)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(repository, step) DO UPDATE SET finished_at = excluded.finished_at,
+                   failures = excluded.failures, error = excluded.error,
+                   consecutive_failures = CASE WHEN excluded.failures > 0 THEN consecutive_failures + 1 ELSE 0 END""",
+            ((repo, step, finished_at, failures, int(failures > 0), detail or None) for repo in repositories),
         )
 
 
@@ -33,7 +43,8 @@ def status(config, database, interval, now):
                        (SELECT count(*) FROM effects WHERE state IN ('inflight', 'uncertain')) AS uncertain_effects,
                        count(*) FILTER (WHERE type = 'review') AS active_reviews,
                        count(*) FILTER (WHERE type = 'notes') AS active_notes,
-                       count(*) FILTER (WHERE type = 'portrait') AS active_portraits
+                       count(*) FILTER (WHERE type = 'portrait') AS active_portraits,
+                       count(*) FILTER (WHERE type = 'investigation') AS active_investigations
                 FROM read_threads LEFT JOIN tasks ON tasks.id = read_threads.task_id
                 WHERE read_threads.state IN ('pending', 'running') AND pr_closed_at IS NULL AND tasks.closed_at IS NULL
             """).fetchone()
@@ -85,6 +96,7 @@ def format_status(report):
         f"Revisões em andamento: {counts['active_reviews']}",
         f"Rodadas de notas em andamento: {counts['active_notes']}",
         f"Rodadas de retrato em andamento: {counts['active_portraits']}",
+        f"Investigações em andamento: {counts['active_investigations']}",
     ]
     for name, repository in report['repositories'].items():
         lines.append(f"\n{name}")

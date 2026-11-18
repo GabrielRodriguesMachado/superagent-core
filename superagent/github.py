@@ -807,7 +807,7 @@ class PublicationAPI:
         comments.sort(key=lambda comment: comment[0], reverse=True)
         return [body for _, body in comments[:3]]
 
-    def comment_receipt(self, payload, marker):
+    def comment_receipt(self, payload, marker, *, include_created_at=False):
         suffix = f"/issues/{payload['number']}/comments"
         params = {"per_page": 100}
         while True:
@@ -823,7 +823,7 @@ class PublicationAPI:
                     and isinstance(item.get("body"), str)
                     and item["body"].endswith(marker)
                 ):
-                    return self.receipt(item, "id")
+                    return self.receipt(item, "id", include_created_at=include_created_at)
             next_url = links.get("next", {}).get("url")
             if not next_url:
                 return None
@@ -833,11 +833,14 @@ class PublicationAPI:
             params = parsed.params
 
     @staticmethod
-    def receipt(item, key):
+    def receipt(item, key, *, include_created_at=False):
         if (
             not isinstance(item, dict)
             or not isinstance(item.get(key), int)
             or not isinstance(item.get("html_url"), str)
         ):
             raise SuperagentError("Recibo do GitHub inválido.")
-        return {key: item[key], "html_url": item["html_url"]}
+        receipt = {key: item[key], "html_url": item["html_url"]}
+        if include_created_at and isinstance(item.get("created_at"), str):
+            receipt["created_at"] = item["created_at"]
+        return receipt

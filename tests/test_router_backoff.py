@@ -275,6 +275,7 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
                 'conversation_links',
                 'memory_requests',
                 'linear_cards',
+                'uncertain_effects',
             }
             for table in tables:
                 assert [

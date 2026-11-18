@@ -9,7 +9,7 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | --- | --- | --- |
 | `config` | Mostra, confere e altera o arquivo TOML. | [Abaixo](#config) |
 | `run` | Executa os passos em laço. | [Laço contínuo](areas/laco-continuo.md) |
-| `status --config ARQUIVO --database BANCO [--interval SEGUNDOS] [--json]` | Mostra o commit, os modelos, as contagens, as últimas batidas e o uso diário do router. | [Estado do núcleo](areas/laco-continuo.md#estado-do-núcleo) |
+| `status --config ARQUIVO --database BANCO [--interval SEGUNDOS] [--json]` | Mostra o commit, os modelos, as contagens, as últimas batidas e o uso diário do router. A contagem de investigações inclui pendentes e em andamento. | [Estado do núcleo](areas/laco-continuo.md#estado-do-núcleo) |
 | `ingest` | Executa um ciclo de ingestão. | [Ingestão e webhook](areas/ingestao-e-webhook.md) |
 | `route` | Executa um ciclo de triagem pelo router. | [Triagem](areas/triagem.md) |
 | `sync` | Captura planos, confere aprovações e arquiva threads de tarefas encerradas. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
@@ -20,9 +20,9 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | `plans` | Lista as revisões de plano mais recentes em JSON. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
 | `deliveries [--state S]` | Lista as entregas de webhook, só leitura. | [Ingestão e webhook](areas/ingestao-e-webhook.md#comando-deliveries) |
 | `usage` | Lista tokens e custo estimado, só leitura. | [Custo e uso](areas/custo-e-uso.md#comando-usage) |
-| `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. `tasks.portrait` reúne as tarefas de candidatos do retrato. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
-| `portraits --config ARQUIVO --database BANCO [--repository NOME]` | Lista retratos dos repositórios configurados em JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
-| `portraits --database BANCO --id ID` | Mostra o retrato em JSON, com os vereditos da rodada, o desfecho e o link da issue por candidato. Só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. `tasks.portrait` reúne as tarefas de candidatos do retrato e das investigações. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
+| `portraits --config ARQUIVO --database BANCO [--repository NOME]` | Lista retratos e investigações dos repositórios configurados. Inclui o sinal de cada investigação. JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `portraits --database BANCO --id ID` | Mostra o detalhe do retrato ou da investigação, com o desfecho e o link da issue por candidato. JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `changes --config ARQUIVO --database BANCO [--repository NOME]` | Lista mudanças em teste e conferidas, com estado e veredito em JSON. Só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |

@@ -316,12 +316,12 @@ def main(argv=None) -> int:
     metrics_parser.add_argument("--since", required=True, type=iso_datetime)
     metrics_parser.add_argument("--until", type=iso_datetime)
     metrics_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
-    portraits_parser = commands.add_parser("portraits", help="Consulta retratos em JSON, só leitura")
+    portraits_parser = commands.add_parser("portraits", help="Consulta retratos e investigações em JSON, só leitura")
     portraits_parser.add_argument("--config", **(config_option | {"required": False}))
     portraits_parser.add_argument("--database", **database_option)
     portrait_selection = portraits_parser.add_mutually_exclusive_group()
     portrait_selection.add_argument("--repository", help="Repositório configurado; por padrão, todos")
-    portrait_selection.add_argument("--id", help="Identificador do retrato")
+    portrait_selection.add_argument("--id", help="Identificador do retrato ou da investigação")
     changes_parser = commands.add_parser("changes", help="Lista mudanças em teste e conferidas em JSON, só leitura")
     changes_parser.add_argument("--config", **config_option)
     changes_parser.add_argument("--database", **database_option)
@@ -387,7 +387,7 @@ def main(argv=None) -> int:
         command_parser.add_argument("--repository", help="Repositório configurado; obrigatório quando houver vários")
     args = parser.parse_args(argv)
     if args.command == "portraits" and args.id is None and args.config is None:
-        portraits_parser.error("Informe --config para listar os retratos.")
+        portraits_parser.error("Informe --config para listar os retratos e as investigações.")
     if args.command == "version":
         print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
         return 0
