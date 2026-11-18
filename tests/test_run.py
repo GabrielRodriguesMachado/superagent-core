@@ -724,6 +724,11 @@ def test_run_records_config_changes_on_startup(config_file, database, monkeypatc
     for step in ('ingest', 'sync', 'dispatch'):
         monkeypatch.setattr(cli, step, lambda *_: {})
     monkeypatch.setattr(cli.reactions, 'send_pending', lambda *_, **__: [])
+    monkeypatch.setattr(cli, 'record_heartbeat', lambda *_: None)
+
+    missing = database.with_name('missing.sqlite3')
+    assert cli.run(config_file, missing, 60, clock=lambda: CYCLE) == 0
+    assert not missing.exists()
 
     assert cli.run(config_file, database, 60, clock=lambda: CYCLE) == 0
     assert rows(database, 'changes') == []
