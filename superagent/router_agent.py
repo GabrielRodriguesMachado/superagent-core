@@ -17,7 +17,7 @@ from .recall import EVENT_TEXT_LIMIT, limited
 from .route import InvalidRouterOutput
 from .usage import AgentResult, model_usage
 
-CALL_TIMEOUT = 30
+CALL_TIMEOUT = 120
 RECURSION_LIMIT = 120
 SYSTEM_PROMPT = """Você faz somente a triagem de pedidos do repositório.
 Consulte conversation_events, open_tasks e repository_notes antes de decidir.

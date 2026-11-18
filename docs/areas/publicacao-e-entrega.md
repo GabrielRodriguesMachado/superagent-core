@@ -163,7 +163,7 @@ A trava existente de `route` serializa essas decisões. Nenhuma chamada ao model
 Cada chamada iniciada de resumo consome os limites compartilhados de ciclo e dia, inclusive se falhar.
 A política de contagem de falhas da triagem permanece igual.
 
-O resumo usa `invoke` síncrono, prazo de 30 segundos por requisição e `recursion_limit = 20`, sem retry do SDK.
+O resumo usa `invoke` síncrono, prazo de 120 segundos por requisição e `recursion_limit = 20`, sem retry do SDK.
 O agente não recebe ferramentas próprias; o SDK exige apenas `read_file` no backend virtual, além do esquema `WorkerSummary`.
 Ele não recebe `execute`, `task`, `delete`, `write_file` nem `edit_file`, nem acesso a arquivos reais.
 O comentário mantém o efeito `comment`, o marcador, o recibo e a reconciliação existentes.

@@ -80,7 +80,7 @@ def test_agent_tools_data_structured_output_and_truncation(pending, router_confi
 
     monkeypatch.setattr(router_agent, 'init_chat_model', initialize)
     assert router_agent.decide(MODEL, context).value == decision()
-    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 30})]
+    assert construction == [(MODEL, {'max_retries': 0, 'timeout': 120})]
     assert len(model.offered) == 2
     for tools, binding in zip(model.offered, model.bindings):
         names = {tool['name'] for tool in tools}

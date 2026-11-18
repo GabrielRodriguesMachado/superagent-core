@@ -346,7 +346,7 @@ Saída inválida encerra o processamento sem notas, com a causa exata. Uma taref
 O resultado de `route` informa `notes_written`, `notes_evicted` e `memory_failed`; falhas retornam código 1, depois de processar as outras tarefas.
 `notes_evicted` soma as notas removidas pelo limite naquele ciclo e vale zero quando nenhuma nota foi removida.
 A gravação das notas, das remoções e do resultado é atômica. A trava existente de `route` serializa chamadas sem manter transação durante o modelo.
-O agente usa `invoke` síncrono, prazo de 30 segundos e `recursion_limit = 20`, sem retry do SDK.
+O agente usa `invoke` síncrono, prazo de 120 segundos por requisição e `recursion_limit = 20`, sem retry do SDK.
 Ele recebe somente `read_file` virtual e o esquema de resposta, sem ferramentas de execução, escrita ou subagentes.
 
 O comando `notes` continua mostrando todos os campos das notas, incluindo identificadores, tarefa de origem e momento.
