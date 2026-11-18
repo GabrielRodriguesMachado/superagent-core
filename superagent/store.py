@@ -1433,11 +1433,7 @@ def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
     try:
         db.row_factory = sqlite3.Row
         tasks = [
-            {
-                key: row[key]
-                for key in row.keys()
-                if key not in ('worker_provider', 'worker_model', 'worker_reasoning_level')
-            }
+            dict(row)
             for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
                    effects.machine, effects.receipt, effects.error, conversations.repository
