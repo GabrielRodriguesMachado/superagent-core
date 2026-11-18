@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 
-from . import config_cli, portrait, reactions
+from . import changes, config_cli, portrait, reactions
 from .backup import backup
 from .config import Config, SuperagentError
 from .dispatch import dispatch, recover, retry_effect
@@ -180,6 +180,11 @@ def run(
                     candidate = Config.load(config_path)
                     if candidate.policy == "router":
                         require_router_dependencies()
+                    outcome = {"result": "Configuração relida."}
+                    try:
+                        changes.record_reload(database, config, candidate, clock())
+                    except (OSError, sqlite3.Error):
+                        outcome["error"] = "Falha ao gravar as mudanças da configuração."
                 except SuperagentError as error:
                     outcome = {"error": str(error)}
                 else:
@@ -187,7 +192,6 @@ def run(
                     configs, reconciliations = cycle_repositories(config, reconciliations)
                     if server is not None:
                         server.config = config
-                    outcome = {"result": "Configuração relida."}
                 print(
                     json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
                     flush=True,
@@ -318,6 +322,10 @@ def main(argv=None) -> int:
     portrait_selection = portraits_parser.add_mutually_exclusive_group()
     portrait_selection.add_argument("--repository", help="Repositório configurado; por padrão, todos")
     portrait_selection.add_argument("--id", help="Identificador do retrato")
+    changes_parser = commands.add_parser("changes", help="Lista mudanças em teste e conferidas em JSON, só leitura")
+    changes_parser.add_argument("--config", **config_option)
+    changes_parser.add_argument("--database", **database_option)
+    changes_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
     requeue_parser = commands.add_parser(
         "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
     )
@@ -404,7 +412,7 @@ def main(argv=None) -> int:
             print(str(error), file=sys.stderr)
             return 1
     try:
-        if hasattr(args, "repository") and args.command not in ("metrics", "portraits"):
+        if hasattr(args, "repository") and args.command not in ("metrics", "portraits", "changes"):
             config = Config.load(args.config).for_repository(args.repository)
         if args.command == "ingest":
             try:
@@ -420,8 +428,8 @@ def main(argv=None) -> int:
             result = metrics(
                 Config.load(args.config), args.database, args.since, args.until or datetime.now(UTC), args.repository
             )
-        elif args.command == "portraits":
-            if args.id is not None:
+        elif args.command in ("portraits", "changes"):
+            if args.command == "portraits" and args.id is not None:
                 result = portrait.read(args.database, portrait_id=args.id)
             else:
                 config = Config.load(args.config)
@@ -430,7 +438,10 @@ def main(argv=None) -> int:
                     if args.repository is None
                     else (config.for_repository(args.repository).repository.casefold(),)
                 )
-                result = portrait.read(args.database, repositories=repositories)
+                if args.command == "changes":
+                    result = changes.read(args.database, repositories)
+                else:
+                    result = portrait.read(args.database, repositories=repositories)
         elif args.command == "status":
             result = status(Config.load(args.config), args.database, args.interval, datetime.now(UTC))
             if not args.json:

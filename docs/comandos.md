@@ -22,7 +22,8 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | `usage` | Lista tokens e custo estimado, só leitura. | [Custo e uso](areas/custo-e-uso.md#comando-usage) |
 | `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. `tasks.portrait` reúne as tarefas de candidatos do retrato. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
 | `portraits --config ARQUIVO --database BANCO [--repository NOME]` | Lista retratos dos repositórios configurados em JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
-| `portraits --database BANCO --id ID` | Mostra um retrato em JSON, com desfecho e link da issue por candidato, só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `portraits --database BANCO --id ID` | Mostra o retrato em JSON, com os vereditos da rodada, o desfecho e o link da issue por candidato. Só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `changes --config ARQUIVO --database BANCO [--repository NOME]` | Lista mudanças em teste e conferidas, com estado e veredito em JSON. Só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
 | `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
@@ -58,7 +59,7 @@ Ele imprime a saída do comando e devolve seu código de saída.
 Quando o BB corta a saída, o roteiro avisa no erro padrão.
 
 Os segredos do núcleo ficam fora do ambiente do terminal do BB no contêiner.
-Use o atalho com `status`, `config`, `usage`, `portraits`, `tasks`, `effects`, `plans`, `triggers`, `deliveries` e `version`, que dispensam esses segredos.
+Use o atalho com `status`, `config`, `usage`, `portraits`, `changes`, `tasks`, `effects`, `plans`, `triggers`, `deliveries` e `version`, que dispensam esses segredos.
 
 ## config
 
@@ -101,7 +102,7 @@ Consulte as [chaves editáveis e as regras de gravação](configuracao.md#ediç�
 Com vários repositórios configurados, a opção é obrigatória.
 O nome deve corresponder a um repositório configurado, sem diferenciar maiúsculas.
 Com um único repositório, omitir a opção seleciona esse repositório.
-Para `metrics` e para a listagem de `portraits`, omitir `--repository` inclui todos os repositórios configurados.
+Para `metrics`, `changes` e a listagem de `portraits`, omitir `--repository` inclui todos os repositórios configurados.
 
 ```sh
 uv run python -m superagent.cli requeue 5 --repository acme/outro --requester alice --config config.toml --database superagent.sqlite3

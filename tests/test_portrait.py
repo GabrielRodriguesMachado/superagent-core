@@ -9,10 +9,10 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, issue
 
-from superagent import cli, portrait
-from superagent.config import Config, PortraitConfig
+from superagent import changes, cli, portrait
+from superagent.config import Config, PortraitConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
-from superagent.ingest import ingest
+from superagent.ingest import Reconciliation, ingest
 from superagent.metrics import metrics
 from superagent.plans import sync
 from superagent.status import status
@@ -703,3 +703,207 @@ def test_portrait_issue_migration_preserves_data_without_retroactive_publication
     assert rows(database, 'portrait_items') == []
     assert all(effect['kind'] != 'issue' for effect in rows(database, 'effects'))
     assert fake_github.posts('/issues') == []
+
+
+@pytest.mark.parametrize('source', ['api', 'webhook'])
+def test_only_candidate_merges_record_changes(database, enabled, closed_task, fake_bb, fake_github, source):
+    proposal = candidate('fix', repository='OWNER/PROJECT')
+    complete_portrait(database, enabled, closed_task, fake_bb, [proposal, candidate('rule')])
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+    dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
+    changed, refused = [row['task_id'] for row in sorted(rows(database, 'portrait_items'), key=lambda r: r['position'])]
+    ordinary = closed_task(3)
+    end = CYCLE + 4 * MINUTE
+    with connect(database) as db:
+        for number, (task, merged) in enumerate([(changed, True), (refused, False), (ordinary, True)], 201):
+            db.execute(
+                'UPDATE tasks SET closed_at = NULL, closed_reason = NULL, pr_number = ? WHERE id = ?', (number, task)
+            )
+            if source == 'api':
+                fake_github.failures['GET', f'/pulls/{number}'] = httpx.Response(
+                    200, json={'state': 'closed', 'merged': merged}
+                )
+            else:
+                prefix = 'https://api.github.com/repos/owner/project'
+                payload = {
+                    'repository': {'full_name': 'owner/project'},
+                    'action': 'closed',
+                    'pull_request': issue(
+                        number=number,
+                        state='closed',
+                        closed_at=end.isoformat(),
+                        merged=merged,
+                        url=f'{prefix}/pulls/{number}',
+                        issue_url=f'{prefix}/issues/{number}',
+                    ),
+                }
+                db.execute(
+                    """INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at)
+                       VALUES (?, 'pull_request', 'owner/project', ?, ?)""",
+                    (str(number), json.dumps(payload), end.isoformat()),
+                )
+    args = {'reconciliation': Reconciliation(600, CYCLE)} if source == 'webhook' else {}
+    for instant in (end, end + MINUTE):
+        result = ingest(enabled, database, transport=fake_github.transport, clock=lambda: instant, **args)
+        assert not result['tasks_failed']
+        assert not result.get('deliveries_failed')
+    tasks = {row['id']: row for row in rows(database, 'tasks')}
+    assert [tasks[task]['closed_reason'] for task in (changed, refused, ordinary)] == ['merged', 'closed', 'merged']
+    (change,) = rows(database, 'changes')
+    assert change == {
+        'id': change['id'],
+        'type': 'fix',
+        'repository': 'owner/project',
+        'title': proposal['title'],
+        'description': proposal['proposal'],
+        'target': proposal['target'],
+        'applied_at': tasks[changed]['closed_at'],
+        'measure': proposal['measure'],
+        'task_id': changed,
+        'config_values': None,
+        'checked_portrait_id': None,
+    }
+    assert change['applied_at'] == end.isoformat()
+
+
+def verdict_for(change_id, verdict='keep', **details):
+    return {
+        'change_id': change_id,
+        'verdict': verdict,
+        'reason': 'O número de merges sustenta a decisão.',
+        'numbers': {'volume.closed.merged': {'before': 2, 'after': 1}},
+        **details,
+    }
+
+
+def test_portrait_compares_only_ready_changes_once(database, enabled, closed_task, fake_bb, monkeypatch):
+    updated = replace(enabled, bb=replace(enabled.bb, model='novo', provider='codex'))
+    changes.record_reload(database, enabled, updated, CYCLE)
+    closed_task(1, closed=CYCLE - 2 * MINUTE, reason='closed')
+    closed_task(2, closed=CYCLE - 2 * MINUTE)
+    closed_task(3, closed=CYCLE - MINUTE)
+    closed_task(4, closed=CYCLE)
+    closed_task(5, closed=CYCLE + MINUTE, reason='closed')
+    closed_task(1, closed=CYCLE + MINUTE, repository='acme/outro')
+    first = CYCLE + 2 * MINUTE
+    assert dispatch(updated, database, clock=lambda: first)['portraits_dispatched'] == 1
+    assert sent_data(fake_bb)['changes'] == []
+    finish_round(database, fake_bb, first + MINUTE)
+    assert dispatch(updated, database, clock=lambda: first + MINUTE)['portraits_completed'] == 1
+
+    closed_task(6, closed=CYCLE + 4 * MINUTE)
+    second = CYCLE + 7 * DAY + 3 * MINUTE
+    with connect(database) as db:
+        portrait.reserve(db, updated, second)
+    reading = rows(database, 'read_threads')[-1]
+    request = json.loads(reading['request_data'])
+    assert request['tasks']
+    limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': []}, ensure_ascii=False))
+    with monkeypatch.context() as patch:
+        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', limit - 1)
+        with pytest.raises(SuperagentError, match='O retrato excede o limite do pedido'):
+            portrait.prompt(reading)
+        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', limit)
+        assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
+    data = sent_data(fake_bb)
+    assert data['period'] == {'since': first.isoformat(), 'until': second.isoformat()}
+    assert data['tasks'] == []
+    assert {item['change']['target'] for item in data['changes']} == {'bb.provider', 'bb.model'}
+    before = metrics(updated, database, CYCLE - 2 * MINUTE, CYCLE, None)['owner/project']
+    after = metrics(updated, database, CYCLE + timedelta(microseconds=1), second, None)['owner/project']
+    assert before['volume']['closed'] == {'merged': 2, 'closed': 1}
+    assert after['volume']['closed'] == {'merged': 1, 'closed': 1}
+    for item in data['changes']:
+        assert sum(item['before']['volume']['closed'].values()) == 2
+        assert item['before']['tasks']['total']['tasks'] == 2
+        assert item['after'] == after
+
+    verdicts = [verdict_for(item['change']['id']) for item in data['changes']]
+    finish_round(database, fake_bb, second + MINUTE, EMPTY_RESULT | {'verdicts': verdicts})
+    assert dispatch(updated, database, clock=lambda: second + MINUTE)['portraits_completed'] == 1
+    closed_task(7, closed=second + 2 * MINUTE)
+    closed_task(8, closed=second + 3 * MINUTE)
+    assert dispatch(updated, database, clock=lambda: second + 4 * MINUTE)['portraits_dispatched'] == 1
+    assert sent_data(fake_bb)['changes'] == []
+
+
+def test_portrait_requires_verdict_and_keeps_removal_candidate(database, enabled, closed_task, fake_bb):
+    updated = replace(enabled, bb=replace(enabled.bb, model='novo'))
+    changes.record_reload(database, enabled, updated, CYCLE)
+    closed_task(1, closed=CYCLE + MINUTE)
+    closed_task(2, closed=CYCLE + 2 * MINUTE)
+    first = CYCLE + 3 * MINUTE
+    assert dispatch(updated, database, clock=lambda: first)['portraits_dispatched'] == 1
+    (item,) = sent_data(fake_bb)['changes']
+    change_id = item['change']['id']
+    remove = candidate(
+        'config', title='Restaurar modelo anterior', target='bb.model', proposal='Restaurar claude-haiku-5-5.'
+    )
+    response = EMPTY_RESULT | {'candidates': [remove]}
+    failed_id = finish_round(database, fake_bb, first + MINUTE, response)
+    assert dispatch(updated, database, clock=lambda: first + MINUTE)['portraits_failed'] == 1
+    failed = portrait.read(database, portrait_id=failed_id)
+    assert failed['result'] is None
+    assert failed['error'] == 'Resultado do retrato inválido.'
+    (pending,) = changes.read(database, ('owner/project',))
+    assert pending['state'] == 'testing' and pending['verdict'] is None
+
+    closed_task(3, closed=first + 2 * MINUTE)
+    second = first + 3 * MINUTE
+    assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
+    (item,) = sent_data(fake_bb)['changes']
+    assert item['change']['id'] == change_id
+    assert item['after']['volume']['closed'] == {'merged': 3, 'closed': 0}
+    verdict = verdict_for(
+        change_id, 'remove', candidate_index=0, numbers={'volume.closed.merged': {'before': 0, 'after': 3}}
+    )
+    portrait_id = finish_round(database, fake_bb, second + MINUTE, response | {'verdicts': [verdict]})
+    assert dispatch(updated, database, clock=lambda: second + MINUTE)['portraits_completed'] == 1
+    detail = portrait.read(database, portrait_id=portrait_id)
+    assert detail['result']['verdicts'] == [verdict]
+    assert detail['result']['candidates'] == [remove | {'outcome': None, 'issue_url': None, 'refused_comments': []}]
+    (checked,) = changes.read(database, ('owner/project',))
+    assert checked['state'] == 'checked' and checked['verdict'] == verdict
+
+
+def test_changes_cli_lists_state_and_verdict_without_writing(config_file, database, capsys):
+    config_file.write_text(config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n')
+    config = Config.load(config_file)
+    changes.record_reload(database, config, replace(config, bb=replace(config.bb, model='novo')), CYCLE)
+    change_id = next(row['id'] for row in rows(database, 'changes') if row['repository'] == 'acme/outro')
+    verdict = verdict_for(change_id, 'inconclusive')
+    seed_completed_portrait(database, 'checked', 'acme/outro')
+    with connect(database) as db:
+        db.execute(
+            'UPDATE read_threads SET result = ? WHERE effect_id = ?',
+            (json.dumps(EMPTY_RESULT | {'verdicts': [verdict]}), 'checked'),
+        )
+        db.execute("UPDATE changes SET checked_portrait_id = 'checked' WHERE id = ?", (change_id,))
+    snapshot = database.read_bytes()
+    argv = ['changes', '--config', str(config_file), '--database', str(database)]
+    assert cli.main(argv) == 0
+    all_changes = {entry['repository']: entry for entry in json.loads(capsys.readouterr().out)}
+    assert {repo: (entry['state'], entry['verdict']) for repo, entry in all_changes.items()} == {
+        'owner/project': ('testing', None),
+        'acme/outro': ('checked', verdict),
+    }
+    assert cli.main([*argv, '--repository', 'ACME/OUTRO']) == 0
+    assert json.loads(capsys.readouterr().out) == [all_changes['acme/outro']]
+    assert cli.main(['portraits', '--database', str(database), '--id', 'checked']) == 0
+    assert json.loads(capsys.readouterr().out)['result']['verdicts'] == [verdict]
+    assert database.read_bytes() == snapshot
+
+
+def test_change_migration_preserves_portraits_and_tasks(database, closed_task):
+    task_id = closed_task(1)
+    seed_completed_portrait(database, 'legacy')
+    with sqlite3.connect(database) as db:
+        db.execute("INSERT INTO portrait_items (portrait_id, position, task_id) VALUES ('legacy', 0, ?)", (task_id,))
+        db.execute('DROP TABLE changes')
+        db.execute('PRAGMA user_version = 51')
+    before = {table: rows(database, table) for table in ('effects', 'tasks', 'read_threads', 'portrait_items')}
+    with connect(database) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert {table: rows(database, table) for table in before} == before
+    assert rows(database, 'changes') == []

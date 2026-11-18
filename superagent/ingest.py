@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import bb, portrait, reactions, read_threads, watchdog
+from . import bb, changes, portrait, reactions, read_threads, watchdog
 from .config import Config, SuperagentError
 from .fast_path import decide, has_mention, visible_text
 from .github import (
@@ -241,12 +241,15 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
                 if closure:
                     stage = "close_conversation"
                     close_pr_reviews(db, config.repository.casefold(), event.number, started_at)
-                    db.execute(
+                    closed_tasks = db.execute(
                         """UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
                                   WHERE closed_at IS NULL AND pr_number = ? AND conversation_url IN
-                                  (SELECT url FROM conversations WHERE lower(repository) = ?)""",
+                                  (SELECT url FROM conversations WHERE lower(repository) = ?) RETURNING id""",
                         (started_at.isoformat(), closure, event.number, config.repository.casefold()),
-                    )
+                    ).fetchall()
+                    if closure == 'merged':
+                        for (task_id,) in closed_tasks:
+                            changes.record_merge(db, task_id)
                     close_conversation(db, event, started_at)
                 else:
                     stage = "apply_events"
@@ -501,11 +504,14 @@ def ingest(
         if next_poll_at and datetime.fromisoformat(next_poll_at) <= started_at:
             next_poll_at = None
         db.executemany("UPDATE tasks SET pr_read_pending = ? WHERE id = ? AND closed_at IS NULL", read_marks)
-        db.executemany(
-            """UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
-                          WHERE id = ? AND closed_at IS NULL""",
-            closures,
-        )
+        for closed_at, reason, task_id in closures:
+            closed = db.execute(
+                """UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
+                   WHERE id = ? AND closed_at IS NULL""",
+                (closed_at, reason, task_id),
+            ).rowcount
+            if closed and reason == 'merged':
+                changes.record_merge(db, task_id)
         count = apply_events(db, config, events, datetime.fromisoformat(state["baseline"]), started_at)
         db.execute(
             "UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",

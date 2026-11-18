@@ -56,6 +56,18 @@ Em seguida, o comando substitui o original de forma atômica. A regravação pod
 Se algum argumento, par ou candidato for recusado, o original fica intacto e o comando não cria cópia.
 Os segredos ficam exclusivamente nas variáveis de ambiente.
 
+### Mudanças observadas na releitura
+
+`run` compara os valores das chaves abaixo quando adota uma configuração relida. Para cada valor alterado, registra uma mudança em teste por repositório configurado.
+O registro guarda a chave em `target`, os valores anterior e novo em `config_values` e o instante da releitura.
+Um valor opcional ausente aparece como `null`.
+O laço registra a mudança no banco e mantém o arquivo intacto. Consulte os registros com [`changes`](comandos.md) e a conferência no [retrato](areas/retrato.md#mudanças-em-teste).
+
+- `bb.provider`, `bb.model` e `bb.reasoning_level`.
+- `review.provider`, `review.model` e `review.reasoning_level`.
+- `router.model` e `github.ci_fix_attempts`.
+- `watchdog.stale_minutes` e `watchdog.pr_stale_minutes`.
+
 ### Repositórios
 
 `repository` e `[bb].project` definem o primeiro repositório e seu projeto do BB.

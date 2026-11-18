@@ -661,6 +661,16 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
         return start(server)
 
     monkeypatch.setattr(cli.WebhookServer, 'start', start_server)
+    observation_attempts = []
+    record_reload = cli.changes.record_reload
+
+    def observe_reload(path, previous, current, instant):
+        observation_attempts.append((previous.bb.model, current.bb.model))
+        if len(observation_attempts) == 1:
+            raise sqlite3.OperationalError('database is locked')
+        record_reload(path, previous, current, instant)
+
+    monkeypatch.setattr(cli.changes, 'record_reload', observe_reload)
     statuses = []
 
     def after_cycle():
@@ -673,10 +683,10 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
                 .replace('claude-haiku-5-5', 'novo-modelo')
                 .replace('["alice"]', '["alice", "bob"]')
             )
-        elif len(statuses) == 2:
+        elif len(statuses) == 3:
             config_file.write_text('approval = "inválido"')
 
-    cycles = Cycles(4, after_cycle)
+    cycles = Cycles(5, after_cycle)
     cycles.clear = lambda: None
     monkeypatch.setattr(cli, 'Event', lambda: cycles)
 
@@ -687,16 +697,51 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
 
     monkeypatch.setattr(cli, 'ingest', ingest_issue)
     assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
-    assert statuses == [401, 200, 200, 200]
+    assert statuses == [401, 200, 200, 200, 200]
+    assert observation_attempts == [('claude-haiku-5-5', 'novo-modelo')]
+    assert rows(database, 'changes') == []
     spawns = [call['args'] for call in fake_bb.calls(['thread', 'spawn'])]
     assert [args[args.index('--model') + 1] for args in spawns] == [
         'claude-haiku-5-5',
         'novo-modelo',
         'novo-modelo',
         'novo-modelo',
+        'novo-modelo',
     ]
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     steps = ['ingest', 'sync', 'dispatch']
-    assert [line['step'] for line in lines] == steps + ['config'] + steps + ['config'] + steps * 2
-    assert lines[3]['result'] == 'Configuração relida.'
-    assert 'Configuração TOML inválida' in lines[7]['error']
+    assert [line['step'] for line in lines] == steps + ['config'] + steps * 2 + ['config'] + steps * 2
+    reloaded, invalid = (line for line in lines if line['step'] == 'config')
+    assert reloaded['result'] == 'Configuração relida.'
+    assert reloaded['error'] == 'Falha ao gravar as mudanças da configuração.'
+    assert 'Configuração TOML inválida' in invalid['error']
+
+
+def test_run_records_observed_config_changes(config_file, database, monkeypatch):
+    original = config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n'
+    config_file.write_text(original)
+    changed_model = original.replace('claude-haiku-5-5', 'novo-modelo')
+    changed_authors = changed_model.replace('["alice"]', '["alice", "bob"]')
+    counts = []
+
+    def after_cycle():
+        counts.append(len(rows(database, 'changes')))
+        if len(counts) == 1:
+            config_file.write_text(changed_model)
+        elif len(counts) == 2:
+            config_file.write_text(changed_authors)
+
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(3, after_cycle))
+    for step in ('ingest', 'sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {})
+    monkeypatch.setattr(cli.reactions, 'send_pending', lambda *_, **__: [])
+    assert cli.run(config_file, database, 60, clock=lambda: CYCLE) == 0
+    assert counts == [0, 2, 2]
+    records = {row['repository']: row for row in rows(database, 'changes')}
+    assert records.keys() == {'owner/project', 'acme/outro'}
+    for row in records.values():
+        assert row['type'] == 'config' and row['target'] == 'bb.model'
+        assert row['applied_at'] == CYCLE.isoformat()
+        assert row['measure'] is None and row['checked_portrait_id'] is None
+        assert json.loads(row['config_values']) == {'before': 'claude-haiku-5-5', 'after': 'novo-modelo'}
+    assert config_file.read_text() == changed_authors

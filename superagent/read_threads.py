@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import bb, notes, portrait, publication, watchdog
+from . import bb, changes, notes, portrait, publication, watchdog
 from .config import BBConfig, SuperagentError
 from .recall import MEMORY_READ_RULE, worker_memory_index
 from .worker_summary import CUT_MARKER, bounded_text
@@ -299,6 +299,7 @@ def finish(db, reading, config, *, result=None, error=None):
             ),
         ).rowcount
         if changed and reading['type'] == 'portrait' and not error:
+            changes.mark_checked(db, reading['effect_id'], result.get('verdicts', []))
             portrait.record_candidates(db, reading, result, config)
         if changed and reading['type'] == 'notes':
             db.execute(
@@ -391,7 +392,7 @@ def collect(db, reading, config, now):
             else:
                 try:
                     if kind == 'portrait':
-                        result = portrait.validate(json_result(final, only_block=True))
+                        result = portrait.validate(json_result(final, only_block=True), reading)
                     else:
                         result = validate(final)
                 except (ValueError, RecursionError):
