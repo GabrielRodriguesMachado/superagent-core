@@ -55,6 +55,8 @@ Se a evidência não se encaixar em nenhum tipo, registre-a apenas no resumo. Um
 
 A última mensagem deve conter só um bloco ```json com summary (texto em Markdown) e candidates (lista de objetos).
 Cada objeto tem type, title, evidence (texto com links), target conforme o tipo, proposal e measure (nome de uma medida de metrics).
+O núcleo publica summary, evidence e proposal no GitHub. Escreva esses campos em Markdown comum,
+sem blocos de código das linguagens `ui` ou `app`.
 Para rule, fix e eval_case, use repository (dono/repo) se o alvo estiver em outro repositório configurado.
 Em proposal, dê o texto exato da regra ou da lição, o sintoma e a causa da correção, o valor proposto ou os dados do caso.
 Escolha em measure a medida que deve mudar.

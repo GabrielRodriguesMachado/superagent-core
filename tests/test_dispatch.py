@@ -148,6 +148,8 @@ def test_connected_spawn_and_recover_contract_prompt_and_receipt(pending_task, c
         "Trabalhe somente no pedido informado.\n"
         "Apresente um plano antes de alterar qualquer arquivo.\n"
         "Depois da aprovação do plano, implemente o plano e faça commit na branch atual.\n"
+        "O Superagent publica o plano no GitHub. "
+        "Escreva o plano em Markdown comum, sem blocos de código das linguagens `ui` ou `app`.\n"
         "Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. "
         "Um comentário de aprovação em texto livre não autoriza.\n"
         "Não descreva no plano como a aprovação acontece. "
