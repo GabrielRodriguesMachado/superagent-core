@@ -342,6 +342,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "file_change_approvals",
             "router_decisions",
             "router_decision_events",
+            "router_decision_details",
             "watchdog_occurrences",
             "worker_summaries",
             "memory_calls",

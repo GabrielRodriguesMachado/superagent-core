@@ -364,6 +364,8 @@ As demais conversas continuam após falhas de execução ou de gravação de uma
 ### Registro e trava
 
 `router_decisions` guarda conversa, ação, motivo, pergunta, modelo, momento UTC, erro, recibo e erro de publicação.
+Cada nova decisão também guarda o contexto entregue ao modelo, em JSON. Decisões antigas podem ficar sem contexto.
+O contexto guardado traz `objects: {}` porque o núcleo não guarda os resultados das consultas que o router faz durante a decisão.
 `router_decision_events` permite várias decisões por evento, sem repetir o par evento/decisão.
 A decisão, os vínculos e a mudança dos eventos são gravados na mesma transação.
 Um evento decidido só volta à fila pelo comando `requeue`, nas condições de [nova triagem com requeue](#nova-triagem-com-requeue).
@@ -387,6 +389,21 @@ Depois de uma decisão gravada, uma nova sequência pode gerar outro aviso.
 Avisos pendentes continuam sendo reconciliados durante a espera da conversa e quando o limite impede chamadas ao modelo.
 O comentário publicado recebe `ignored/self` na ingestão.
 A resposta posterior do autor, sem menção, fica pendente; a próxima triagem recebe também a pergunta e a decisão anterior.
+
+## Marcar um erro do router
+
+Use `router-error` para marcar a decisão mais recente de uma issue ou PR no repositório informado.
+
+```sh
+uv run python -m superagent.cli router-error --config ARQUIVO --database BANCO \
+  --repository DONO/NOME --number 42 --expected start_task --expected ask \
+  --note "O pedido continha uma ação que a equipe podia executar." --requester LOGIN
+```
+
+O solicitante precisa constar em `allowed_authors`. O comando compara o login sem diferenciar maiúsculas de minúsculas.
+As ações esperadas são `start_task`, `ask` ou `ignore`. Repita `--expected` para aceitar mais de uma. `--note` é opcional.
+Uma nova marca para a mesma decisão substitui a anterior. Se a conversa não tiver decisão, o comando retorna código 1.
+A marca serve de pista no retrato. Para voltar a analisar eventos, use [`requeue`](#nova-triagem-com-requeue).
 
 ## Onde está no código
 

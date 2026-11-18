@@ -18,7 +18,7 @@ from .ingest import Reconciliation, ingest
 from .memory import forget, list_notes
 from .metrics import metrics, utc_datetime
 from .plans import approve, sync
-from .route import requeue, require_router_dependencies, route
+from .route import ACTIONS, mark_error, requeue, require_router_dependencies, route
 from .status import format_status, record_heartbeat, status
 from .store import list_deliveries, list_effects, list_plans, list_tasks, list_triggers
 from .usage import usage
@@ -333,6 +333,14 @@ def main(argv=None) -> int:
     requeue_parser.add_argument("--requester", required=True)
     requeue_parser.add_argument("--config", **config_option)
     requeue_parser.add_argument("--database", **database_option)
+    router_error_parser = commands.add_parser("router-error", help="Marca a decisão mais recente do router como errada")
+    router_error_parser.add_argument("--config", **config_option)
+    router_error_parser.add_argument("--database", **database_option)
+    router_error_parser.add_argument("--repository", required=True)
+    router_error_parser.add_argument("--number", type=int, required=True)
+    router_error_parser.add_argument("--expected", choices=ACTIONS, action="append", required=True)
+    router_error_parser.add_argument("--note")
+    router_error_parser.add_argument("--requester", required=True)
     triggers_parser = commands.add_parser("triggers", help="Lista Triggers em JSON")
     triggers_parser.add_argument("--database", **database_option)
     triggers_parser.add_argument("--decision", choices=("candidate", "ignored", "router_pending"))
@@ -449,6 +457,8 @@ def main(argv=None) -> int:
                 return 0
         elif args.command == "requeue":
             result = requeue(config, args.database, args.number, args.requester)
+        elif args.command == "router-error":
+            result = mark_error(config, args.database, args.number, args.expected, args.note, args.requester)
         elif args.command == "dispatch":
             result = dispatch(config, args.database)
         elif args.command == "sync":
@@ -492,7 +502,7 @@ def main(argv=None) -> int:
     except SuperagentError as error:
         if hasattr(error, "ingest_result"):
             print(json.dumps(error.ingest_result, ensure_ascii=False))
-        if args.command in ("approve", "retry", "recover", "forget", "requeue"):
+        if args.command in ("approve", "retry", "recover", "forget", "requeue", "router-error"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
     except (sqlite3.Error, OSError):

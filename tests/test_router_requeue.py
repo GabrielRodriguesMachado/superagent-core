@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from threading import Event
@@ -492,3 +493,62 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
     assert len(fake_github.posts('/issues/7/comments')) == 1
     with sqlite3.connect(database) as db:
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+def test_router_context_migration_preserves_v54_decisions(tmp_path):
+    database = tmp_path / 'router-before-context.sqlite3'
+    with sqlite3.connect(database) as db:
+        db.executescript(store.SCHEMA_V1)
+        for version in range(2, 55):
+            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+        db.execute(
+            'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 7, 0)',
+            (URL, 'owner/project'),
+        )
+        db.execute(
+            """INSERT INTO router_decisions (id, conversation_url, action, reason, model, created_at)
+               VALUES ('legacy', ?, 'ignore', 'Motivo original', 'modelo', ?)""",
+            (URL, CYCLE.isoformat()),
+        )
+    before = rows(database, 'router_decisions')
+    with closing(store.connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert rows(database, 'router_decisions') == before
+    assert rows(database, 'router_decision_details') == []
+
+
+def test_router_error_marks_latest_decision_and_checks_requester(
+    pending, router_config, config_file, run_cycle, capsys
+):
+    route(router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE)
+    run_cycle(comments=[comment(body='Agora com mais detalhes.')], selected_config=router_config)
+    route(router_config, pending, decide=lambda *_: decision('ignore'), clock=lambda: CYCLE)
+    run_cycle([other_issue(8)], selected_config=router_config)
+    earlier, latest = rows(pending, 'router_decision_details')
+    command = [
+        'router-error',
+        '--config',
+        str(config_file),
+        '--database',
+        str(pending),
+        '--repository',
+        'Owner/Project',
+    ]
+    selected = ['--number', '7', '--expected', 'ask', '--expected', 'start_task', '--note', 'Havia dados.']
+    assert cli.main(command + selected + ['--requester', 'mallory']) == 1
+    assert rows(pending, 'router_decision_details') == [earlier, latest]
+    assert 'allowed_authors' in capsys.readouterr().err
+    assert cli.main(command + ['--number', '8', '--expected', 'ignore', '--requester', 'Alice']) == 1
+    assert rows(pending, 'router_decision_details') == [earlier, latest]
+    assert 'sem decisão' in capsys.readouterr().err
+
+    assert cli.main(command + selected + ['--requester', 'Alice']) == 0
+    assert json.loads(capsys.readouterr().out) == {'ok': True, 'decision_id': latest['decision_id']}
+    first_mark = json.dumps({'expected': ['ask', 'start_task'], 'note': 'Havia dados.'})
+    assert rows(pending, 'router_decision_details') == [earlier, latest | {'error_mark': first_mark}]
+    assert cli.main(command + ['--number', '7', '--expected', 'ignore', '--requester', 'alice']) == 0
+    assert rows(pending, 'router_decision_details') == [
+        earlier,
+        latest | {'error_mark': json.dumps({'expected': ['ignore']})},
+    ]

@@ -6,11 +6,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
-from superagent.route import InvalidRouterOutput, validate_decision
+from superagent.route import ACTIONS, InvalidRouterOutput, validate_decision
 from superagent.task_search import search_tasks
 from superagent.usage import agent_result
-
-ACTIONS = ('start_task', 'ask', 'ignore')
 
 
 class CaseObjects(dict):

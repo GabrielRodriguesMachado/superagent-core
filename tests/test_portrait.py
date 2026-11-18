@@ -3,6 +3,7 @@ import signal
 import sqlite3
 import subprocess
 import tomllib
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,14 +15,16 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, drop_investigation_schema, issue
 
+from evals.triagem.run import validate_case
 from superagent import changes, cli, notes, portrait, store
 from superagent.config import Config, PortraitConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
-from superagent.github import pr_event
+from superagent.github import normalize, pr_event
 from superagent.ingest import Reconciliation, ingest
 from superagent.metrics import metrics
 from superagent.plans import sync
 from superagent.recall import RepositoryObjects, memory_document
+from superagent.route import conversation_context, requeue
 from superagent.status import record_heartbeat, status
 from superagent.store import SCHEMA_VERSION, connect, save_event
 from superagent.webhook import WebhookServer
@@ -438,9 +441,7 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
     kinds = ('rule', 'fix', 'lesson', 'config', 'eval_case')
     portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate(kind) for kind in kinds])
     effects = [effect for effect in rows(database, 'effects') if effect['kind'] == 'issue']
-    assert [effect['dedupe_key'] for effect in effects] == [
-        f'portrait:{portrait_id}:{position}' for position in (0, 1, 4)
-    ]
+    assert [effect['dedupe_key'] for effect in effects] == [f'portrait:{portrait_id}:{position}' for position in (0, 1)]
     lost = False
 
     def lose_first_response(request):
@@ -476,7 +477,7 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
     dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
 
     posts = fake_github.posts('/issues')
-    assert [post['body']['title'] for post in posts] == ['Proposta rule', 'Proposta fix', 'Proposta eval_case']
+    assert [post['body']['title'] for post in posts] == ['Proposta rule', 'Proposta fix']
     for effect, post in zip(effects, posts, strict=True):
         assert post['states'][effect['id']] == 'inflight'
         assert post['body']['body'] == (
@@ -492,8 +493,177 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
         ('open', 'https://github.com/owner/project/issues/1001'),
         ('skipped', None),
         ('skipped', None),
-        ('open', 'https://github.com/owner/project/issues/1002'),
+        ('skipped', None),
     ]
+
+
+@pytest.fixture
+def saved_router_decision(database, enabled):
+    def save(
+        decision_id,
+        number,
+        *,
+        action='ignore',
+        body='Pedido original.',
+        when=CYCLE - timedelta(seconds=90),
+        repository='owner/project',
+        is_pr=False,
+        mark=None,
+        has_context=True,
+    ):
+        url = f'https://api.github.com/repos/{repository}/issues/{number}'
+        fields = {'pull_request': {}} if is_pr else {}
+        event = normalize('issue', issue(id=number, number=number, url=url, body=body, **fields))
+        with closing(connect(database)) as db, db:
+            store.save_event(db, event, 'router_pending', None)
+            context = conversation_context(db, url, replace(enabled, repository=repository))
+            context |= {'objects': {}, 'pending_event_ids': [event.identity]}
+            db.execute(
+                """INSERT INTO router_decisions
+                   (id, conversation_url, action, reason, model, created_at)
+                   VALUES (?, ?, ?, 'Motivo do router.', 'modelo', ?)""",
+                (decision_id, url, action, when.isoformat()),
+            )
+            db.execute(
+                'INSERT INTO router_decision_details VALUES (?, ?, ?)',
+                (
+                    decision_id,
+                    json.dumps(context) if has_context else None,
+                    json.dumps(mark) if mark is not None else None,
+                ),
+            )
+            db.execute('INSERT INTO router_decision_events VALUES (?, ?)', (event.identity, decision_id))
+            db.execute(
+                "UPDATE triggers SET decision = ?, reason = ? WHERE identity = ?",
+                (
+                    'candidate' if action == 'start_task' else 'ignored',
+                    None if action == 'start_task' else 'router_ignore',
+                    event.identity,
+                ),
+            )
+        return event
+
+    return save
+
+
+def test_portrait_sends_router_clues_for_its_period(
+    database,
+    enabled,
+    fake_bb,
+    router_config,
+    saved_router_decision,
+):
+    mark = {'expected': ['start_task', 'ask'], 'note': 'á' * 300 + 'Trecho excedente.'}
+    saved_router_decision('marked', 11, is_pr=True, body='á' * 1001, mark=mark)
+    saved_router_decision('old-ignore', 12, when=CYCLE - 3 * MINUTE)
+    saved_router_decision('requeued', 12)
+    requeue(router_config, database, 12, 'alice', clock=lambda: CYCLE - MINUTE)
+    saved_router_decision('repeated', 13)
+    merged = saved_router_decision(
+        'later-start', 13, action='start_task', body='Pedido com mais detalhes.', when=CYCLE - MINUTE
+    )
+    closed = saved_router_decision('closed-unmerged', 14, action='start_task')
+    saved_router_decision('legacy', 15, mark=mark, has_context=False)
+    saved_router_decision('already-proposed', 16, mark=mark)
+    saved_router_decision('other-repository', 17, mark=mark, repository='acme/other')
+    saved_router_decision('outside-period', 18, mark=mark, when=CYCLE - 2 * DAY)
+    for index in range(17):
+        saved_router_decision(
+            f'additional-{index}',
+            20 + index,
+            when=CYCLE - timedelta(seconds=100 + index),
+            mark={'expected': ['ask']},
+        )
+    seed_completed_portrait(database, 'old')
+    for index in range(5):
+        seed_completed_portrait(database, f'recent-{index}')
+    with closing(connect(database)) as db, db:
+        db.executemany(
+            """INSERT INTO tasks (id, conversation_url, trigger_id, created_at, closed_at, closed_reason)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            [
+                (
+                    reason,
+                    event.conversation_url,
+                    event.identity,
+                    (CYCLE - MINUTE).isoformat(),
+                    (CYCLE - timedelta(seconds=30)).isoformat(),
+                    reason,
+                )
+                for event, reason in ((closed, 'closed'), (merged, 'merged'))
+            ],
+        )
+        db.execute(
+            "UPDATE read_threads SET result = ? WHERE effect_id = 'old'",
+            (json.dumps({'summary': 'Resumo', 'candidates': [candidate('eval_case', target='already-proposed')]}),),
+        )
+    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+
+    sent_clues = sent_data(fake_bb)['router_clues']
+    assert len(sent_clues) == 20
+    clues = {clue['id']: clue for clue in sent_clues}
+    assert {decision: clue['clues'] for decision, clue in clues.items()} == {
+        'marked': ['marked'],
+        'requeued': ['requeued'],
+        'repeated': ['repeated'],
+        'closed-unmerged': ['closed_unmerged'],
+    } | {f'additional-{index}': ['marked'] for index in range(16)}
+    assert clues['marked'] == {
+        'id': 'marked',
+        'url': 'https://github.com/owner/project/pull/11',
+        'title': 'Pedido',
+        'request': 'á' * 1000,
+        'action': 'ignore',
+        'reason': 'Motivo do router.',
+        'clues': ['marked'],
+        **mark,
+        'note': 'á' * 300,
+    }
+    assert 'expected' not in clues['requeued'] and 'note' not in clues['requeued']
+    prompt = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):')[0]
+    assert 'evals/triagem/cases.jsonl existir nesta pasta de trabalho' in prompt
+    assert 'Se closed_unmerged for a única pista, cite outra evidência nos dados.' in prompt
+
+
+def test_portrait_opens_issue_with_valid_eval_case_and_skips_invalid_candidates(
+    database,
+    enabled,
+    closed_task,
+    fake_bb,
+    fake_github,
+    saved_router_decision,
+):
+    saved_router_decision('right', 11, body='Pedido com ação.\nPreserve a descrição.', mark={'expected': ['ask']})
+    saved_router_decision('no-clue', 12)
+    saved_router_decision('long-context', 13, body='á' * 40001, mark={'expected': ['ask']})
+    proposal = {'acceptable': ['ask', 'start_task'], 'note': 'Havia um pedido.'}
+    portrait_id = complete_portrait(
+        database,
+        enabled,
+        closed_task,
+        fake_bb,
+        [
+            candidate('eval_case', target='right', proposal=json.dumps(proposal)),
+            candidate('eval_case', target='no-clue', proposal=json.dumps(proposal)),
+            candidate('eval_case', target='right', proposal=json.dumps(proposal | {'acceptable': ['invalid']})),
+            candidate('eval_case', target='long-context', proposal=json.dumps(proposal)),
+        ],
+    )
+    dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
+
+    (posted,) = fake_github.posts('/issues')
+    body = posted['body']['body']
+    assert 'Acrescente esta linha a `evals/triagem/cases.jsonl`' in body
+    assert 'A avaliação da triagem não foi rodada.' not in body
+    assert 'python -m evals.triagem.run' not in body
+    (line,) = body.split('```json\n', 1)[1].split('\n```', 1)[0].splitlines()
+    case = json.loads(line)
+    validate_case(case)
+    stored = next(row for row in rows(database, 'router_decision_details') if row['decision_id'] == 'right')
+    assert case == proposal | {'id': 'router-right', 'tags': ['marked'], 'context': json.loads(stored['context'])}
+    assert case['context']['objects'] == {}
+    result = portrait.read(database, portrait_id=portrait_id)['result']
+    assert [item['outcome'] for item in result['candidates']] == ['open', 'skipped', 'skipped', 'skipped']
 
 
 def test_portrait_task_uses_at_pr_and_receives_authorized_comments(
@@ -1206,11 +1376,10 @@ def test_router_evaluation_warning_is_limited_to_requested_candidates(
         candidate('fix'),
         candidate('config', target='bb.model', proposal='novo-modelo'),
         candidate('lesson', target='ci'),
-        candidate('eval_case', target='evals/triagem/cases.jsonl'),
     ]
     complete_portrait(database, enabled, closed_task, fake_bb, proposals)
     dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
-    expected = (True, True, True, False, False, False, False, False)
+    expected = (True, True, True, False, False, False, False)
     for opened, includes_warning in zip(fake_github.issues['owner/project'], expected, strict=True):
         assert ('A avaliação da triagem não foi rodada.' in opened['body']) is includes_warning
         assert ('python -m evals.triagem.run' in opened['body']) is includes_warning
@@ -1436,7 +1605,10 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     if outcome == 'closed':
         config = replace(config, portrait=replace(config.portrait, investigation_interval_hours=2))
         interval = timedelta(hours=2)
-    proposes_fix = outcome in ('merged', 'closed')
+    proposals = {
+        'merged': [candidate('fix')],
+        'closed': [candidate('eval_case', target='evals/triagem/cases.jsonl')],
+    }.get(outcome, [])
     other = config.for_repository('acme/other')
     for offset in range(3, 0, -1):
         record_heartbeat(
@@ -1476,7 +1648,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         database,
         fake_bb,
         CYCLE + MINUTE,
-        EMPTY_RESULT | {'candidates': [candidate('fix')] if proposes_fix else []},
+        EMPTY_RESULT | {'candidates': proposals},
         extra='Resposta fora do bloco.' if outcome == 'failed' else '',
     )
     for offset in range(1, 4):
@@ -1488,7 +1660,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     if outcome != 'failed':
         (opened,) = fake_github.issues['owner/project']
         assert 'Sinal: loop:ingest.' in opened['body']
-    if proposes_fix:
+    if proposals:
         task = next(task for task in rows(database, 'tasks') if task['conversation_url'] == opened['url'])
         assert task['approval'] == 'at_pr'
         assert '--plan' not in fake_bb.calls(['thread', 'spawn'])[-1]['args']
@@ -1533,7 +1705,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     assert previous['outcome'] == {'closed': 'refused', 'report': 'closed'}.get(outcome, outcome)
     assert previous.get('issue_url') == (opened['html_url'] if opened else None)
     assert len(fake_github.posts('/issues')) == int(outcome != 'failed')
-    if proposes_fix:
+    if proposals:
         closed_task(2, closed=repeat_at)
         assert dispatch(config, database, clock=lambda: repeat_at + MINUTE)['portraits_dispatched'] == 1
 

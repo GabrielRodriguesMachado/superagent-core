@@ -1,6 +1,7 @@
 import fcntl
 import json
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +17,7 @@ from .worker_summary import daily_calls, route_summaries
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
+ACTIONS = ("start_task", "ask", "ignore")
 
 
 class InvalidRouterOutput(InvalidAgentOutput):
@@ -26,7 +28,7 @@ def validate_decision(value):
     if not isinstance(value, dict):
         raise InvalidRouterOutput("Objeto de decisão do router inválido.")
     action, reason, question = value.get("action"), value.get("reason"), value.get("question")
-    if action not in ("start_task", "ask", "ignore"):
+    if action not in ACTIONS:
         raise InvalidRouterOutput("Ação do router inválida.")
     if not isinstance(reason, str) or not reason.strip():
         raise InvalidRouterOutput("Motivo do router vazio ou inválido.")
@@ -99,6 +101,28 @@ def conversation_context(db, conversation_url, config):
     ):
         context["requeue"] = dict(requeue_request) | {"event_ids": json.loads(requeue_request["event_ids"])}
     return context
+
+
+def mark_error(config, database, number, expected, note, requester):
+    if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
+        raise SuperagentError("Solicitante não está em allowed_authors.")
+    mark = {"expected": expected}
+    if note is not None:
+        mark["note"] = note
+    with closing(connect(database)) as db, db:
+        decision = db.execute(
+            """INSERT INTO router_decision_details (decision_id, error_mark)
+               SELECT router_decisions.id, ? FROM router_decisions
+               JOIN conversations ON conversations.url = router_decisions.conversation_url
+               WHERE lower(conversations.repository) = ? AND conversations.number = ?
+               ORDER BY router_decisions.rowid DESC LIMIT 1
+               ON CONFLICT(decision_id) DO UPDATE SET error_mark = excluded.error_mark
+               RETURNING decision_id""",
+            (json.dumps(mark, ensure_ascii=False), config.repository.casefold(), number),
+        ).fetchone()
+        if decision is None:
+            raise SuperagentError("Conversa sem decisão do router neste repositório.")
+    return {"ok": True, "decision_id": decision["decision_id"]}
 
 
 def requeue(config: Config, database: Path, number: int, requester: str, *, clock=lambda: datetime.now(UTC)):
@@ -231,6 +255,7 @@ def route(
                     break
                 context = conversation_context(db, url, config)
                 context["pending_event_ids"] = event_ids
+                saved_context = json.dumps(context | {"objects": {}}, ensure_ascii=False)
                 calls += 1
                 error = None
                 input_tokens = output_tokens = None
@@ -291,6 +316,10 @@ def route(
                                 output_tokens,
                                 json.dumps(response.value.get("memory", []) if action == "start_task" else []),
                             ),
+                        )
+                        db.execute(
+                            "INSERT INTO router_decision_details (decision_id, context) VALUES (?, ?)",
+                            (decision_id, saved_context),
                         )
                         for event_id in event_ids:
                             candidate = action == "start_task" and event_id == event_ids[-1]
