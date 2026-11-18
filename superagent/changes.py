@@ -15,7 +15,8 @@ def record_merge(db, task_id):
            FROM portrait_items JOIN read_threads ON read_threads.effect_id = portrait_items.portrait_id
            JOIN json_each(read_threads.result, '$.candidates') AS candidate ON candidate.key = portrait_items.position
            JOIN tasks ON tasks.id = portrait_items.task_id
-           WHERE tasks.id = ? AND json_extract(candidate.value, '$.type') IN ('rule', 'fix', 'eval_case')""",
+           WHERE tasks.id = ?
+             AND json_extract(read_threads.result, candidate.fullkey || '.type') IN ('rule', 'fix', 'eval_case')""",
         (task_id,),
     )
 
