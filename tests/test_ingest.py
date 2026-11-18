@@ -336,6 +336,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "source_state",
             "tasks",
             "effects",
+            "uncertain_effects",
             "plan_revisions",
             "effect_triggers",
             "file_change_approvals",

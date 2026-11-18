@@ -24,6 +24,16 @@ MEMORY_READ_INSTRUCTION = (
 def drop_worker_columns(db):
     for name in UNRECORDED_WORKER:
         db.execute(f'ALTER TABLE tasks DROP COLUMN {name}')
+    drop_investigation_schema(db)
+
+
+def drop_investigation_schema(db):
+    db.execute('DROP TRIGGER track_inserted_uncertain_effect')
+    db.execute('DROP TRIGGER track_uncertain_effect')
+    db.execute('DROP TABLE uncertain_effects')
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'loop_heartbeats'").fetchone():
+        db.execute('ALTER TABLE loop_heartbeats DROP COLUMN consecutive_failures')
+        db.execute('ALTER TABLE loop_heartbeats DROP COLUMN error')
 
 
 def issue(**changes):

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import bb, linear, notes, portrait, publication, read_threads, watchdog
+from . import bb, investigation, linear, notes, portrait, publication, read_threads, watchdog
 from .config import Config, SuperagentError
 from .github import WORKER_EVENT_LIMIT, PublicationAPI, pr_event
 from .recall import MEMORY_READ_RULE, memory_document, worker_memory_index
@@ -317,7 +317,7 @@ def reconcile(db, project: str, api, *, readings=False):
         AND lower(COALESCE(conversations.repository, read_threads.repository,
                            CASE WHEN effects.kind IN ('issue', 'close_issue', 'comment')
                                      THEN json_extract(effects.payload, '$.repository') END)) = ?
-        AND (read_threads.type IS NOT 'portrait' OR ?)
+        AND (COALESCE(read_threads.type, '') NOT IN ('portrait', 'investigation') OR ?)
         AND COALESCE(dedupe_key LIKE 'read:%', 0) = ? ORDER BY effects.rowid
     """,
         (api.config.repository.casefold(), api.config.portrait is not None, readings),
@@ -866,6 +866,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         portrait.collect_refusals(db, api, failures)
         if config.portrait is not None:
             portrait.reserve(db, config, clock())
+            investigation.reserve(db, api, clock(), failures)
         readings = read_threads.dispatch(db, config, api, clock, failures)
         # O envio pode ter acabado de tornar um efeito incerto.
         watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)

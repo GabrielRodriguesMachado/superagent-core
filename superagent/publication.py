@@ -389,7 +389,9 @@ def find_receipt(api, effect):
                 'SELECT effect_id AS id FROM page_comments WHERE effect_id = ?', (effect['id'],)
             ).fetchone()
             return dict(row) if row is not None else None
-        return api.comment_receipt(payload, marker(effect))
+        return api.comment_receipt(
+            payload, marker(effect), include_created_at=(effect["dedupe_key"] or "").startswith("watchdog:")
+        )
     if effect["kind"] == "push":
         return api.push_receipt(payload)
     return api.pr_receipt(payload)
@@ -469,4 +471,4 @@ def send(db, api, effect):
     item, _ = api.request(
         "POST", f"/issues/{payload['number']}/comments", body={"body": body + "\n\n" + marker(effect)}
     )
-    return api.receipt(item, "id")
+    return api.receipt(item, "id", include_created_at=(effect["dedupe_key"] or "").startswith("watchdog:"))

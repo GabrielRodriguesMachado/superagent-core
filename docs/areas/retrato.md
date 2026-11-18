@@ -14,7 +14,7 @@ max_interval_days = 30
 ```
 
 `provider` e `model` são textos não vazios. `reasoning_level` é opcional e aceita texto sem espaços. A contagem e o prazo em dias são inteiros positivos.
-Para ativar por `config set`, envie as quatro chaves obrigatórias juntas. `config unset portrait` remove a seção. Sem a seção, o despacho de retratos fica desativado.
+Para ativar por `config set`, envie as quatro chaves obrigatórias juntas. `config unset portrait` desativa o despacho de retratos e investigações.
 A saída de `dispatch` inclui `portraits_dispatched`, `portraits_completed` e `portraits_failed`. Sem a seção, os três valores são zero.
 
 ## Reserva e período
@@ -85,7 +85,7 @@ Após aplicar, o núcleo grava `applied`, publica o que gravou e fecha a issue. 
 Cada novo `/aprovar` autorizado tenta de novo após uma falha. Se a issue fechar sem aplicação, o núcleo grava `refused`.
 Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR, se houver. Ordena pelo mais recente primeiro e limita cada texto a 300 caracteres.
 Se a leitura falhar, o próximo retrato inclui o desfecho da recusa e os comentários que o núcleo já guardou.
-Em `metrics`, `tasks.portrait` reúne as tarefas desta origem. `tasks.total` e `tasks.by_worker` excluem esse grupo.
+Em `metrics`, `tasks.portrait` reúne as tarefas dos candidatos do retrato e das investigações. `tasks.total` e `tasks.by_worker` excluem esse grupo.
 
 ## Mudanças em teste
 
@@ -109,12 +109,41 @@ A avaliação de `lesson` registra o veredito sem propor remoção da lição.
 A proposta passa pelo fluxo de candidatos. A decisão de aplicar a reversão cabe a uma pessoa.
 Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo guarda os vereditos e marca as mudanças como conferidas.
 
+## Investigação por sinal
+
+Com `[portrait]`, cada `dispatch` consulta cinco sinais no banco do repositório selecionado.
+Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `config set --config ARQUIVO portrait.<chave> VALOR` para alterá-los.
+
+| Sinal | Chave | Condição com o valor padrão |
+| --- | --- | --- |
+| `loop:<passo>` | `loop_failure_cycles` | O passo terminou com falha em 3 ciclos seguidos. Um ciclo sem falha zera a contagem. |
+| `uncertain:<tipo>` | `uncertain_minutes` | Um efeito do tipo está em `uncertain` há mais de 30 minutos. |
+| `read:<tipo>` | `read_failure_threads` | As 2 últimas leituras do tipo falharam. |
+| `watchdog:<motivo>` | `watchdog_warnings` | O vigia publicou 3 avisos com o motivo em 24 horas. |
+| `ci:<nome do check>` | `ci_failed_tasks` | O check falhou em 3 tarefas distintas em 7 dias. O evento `ci_failure` informa o nome em `name`. |
+
+O núcleo permite uma investigação pendente ou em andamento entre os repositórios configurados na instalação.
+Para o mesmo sinal e repositório, o núcleo espera `investigation_interval_hours` horas desde a última reserva. O padrão é 24 horas.
+O intervalo vale para qualquer desfecho, inclusive se a investigação falhar ou a issue fechar.
+Se uma proposta tem tarefa, o candidato bloqueia o sinal enquanto seu desfecho é `open`. O encerramento da tarefa libera a proposta, com ou sem merge.
+Um relato ou uma proposta ainda sem tarefa bloqueia o sinal enquanto sua issue está aberta no GitHub.
+Se o estado da publicação ou da issue que precisa consultar estiver incerto, o núcleo aguarda confirmação.
+
+A thread usa o projeto BB do repositório e os parâmetros da rodada do retrato.
+O pedido traz o sinal, as evidências do banco e os desfechos das investigações anteriores desse sinal. Cada texto de evidência tem até 300 caracteres.
+A thread lê o código, confirma a causa e responde com `summary` e `candidates`. Se a causa estiver fora do repositório, a thread produz um relato.
+
+Cada candidato `rule`, `fix` ou `eval_case` segue o fluxo do retrato, com uma issue e uma tarefa sem plano.
+Com a lista vazia, o núcleo publica uma issue de relato com o sinal no título. Todas as issues indicam o sinal no corpo.
+O retrato mantém seu próprio gatilho e período. A contagem do gatilho exclui as tarefas geradas por investigações.
+
 ## Consulta
 
-`portraits --config ARQUIVO --database BANCO` lista identificador, repositório, período, estado e número de candidatos por tipo. Use `--repository DONO/NOME` para filtrar.
-`portraits --database BANCO --id ID` mostra o retrato com as medidas, a resposta, o desfecho e o link da issue de cada candidato.
+`portraits --config ARQUIVO --database BANCO` lista retratos e investigações por repositório. Use `--repository DONO/NOME` para filtrar.
+A listagem mostra o identificador, o período, o estado e o número de candidatos por tipo. Para investigações, mostra `signal` e retorna `period` nulo.
+`portraits --database BANCO --id ID` mostra a resposta, o desfecho e a issue de cada candidato. O detalhe traz as medidas do retrato ou o sinal da investigação.
 Os vereditos da rodada aparecem em `result.verdicts` quando a rodada conferiu mudanças.
 Enquanto o envio aguarda confirmação, o desfecho e o link são nulos. Com `SUPERAGENT_DATABASE` definido, pode omitir `--database`.
 `changes --config ARQUIVO --database BANCO` lista as mudanças dos repositórios configurados. Use `--repository DONO/NOME` para filtrar.
 `state` vale `testing` para mudanças em teste e `checked` para mudanças conferidas. O campo `verdict` é nulo até a conferência.
-As consultas retornam JSON e só leem o banco. `status` conta as rodadas pendentes e em andamento.
+As consultas retornam JSON e só leem o banco. `status` conta os retratos e as investigações pendentes ou em andamento.

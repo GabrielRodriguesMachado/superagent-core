@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 
 import tomli_w
 
-from .config import INVALID_CONFIG, Config, SuperagentError, read_toml
+from .config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, Config, SuperagentError, read_toml
 
 SCALAR_TYPES = {
     "approval": str,
@@ -37,6 +37,7 @@ SCALAR_TYPES = {
     "portrait.reasoning_level": str,
     "portrait.every_closed_tasks": int,
     "portrait.max_interval_days": int,
+    **{f"portrait.{key}": int for key in sorted(PORTRAIT_SIGNAL_LIMITS)},
     "watchdog.stale_minutes": int,
     "watchdog.pr_stale_minutes": int,
     "machines.*.permission_mode": str,
@@ -49,6 +50,7 @@ OPTIONAL = {
     "review.deliver_findings",
     "notes.reasoning_level",
     "portrait.reasoning_level",
+    *(f"portrait.{key}" for key in PORTRAIT_SIGNAL_LIMITS),
     "watchdog.pr_stale_minutes",
     "machines.*.network",
     "review",
