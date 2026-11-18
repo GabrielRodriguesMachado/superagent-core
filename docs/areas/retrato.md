@@ -46,6 +46,7 @@ Se o pedido exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda 
 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
+Para o retrato e a investigação, o núcleo pede Markdown comum em `summary`, `evidence` e `proposal` para publicação no GitHub. O pedido proíbe blocos de código `ui` e `app` nesses campos.
 Para `rule`, `fix` e `eval_case`, use `repository` quando o alvo estiver em outro repositório configurado. Se o campo estiver ausente ou nulo, vale o repositório do retrato.
 Cada tipo de candidato define o alvo da proposta.
 

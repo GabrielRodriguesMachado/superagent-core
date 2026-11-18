@@ -45,6 +45,8 @@ As outras tarefas continuam; o ciclo seguinte tenta capturar novamente. Após gr
 O modo de plano do Codex não impede a escrita. A garantia do núcleo é não publicar sem plano aprovado.
 Os pedidos de plano do spawn e dos tells incluem:
 
+> O Superagent publica o plano no GitHub. Escreva o plano em Markdown comum, sem blocos de código das linguagens `ui` ou `app`.
+>
 > Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. Um comentário de aprovação em texto livre não autoriza.
 >
 > Não descreva no plano como a aprovação acontece. O Superagent inclui essa orientação no comentário publicado.
