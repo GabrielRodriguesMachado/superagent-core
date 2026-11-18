@@ -101,6 +101,7 @@ Se o efeito `issue` terminar em `rejected`, o desfecho fica `failed`.
 Issues de `lesson` e `config` ficam sem tarefa. A última linha informa que comentar `/aprovar` aplica a proposta e fechar a issue recusa.
 Para uma pessoa em `allowed_authors`, vale a mesma [regra de texto visível](planos-e-aprovacao.md#aprovação-por-comentário) dos planos.
 Com `/aprovar` válido, o despacho confirma que a issue está aberta e aplica a proposta. Os demais comentários ficam sem resposta.
+Para `config`, a gravação segue a [regra de retenção das cópias da configuração](../configuracao.md#edição-pelo-cli).
 Após aplicar, o núcleo grava `applied`, publica o que gravou e fecha a issue. Se a aplicação falhar, grava `failed`, publica o motivo e mantém a issue aberta.
 Cada novo `/aprovar` autorizado tenta de novo após uma falha. Se a issue fechar sem aplicação, o núcleo grava `refused`.
 Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR, se houver. Ordena pelo mais recente primeiro e limita cada texto a 300 caracteres.
