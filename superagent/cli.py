@@ -186,15 +186,13 @@ def run(
                 thread = server.start()
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
+        skip_first_backup = backup_dir is not None and not os.path.exists(database)
+        if not stopped and (outcome := observe_config(config, startup_at, source="na partida do núcleo")):
+            print(
+                json.dumps({"time": startup_at.isoformat(), "step": "config", **outcome}, ensure_ascii=False),
+                flush=True,
+            )
         while not stopped:
-            backup_step()
-            if startup_at is not None:
-                if outcome := observe_config(config, startup_at, source="na partida do núcleo"):
-                    print(
-                        json.dumps({"time": startup_at.isoformat(), "step": "config", **outcome}, ensure_ascii=False),
-                        flush=True,
-                    )
-                startup_at = None
             current = file_version(config_path)
             if current != version:
                 version = current
@@ -216,6 +214,10 @@ def run(
                     json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
                     flush=True,
                 )
+            if skip_first_backup:
+                skip_first_backup = False
+            else:
+                backup_step()
             if reconciliations:
                 wake.clear()
             for step, function, args in (
