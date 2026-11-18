@@ -44,6 +44,32 @@ As linhas de `ingest`, `route` e `dispatch` também contêm `repository`, inclus
 Se o passo lançar `SuperagentError`, a linha contém `error`.
 No modo webhook, `result` também aparece quando há relatório de processamento das entregas.
 
+### Estado do núcleo
+
+Este exemplo consulta o estado de um laço com intervalo de 60 segundos.
+
+```sh
+.venv/bin/python -m superagent.cli status --config config.toml --database superagent.sqlite3 --interval 60
+```
+
+Ao terminar cada passo, `run` grava a batida no banco. Cada par de repositório e passo conserva apenas o último instante UTC e a contagem de falhas daquela execução.
+O laço soma as falhas informadas no resultado do passo. Se o passo lançar `SuperagentError`, soma também esse erro, inclusive quando a ingestão devolver um resultado parcial.
+O `sync` executa uma vez e registra o mesmo instante e total global de falhas em cada repositório.
+Se a gravação falhar, o ciclo continua.
+
+O comando `status` lê a configuração e abre o banco somente para leitura. Ele não consulta o GitHub, o BB nem os modelos.
+A saída padrão é texto. A opção `--json` apresenta os mesmos dados em JSON.
+
+- **Versão e modelos.** O comando mostra o commit de `SUPERAGENT_COMMIT`, o modelo e o esforço do worker e os modelos do router, revisor e agente de notas.
+- **Contagens do banco.** O comando conta tarefas abertas, efeitos pendentes e efeitos incertos. O total incerto inclui efeitos `inflight` sem recibo, como no despacho.
+  O comando conta separadamente as revisões e as rodadas de notas nos estados `pending` e `running`.
+  Se a tarefa ou o PR já encerrou, sua revisão sai da contagem.
+- **Passos por repositório.** Cada passo habilitado mostra sua última batida e suas falhas. Antes da primeira batida, o texto indica “sem batida” e o JSON usa `null`.
+  Quando a política desativa o router, o relatório omite o passo `route`.
+- **Atraso.** Informe em `--interval` o intervalo do laço, em segundos inteiros positivos. O comando marca atraso somente quando a idade da batida supera três intervalos.
+  Para 60 segundos, uma batida com 180 segundos ainda está no limite. Sem a opção, o comando omite a marca.
+- **Router por repositório.** Com o router ativo, o comando mostra as chamadas que consomem o orçamento do dia UTC e o `daily_event_limit` configurado.
+
 ### Parada
 
 `SIGTERM` e `SIGINT` deixam o passo atual terminar e impedem o início de outro passo.

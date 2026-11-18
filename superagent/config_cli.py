@@ -1,4 +1,3 @@
-import fcntl
 import json
 import os
 import re
@@ -48,7 +47,6 @@ OPTIONAL = {
     "machines.*.network",
     "review",
     "notes",
-    "repositories",
 }
 
 
@@ -141,11 +139,7 @@ def execute(args):
         print(json.dumps(data, ensure_ascii=False))
         return
 
-    # A troca atômica muda o inode do arquivo. O diretório permanece o mesmo para os editores concorrentes.
     with ExitStack() as stack:
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        stack.callback(os.close, directory)
-        fcntl.flock(directory, fcntl.LOCK_EX)
         data = read_toml(path)
         try:
             if args.action in ("authors", "repositories"):
