@@ -390,6 +390,36 @@ def terminal(environment: str, command: list[str], *, pushed_ref=None) -> str:
     return result["output"].strip()
 
 
+def clean_thread_storage(environment: str, thread_id: str):
+    terminal(
+        environment,
+        [
+            "sh",
+            "-c",
+            """
+case "$1" in
+    thr_??????????) ;;
+    *) exit 0 ;;
+esac
+case "${1#thr_}" in
+    *[!0123456789abcdefghijklmnopqrstuvwxyz]*) exit 0 ;;
+esac
+cwd=$(pwd -P) || exit 1
+case "$cwd" in
+    ?*/plugins/*) storage="${cwd%/plugins/*}/thread-storage" ;;
+    *) exit 0 ;;
+esac
+target="$storage/$1"
+if [ ! -L "$storage" ] && [ ! -L "$target" ] && [ -d "$target" ]; then
+    rm -rf -- "$target"
+fi
+""",
+            "clean-thread-storage",
+            thread_id,
+        ],
+    )
+
+
 def commit_count(environment, start):
     count = terminal(environment, ["git", "rev-list", "--count", f"{start or 'origin/HEAD'}..HEAD"])
     if not count.isdecimal():

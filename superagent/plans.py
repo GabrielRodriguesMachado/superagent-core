@@ -191,22 +191,30 @@ def archive_closed_threads(db, failures, clock):
     for task in tasks:
         if attempts == 5:
             break
+        thread_id = task["thread_id"]
         try:
-            thread = bb.show_thread(task["thread_id"])["thread"]
+            shown = bb.show_thread(thread_id)
+            thread = shown["thread"]
             needs_archive = thread.get("archivedAt") is None
-            if needs_archive and (
-                thread["status"] not in ("idle", "error") or bb.pending_interactions(task["thread_id"])
-            ):
-                bb.stop(task["thread_id"])
+            if needs_archive and (thread["status"] not in ("idle", "error") or bb.pending_interactions(thread_id)):
+                bb.stop(thread_id)
                 continue
             try:
-                tokens = bb.thread_token_usage(task["thread_id"])
+                tokens = bb.thread_token_usage(thread_id)
             except bb.BBError:
                 tokens = None
             if needs_archive:
+                try:
+                    environment = shown.get("environment")
+                    environment_id = environment.get("id") if isinstance(environment, dict) else None
+                    if not isinstance(environment_id, str) or not environment_id:
+                        raise bb.BBError("Ambiente da thread inválido.")
+                    bb.clean_thread_storage(environment_id, thread_id)
+                except bb.BBError as failure:
+                    failures.append({"task_id": task["id"], "thread_id": thread_id, "error": f"Limpeza: {failure}"})
                 # Uma chamada sem recibo também pode ter arquivado a thread no BB.
                 attempts += 1
-                bb.archive(task["thread_id"])
+                bb.archive(thread_id)
                 archived += 1
             values = (clock().isoformat(), *(tokens if tokens is not None else (None,) * 6))
             with db:
@@ -224,10 +232,10 @@ def archive_closed_threads(db, failures, clock):
                                   thread_cache_read_tokens = ?, thread_cache_write_tokens = ?, thread_output_tokens = ?,
                                   thread_reasoning_output_tokens = ?
                            WHERE thread_id = ? AND thread_archived_at IS NULL""",
-                        (*values, task["thread_id"]),
+                        (*values, thread_id),
                     )
         except bb.BBError as failure:
-            failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+            failures.append({"task_id": task["id"], "thread_id": thread_id, "error": str(failure)})
     return archived
 
 
