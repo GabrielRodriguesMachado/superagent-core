@@ -270,10 +270,7 @@ def prompt(reading):
             )
         return RULES + json.dumps(data | {'tasks': shortened}, ensure_ascii=False)
 
-    minimum = render(0, 0)
-    if len(minimum) > WORKER_REQUEST_LIMIT:
-        if data.get('changes'):
-            return minimum
+    if len(render(0, 0)) > WORKER_REQUEST_LIMIT:
         raise SuperagentError('O retrato excede o limite do pedido à thread de leitura.')
     limit = bisect_right(range(300), WORKER_REQUEST_LIMIT, key=lambda size: len(render(size, len(tasks)))) - 1
     if limit >= 0:

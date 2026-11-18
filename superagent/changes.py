@@ -77,14 +77,10 @@ def record(row):
 
 def pending(db, repository):
     for row in db.execute(
-        """SELECT changes.*, tasks.pr_number FROM changes LEFT JOIN tasks ON tasks.id = changes.task_id
-           WHERE changes.repository = ? AND checked_portrait_id IS NULL ORDER BY changes.id""",
+        'SELECT * FROM changes WHERE repository = ? AND checked_portrait_id IS NULL ORDER BY id',
         (repository,),
     ):
-        change = record(row)
-        if row['pr_number'] is not None:
-            change['pr_url'] = f"https://github.com/{repository}/pull/{row['pr_number']}"
-        yield change
+        yield record(row)
 
 
 def mark_checked(db, portrait_id, verdicts):

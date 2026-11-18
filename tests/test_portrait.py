@@ -10,7 +10,7 @@ from fake_github import Crash
 from helpers import CYCLE, issue
 
 from superagent import changes, cli, portrait
-from superagent.config import Config, PortraitConfig
+from superagent.config import Config, PortraitConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.ingest import Reconciliation, ingest
 from superagent.metrics import metrics
@@ -793,8 +793,17 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
 
     closed_task(6, closed=CYCLE + 4 * MINUTE)
     second = CYCLE + 7 * DAY + 3 * MINUTE
+    with connect(database) as db:
+        portrait.reserve(db, updated, second)
+    reading = rows(database, 'read_threads')[-1]
+    request = json.loads(reading['request_data'])
+    assert request['tasks']
+    limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': []}, ensure_ascii=False))
     with monkeypatch.context() as patch:
-        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', 100)
+        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', limit - 1)
+        with pytest.raises(SuperagentError, match='O retrato excede o limite do pedido'):
+            portrait.prompt(reading)
+        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', limit)
         assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
     data = sent_data(fake_bb)
     assert data['period'] == {'since': first.isoformat(), 'until': second.isoformat()}

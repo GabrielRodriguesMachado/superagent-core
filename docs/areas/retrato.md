@@ -41,7 +41,6 @@ Os textos seguem a medida `person_comments`. Incluem comentários após a primei
 Cada comentário entra uma vez, inclusive após edição.
 O pedido de cada tarefa tem até 1.000 caracteres. Evidências e comentários têm até 300 caracteres cada.
 Se o pedido exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda precisar de espaço, retira as tarefas mais antigas.
-O núcleo preserva as comparações das mudanças elegíveis mesmo quando o pedido ultrapassa esse tamanho sem a lista de casos.
 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
