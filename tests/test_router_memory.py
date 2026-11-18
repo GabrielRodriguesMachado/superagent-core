@@ -135,6 +135,7 @@ def memory_receiver(memory_data, config, monkeypatch, request):
                     'title': 'Cálculo',
                     'description': 'Descrição',
                     'state': 'Estado atual',
+                    'lessons': [],
                     'author': None,
                     'reason': None,
                     'issues': ['owner/project#47', 'owner/project#48', 'owner/project#49', 'other/project#999'],
@@ -298,6 +299,7 @@ def test_memory_tools_read_current_repository_without_writes(
                 'repository': 'owner/project',
                 'title': 'Cálculo',
                 'state': 'Estado atual',
+                'lessons': [],
                 'records': [{'id': 'task:47', 'number': 47, 'title': 'Histórico'}],
             }
         ],
@@ -350,7 +352,9 @@ def test_selected_memory_survives_route_and_reaches_spawn_and_recover(
             expected['memory'] = [
                 {
                     'subject': 'calculo',
-                    'parts': [{'repository': 'owner/project', 'title': 'Cálculo', 'state': 'Estado atual'}],
+                    'parts': [
+                        {'repository': 'owner/project', 'title': 'Cálculo', 'state': 'Estado atual', 'lessons': []}
+                    ],
                 },
                 RECORD | {'repository': 'owner/project', 'title': 'Histórico', 'pr_number': 90},
             ]

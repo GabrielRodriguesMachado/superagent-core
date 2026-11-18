@@ -1,7 +1,7 @@
 import math
 import re
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -89,6 +89,7 @@ class Config:
     repositories: tuple[tuple[str, str], ...] = ()
     page_public_url: str | None = None
     portrait: PortraitConfig | None = None
+    path: Path | None = field(default=None, compare=False, repr=False)
 
     @property
     def repository_projects(self):
@@ -110,7 +111,7 @@ class Config:
 
     @classmethod
     def load(cls, path: Path) -> "Config":
-        return cls.from_toml(read_toml(path))
+        return replace(cls.from_toml(read_toml(path)), path=path)
 
     @classmethod
     def from_toml(cls, data) -> "Config":

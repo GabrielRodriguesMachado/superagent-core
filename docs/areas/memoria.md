@@ -113,6 +113,10 @@ Os quatro textos têm até 500 caracteres; `request` e `change` não podem ser v
 Regravar a mesma ficha na rodada substitui seu conteúdo.
 
 Cada página contém `title`, `description`, `state`, `issues` e `evidence`; o slug vem da URL.
+As leituras entregam também `lessons`, a lista de lições da parte. O router, os workers e a página recebem os mesmos itens.
+Quando uma pessoa aprova uma [proposta de lição](retrato.md#issues-e-tarefas-dos-candidatos), o núcleo grava uma versão com o login da pessoa em `author`.
+Cada lição guarda o texto, a data e o link da issue. A página mostra a lista com esses links.
+Escritas da rodada de notas e correções de pessoas preservam as lições, inclusive ao restaurar uma versão.
 O `slug` contém somente letras minúsculas ASCII, números e hífen.
 `title`, `description`, `state` e `evidence` são textos não vazios; os três primeiros têm limites de 80, 200 e 1.000 caracteres.
 `issues` é uma lista de textos no formato `dono/repositório#número`, com o repositório em minúsculas, como `acme/api#12`.
@@ -120,7 +124,7 @@ Se algum item tiver outro formato, a API rejeita a página inteira com 422, sem 
 O núcleo não exige que as issues citadas nas páginas tenham ficha.
 Não há limite de páginas atuais nem de escritas por rodada.
 O pedido orienta ler o índice primeiro, consultar a página antes de alterá-la, vincular cada ficha a um assunto e reunir assuntos duplicados.
-Se a versão atual tem `author`, uma pessoa corrigiu a parte pelo motivo em `reason`.
+Se a versão atual tem `author`, uma pessoa corrigiu a parte ou aprovou uma lição. Correções guardam o motivo em `reason`.
 A rodada deve manter esse conteúdo, salvo quando uma tarefa da rodada mudou aquele ponto no código.
 Nesse caso, deve citar a tarefa em `evidence`.
 

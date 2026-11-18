@@ -5,10 +5,10 @@ from uuid import uuid4
 
 from . import bb
 from .config import SuperagentError
-from .github import RateLimited
+from .github import RateLimited, issue_state
 from .worker_summary import FINAL_TEXT_LIMIT, bounded_text
 
-KINDS = ("comment", "push", "pr", "issue")
+KINDS = ("comment", "push", "pr", "issue", "close_issue")
 
 
 def read_payload(config, section):
@@ -380,6 +380,9 @@ def find_receipt(api, effect):
             raise SuperagentError("Issue do efeito já observada, mas seu marcador não consta na consulta.")
         return receipt
     payload = json.loads(effect["payload"])
+    if effect["kind"] == "close_issue":
+        item, _ = api.request("GET", f"/issues/{payload['number']}")
+        return {"number": payload["number"]} if issue_state(item) == "closed" else None
     if effect["kind"] == "comment":
         if 'conversation_url' in payload:
             row = api.db.execute(
@@ -401,6 +404,13 @@ def send(db, api, effect):
             "POST", "/issues", body={"title": payload["title"], "body": payload["body"] + "\n\n" + marker(effect)}
         )
         return api.issue_receipt(item)
+    if effect["kind"] == "close_issue":
+        if effect["retry_requested_at"] and (receipt := find_receipt(api, effect)):
+            return receipt
+        item, _ = api.request("PATCH", f"/issues/{payload['number']}", body={"state": "closed"})
+        if issue_state(item) != "closed":
+            raise SuperagentError("O GitHub não confirmou o fechamento da issue.")
+        return {"number": payload["number"]}
     if effect["kind"] == "push":
         # HEAD é mutável entre a preparação e o envio; não publique outro commit como recibo deste efeito.
         if bb.head_commit(payload["environment"]) != payload["commit"]:

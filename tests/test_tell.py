@@ -85,7 +85,7 @@ def test_two_following_events_share_one_effect_and_are_consumed_once(following, 
         "tell": {"accepted": 1, "pending": 0, "uncertain": 0},
         **{
             kind: {"accepted": 0, "pending": 0, "uncertain": 0}
-            for kind in ("comment", "push", "pr", "issue", "read_spawn")
+            for kind in ("comment", "push", "pr", "issue", "close_issue", "read_spawn")
         },
     }
     assert dispatch(config, database)["effects_accepted"] == 2

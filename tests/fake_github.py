@@ -130,6 +130,14 @@ class FakeGitHub:
             else:
                 raise AssertionError(str(request.url))
             return httpx.Response(200, json=data)
+        if request.method == 'PATCH':
+            from helpers import CYCLE
+
+            number = int(suffix.removeprefix('/issues/'))
+            assert body == {'state': 'closed'}
+            data = next(item for item in self.issues[repository] if item['number'] == number)
+            data.update(body, closed_at=CYCLE.isoformat())
+            return httpx.Response(200, json=data)
         assert request.method == 'POST'
         if suffix.endswith('/reactions'):
             target = (repository, suffix)

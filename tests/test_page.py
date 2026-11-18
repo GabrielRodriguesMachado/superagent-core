@@ -381,6 +381,7 @@ def test_memory(page_api, database):
             'versions': 2,
             'author': None,
             'reason': None,
+            'lessons': [],
             'records': [
                 {'repository': 'owner/project', 'issue': 4, 'title': 'Correção 4'},
                 {'repository': 'acme/other', 'issue': 5, 'title': 'Correção 5'},
@@ -617,6 +618,13 @@ def test_read_only(page_api, database, monkeypatch):
 
 
 PART_PATH = '/api/memory/subjects/owner/project/ci'
+LESSONS = [
+    {
+        'text': 'Isole os workers.',
+        'date': '2026-03-02T12:00:00+00:00',
+        'issue_url': 'https://github.com/owner/project/issues/12',
+    },
+]
 EDIT = {
     'title': 'CI corrigido',
     'description': 'Quando consultar',
@@ -628,6 +636,11 @@ EDIT = {
 
 def test_person_changes_part(page_api, database):
     _, request = page_api
+    with closing(connect(database)) as db, db:
+        db.execute(
+            "UPDATE subject_versions SET data = ? WHERE repository = 'owner/project' AND slug = 'ci' AND effect_id = 'n2'",
+            (json.dumps(PAGE | {'lessons': LESSONS}),),
+        )
     before = datetime.now(UTC)
     assert request(PART_PATH, method='PUT', data=EDIT) == (200, {'ok': True})
     with closing(connect(database)) as db:
@@ -638,7 +651,9 @@ def test_person_changes_part(page_api, database):
     row = rows[-1]
     assert row['effect_id'] is None and row['author'] == 'Alice' and row['reason'] == 'Corrigir comando'
     assert before <= datetime.fromisoformat(row['written_at']) <= datetime.now(UTC)
-    assert json.loads(row['data']) == PAGE | {key: EDIT[key] for key in ('title', 'description', 'state')}
+    assert json.loads(row['data']) == PAGE | {'lessons': LESSONS} | {
+        key: EDIT[key] for key in ('title', 'description', 'state')
+    }
     for data, expected in (
         ({key: value for key, value in (EDIT | {'base': 3}).items() if key != 'reason'}, 400),
         (EDIT | {'base': 3, 'state': 'a' * 1001}, 400),
@@ -668,12 +683,16 @@ def test_person_restores_and_removes_part(page_api, database):
             "UPDATE subject_versions SET data = ? WHERE repository = 'owner/project' AND slug = 'ci' AND effect_id = 'n1'",
             (json.dumps(previous),),
         )
+        db.execute(
+            "UPDATE subject_versions SET data = ? WHERE repository = 'owner/project' AND slug = 'ci' AND effect_id = 'n2'",
+            (json.dumps(PAGE | {'lessons': LESSONS}),),
+        )
     assert request(
         PART_PATH + '/restore', method='POST', data={'version': 1, 'reason': 'Recuperar texto', 'base': 2}
     ) == (200, {'ok': True})
     with closing(connect(database)) as db:
         restored = db.execute('SELECT * FROM subject_versions ORDER BY rowid DESC LIMIT 1').fetchone()
-    assert json.loads(restored['data']) == previous
+    assert json.loads(restored['data']) == previous | {'lessons': LESSONS}
     assert restored['author'] == 'Alice' and restored['effect_id'] is None
     assert restored['reason'] == 'Restaurada a versão 1: Recuperar texto'
     assert request(PART_PATH, method='DELETE', data={'reason': 'Remover erro', 'base': 3}) == (200, {'ok': True})
@@ -691,6 +710,7 @@ def test_person_restores_and_removes_part(page_api, database):
     )
     part = request('/api/memory/subjects/ci')[1][0]
     assert {key: part[key] for key in PAGE} == previous
+    assert part['lessons'] == LESSONS
     assert part['versions'] == 5 and part['reason'] == 'Restaurada a versão 3: Trazer de volta'
 
 

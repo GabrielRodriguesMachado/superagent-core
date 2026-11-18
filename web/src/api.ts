@@ -108,6 +108,7 @@ export type SubjectPart = Omit<SubjectItem, "records"> & {
   evidence: string;
   issues: string[];
   records: RecordLink[];
+  lessons: { text: string; date: string; issue_url: string }[];
 };
 export type SubjectVersion = {
   title: string | null;
