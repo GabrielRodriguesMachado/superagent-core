@@ -120,18 +120,25 @@ def summarize_tasks(tasks):
 
 
 def health(db, repository):
-    warnings = dict.fromkeys(
-        ('thread_error', 'pending_command', 'uncertain_effect', 'pending_plan', 'stale_pr', 'pr_head_diverged'), 0
-    )
-    warnings.update(
-        db.execute(
-            """SELECT reason, COUNT(*) FROM watchdog_occurrences
-               JOIN tasks ON tasks.id = watchdog_occurrences.task_id
-               JOIN conversations ON conversations.url = tasks.conversation_url
-               WHERE lower(repository) = ? AND in_period(first_seen_at) GROUP BY reason""",
-            (repository,),
+    watchdog_by_reason = {
+        reason: {'occurrences': 0, 'warnings': 0}
+        for reason in (
+            'thread_error',
+            'pending_command',
+            'uncertain_effect',
+            'pending_plan',
+            'stale_pr',
+            'pr_head_diverged',
         )
-    )
+    }
+    for reason, occurrences, warnings in db.execute(
+        """SELECT reason, COUNT(*), COUNT(effect_id) FROM watchdog_occurrences
+           JOIN tasks ON tasks.id = watchdog_occurrences.task_id
+           JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE lower(repository) = ? AND in_period(first_seen_at) GROUP BY reason""",
+        (repository,),
+    ):
+        watchdog_by_reason[reason] = {'occurrences': occurrences, 'warnings': warnings}
     effects = {
         state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction'), 0)
         for state in ('uncertain', 'rejected')
@@ -149,7 +156,7 @@ def health(db, repository):
         (repository,),
     ):
         effects[state][kind] = count
-    return {'watchdog_by_reason': warnings, 'effects_by_state_and_kind': effects}
+    return {'watchdog_by_reason': watchdog_by_reason, 'effects_by_state_and_kind': effects}
 
 
 def router_metrics(db, repository, router):
