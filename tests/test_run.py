@@ -700,3 +700,33 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
     assert [line['step'] for line in lines] == steps + ['config'] + steps + ['config'] + steps * 2
     assert lines[3]['result'] == 'Configuração relida.'
     assert 'Configuração TOML inválida' in lines[7]['error']
+
+
+def test_run_records_observed_config_changes(config_file, database, monkeypatch):
+    original = config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n'
+    config_file.write_text(original)
+    changed_model = original.replace('claude-haiku-5-5', 'novo-modelo')
+    changed_authors = changed_model.replace('["alice"]', '["alice", "bob"]')
+    counts = []
+
+    def after_cycle():
+        counts.append(len(rows(database, 'changes')))
+        if len(counts) == 1:
+            config_file.write_text(changed_model)
+        elif len(counts) == 2:
+            config_file.write_text(changed_authors)
+
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(3, after_cycle))
+    for step in ('ingest', 'sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {})
+    monkeypatch.setattr(cli.reactions, 'send_pending', lambda *_, **__: [])
+    assert cli.run(config_file, database, 60, clock=lambda: CYCLE) == 0
+    assert counts == [0, 2, 2]
+    records = {row['repository']: row for row in rows(database, 'changes')}
+    assert records.keys() == {'owner/project', 'acme/outro'}
+    for row in records.values():
+        assert row['type'] == 'config' and row['target'] == 'bb.model'
+        assert row['applied_at'] == CYCLE.isoformat()
+        assert row['measure'] is None and row['checked_portrait_id'] is None
+        assert json.loads(row['config_values']) == {'before': 'claude-haiku-5-5', 'after': 'novo-modelo'}
+    assert config_file.read_text() == changed_authors

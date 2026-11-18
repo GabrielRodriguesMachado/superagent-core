@@ -351,6 +351,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "webhook_deliveries",
             "read_threads",
             "portrait_items",
+            "changes",
             "task_records",
             "subject_versions",
             "sessions",

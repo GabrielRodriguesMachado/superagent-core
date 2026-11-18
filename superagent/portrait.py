@@ -1,11 +1,13 @@
 import json
 import re
 import sqlite3
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from contextlib import closing
+from datetime import timedelta
+from math import isfinite
 from uuid import uuid4
 
-from . import publication
+from . import changes, publication
 from .config import SuperagentError
 from .github import PublicationAPI, normalize
 from .metrics import repository_metrics, utc_datetime
@@ -37,8 +39,50 @@ Em proposal, dê o texto exato da regra ou da lição, o sintoma e a causa da co
 Escolha em measure a medida que deve mudar.
 Consulte o histórico de candidatos. Não repita uma proposta recusada sem evidência nova.
 
+Se changes tiver itens, inclua verdicts, com um objeto por mudança recebida. Use change_id igual a change.id,
+verdict igual a keep, remove ou inconclusive, reason com uma frase e numbers com as medidas usadas.
+Em numbers, use o nome de cada medida como chave, com before e after numéricos. Use null se faltar um valor.
+Use before e after de cada item para avaliar a mudança. Quando várias mudanças se sobrepõem, as medidas mostram o efeito combinado.
+Para remove, acrescente a candidates uma proposta que desfaça a mudança no repositório e alvo do registro.
+Em cada veredito remove, use candidate_index com a posição desse candidato em candidates, começando em zero.
+
 Dados (JSON):
 '''
+
+
+def comparisons(db, config, repository, now):
+    pending = list(changes.pending(db, repository))
+    if not pending:
+        return []
+    closures = sorted(
+        (closed_at, task_id)
+        for task_id, timestamp in db.execute(
+            """SELECT tasks.id, closed_at FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+               WHERE lower(repository) = ? AND closed_at IS NOT NULL""",
+            (repository,),
+        )
+        if (closed_at := utc_datetime(timestamp)) < now
+    )
+    count = config.portrait.every_closed_tasks
+    result = []
+    for change in pending:
+        applied_at = utc_datetime(change['applied_at'])
+        after = bisect_right(closures, applied_at, key=lambda closure: closure[0])
+        if len(closures) - after < count:
+            continue
+        before = bisect_left(closures, applied_at, key=lambda closure: closure[0])
+        earlier = closures[max(0, before - count) : before]
+        before_metrics, _ = repository_metrics(
+            db,
+            config,
+            repository,
+            earlier[0][0] if earlier else applied_at,
+            applied_at,
+            closed_task_ids=[task_id for _, task_id in earlier],
+        )
+        after_metrics, _ = repository_metrics(db, config, repository, applied_at + timedelta(microseconds=1), now)
+        result.append({'change': change, 'before': before_metrics, 'after': after_metrics})
+    return result
 
 
 def reserve(db, config, now):
@@ -112,10 +156,11 @@ def reserve(db, config, now):
                    FROM read_threads WHERE effect_id = ?""",
                 (completed['effect_id'],),
             ).fetchone()
+            previous_result = json.loads(row['result'])
             previous = {
                 'period': json.loads(row['period']),
                 'metrics': json.loads(row['metrics']),
-                **json.loads(row['result']),
+                **{key: previous_result[key] for key in ('summary', 'candidates')},
             }
         cases.sort(key=lambda case: utc_datetime(case[0]['closed_at']), reverse=True)
         data = {
@@ -123,6 +168,7 @@ def reserve(db, config, now):
             'period': {'since': since.isoformat(), 'until': now.isoformat()},
             'metrics': measures,
             'previous': previous,
+            'changes': comparisons(db, config, repository, now),
             'candidate_history': [
                 {
                     'portrait_id': row['effect_id'],
@@ -224,19 +270,22 @@ def prompt(reading):
             )
         return RULES + json.dumps(data | {'tasks': shortened}, ensure_ascii=False)
 
+    minimum = render(0, 0)
+    if len(minimum) > WORKER_REQUEST_LIMIT:
+        if data.get('changes'):
+            return minimum
+        raise SuperagentError('O retrato excede o limite do pedido à thread de leitura.')
     limit = bisect_right(range(300), WORKER_REQUEST_LIMIT, key=lambda size: len(render(size, len(tasks)))) - 1
     if limit >= 0:
         return render(limit, len(tasks))
     count = bisect_right(range(len(tasks)), WORKER_REQUEST_LIMIT, key=lambda size: len(render(0, size))) - 1
-    if count < 0:
-        raise SuperagentError('O retrato excede o limite do pedido à thread de leitura.')
     return render(0, count)
 
 
-def validate(result):
+def validate(result, reading):
     if (
         not isinstance(result, dict)
-        or set(result) != {'summary', 'candidates'}
+        or not {'summary', 'candidates'} <= result.keys() <= {'summary', 'candidates', 'verdicts'}
         or not isinstance(result['summary'], str)
         or not result['summary'].strip()
         or not isinstance(result['candidates'], list)
@@ -253,7 +302,53 @@ def validate(result):
             or not re.search(r'https?://[^\s<>)\]]+', candidate['evidence'])
         ):
             raise ValueError('Formato de candidato inválido.')
+    expected = {item['change']['id'] for item in json.loads(reading['request_data']).get('changes', [])}
+    validate_verdicts(result.get('verdicts', []), expected, len(result['candidates']))
     return result
+
+
+def validate_verdicts(verdicts, expected, candidate_count):
+    if not isinstance(verdicts, list) or len(verdicts) != len(expected):
+        raise ValueError('O retrato deve dar um veredito por mudança recebida.')
+    reversals = set()
+    fields = {'change_id', 'verdict', 'reason', 'numbers'}
+    for verdict in verdicts:
+        if (
+            not isinstance(verdict, dict)
+            or not fields <= verdict.keys() <= fields | {'candidate_index'}
+            or type(verdict['change_id']) is not int
+            or verdict['change_id'] not in expected
+            or verdict['verdict'] not in ('keep', 'remove', 'inconclusive')
+            or not isinstance(verdict['reason'], str)
+            or not verdict['reason'].strip()
+            or not valid_numbers(verdict['numbers'])
+        ):
+            raise ValueError('Formato de veredito inválido.')
+        expected.remove(verdict['change_id'])
+        if verdict['verdict'] == 'remove':
+            index = verdict.get('candidate_index')
+            if type(index) is not int or not 0 <= index < candidate_count or index in reversals:
+                raise ValueError('O veredito remove deve indicar um candidato de reversão.')
+            reversals.add(index)
+        elif 'candidate_index' in verdict:
+            raise ValueError('Apenas o veredito remove indica um candidato de reversão.')
+
+
+def valid_numbers(numbers):
+    return (
+        isinstance(numbers, dict)
+        and bool(numbers)
+        and all(
+            name.strip()
+            and isinstance(values, dict)
+            and values.keys() == {'before', 'after'}
+            and all(
+                value is None or type(value) is int or isinstance(value, float) and isfinite(value)
+                for value in values.values()
+            )
+            for name, values in numbers.items()
+        )
+    )
 
 
 def record_candidates(db, reading, result, config):

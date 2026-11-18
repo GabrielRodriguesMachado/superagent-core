@@ -40,7 +40,8 @@ Cada caso traz identificação, pedido, encerramento, revisões do plano, primei
 Os textos seguem a medida `person_comments`. Incluem comentários após a primeira entrega e até o encerramento, com autor diferente do agente e decisão diferente de `ignored`.
 Cada comentário entra uma vez, inclusive após edição.
 O pedido de cada tarefa tem até 1.000 caracteres. Evidências e comentários têm até 300 caracteres cada.
-Se a rodada exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda precisar de espaço, retira as tarefas mais antigas.
+Se o pedido exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda precisar de espaço, retira as tarefas mais antigas.
+O núcleo preserva as comparações das mudanças elegíveis mesmo quando o pedido ultrapassa esse tamanho sem a lista de casos.
 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
@@ -77,9 +78,32 @@ Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR,
 Se a leitura falhar, o próximo retrato inclui o desfecho da recusa e os comentários que o núcleo já guardou.
 Em `metrics`, `tasks.portrait` reúne as tarefas desta origem. `tasks.total` e `tasks.by_worker` excluem esse grupo.
 
+## Mudanças em teste
+
+Quando a tarefa de um candidato `rule`, `fix` ou `eval_case` encerra com merge, o núcleo registra uma mudança em teste no repositório do candidato.
+O registro usa o tipo, o título, a proposta e a medida do candidato. A mudança passa a valer no instante do encerramento da tarefa.
+O núcleo também registra as trocas observadas na [releitura da configuração](../configuracao.md#mudanças-observadas-na-releitura), com tipo `config` e medida nula.
+
+Na reserva, o núcleo inclui as mudanças em teste do repositório com pelo menos `every_closed_tasks` tarefas encerradas após a mudança e antes da reserva.
+Essa contagem inclui encerramentos com ou sem merge e tarefas originadas de candidatos. O gatilho da rodada segue a contagem descrita em [Reserva e período](#reserva-e-período).
+Cada item de `changes` contém o registro em `change` e as medidas de `metrics` em `before` e `after`.
+`before` usa até `every_closed_tasks` tarefas imediatamente anteriores à mudança. Com menos tarefas, usa as disponíveis.
+`after` usa todas as tarefas encerradas depois da mudança e antes da reserva.
+Várias mudanças podem estar em teste ao mesmo tempo. Se as mudanças se sobrepõem, `before` e `after` mostram o efeito combinado, sem isolar o efeito de cada mudança.
+
+Se a rodada receber mudanças, a resposta deve trazer `verdicts` com um objeto por mudança.
+Cada objeto traz `change_id`, `verdict` (`keep`, `remove` ou `inconclusive`) e `reason` com uma frase.
+O objeto `numbers` informa os valores `before` e `after` por medida usada. Use `null` para valores indisponíveis.
+Para `remove`, a thread acrescenta uma proposta de reversão a `candidates`. O campo `candidate_index` indica sua posição, a partir de zero.
+A proposta passa pelo fluxo de candidatos. A decisão de aplicar a reversão cabe a uma pessoa.
+Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo guarda os vereditos e marca as mudanças como conferidas.
+
 ## Consulta
 
 `portraits --config ARQUIVO --database BANCO` lista identificador, repositório, período, estado e número de candidatos por tipo. Use `--repository DONO/NOME` para filtrar.
 `portraits --database BANCO --id ID` mostra o retrato com as medidas, a resposta, o desfecho e o link da issue de cada candidato.
+Os vereditos da rodada aparecem em `result.verdicts` quando a rodada conferiu mudanças.
 Enquanto o envio aguarda confirmação, o desfecho e o link são nulos. Com `SUPERAGENT_DATABASE` definido, pode omitir `--database`.
+`changes --config ARQUIVO --database BANCO` lista as mudanças dos repositórios configurados. Use `--repository DONO/NOME` para filtrar.
+`state` vale `testing` para mudanças em teste e `checked` para mudanças conferidas. O campo `verdict` é nulo até a conferência.
 As consultas retornam JSON e só leem o banco. `status` conta as rodadas pendentes e em andamento.

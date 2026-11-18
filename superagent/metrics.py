@@ -210,7 +210,7 @@ def metrics(config, database, since, until, repository_filter):
         return {name: repository_metrics(db, config, name.casefold(), since, until)[0] for name in repositories}
 
 
-def repository_metrics(db, config, repository, since, until):
+def repository_metrics(db, config, repository, since, until, *, closed_task_ids=None):
     db.create_function('in_period', 1, lambda value: value is not None and since <= utc_datetime(value) < until)
     created = db.execute(
         """SELECT COUNT(*) FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
@@ -222,14 +222,16 @@ def repository_metrics(db, config, repository, since, until):
     workers = defaultdict(list)
     portrait_tasks = []
     agent_login = config.agent_login.casefold()
+    selected_ids = None if closed_task_ids is None else json.dumps(closed_task_ids)
     for task in db.execute(
         """SELECT tasks.id, tasks.conversation_url, pr_number, created_at, closed_at, closed_reason,
                   worker_provider, worker_model, worker_reasoning_level, portrait_items.task_id AS portrait_task,
                   (SELECT COUNT(*) FROM plan_revisions WHERE task_id = tasks.id) AS plan_revisions
            FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
            LEFT JOIN portrait_items ON portrait_items.task_id = tasks.id
-           WHERE lower(repository) = ? AND in_period(closed_at) ORDER BY tasks.rowid""",
-        (repository,),
+           WHERE lower(repository) = ? AND in_period(closed_at)
+           AND (? IS NULL OR tasks.id IN (SELECT value FROM json_each(?))) ORDER BY tasks.rowid""",
+        (repository, selected_ids, selected_ids),
     ):
         closed['merged' if task['closed_reason'] == 'merged' else 'closed'] += 1
         observations = task_observations(db, task, repository, agent_login)
