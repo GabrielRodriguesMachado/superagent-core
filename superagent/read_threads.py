@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import bb, notes, publication, watchdog
+from . import bb, notes, portrait, publication, watchdog
 from .config import BBConfig, SuperagentError
 from .recall import MEMORY_READ_RULE, worker_memory_index
 from .worker_summary import CUT_MARKER, bounded_text
@@ -70,10 +70,13 @@ Achados (JSON):
 '''
 
 
-def json_result(text):
+def json_result(text, *, only_block=False):
     if not isinstance(text, str):
         raise ValueError('Texto final ausente.')
-    blocks = [token for token in MarkdownIt().parse(text) if token.type == 'fence']
+    tokens = MarkdownIt().parse(text)
+    if only_block and len(tokens) != 1:
+        raise ValueError('O texto deve conter só um bloco JSON.')
+    blocks = [token for token in tokens if token.type == 'fence']
     if len(blocks) != 1 or blocks[0].info.strip() != 'json' or not blocks[0].markup.startswith('```'):
         raise ValueError('O texto deve conter um único bloco JSON.')
     closing = text.splitlines()[blocks[0].map[1] - 1]
@@ -301,7 +304,7 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
                 ('failed' if error else 'done', result, error[:200] if error else None, reading['effect_id']),
             )
             return 'failed' if error else 'completed'
-        if changed:
+        if changed and reading['type'] == 'review':
             model = json.loads(reading['payload'])['model']
             suffix = f":{reading['effect_id']}" if reading['requester'] else ''
             heading = 'Revisão automática em modo sombra. O worker não recebeu os achados.'
@@ -344,7 +347,7 @@ def finish(db, reading, *, result=None, error=None, deliver_findings=False):
 
 
 def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
-    if kind not in ('review', 'notes'):
+    if kind not in ('review', 'notes', 'portrait'):
         raise SuperagentError('Tipo de thread de leitura desconhecido.')
     if reading['state'] == 'failed':
         stop(db, reading)
@@ -383,9 +386,12 @@ def collect(db, reading, kind, stale_minutes, now, *, deliver_findings=False):
                 )
             else:
                 try:
-                    result = validate(final)
+                    if kind == 'portrait':
+                        result = portrait.validate(json_result(final, only_block=True))
+                    else:
+                        result = validate(final)
                 except (ValueError, RecursionError):
-                    error = 'Resultado da revisão inválido.'
+                    error = 'Resultado do retrato inválido.' if kind == 'portrait' else 'Resultado da revisão inválido.'
             break
         if result is None and error is None and now >= deadline:
             error = 'Prazo da revisão vencido.'
@@ -429,7 +435,8 @@ def review_environment(thread_id, settings, previous_model):
 def dispatch(db, config, api, clock, failures):
     from .dispatch import accept, record_failure
 
-    counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in ('review', 'notes')}
+    sections = {'review': config.review, 'notes': config.notes, 'portrait': config.portrait}
+    counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in sections}
     readings = db.execute(
         '''SELECT read_threads.*, effects.payload, triggers.conversation_url,
                                    previous.commit_sha AS previous_commit, previous.result AS previous_result,
@@ -445,9 +452,10 @@ def dispatch(db, config, api, clock, failures):
                             WHERE tasks.closed_at IS NULL AND read_threads.pr_closed_at IS NULL
                               AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
                               AND (read_threads.type != 'notes' OR ?)
+                              AND (read_threads.type != 'portrait' OR ?)
                               AND (read_threads.state IN ('pending', 'running') OR read_threads.stop_pending = 1)
                             ORDER BY read_threads.rowid''',
-        (config.repository.casefold(), config.notes is not None),
+        (config.repository.casefold(), config.notes is not None, config.portrait is not None),
     ).fetchall()
     for reading in readings:
         kind = reading['type']
@@ -489,7 +497,7 @@ def dispatch(db, config, api, clock, failures):
                                 db, reading['pr_number'], reading['conversation_url'], reading['effect_id'], reason
                             )
                     continue
-            elif (config.notes if kind == 'notes' else config.review) is None:
+            elif sections[kind] is None:
                 continue
             payload = json.loads(reading['payload'])
             target = payload.pop('reuse_thread_id', None)
@@ -499,17 +507,20 @@ def dispatch(db, config, api, clock, failures):
                 continue
             head = reading['commit_sha']
             base_branch = head
-            if kind == 'notes':
+            if kind in ('notes', 'portrait'):
                 base = 'origin/' + api.default_branch()
                 try:
-                    write_token = secrets.token_urlsafe(32)
-                    request = notes.prompt(db, reading, write_token)
+                    if kind == 'notes':
+                        write_token = secrets.token_urlsafe(32)
+                        request = notes.prompt(db, reading, write_token)
+                    else:
+                        request = portrait.prompt(reading)
                 except SuperagentError as failure:
                     if finish(db, reading, error=str(failure)):
                         totals['failed'] += 1
                     continue
                 base_branch = base
-                title = f"Notes · {reading['effect_id']}"
+                title = f"{kind.title()} · {reading['effect_id']}"
             else:
                 contract = None
                 if standalone:

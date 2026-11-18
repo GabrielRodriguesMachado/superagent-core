@@ -21,6 +21,7 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
 | `[review]` | não | Liga a revisão automática. | [Revisão automática](areas/revisao-automatica.md#configuração) |
 | `[notes]` | não | Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, liga as rodadas de notas da memória. | [Memória](areas/memoria.md#configuração) |
+| `[portrait]` | não | Liga as rodadas de retrato por repositório. | [Retrato](areas/retrato.md#configuração) |
 
 Uma configuração inválida é recusada com uma mensagem que lista as chaves a conferir.
 
@@ -32,7 +33,8 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 | --- | --- |
 | Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `router.model`, `machines.<nome>.permission_mode` |
 | Texto | `review.provider`, `review.model`, `review.reasoning_level`, `notes.provider`, `notes.model`, `notes.reasoning_level` |
-| Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes` |
+| Texto | `portrait.provider`, `portrait.model`, `portrait.reasoning_level` |
+| Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
 | Decimal | `router.input_price_per_mtok`, `router.output_price_per_mtok` |
 | Booleano (`true` ou `false`) | `review.deliver_findings`, `machines.<nome>.network` |
 
@@ -68,7 +70,7 @@ Cada entrada exige somente `project`, com texto não vazio.
 Chaves desconhecidas, projeto ausente ou vazio e repositórios repetidos são recusados.
 A comparação de repositórios ignora maiúsculas e inclui o valor de `repository`.
 A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.
-Autores, aprovação, política, máquinas, vigia, router, revisão e notas valem para todos os repositórios.
+Autores, aprovação, política, máquinas, vigia, router, revisão, notas e a configuração do retrato valem para todos os repositórios.
 Cada repositório mantém sua referência inicial, seus limites do router e suas rodadas de notas.
 A memória é compartilhada pelo grupo de todos os repositórios configurados.
 A API, os índices e as consultas de assuntos e tarefas do router usam esse grupo.

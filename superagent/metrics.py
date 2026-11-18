@@ -43,16 +43,18 @@ def task_observations(db, task, repository, agent_login):
                 approval = comment['approval_requested_at']
 
     closed_at = utc_datetime(task['closed_at'])
-    comments = set()
+    comments = {}
     ci_failures = conflicts = 0
     for event in db.execute(
         """SELECT triggers.kind, triggers.task_id, triggers.created_at, triggers.author, triggers.decision,
-                  CASE WHEN triggers.kind = 'page_message' THEN triggers.identity ELSE triggers.external_id END AS comment_id
+                  CASE WHEN triggers.kind = 'page_message' THEN triggers.identity ELSE triggers.external_id END AS comment_id,
+                  substr(triggers.body, 1, 300) AS body
            FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
            WHERE triggers.kind IN ('ci_failure', 'pr_conflict', 'comment', 'pr_comment',
                                    'review_comment', 'review', 'page_message')
            AND (triggers.task_id = ? OR triggers.conversation_url = ?
-                OR (lower(conversations.repository) = ? AND conversations.number = ?))""",
+                OR (lower(conversations.repository) = ? AND conversations.number = ?))
+           ORDER BY triggers.rowid""",
         (task['id'], task['conversation_url'], repository, task['pr_number']),
     ):
         if event['kind'] in ('ci_failure', 'pr_conflict'):
@@ -65,7 +67,7 @@ def task_observations(db, task, repository, agent_login):
             and event['author'].casefold() != agent_login
             and first_delivery < utc_datetime(event['created_at']) <= closed_at
         ):
-            comments.add((event['kind'], event['comment_id']))
+            comments[event['kind'], event['comment_id']] = event['body']
 
     review = db.execute(
         """SELECT state, result FROM read_threads
@@ -82,6 +84,7 @@ def task_observations(db, task, repository, agent_login):
         'review_result': json.loads(review['result']) if review and review['result'] else {},
         'deliveries': len(deliveries),
         'person_comments': len(comments) if first_delivery is not None else None,
+        'person_comment_texts': list(comments.values()),
         'ci_failures': ci_failures,
         'conflicts': conflicts,
     }
@@ -201,46 +204,44 @@ def metrics(config, database, since, until, repository_filter):
         if repository_filter is None
         else [config.for_repository(repository_filter).repository]
     )
-    report = {}
-    agent_login = config.agent_login.casefold()
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
-        db.create_function('in_period', 1, lambda value: value is not None and since <= utc_datetime(value) < until)
         db.execute('BEGIN')
-        for name in repositories:
-            repository = name.casefold()
-            created = db.execute(
-                """SELECT COUNT(*) FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-                   WHERE lower(repository) = ? AND in_period(tasks.created_at)""",
-                (repository,),
-            ).fetchone()[0]
-            closed = {'merged': 0, 'closed': 0}
-            tasks = []
-            workers = defaultdict(list)
-            for task in db.execute(
-                """SELECT tasks.id, tasks.conversation_url, pr_number, created_at, closed_at, closed_reason,
-                          worker_provider, worker_model, worker_reasoning_level,
-                          (SELECT COUNT(*) FROM plan_revisions WHERE task_id = tasks.id) AS plan_revisions
-                   FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-                   WHERE lower(repository) = ? AND in_period(closed_at) ORDER BY tasks.rowid""",
-                (repository,),
-            ):
-                closed['merged' if task['closed_reason'] == 'merged' else 'closed'] += 1
-                observations = task_observations(db, task, repository, agent_login)
-                tasks.append(observations)
-                workers[task['worker_provider'], task['worker_model'], task['worker_reasoning_level']].append(
-                    observations
-                )
-            report[name] = {
-                'volume': {'created': created, 'closed': closed},
-                'tasks': {
-                    'total': summarize_tasks(tasks),
-                    'by_worker': [
-                        {'provider': provider, 'model': model, 'reasoning_level': effort, **summarize_tasks(group)}
-                        for (provider, model, effort), group in workers.items()
-                    ],
-                },
-                'health': health(db, repository),
-                'router': router_metrics(db, repository, config.router),
-            }
-    return report
+        return {name: repository_metrics(db, config, name.casefold(), since, until)[0] for name in repositories}
+
+
+def repository_metrics(db, config, repository, since, until):
+    db.create_function('in_period', 1, lambda value: value is not None and since <= utc_datetime(value) < until)
+    created = db.execute(
+        """SELECT COUNT(*) FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE lower(repository) = ? AND in_period(tasks.created_at)""",
+        (repository,),
+    ).fetchone()[0]
+    closed = {'merged': 0, 'closed': 0}
+    cases = []
+    workers = defaultdict(list)
+    agent_login = config.agent_login.casefold()
+    for task in db.execute(
+        """SELECT tasks.id, tasks.conversation_url, pr_number, created_at, closed_at, closed_reason,
+                  worker_provider, worker_model, worker_reasoning_level,
+                  (SELECT COUNT(*) FROM plan_revisions WHERE task_id = tasks.id) AS plan_revisions
+           FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE lower(repository) = ? AND in_period(closed_at) ORDER BY tasks.rowid""",
+        (repository,),
+    ):
+        closed['merged' if task['closed_reason'] == 'merged' else 'closed'] += 1
+        observations = task_observations(db, task, repository, agent_login)
+        cases.append((task, observations))
+        workers[task['worker_provider'], task['worker_model'], task['worker_reasoning_level']].append(observations)
+    return {
+        'volume': {'created': created, 'closed': closed},
+        'tasks': {
+            'total': summarize_tasks([observations for _, observations in cases]),
+            'by_worker': [
+                {'provider': provider, 'model': model, 'reasoning_level': effort, **summarize_tasks(group)}
+                for (provider, model, effort), group in workers.items()
+            ],
+        },
+        'health': health(db, repository),
+        'router': router_metrics(db, repository, config.router),
+    }, cases

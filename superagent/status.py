@@ -32,7 +32,8 @@ def status(config, database, interval, now):
                        (SELECT count(*) FROM effects WHERE state = 'pending') AS pending_effects,
                        (SELECT count(*) FROM effects WHERE state IN ('inflight', 'uncertain')) AS uncertain_effects,
                        count(*) FILTER (WHERE type = 'review') AS active_reviews,
-                       count(*) FILTER (WHERE type = 'notes') AS active_notes
+                       count(*) FILTER (WHERE type = 'notes') AS active_notes,
+                       count(*) FILTER (WHERE type = 'portrait') AS active_portraits
                 FROM read_threads LEFT JOIN tasks ON tasks.id = read_threads.task_id
                 WHERE read_threads.state IN ('pending', 'running') AND pr_closed_at IS NULL AND tasks.closed_at IS NULL
             """).fetchone()
@@ -83,6 +84,7 @@ def format_status(report):
         f"Efeitos incertos: {counts['uncertain_effects']}",
         f"Revisões em andamento: {counts['active_reviews']}",
         f"Rodadas de notas em andamento: {counts['active_notes']}",
+        f"Rodadas de retrato em andamento: {counts['active_portraits']}",
     ]
     for name, repository in report['repositories'].items():
         lines.append(f"\n{name}")

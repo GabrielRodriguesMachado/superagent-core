@@ -13,6 +13,7 @@ class SuperagentError(Exception):
 INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
+    "Confira também portrait (provider, model, reasoning_level opcional, every_closed_tasks e max_interval_days inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
     "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes e watchdog.pr_stale_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
@@ -52,6 +53,15 @@ class NotesConfig:
 
 
 @dataclass(frozen=True)
+class PortraitConfig:
+    provider: str
+    model: str
+    every_closed_tasks: int
+    max_interval_days: int
+    reasoning_level: str | None = None
+
+
+@dataclass(frozen=True)
 class RouterConfig:
     model: str
     daily_event_limit: int
@@ -78,6 +88,7 @@ class Config:
     notes: NotesConfig | None = None
     repositories: tuple[tuple[str, str], ...] = ()
     page_public_url: str | None = None
+    portrait: PortraitConfig | None = None
 
     @property
     def repository_projects(self):
@@ -118,6 +129,8 @@ class Config:
             router = data.get("router")
             review = data.get("review")
             notes = data.get("notes")
+            portrait = data.get("portrait")
+            portrait_limits = {"every_closed_tasks", "max_interval_days"}
             repositories = data.get("repositories", {})
             page_public_url = data.get("page_public_url")
             if policy == "router":
@@ -175,6 +188,7 @@ class Config:
                     | ({"router"} if policy == "router" else set())
                     | ({"review"} if "review" in data else set())
                     | ({"notes"} if "notes" in data else set())
+                    | ({"portrait"} if "portrait" in data else set())
                     | ({"page_public_url"} if "page_public_url" in data else set())
                     | ({"repositories"} if "repositories" in data else set())
                 )
@@ -190,6 +204,18 @@ class Config:
                     and type(notes["every_merged_tasks"]) is int
                     and notes["every_merged_tasks"] > 0
                     and ("reasoning_level" not in notes or re.fullmatch(r"\S+", notes["reasoning_level"]))
+                )
+                and (
+                    portrait is None
+                    or isinstance(portrait, dict)
+                    and set(portrait) - {"reasoning_level"} == {"provider", "model"} | portrait_limits
+                    and all(type(portrait[key]) is int and portrait[key] > 0 for key in portrait_limits)
+                    and all(
+                        isinstance(value, str) and value.strip()
+                        for key, value in portrait.items()
+                        if key not in portrait_limits
+                    )
+                    and ("reasoning_level" not in portrait or re.fullmatch(r"\S+", portrait["reasoning_level"]))
                 )
                 and (
                     review is None
@@ -249,6 +275,7 @@ class Config:
                     if repositories
                     else (),
                     page_public_url,
+                    PortraitConfig(**portrait) if portrait is not None else None,
                 )
         except (ValueError, KeyError, TypeError, OverflowError):
             pass
