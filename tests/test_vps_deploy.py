@@ -94,10 +94,10 @@ def test_vps_render_rejects_invalid_sha(args):
 
 def test_vps_bb_version_is_a_build_argument_with_existing_default():
     compose = (DEPLOY / 'compose.yml').read_text()
-    assert '      args:\n        BB_APP_VERSION: ${BB_APP_VERSION:-0.49.0}\n' in compose
+    assert '      args:\n        BB_APP_VERSION: ${BB_APP_VERSION:-0.50.1}\n' in compose
     dockerfile = (DEPLOY.parents[1] / 'Dockerfile').read_text()
     bb_build = dockerfile.split('\nFROM ', 1)[0]
-    assert 'ARG BB_APP_VERSION=0.49.0\n' in bb_build
+    assert 'ARG BB_APP_VERSION=0.50.1\n' in bb_build
     assert 'RUN npm install -g "bb-app@${BB_APP_VERSION}"\n' in bb_build
 
 

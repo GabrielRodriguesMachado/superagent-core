@@ -5,7 +5,7 @@ As chaves e as variáveis estão em [configuração](configuracao.md). Os comand
 
 ## Primeira execução
 
-Requisitos: Python 3.12 e `uv`. O despacho exige o CLI `bb` 0.49.0 no `PATH`.
+Requisitos: Python 3.12 e `uv`. O despacho exige o CLI `bb` 0.50.1 no `PATH`.
 
 Sem o receptor de webhook, a primeira execução grava a referência inicial e o cursor em UTC, sem consultar o GitHub ou criar Triggers.
 Com o receptor, a primeira execução grava a referência inicial e continua o ciclo, que já exige o token.
