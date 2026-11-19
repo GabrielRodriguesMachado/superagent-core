@@ -4,7 +4,7 @@ services:
       context: https://github.com/GabrielRodriguesMachado/superagent-core.git#main
       target: app
       args:
-        BB_APP_VERSION: ${BB_APP_VERSION:-0.49.0}
+        BB_APP_VERSION: ${BB_APP_VERSION:-0.50.1}
       secrets: [GIT_AUTH_TOKEN]
     hostname: vps-superagent
     init: true

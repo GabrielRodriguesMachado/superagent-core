@@ -42,7 +42,7 @@ O texto gerado fornece o commit implantado em `SUPERAGENT_COMMIT`, usado pelo co
 No Compose original, essa variável mantém a referência ao ambiente, com padrão vazio.
 Se a variável estiver ausente ou vazia no contêiner, o comando informa `null` para o commit.
 
-O ambiente de implantação também aceita `BB_APP_VERSION` como argumento de construção, com padrão `0.49.0`.
+O ambiente de implantação também aceita `BB_APP_VERSION` como argumento de construção, com padrão `0.50.1`.
 Esse valor define a versão do pacote `bb-app` instalada na imagem.
 
 A construção usa o segredo `GIT_AUTH_TOKEN`, fornecido pela variável `SUPERAGENT_BUILD_TOKEN`, com acesso de leitura ao repositório `superagent-core`.
