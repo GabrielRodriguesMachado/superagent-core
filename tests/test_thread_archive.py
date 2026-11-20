@@ -13,7 +13,9 @@ NOW = datetime(2026, 11, 13, tzinfo=UTC)
 
 
 @pytest.fixture
-def closed_tasks(config, database, run_cycle, monkeypatch):
+def closed_tasks(config, database, run_cycle, monkeypatch, fake_bb):
+    fake_bb.configure(spawn={'valid_thread_ids': True})
+
     def create(count=1):
         run_cycle(
             [
@@ -105,6 +107,36 @@ def test_cleans_thread_storage_before_archive(task_with_storage, database, fake_
     assert archive == ['thread', 'archive', thread_id, '--json']
 
 
+def test_archives_thread_when_storage_cleanup_cwd_is_outside_plugins(task_with_storage, database, fake_bb):
+    task, storage = task_with_storage
+    fake_bb.configure(storage_cleanup_cwd='outside-plugins')
+
+    result = sync(database, clock=lambda: NOW)
+
+    assert result['tasks_failed'] == [
+        {
+            'task_id': task['id'],
+            'thread_id': task['thread_id'],
+            'error': 'Limpeza: Pasta de trabalho da thread fora de <base>/plugins/.',
+        }
+    ]
+    assert result['threads_archived'] == 1
+    assert rows(database, 'tasks')[0]['thread_archived_at'] == NOW.isoformat()
+    assert (storage / 'report.json').is_file()
+
+
+def test_archives_thread_without_storage(closed_task, database, fake_bb, tmp_path):
+    storage = tmp_path / '.bb-machines/bb.test/thread-storage' / closed_task['thread_id']
+    storage.parent.mkdir(parents=True)
+    assert not storage.exists()
+
+    result = sync(database)
+
+    (cleanup,) = fake_bb.calls(['terminal', 'run'])
+    assert cleanup['args'][-1] == closed_task['thread_id']
+    assert result['threads_archived'] == 1 and result['tasks_failed'] == []
+
+
 def test_archives_thread_when_storage_cleanup_fails(task_with_storage, database, fake_bb, bb_token_usage):
     task, storage = task_with_storage
     event, counters = bb_token_usage
@@ -179,7 +211,7 @@ def test_stop_then_archive_in_later_cycle(closed_task, database, fake_bb, state)
     if state == 'active':
         fake_bb.configure(thread_status='active')
     else:
-        pending = interaction(kind=state)
+        pending = interaction(kind=state, threadId=closed_task['thread_id'])
         if state == 'question':
             pending['payload'] = {'kind': 'question', 'questions': []}
         fake_bb.configure(interactions=[pending])
