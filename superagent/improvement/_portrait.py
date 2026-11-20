@@ -8,13 +8,13 @@ from datetime import datetime, timedelta
 from math import isfinite
 from uuid import uuid4
 
-from . import changes
-from .adapters import WORKER_REQUEST_LIMIT, PublicationAPI, issue_state, normalize
-from .common import SuperagentError, config_cli, save_event, visible_text
-from .delivery import publication
-from .memory import current_subjects
-from .metrics import repository_metrics, utc_datetime
-from .triage import ACTIONS
+from ..adapters import WORKER_REQUEST_LIMIT, PublicationAPI, issue_state, normalize
+from ..common import SuperagentError, config_cli, save_event, visible_text
+from ..delivery import publication
+from ..memory import current_subjects
+from ..triage import ACTIONS
+from . import _changes as changes
+from ._metrics import repository_metrics, utc_datetime
 
 CANDIDATE_TYPES = ('rule', 'fix', 'lesson', 'config', 'eval_case')
 ISSUE_TYPES = ('rule', 'fix', 'eval_case')

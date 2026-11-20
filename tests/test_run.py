@@ -17,6 +17,7 @@ from test_publication import pushes
 
 import superagent.common._backup as backup
 import superagent.common._store as store
+import superagent.improvement._changes as changes
 from superagent import cli
 from superagent.ingest import ingest
 
@@ -672,7 +673,7 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
             raise sqlite3.OperationalError('database is locked')
         record_config(path, current, instant, source=source)
 
-    monkeypatch.setattr(cli.changes, 'record_config', observe_config)
+    monkeypatch.setattr(changes, 'record_config', observe_config)
     statuses = []
 
     def after_cycle():
