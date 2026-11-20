@@ -180,8 +180,9 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
             behavior = state.get("storage_cleanup", {})
             output = ""
             if not behavior:
-                plugin = state_path.parent / ".bb-machines/bb.test/plugins/environment-git-worktree"
+                plugin = Path(".bb-machines/bb.test/plugins/environment-git-worktree")
                 cwd = plugin / "host-data/worktrees" / f"{Path(command[4]).name}-1" / "project"
+                cwd = state_path.parent / state.get("storage_cleanup_cwd", cwd)
                 cwd.mkdir(parents=True, exist_ok=True)
                 completed = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
                 behavior = {"exit": completed.returncode}
@@ -210,8 +211,10 @@ elif args[:2] == ["thread", "spawn"]:
     behavior = state.get("spawn", {})
     if behavior.get("create", True):
         state["spawn_count"] = state.get("spawn_count", len(state["threads"])) + 1
+        count = state["spawn_count"]
+        default_id = f"thr_{count:010d}" if behavior.get("valid_thread_ids") else f"thr_test_{count}"
         thread = {
-            "id": behavior.get("thread_id", f"thr_test_{state['spawn_count']}"),
+            "id": behavior.get("thread_id", default_id),
             "title": args[args.index("--title") + 1],
         }
         thread["providerId"] = args[args.index("--provider") + 1]

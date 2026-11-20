@@ -391,49 +391,61 @@ class BranchAdvanced(BBError):
     pass
 
 
-def terminal(environment: str, command: list[str], *, pushed_ref=None) -> str:
+def terminal(environment: str, command: list[str], *, pushed_ref=None, message_exit_code: int | None = None) -> str:
     result = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
     if not isinstance(result, dict) or result.get("status") != "exited" or not isinstance(result.get("output"), str):
         raise BBError("Comando no terminal do BB não concluiu com sucesso.")
-    if result.get("exitCode") != 0:
-        if result.get("exitCode") == 1 and pushed_ref:
+    exit_code = result.get("exitCode")
+    if exit_code != 0:
+        if exit_code == 1 and pushed_ref:
             lines = result["output"].splitlines()
             if any(
                 f"!\tHEAD:{pushed_ref}\t[rejected] ({reason})" in lines
                 for reason in ("fetch first", "non-fast-forward")
             ):
                 raise BranchAdvanced("A branch do PR recebeu commits de outra origem.")
+        if message_exit_code is not None and exit_code == message_exit_code and (message := result["output"].strip()):
+            raise BBError(message)
         raise BBError("Comando no terminal do BB não concluiu com sucesso.")
     return result["output"].strip()
 
 
 def clean_thread_storage(environment: str, thread_id: str):
+    validation_exit_code = 64
     terminal(
         environment,
         [
             "sh",
             "-c",
-            """
+            f"""
+fail_validation() {{
+    printf '%s\\n' "$1"
+    exit {validation_exit_code}
+}}
 case "$1" in
     thr_??????????) ;;
-    *) exit 0 ;;
+    *) fail_validation 'Formato do ID da thread inválido.' ;;
 esac
-case "${1#thr_}" in
-    *[!0123456789abcdefghijklmnopqrstuvwxyz]*) exit 0 ;;
+case "${{1#thr_}}" in
+    *[!0123456789abcdefghijklmnopqrstuvwxyz]*) fail_validation 'Formato do ID da thread inválido.' ;;
 esac
 cwd=$(pwd -P) || exit 1
 case "$cwd" in
-    ?*/plugins/*) storage="${cwd%/plugins/*}/thread-storage" ;;
-    *) exit 0 ;;
+    ?*/plugins/*) storage="${{cwd%/plugins/*}}/thread-storage" ;;
+    *) fail_validation 'Pasta de trabalho da thread fora de <base>/plugins/.' ;;
 esac
 target="$storage/$1"
-if [ ! -L "$storage" ] && [ ! -L "$target" ] && [ -d "$target" ]; then
+if [ -L "$storage" ] || [ -L "$target" ]; then
+    fail_validation 'Link simbólico no caminho do armazenamento da thread.'
+fi
+if [ -d "$target" ]; then
     rm -rf -- "$target"
 fi
 """,
             "clean-thread-storage",
             thread_id,
         ],
+        message_exit_code=validation_exit_code,
     )
 
 
