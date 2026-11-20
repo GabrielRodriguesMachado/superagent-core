@@ -1,6 +1,6 @@
 import pytest
 
-from superagent.task_search import search_tasks
+from superagent.tasks._search import search_tasks
 
 
 def document(title='', request='', summary=None):

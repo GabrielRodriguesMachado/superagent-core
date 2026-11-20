@@ -595,8 +595,8 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
 
 
 def test_dispatch_isolates_repository_effects(repository_issues, multi_config, database, fake_bb, fake_github):
+    from superagent.delivery._publication import enqueue
     from superagent.dispatch import create_tasks
-    from superagent.publication import enqueue
 
     first = multi_config.for_repository('owner/project')
     second = multi_config.for_repository('acme/other')
@@ -641,8 +641,8 @@ def test_dispatch_isolates_repository_effects(repository_issues, multi_config, d
 def test_retry_selects_effect_repository(
     repository_issues, multi_config, config_file, database, fake_bb, fake_github, capsys
 ):
+    from superagent.delivery._publication import enqueue
     from superagent.dispatch import create_tasks
-    from superagent.publication import enqueue
 
     with connect(database) as db:
         config = multi_config.for_repository('acme/other')

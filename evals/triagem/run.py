@@ -8,7 +8,7 @@ from time import perf_counter
 
 from superagent.common._usage import InvalidRouterOutput, agent_result
 from superagent.route import ACTIONS, validate_decision
-from superagent.task_search import search_tasks
+from superagent.tasks._search import search_tasks
 
 
 class CaseObjects(dict):

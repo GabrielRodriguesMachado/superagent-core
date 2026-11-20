@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from superagent.task_search import related_query, search_tasks, task_documents
+from superagent.tasks._search import related_query, search_tasks, task_documents
 
 
 def main(argv=None):

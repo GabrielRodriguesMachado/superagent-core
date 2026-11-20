@@ -1,7 +1,7 @@
 import json
 from datetime import UTC
 
-from .common import InvalidSummaryOutput, agent_result, bounded_text, daily_calls
+from ..common import InvalidSummaryOutput, agent_result, bounded_text, daily_calls
 
 FINAL_TEXT_LIMIT = 16000
 CONVERSATION_TEXT_LIMIT = 8000
@@ -48,7 +48,7 @@ def route_summaries(db, config, result, calls, summarize, clock):
                 calls += 1
                 try:
                     if summarize is None:
-                        from .router_model import summarize as summarize_with_model  # noqa: PLC0415 - SDK opcional do router.
+                        from ..router_model import summarize as summarize_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                         summarize = summarize_with_model
                     payload = json.loads(item['payload'])

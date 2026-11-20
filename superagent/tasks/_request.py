@@ -1,6 +1,6 @@
 import json
 
-from .adapters import WORKER_CUT, WORKER_EVENT_LIMIT
+from ..adapters import WORKER_CUT, WORKER_EVENT_LIMIT
 
 
 def worker_request(db, task_id, config, *, through_latest=False):
