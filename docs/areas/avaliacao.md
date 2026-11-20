@@ -178,7 +178,7 @@ O ensaio roda manualmente, fora do pytest e do CI, e reutiliza uma thread para o
 - **Tokens.** Lê os seis contadores inteiros que `thread_token_usage` devolve depois de um turno.
 - **Plano.** Pede um plano curto e o lê na mensagem final do turno correspondente ou em uma interação pendente de plano. O Codex devolve o plano na mensagem final.
 - **Limpeza.** Confere que a pasta de armazenamento existe e que `clean_thread_storage` a remove.
-- **Arquivamento.** Arquiva a thread duas vezes e confere que as chamadas preservam o mesmo `archivedAt`. Relê o log e verifica a sequência e os tipos dos eventos anteriores ao arquivamento.
+- **Arquivamento.** Arquiva a thread duas vezes e confere que `archivedAt` está preenchido após cada chamada. Relê o log e verifica a sequência e os tipos dos eventos anteriores ao arquivamento.
 
 Use um diretório de saída novo para cada rodada. O ensaio grava `report.json` com versão do BB, data, resultados e eventuais falhas na finalização.
 Cada contrato registra o nome, o esperado, o obtido e se passou.

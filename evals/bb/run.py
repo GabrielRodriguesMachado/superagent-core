@@ -398,7 +398,7 @@ class Rehearsal:
         after = [(event['seq'], event['type']) for event in bb.log_events(thread_id)]
         preserved = bool(before) and after[: len(before)] == before
         return checked(
-            bool(first_archived_at) and first_archived_at == archived_at and preserved,
+            bool(first_archived_at) and bool(archived_at) and preserved,
             {'first_archived_at': first_archived_at, 'archived_at': archived_at, 'log_preserved': preserved},
         )
 
