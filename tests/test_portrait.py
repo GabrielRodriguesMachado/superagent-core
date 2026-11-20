@@ -18,6 +18,7 @@ from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 import superagent.common._schema as schema
 import superagent.improvement._changes as changes
 import superagent.improvement._portrait as portrait
+import superagent.improvement._portrait_query as portrait_query
 import superagent.memory._notes as notes
 from evals.triagem.run import validate_case
 from superagent import cli
@@ -480,7 +481,7 @@ def test_portrait_publishes_each_eligible_candidate_once(database, enabled, clos
             f'Origem: retrato {portrait_id} de owner/project. Fechar o PR sem merge recusa a proposta.\n\n'
             f'<!-- superagent-effect: {effect["id"]} -->'
         )
-    detail = portrait.read(database, portrait_id=portrait_id)
+    detail = portrait_query.read(database, portrait_id=portrait_id)
     assert [(item['outcome'], item['issue_url']) for item in detail['result']['candidates']] == [
         ('open', 'https://github.com/owner/project/issues/1000'),
         ('open', 'https://github.com/owner/project/issues/1001'),
@@ -529,7 +530,7 @@ def test_portrait_completes_with_malformed_candidates(
             'issue_url': None,
             'refused_comments': [],
         }
-    (listing,) = portrait.read(database, repositories=enabled.repository_names)
+    (listing,) = portrait_query.read(database, repositories=enabled.repository_names)
     assert listing['candidate_counts'] == {'rule': 1, 'fix': 1, 'lesson': 0, 'config': 0, 'eval_case': 0}
 
     saved_router_decision('new-clue', 11, when=CYCLE + MINUTE, mark={'expected': ['ask']})
@@ -552,7 +553,7 @@ def test_portrait_completes_with_malformed_candidates(
     assert report['title'] == 'Retrato de 2026-01-02 a 2026-01-02: nenhuma mudança proposta'
     assert report['body'].startswith(f'Sem proposta válida\n\nO retrato {report_id} não propõe mudanças.')
     assert all(task['conversation_url'] != report['url'] for task in rows(database, 'tasks'))
-    detail = portrait.read(database, portrait_id=report_id)
+    detail = portrait_query.read(database, portrait_id=report_id)
     assert [item['outcome'] for item in detail['result']['candidates']] == ['skipped', 'skipped', 'skipped']
 
 
@@ -721,7 +722,7 @@ def test_portrait_opens_issue_with_valid_eval_case_and_skips_invalid_candidates(
     stored = next(row for row in rows(database, 'router_decision_details') if row['decision_id'] == 'right')
     assert case == proposal | {'id': 'router-right', 'tags': ['marked'], 'context': json.loads(stored['context'])}
     assert case['context']['objects'] == {}
-    result = portrait.read(database, portrait_id=portrait_id)['result']
+    result = portrait_query.read(database, portrait_id=portrait_id)['result']
     assert [item['outcome'] for item in result['candidates']] == ['open', 'skipped', 'skipped', 'skipped']
 
 
@@ -778,7 +779,7 @@ def test_portrait_candidate_repository_controls_destination(database, enabled, c
     dispatch(other, database, clock=lambda: CYCLE + 3 * MINUTE)
     (posted,) = fake_github.posts('/issues')
     assert posted['repository'] == 'acme/other'
-    detail = portrait.read(database, portrait_id=portrait_id)
+    detail = portrait_query.read(database, portrait_id=portrait_id)
     assert [(item['outcome'], item['issue_url']) for item in detail['result']['candidates']] == [
         ('open', 'https://github.com/acme/other/issues/1000'),
         ('skipped', None),
@@ -964,7 +965,7 @@ def test_portrait_issue_migration_preserves_data_without_retroactive_publication
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert {table: rows(database, table) for table in before} == before
-    legacy = portrait.read(database, portrait_id='legacy')
+    legacy = portrait_query.read(database, portrait_id='legacy')
     assert legacy['result']['candidates'][0]['outcome'] is None
     dispatch(enabled, database, clock=lambda: CYCLE)
     assert rows(database, 'portrait_items') == []
@@ -1118,7 +1119,7 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(
     response = EMPTY_RESULT | {'candidates': [*other_candidates, remove]}
     failed_id = finish_round(database, fake_bb, first + MINUTE, response)
     assert dispatch(updated, database, clock=lambda: first + MINUTE)['portraits_failed'] == 1
-    failed = portrait.read(database, portrait_id=failed_id)
+    failed = portrait_query.read(database, portrait_id=failed_id)
     assert failed['result'] is None
     assert failed['error'] == 'Resultado do retrato inválido.'
     (pending,) = changes.read(database, ('owner/project',))
@@ -1138,7 +1139,7 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(
     )
     portrait_id = finish_round(database, fake_bb, second + MINUTE, response | {'verdicts': [verdict]})
     assert dispatch(updated, database, clock=lambda: second + MINUTE)['portraits_completed'] == 1
-    detail = portrait.read(database, portrait_id=portrait_id)
+    detail = portrait_query.read(database, portrait_id=portrait_id)
     assert detail['result']['verdicts'] == [verdict]
     outcome = 'skipped' if malformed else None
     assert detail['result']['candidates'][verdict['candidate_index']] == remove | {
@@ -1314,7 +1315,7 @@ def test_portrait_publishes_valid_proposals_in_its_repository(database, enabled,
     }
     assert len(rows(database, 'tasks')) == 2
     assert [
-        result['outcome'] for result in portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+        result['outcome'] for result in portrait_query.read(database, portrait_id=portrait_id)['result']['candidates']
     ] == [
         'open',
         'open',
@@ -1365,7 +1366,7 @@ def test_approval_appends_lesson_and_notes_and_cli_preserve_it(
     (change,) = rows(database, 'changes')
     assert (change['type'], change['target'], change['description']) == ('lesson', 'ci', result['proposal'])
     assert change['repository'] == 'owner/project' and change['checked_portrait_id'] is None
-    (outcome,) = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    (outcome,) = portrait_query.read(database, portrait_id=portrait_id)['result']['candidates']
     assert outcome['outcome'] == 'applied'
 
     with connect(database) as db:
@@ -1449,7 +1450,7 @@ def test_config_proposal_applies_with_backup_and_reload_or_reports_failure(
     success, failure = fake_github.comments
     assert 'novo-modelo' in success['body']
     assert 'Falha ao aplicar' in failure['body'] and 'inteiros maiores que zero' in failure['body']
-    applied = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    applied = portrait_query.read(database, portrait_id=portrait_id)['result']['candidates']
     assert [item['outcome'] for item in applied] == ['applied', 'failed']
     (change,) = rows(database, 'changes')
     assert change['type'] == 'config' and change['target'] == 'bb.model'
@@ -1479,7 +1480,7 @@ def test_proposal_requires_allowed_author_and_exact_command(database, enabled, c
     assert opened['state'] == 'open' and len(rows(database, 'subject_versions')) == 1
     assert fake_github.comments == [] and len(rows(database, 'tasks')) == 2
     assert rows(database, 'changes') == []
-    (proposal,) = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    (proposal,) = portrait_query.read(database, portrait_id=portrait_id)['result']['candidates']
     assert proposal['outcome'] == 'open'
 
 
@@ -1513,7 +1514,7 @@ def test_closed_proposal_records_refusal_with_person_comments(
     )
     assert result.get('deliveries_processed') == (1 if source == 'webhook' else None)
     dispatch(enabled, database, clock=lambda: CYCLE + 5 * MINUTE)
-    (proposal,) = portrait.read(database, portrait_id=portrait_id)['result']['candidates']
+    (proposal,) = portrait_query.read(database, portrait_id=portrait_id)['result']['candidates']
     assert proposal['outcome'] == 'refused'
     assert proposal['refused_comments'] == ['Prefiro manter o estado atual.']
     assert len(rows(database, 'subject_versions')) == 1 and len(rows(database, 'tasks')) == 2
@@ -1583,7 +1584,7 @@ def test_proposal_migration_preserves_v52_rows(tmp_path):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     before['read_threads'][0].update(UNRECORDED_TOKENS)
     assert {table: rows(database, table) for table in tables} == before
-    (legacy,) = portrait.read(database, portrait_id='old')['result']['candidates']
+    (legacy,) = portrait_query.read(database, portrait_id='old')['result']['candidates']
     assert legacy['outcome'] is None and legacy['issue_url'] is None
 
 
@@ -1799,7 +1800,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     dispatch(other, database, clock=lambda: CYCLE)
     (running,) = rows(database, 'read_threads')
     assert running['state'] == 'running'
-    assert portrait.read(database, repositories=config.repository_names)[0]['signal'] == 'loop:ingest'
+    assert portrait_query.read(database, repositories=config.repository_names)[0]['signal'] == 'loop:ingest'
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
     for flag, value in {
         '--project': 'proj_test',
@@ -1834,7 +1835,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         assert '--plan' not in fake_bb.calls(['thread', 'spawn'])[-1]['args']
         if outcome == 'merged':
             assert opened['title'] == 'Proposta fix'
-            detail = portrait.read(database, portrait_id=finished['effect_id'])['result']
+            detail = portrait_query.read(database, portrait_id=finished['effect_id'])['result']
             assert detail['candidates'][0] == {
                 'candidate': 'Candidato sem campos',
                 'outcome': 'skipped',
