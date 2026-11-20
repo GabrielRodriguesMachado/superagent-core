@@ -28,7 +28,7 @@ Dados (JSON):
 '''
 
 
-def signals(db, repository, settings, now):  # noqa: C901 - acima do limite antes da regra; sai quando a função for dividida
+def signals(db, repository, settings, now):
     for row in db.execute(
         """SELECT step, finished_at, failures, consecutive_failures, error FROM loop_heartbeats
            WHERE repository = ? AND consecutive_failures >= ? ORDER BY step""",
@@ -100,6 +100,10 @@ def signals(db, repository, settings, now):  # noqa: C901 - acima do limite ante
             evidence = evidence[: settings.watchdog_warnings]
             yield f'watchdog:{reason}', evidence, (item['published_at'] for item in evidence)
 
+    yield from _ci_signals(db, repository, settings, now)
+
+
+def _ci_signals(db, repository, settings, now):
     checks = defaultdict(dict)
     for row in db.execute(
         """SELECT triggers.identity, triggers.created_at, triggers.task_id, conversations.number AS pr_number,
