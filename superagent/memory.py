@@ -119,7 +119,7 @@ def memory_context(db, config, task):
     return context
 
 
-def route_memory(db, config, result, calls, remember, clock):  # noqa: PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def route_memory(db, config, result, calls, remember, clock):
     if config.notes is not None:
         return
     repository = config.repository.casefold()
@@ -168,30 +168,7 @@ def route_memory(db, config, result, calls, remember, clock):  # noqa: PLR0915 -
                 remember = remember_with_model
             response = agent_result(remember(config.router.model, memory_context(db, config, task)))
             input_tokens, output_tokens = response.input_tokens, response.output_tokens
-            value = response.value
-            if not isinstance(value, list):
-                raise InvalidMemoryOutput('Saída de memória inválida; esperada uma lista de textos.')
-            if any(not isinstance(note, str) for note in value):
-                raise InvalidMemoryOutput('Lista de memória contém nota não textual.')
-            known = {note['text'].strip().casefold() for note in repository_notes(db, repository)}
-            for index, raw in enumerate(value):
-                note = bounded_text(raw.strip(), NOTE_LIMIT)
-                reason = (
-                    'limite por chamada'
-                    if index >= CALL_NOTE_LIMIT
-                    else 'nota vazia'
-                    if not note
-                    else 'nota duplicada'
-                    if note.casefold() in known
-                    else None
-                )
-                if reason:
-                    discarded.append({'text': note, 'reason': reason})
-                    continue
-                if len(raw.strip()) > NOTE_LIMIT:
-                    discarded.append({'text': note, 'reason': 'texto cortado pelo limite de 500 caracteres'})
-                accepted.append({'id': str(uuid4()), 'text': note})
-                known.add(note.casefold())
+            _select_memory_notes(db, repository, response.value, accepted, discarded)
         except InvalidMemoryOutput as failure:
             if failure.input_tokens is not None:
                 input_tokens, output_tokens = failure.input_tokens, failure.output_tokens
@@ -233,3 +210,29 @@ def route_memory(db, config, result, calls, remember, clock):  # noqa: PLR0915 -
         result['notes_evicted'] += len(evicted)
         if error:
             result['memory_failed'].append({'task_id': task['id'], 'error': error})
+
+
+def _select_memory_notes(db, repository, value, accepted, discarded):
+    if not isinstance(value, list):
+        raise InvalidMemoryOutput('Saída de memória inválida; esperada uma lista de textos.')
+    if any(not isinstance(note, str) for note in value):
+        raise InvalidMemoryOutput('Lista de memória contém nota não textual.')
+    known = {note['text'].strip().casefold() for note in repository_notes(db, repository)}
+    for index, raw in enumerate(value):
+        note = bounded_text(raw.strip(), NOTE_LIMIT)
+        reason = (
+            'limite por chamada'
+            if index >= CALL_NOTE_LIMIT
+            else 'nota vazia'
+            if not note
+            else 'nota duplicada'
+            if note.casefold() in known
+            else None
+        )
+        if reason:
+            discarded.append({'text': note, 'reason': reason})
+            continue
+        if len(raw.strip()) > NOTE_LIMIT:
+            discarded.append({'text': note, 'reason': 'texto cortado pelo limite de 500 caracteres'})
+        accepted.append({'id': str(uuid4()), 'text': note})
+        known.add(note.casefold())
