@@ -170,21 +170,21 @@ python -m evals.bb.run --project PROJETO --machine MÁQUINA --provider PROVEDOR 
 
 O ensaio roda manualmente, fora do pytest e do CI, e reutiliza uma thread para os pedidos de modelo.
 
-- **Base válida.** Cria uma worktree a partir de `origin/<branch padrão>` e lê `id`, `branchName` e `path` em `thread show`.
-- **Base inexistente.** Tenta criar uma worktree a partir de um SHA inexistente e guarda a mensagem de rejeição.
+- **Base válida.** Solicita uma worktree a partir de `origin/<branch padrão>`. Aguarda com prazo até o ambiente ficar disponível e confere `id`, `branchName` e `path` em `thread show`.
+- **Base inexistente.** Confere que o BB aceita o spawn para um SHA inexistente e que a thread termina em `error`, sem ambiente. O log deve registrar `invalid reference` com o SHA solicitado.
 - **Terminal.** Confere a saída dos comandos, o código do comando que falha, um argumento com espaço e o diretório inicial sob `<base>/plugins/`.
-- **Turno.** Confere o pedido, o início, o término com `status` e a resposta final no log. Verifica a recuperação do marcador `superagent-effect:` por `turn_events`.
-- **Mensagem em turno.** Envia uma mensagem durante um turno ativo. Confere que `queue` espera e inicia outro turno, e que `auto` inclui os dois pedidos no mesmo turno.
+- **Turno.** Confere a ordem do pedido inicial, do início e do término, além do status e da resposta final. O pedido de spawn vem sem marcador e `turn_events` atribui a ele o efeito inicial.
+- **Mensagem em turno.** Envia um segundo pedido durante um turno ativo e registra o recibo. Confere no log que `queue` separa os pedidos em turnos e que `auto` reúne os pedidos no mesmo turno.
 - **Tokens.** Lê os seis contadores inteiros que `thread_token_usage` devolve depois de um turno.
-- **Plano.** Pede um plano curto e o lê pelo mesmo caminho do núcleo, por mensagem final ou interação pendente.
+- **Plano.** Pede um plano curto e o lê na mensagem final do turno correspondente ou em uma interação pendente de plano. O Codex devolve o plano na mensagem final.
 - **Limpeza.** Confere que a pasta de armazenamento existe e que `clean_thread_storage` a remove.
-- **Arquivamento.** Arquiva a thread duas vezes, confere `archivedAt` em `thread show` e relê o log depois do arquivamento.
+- **Arquivamento.** Arquiva a thread duas vezes e confere que as chamadas preservam o mesmo `archivedAt`. Relê o log e verifica a sequência e os tipos dos eventos anteriores ao arquivamento.
 
 Use um diretório de saída novo para cada rodada. O ensaio grava `report.json` com versão do BB, data, resultados e eventuais falhas na finalização.
 Cada contrato registra o nome, o esperado, o obtido e se passou.
 O arquivo JSONL de cada contrato guarda a saída bruta do BB e o código de saída de cada chamada.
 O executor avança após falhas quando o contrato seguinte tem seus pré-requisitos.
-Na finalização, o executor tenta limpar e arquivar as threads que criou.
+Na finalização, o executor tenta limpar o armazenamento das threads com ambiente e arquivar todas as threads que criou.
 O executor imprime uma linha por contrato. Retorna `0` se todos os contratos passarem ou `1` se algum falhar.
 
 ## Configuração

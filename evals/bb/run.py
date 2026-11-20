@@ -1,6 +1,6 @@
 import argparse
 import json
-import re
+import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -90,9 +90,13 @@ class Rehearsal:
     def contracts(self):
         return (
             ('base-valida', 'Worktree em origin/<branch padrão> com id, branchName e path.', self.valid_base),
-            ('base-inexistente', 'O BB rejeita um SHA ausente do clone e informa a causa.', self.missing_base),
+            (
+                'base-inexistente',
+                'Spawn aceito, thread em erro sem ambiente e referência inválida no log.',
+                self.missing_base,
+            ),
             ('terminal', 'Saída, código de erro, argumento com espaço e diretório sob plugins/.', self.terminal),
-            ('turno', 'Pedido, início, conclusão com status, resposta final e marcador.', self.turn),
+            ('turno', 'Pedido sem marcador, início, conclusão, resposta final e efeito inicial.', self.turn),
             ('mensagem-em-turno', 'queue espera outro turno e auto entra no turno ativo.', self.active_message),
             ('tokens', 'Seis números inteiros após o turno.', self.tokens),
             ('plano', 'Plano legível pelo caminho de captura do núcleo.', self.plan),
@@ -103,13 +107,21 @@ class Rehearsal:
     def thread(self):
         return checked(self.thread_id is not None, self.thread_id or 'Thread da base válida indisponível.')
 
-    @staticmethod
-    def environment_id(shown):
-        env = shown.get('environment')
-        env_id = env.get('id') if isinstance(env, dict) else None
-        if not isinstance(env_id, str) or not env_id:
-            raise Mismatch('Ambiente da thread sem id.')
-        return env_id
+    def wait_environment(self):
+        thread_id = self.thread()
+
+        def read():
+            shown = bb.show_thread(thread_id)
+            checked(shown['thread']['status'] != 'error', 'Thread em erro durante a preparação do ambiente.')
+            return shown.get('environment')
+
+        env = wait_for('ambiente da thread', read)
+        checked(
+            isinstance(env, dict)
+            and all(isinstance(env.get(key), str) and env[key] for key in ('id', 'branchName', 'path')),
+            'Ambiente da thread inválido.',
+        )
+        return env
 
     def spawn(self, base):
         title = f'Ensaio BB · {uuid4()}'
@@ -140,7 +152,7 @@ class Rehearsal:
             'O BB não retornou a branch padrão de origin.',
         )
         self.thread_id = self.spawn(base)
-        env = bb.thread_environment(self.thread_id, require_idle=False)
+        env = self.wait_environment()
         return {
             'base': base,
             'thread_id': self.thread_id,
@@ -149,19 +161,36 @@ class Rehearsal:
 
     def missing_base(self):
         sha = uuid4().hex + uuid4().hex[:8]
-        try:
-            thread_id = self.spawn(sha)
-        except bb.BBError as error:
-            message = str(error)
-            missing = re.search(
-                r'invalid reference|unknown revision|not a valid object name|needed a single revision|'
-                r'could not (?:find|resolve).*\b(?:base|ref|revision|commit)\b|'
-                r'\b(?:base|ref|revision|commit)\b.*(?:not found|does not exist)',
-                message,
-                re.IGNORECASE,
-            )
-            return checked(missing is not None, {'base': sha, 'message': redact(message)})
-        raise Mismatch({'base': sha, 'thread_id': thread_id})
+        thread_id = self.spawn(sha)
+
+        def finished():
+            shown = bb.show_thread(thread_id)
+            return shown if shown['thread']['status'] in ('error', 'idle') else None
+
+        shown = wait_for('fim da preparação da base inexistente', finished)
+        status = shown['thread']['status']
+        environment = shown.get('environment')
+        environment_id = shown['thread'].get('environmentId')
+        detail = next(
+            (
+                detail
+                for event in bb.log_events(thread_id)
+                if event['type'] == 'system/error'
+                and isinstance(detail := event['data'].get('detail'), str)
+                and f'invalid reference: {sha}' in detail
+            ),
+            None,
+        )
+        return checked(
+            status == 'error' and environment is None and environment_id is None and detail is not None,
+            {
+                'base': sha,
+                'thread_id': thread_id,
+                'status': status,
+                'environment_id': environment_id,
+                'message': output_text(detail),
+            },
+        )
 
     @staticmethod
     def cwd(environment):
@@ -171,7 +200,7 @@ class Rehearsal:
         return cwd
 
     def terminal(self):
-        env = self.environment_id(bb.show_thread(self.thread()))
+        env = self.wait_environment()['id']
         output = bb.terminal(env, ['printf', '%s\\n', 'BB com espaço'])
         result = bb.call(
             [
@@ -220,24 +249,17 @@ class Rehearsal:
 
     def turn(self):
         thread_id = self.thread()
-        cursor = self.idle_cursor(thread_id)
         effect = str(uuid4())
-        marker = f'superagent-effect: {effect}'
-        bb.tell(thread_id, f'{marker}\nResponda apenas BB_OK.', plan=False)
 
         def read():
-            return next(bb.turn_events(thread_id, cursor), None)
+            return next(bb.turn_events(thread_id, initial_effect_id=effect), None)
 
         event, final, effects = wait_for('término do turno', read)
-        events = list(bb.log_events(thread_id, cursor))
-        requested = next(
-            (
-                item['seq']
-                for item in events
-                if item['type'] == 'client/turn/requested'
-                and bb.text_contains_marker(item['data'].get('input'), marker)
-            ),
-            None,
+        events = list(bb.log_events(thread_id))
+        request = next((item for item in events if item['type'] == 'client/turn/requested'), None)
+        requested = request['seq'] if request else None
+        has_marker = request is not None and bb.text_contains_marker(
+            request['data'].get('input', []), 'superagent-effect:'
         )
         started = next((item['seq'] for item in events if item['type'] == 'turn/started'), None)
         status = event['data'].get('status')
@@ -247,10 +269,12 @@ class Rehearsal:
             'end_seq': event['seq'],
             'status': status,
             'final': output_text(final) if isinstance(final, str) else None,
+            'request_has_marker': has_marker,
             'effect_ids': effects,
         }
         return checked(
             requested is not None
+            and not has_marker
             and started is not None
             and requested < started < event['seq']
             and status == 'completed'
@@ -287,8 +311,9 @@ class Rehearsal:
 
             turns = wait_for(f'término dos pedidos em modo {mode}', finished)
             groups = [[first], [second]] if mode == 'queue' else [[first, second]]
-            delivery = 'queued' if mode == 'queue' else 'sent'
-            passed = receipt['delivery'] == delivery and turns == [('completed', group) for group in groups]
+            passed = (mode == 'queue' or receipt['delivery'] == 'sent') and turns == [
+                ('completed', group) for group in groups
+            ]
             return passed, {'delivery': receipt['delivery'], 'turns': turns, 'expected_effect_groups': groups}
 
         queue_passed, queue = run_mode('queue')
@@ -313,14 +338,14 @@ class Rehearsal:
         )
 
         def capture():
+            seq, final, effects = bb.next_completed_turn(thread_id, cursor)
+            if seq is not None and effects[0] == effect:
+                return 'mensagem', final
             for interaction in bb.pending_interactions(thread_id):
                 payload = interaction['payload']
                 subject = payload.get('subject')
                 if payload.get('kind') == 'approval' and isinstance(subject, dict) and subject.get('kind') == 'plan':
                     return 'interação', subject['plan']
-            seq, final, effects = bb.next_completed_turn(thread_id, cursor)
-            if seq is not None and effects[0] == effect:
-                return 'mensagem', final
             return None
 
         source, plan = wait_for('plano legível pelo núcleo', capture)
@@ -336,9 +361,9 @@ class Rehearsal:
 
     def storage(self):
         thread_id = self.thread()
+        env = self.wait_environment()['id']
         shown = bb.show_thread(thread_id)
         self.quiesce(thread_id, shown['thread']['status'])
-        env = self.environment_id(shown)
         base = self.cwd(env).rpartition('/plugins/')[0]
         path = f'{base}/thread-storage/{thread_id}'
         bb.terminal(env, ['test', '-d', path])
@@ -355,9 +380,9 @@ class Rehearsal:
             self.quiesce(thread_id, shown['thread']['status'])
         except Exception as error:
             self.cleanup_errors.append(f'{thread_id} parada: {error_detail(error)}')
-        if shown is not None:
+        if shown is not None and (env := shown.get('environment')) is not None:
             try:
-                bb.clean_thread_storage(self.environment_id(shown), thread_id)
+                bb.clean_thread_storage(env['id'], thread_id)
             except Exception as error:
                 self.cleanup_errors.append(f'{thread_id} limpeza: {error_detail(error)}')
         bb.archive(thread_id)
@@ -365,15 +390,15 @@ class Rehearsal:
 
     def archive(self):
         thread_id = self.thread()
-        before = list(bb.log_events(thread_id))
+        before = [(event['seq'], event['type']) for event in bb.log_events(thread_id)]
         checked(self.dispose(thread_id), 'A thread já estava arquivada antes da primeira chamada.')
         first_archived_at = bb.show_thread(thread_id)['thread'].get('archivedAt')
         bb.archive(thread_id)
         archived_at = bb.show_thread(thread_id)['thread'].get('archivedAt')
-        after = list(bb.log_events(thread_id))
+        after = [(event['seq'], event['type']) for event in bb.log_events(thread_id)]
         preserved = bool(before) and after[: len(before)] == before
         return checked(
-            bool(first_archived_at) and bool(archived_at) and preserved,
+            bool(first_archived_at) and first_archived_at == archived_at and preserved,
             {'first_archived_at': first_archived_at, 'archived_at': archived_at, 'log_preserved': preserved},
         )
 
@@ -402,6 +427,8 @@ def main(argv=None):
     parser.add_argument('--model', required=True)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args(argv)
+    # O núcleo chama o BB sem uma thread remetente. O BB antepõe o remetente ao texto quando recebe esse ID.
+    os.environ.pop('BB_THREAD_ID', None)
     rehearsal = Rehearsal(BBConfig(args.project, args.machine, args.provider, args.model))
     try:
         version = subprocess.run(
