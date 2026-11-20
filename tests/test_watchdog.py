@@ -10,7 +10,8 @@ from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, drop_worker_columns, intera
 from test_run import Cycles
 
 import superagent.common._store as store
-from superagent import cli, watchdog
+import superagent.watchdog._rules as watchdog
+from superagent import cli
 from superagent.common._config import Config, SuperagentError
 from superagent.common._store import list_tasks
 from superagent.delivery._publication import enqueue

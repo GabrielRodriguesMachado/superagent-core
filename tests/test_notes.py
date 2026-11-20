@@ -19,12 +19,12 @@ from helpers import CYCLE, UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_col
 
 import superagent.common._store as store
 import superagent.delivery._publication as publication
-from superagent import notes
+import superagent.memory._notes as notes
 from superagent.adapters import _bb as bb
 from superagent.common._config import Config, NotesConfig, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch
+from superagent.memory._recall import current_subjects
 from superagent.plans import sync
-from superagent.recall import current_subjects
 from superagent.webhook import WebhookServer
 
 

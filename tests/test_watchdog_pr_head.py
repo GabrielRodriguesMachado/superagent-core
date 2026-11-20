@@ -10,7 +10,7 @@ from test_branch_update import poll
 from test_pr_followup import add_second_task
 
 import superagent.common._store as store
-from superagent import watchdog
+import superagent.watchdog._rules as watchdog
 from superagent.dispatch import dispatch
 from superagent.ingest import Reconciliation
 

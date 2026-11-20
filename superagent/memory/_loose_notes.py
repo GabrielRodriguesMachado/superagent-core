@@ -3,7 +3,7 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from .common import InvalidMemoryOutput, SuperagentError, agent_result, bounded_text, connect, daily_calls
+from ..common import InvalidMemoryOutput, SuperagentError, agent_result, bounded_text, connect, daily_calls
 
 NOTE_LIMIT = 500
 CALL_NOTE_LIMIT = 2
@@ -159,7 +159,7 @@ def route_memory(db, config, result, calls, remember, clock):
         input_tokens = output_tokens = None
         try:
             if remember is None:
-                from .router_model import remember as remember_with_model  # noqa: PLC0415 - SDK opcional do router.
+                from ..router_model import remember as remember_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                 remember = remember_with_model
             response = agent_result(remember(config.router.model, memory_context(db, config, task)))

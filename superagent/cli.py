@@ -30,7 +30,7 @@ from .memory import forget, list_notes
 from .metrics import metrics, utc_datetime
 from .plans import approve, sync
 from .route import ACTIONS, mark_error, requeue, require_router_dependencies, route
-from .status import format_status, record_heartbeat, status
+from .watchdog import format_status, record_heartbeat, status
 from .webhook import WebhookServer
 
 

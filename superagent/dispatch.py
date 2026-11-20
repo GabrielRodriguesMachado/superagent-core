@@ -7,12 +7,13 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import uuid4
 
-from . import investigation, notes, portrait, read_threads, watchdog
+from . import investigation, portrait, read_threads
 from .adapters import WORKER_CUT, WORKER_REQUEST_LIMIT, PublicationAPI, bb, linear, pr_event
 from .common import Config, SuperagentError, bounded_text, connect, save_event
 from .delivery import publication
-from .recall import MEMORY_READ_RULE, memory_document, worker_memory_index
+from .memory import MEMORY_READ_RULE, memory_document, notes, worker_memory_index
 from .tasks import related_query, search_tasks, task_documents, worker_request
+from .watchdog import watchdog
 
 
 def record_initial_conflict(db, effect, conflict):
