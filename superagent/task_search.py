@@ -3,7 +3,7 @@ import re
 import sqlite3
 from contextlib import closing
 
-from .fast_path import visible_text
+from .text import visible_text
 
 MAX_QUERY_TERMS = 32
 

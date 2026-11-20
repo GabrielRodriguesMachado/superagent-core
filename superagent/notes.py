@@ -4,10 +4,10 @@ import re
 from uuid import uuid4
 
 from . import publication
+from .bb import WORKER_REQUEST_LIMIT
 from .config import SuperagentError
-from .fast_path import visible_text
-from .recall import WORKER_REQUEST_LIMIT
 from .task_search import task_summary
+from .text import visible_text
 
 SUBJECT_LIMITS = {'title': 80, 'description': 200, 'state': 1000}
 

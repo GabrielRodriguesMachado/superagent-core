@@ -8,7 +8,7 @@ import httpx
 
 from . import bb, changes, portrait, reactions, read_threads, watchdog
 from .config import Config, SuperagentError
-from .fast_path import decide, has_mention, visible_text
+from .fast_path import decide, has_mention
 from .github import (
     Event,
     RateLimited,
@@ -21,6 +21,7 @@ from .github import (
     normalize_delivery,
 )
 from .store import connect, save_event
+from .text import visible_text
 
 
 @dataclass

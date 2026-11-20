@@ -2,11 +2,12 @@ import json
 from collections import defaultdict
 from datetime import timedelta
 
-from . import portrait, watchdog
+from . import portrait
+from .bb import WORKER_REQUEST_LIMIT
 from .config import SuperagentError
 from .github import issue_state
 from .metrics import utc_datetime
-from .recall import WORKER_REQUEST_LIMIT
+from .text import redact
 
 RULES = f'''Investigue o sinal de defeito descrito nos dados. Responda em português.
 Leia o código desta pasta de trabalho e confirme a causa antes de propor uma mudança.
@@ -190,7 +191,7 @@ def closed_history(rows, api, failures):
                     if issue_state(issue) == 'open':
                         return None
                 except SuperagentError as error:
-                    failures.append({'issue_number': number, 'error': watchdog.redact(str(error))})
+                    failures.append({'issue_number': number, 'error': redact(str(error))})
                     return None
                 outcome = 'closed'
             entry['issue_url'] = row['issue_url']
@@ -233,7 +234,7 @@ def prompt(reading):
         for item in data[key]:
             for field, value in item.items():
                 if isinstance(value, str):
-                    text = watchdog.redact(value)
+                    text = redact(value)
                     item[field] = text[-300:] if field == 'error' else text[:300]
     request = RULES + json.dumps(data, ensure_ascii=False)
     if len(request) > WORKER_REQUEST_LIMIT:

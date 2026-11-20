@@ -6,7 +6,7 @@ from uuid import uuid4
 from . import bb
 from .config import SuperagentError
 from .github import RateLimited, issue_state
-from .recall import bounded_text
+from .text import bounded_text
 from .worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue")

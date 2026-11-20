@@ -8,19 +8,14 @@ from sqlite3 import Connection
 from uuid import uuid4
 
 from . import bb, investigation, linear, notes, portrait, publication, read_threads, watchdog
+from .bb import WORKER_CUT, WORKER_REQUEST_LIMIT
 from .config import Config, SuperagentError
 from .github import PublicationAPI, pr_event
-from .recall import (
-    MEMORY_READ_RULE,
-    WORKER_CUT,
-    WORKER_REQUEST_LIMIT,
-    bounded_text,
-    memory_document,
-    worker_memory_index,
-    worker_request,
-)
+from .recall import MEMORY_READ_RULE, memory_document, worker_memory_index
 from .store import connect, save_event
+from .task_request import worker_request
 from .task_search import related_query, search_tasks, task_documents
+from .text import bounded_text
 
 
 def record_initial_conflict(db, effect, conflict):

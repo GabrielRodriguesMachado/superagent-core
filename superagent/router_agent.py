@@ -13,7 +13,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import message_chunk_to_message
 
-from .recall import EVENT_TEXT_LIMIT, bounded_text, limited
+from .text import EVENT_TEXT_LIMIT, bounded_text, limited
 from .usage import AgentResult, InvalidMemoryOutput, InvalidRouterOutput, InvalidSummaryOutput, model_usage
 
 CALL_TIMEOUT = 120

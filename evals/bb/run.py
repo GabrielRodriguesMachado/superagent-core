@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from superagent import bb
 from superagent.config import BBConfig
-from superagent.watchdog import redact
+from superagent.text import redact
 
 TURN_TIMEOUT = 120
 
