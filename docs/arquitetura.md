@@ -73,7 +73,7 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | Camada | Item em `superagent/` | Responsabilidade | Arquivos |
 | --- | --- | --- | --- |
 | 1 | `cli.py` | Ponto de entrada dos comandos, laço `run` e parada por sinal. | `cli.py` |
-| 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py` |
+| 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py`, `_effects.py`, `_prompt.py`, `_tasks.py`, `_tell.py` |
 | 2 | `intake/` | Recebe webhooks, ingere eventos, identifica candidatos e envia reações de recebimento. | `__init__.py`, `_fast_path.py`, `_ingest.py`, `_reactions.py`, `_webhook.py` |
 | 3 | `readings/` | Coordena as threads de leitura para revisão, notas, retrato e investigação. | `__init__.py`, `_cycle.py` |
 | 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. | `__init__.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py` |

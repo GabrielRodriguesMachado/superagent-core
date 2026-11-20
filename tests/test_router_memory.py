@@ -25,7 +25,8 @@ from test_router_agent import ScriptedModel, output
 
 import superagent.common._store as store
 from superagent.common._usage import InvalidRouterOutput
-from superagent.dispatch._cycle import dispatch, recover, worker_prompt
+from superagent.dispatch._cycle import dispatch, recover
+from superagent.dispatch._prompt import worker_prompt
 from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects, memory_document
 from superagent.router_model import _agent as router_agent

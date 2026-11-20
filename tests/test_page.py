@@ -20,7 +20,8 @@ from superagent.adapters._github import Event as PageEvent
 from superagent.common._config import NotesConfig
 from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.delivery._publication import enqueue, plan_comment
-from superagent.dispatch._cycle import dispatch, related_tasks
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._prompt import related_tasks
 from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects
 from superagent.plans._sync import sync
@@ -2019,7 +2020,7 @@ def test_linear_limits(page_api, message_route, database, config, fake_bb, fake_
     assert len(events) == 4 and all(len(event['cards']) == 3 for event in events)
     assert len(fake_linear.calls) == 15
 
-    from superagent.dispatch._cycle import worker_prompt
+    from superagent.dispatch._prompt import worker_prompt
 
     stored_cards = [json.loads(row['data']) for row in snapshots if row['message_id']]
     origin = {'kind': 'page_request', 'author': 'alice', 'title': 'Pedido', 'body': 'x' * 8000, 'origin': True}

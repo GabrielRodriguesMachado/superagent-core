@@ -6,7 +6,8 @@ from conftest import comment, rows
 from helpers import issue
 
 from superagent.common._store import connect
-from superagent.dispatch._cycle import dispatch, recover, related_tasks, worker_prompt
+from superagent.dispatch._cycle import dispatch, recover
+from superagent.dispatch._prompt import related_tasks, worker_prompt
 
 DATE = '2026-01-01T12:00:00Z'
 MARKER = '\n[texto cortado pelo limite do router]'

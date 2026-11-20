@@ -11,7 +11,8 @@ from helpers import CYCLE, interaction, issue
 from superagent import cli
 from superagent.adapters._github import PublicationAPI
 from superagent.common._store import connect
-from superagent.dispatch._cycle import create_tasks, dispatch
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._tasks import create_tasks
 from superagent.plans._sync import sync
 
 
