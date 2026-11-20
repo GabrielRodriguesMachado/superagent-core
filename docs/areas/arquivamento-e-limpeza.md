@@ -30,7 +30,9 @@ A branch e o histórico da conversa permanecem. Se alguém desarquivar uma threa
 O núcleo usa o terminal do ambiente da thread, na máquina em que ela rodou.
 O comando obtém `<base>` pelo trecho da pasta atual anterior a `/plugins/`.
 Ele valida o ID no formato `thr_` seguido de dez letras minúsculas ou algarismos.
-O comando apaga apenas `<base>/thread-storage/<id>` quando o alvo é um diretório real. Ele ignora links simbólicos no alvo ou em `thread-storage`.
+Se o ID for inválido ou a pasta atual estiver fora de `<base>/plugins/`, o comando informa qual validação falhou.
+Se o alvo ou `thread-storage` for um link simbólico, o comando informa a falha e preserva o link.
+O comando apaga apenas `<base>/thread-storage/<id>` quando o alvo é um diretório real. Se a pasta estiver ausente, o comando retorna sucesso.
 
 Links na conversa para os arquivos removidos deixam de abrir. O histórico da conversa continua legível no servidor do BB.
 O BB guarda nessa pasta os anexos enviados à thread. Se as threads do núcleo passarem a receber anexos, a equipe precisa rever a regra de limpeza.
@@ -56,7 +58,7 @@ Esta área não tem chaves de configuração.
 
 Cada ciclo faz no máximo cinco chamadas de arquivamento; as demais ficam para ciclos seguintes.
 Uma chamada que falha também consome esse limite, pois o BB pode ter arquivado a thread sem devolver o recibo.
-Se a limpeza falhar, o núcleo registra a falha em `tasks_failed` e tenta arquivar a thread.
+Se a limpeza falhar, o núcleo registra a falha em `tasks_failed` com o prefixo `Limpeza:` e tenta arquivar a thread.
 O núcleo só tenta limpar enquanto a thread ainda precisa de arquivamento.
 Se o BB não confirmar o arquivamento, o núcleo registra a falha em `tasks_failed`.
 No próximo ciclo, o núcleo consulta a thread antes de tentar arquivá-la.
