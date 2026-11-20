@@ -7,14 +7,14 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import uuid4
 
-from .adapters import WORKER_CUT, WORKER_REQUEST_LIMIT, PublicationAPI, bb, linear, pr_event
-from .common import Config, SuperagentError, bounded_text, connect, save_event
-from .delivery import publication
-from .improvement import investigation, portrait
-from .memory import MEMORY_READ_RULE, memory_document, notes, worker_memory_index
-from .readings import read_threads
-from .tasks import related_query, search_tasks, task_documents, worker_request
-from .watchdog import watchdog
+from ..adapters import WORKER_CUT, WORKER_REQUEST_LIMIT, PublicationAPI, bb, linear, pr_event
+from ..common import Config, SuperagentError, bounded_text, connect, save_event
+from ..delivery import publication
+from ..improvement import investigation, portrait
+from ..memory import MEMORY_READ_RULE, memory_document, notes, worker_memory_index
+from ..readings import read_threads
+from ..tasks import related_query, search_tasks, task_documents, worker_request
+from ..watchdog import watchdog
 
 
 def record_initial_conflict(db, effect, conflict):

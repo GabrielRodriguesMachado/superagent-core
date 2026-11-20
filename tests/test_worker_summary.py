@@ -15,7 +15,7 @@ from test_router_agent import ScriptedModel
 
 import superagent.common._store as store
 from superagent import cli
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import route
 

@@ -11,9 +11,9 @@ from conftest import rows
 from helpers import CYCLE
 
 from superagent.common._store import connect
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects, memory_document
-from superagent.webhook import WebhookServer
 
 RECORD = {'request': 'Corrigir CI.', 'cause': '', 'change': 'Executa lint.', 'files': [], 'review': ''}
 PAGE = {'title': 'CI', 'description': 'Verificações', 'state': 'Executa testes.', 'issues': [], 'evidence': 'tests/'}

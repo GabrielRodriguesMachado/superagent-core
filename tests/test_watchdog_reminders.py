@@ -14,7 +14,7 @@ from test_watchdog import at, failed, warnings
 import superagent.common._store as store
 from superagent.common._config import Config, SuperagentError
 from superagent.delivery._publication import enqueue
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 from superagent.plans._sync import approve, sync
 
 
@@ -27,7 +27,7 @@ def advance(monkeypatch):
         def now(cls, tz=None):
             return cls.instant.astimezone(tz)
 
-    for name in ('dispatch', 'delivery._publication', 'plans._sync'):
+    for name in ('dispatch._cycle', 'delivery._publication', 'plans._sync'):
         monkeypatch.setattr(importlib.import_module(f'superagent.{name}'), 'datetime', Clock)
 
     def move(minutes):

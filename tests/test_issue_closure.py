@@ -12,8 +12,8 @@ from test_watchdog import failed
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import SuperagentError
-from superagent.dispatch import dispatch
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import ingest
 from superagent.plans._sync import sync
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import route

@@ -22,7 +22,7 @@ from superagent.common._store import (
     SCHEMA_VERSION,
     connect,
 )
-from superagent.dispatch import create_tells, dispatch, retry_effect
+from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
 from superagent.plans._sync import sync
 
 

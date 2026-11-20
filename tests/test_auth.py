@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 import superagent.common._store as store
-from superagent.webhook import WebhookServer
+from superagent.intake._webhook import WebhookServer
 
 
 @pytest.fixture

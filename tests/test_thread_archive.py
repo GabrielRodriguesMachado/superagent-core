@@ -7,7 +7,7 @@ from helpers import UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 from superagent.plans._sync import sync
 
 NOW = datetime(2026, 11, 13, tzinfo=UTC)

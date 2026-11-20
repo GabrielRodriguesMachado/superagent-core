@@ -10,8 +10,8 @@ from test_pr_followup import PR_URL
 from test_publication import effects
 
 import superagent.common._store as store
-from superagent.dispatch import dispatch
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import ingest
 from superagent.plans._sync import approve, sync
 
 

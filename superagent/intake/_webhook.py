@@ -12,12 +12,12 @@ from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from .common import connect
-from .memory import issue_record, memory_index, notes, subject_detail
-from .page import auth
-from .page import handle as handle_page
-from .page import write as write_page
-from .tasks import search_tasks, task_documents
+from ..common import connect
+from ..memory import issue_record, memory_index, notes, subject_detail
+from ..page import auth
+from ..page import handle as handle_page
+from ..page import write as write_page
+from ..tasks import search_tasks, task_documents
 
 BODY_LIMIT = 5_000_000
 

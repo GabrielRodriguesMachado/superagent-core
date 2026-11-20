@@ -20,7 +20,7 @@ from superagent.common._store import (
     list_effects,
     list_tasks,
 )
-from superagent.dispatch import create_tells, dispatch, retry_effect
+from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
 from superagent.plans._sync import approve, sync
 
 

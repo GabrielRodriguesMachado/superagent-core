@@ -2,7 +2,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 from threading import Event
 
-from superagent.webhook import WebhookServer
+from superagent.intake._webhook import WebhookServer
 
 
 def test_serve_front(database, config, tmp_path, monkeypatch):

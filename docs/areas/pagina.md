@@ -643,7 +643,7 @@ Uma conexão HTTP parada não impede o atendimento do webhook ou da API da memó
 - `superagent/page/_auth.py`: OAuth, cookies, consulta de identidade e sessões.
 - `superagent/page/_api.py`: leituras autenticadas e escritas de mensagens, tarefas e memória.
 - `superagent/triage/_conversation.py`: histórico pessoal, execução das decisões e vínculos com tarefas.
-- `superagent/webhook.py` e `superagent/cli.py`: servidor HTTP e configuração de partida.
+- `superagent/intake/_webhook.py` e `superagent/cli.py`: servidor HTTP e configuração de partida.
 - `superagent/common/_store.py`: esquema das sessões, escolhas de acompanhamento e visitas.
 - `tests/test_auth.py` e `tests/test_webhook.py`: cenários de autenticação, migração e conexão parada.
 - `tests/test_page.py`: leituras, autorização, isolamento, escritas da página e despertar do laço.

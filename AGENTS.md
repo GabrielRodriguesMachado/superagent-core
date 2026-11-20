@@ -36,7 +36,6 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 
 - Os módulos de `superagent/` não podem formar ciclos de imports.
 - Coloque imports no topo do arquivo. Se um import depende do SDK opcional do router, mantenha-o local e justifique o `# noqa: PLC0415`. A regra não se aplica a `tests/**`.
-- Não importe `superagent.cli`, `superagent.dispatch` nem `superagent.ingest`. A regra `TID251` tem exceções em `superagent/cli.py` e `tests/**`.
 
 ## Pacotes
 

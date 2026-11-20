@@ -16,9 +16,10 @@ from conftest import BASELINE, comment, rows
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, PRFeed, issue
 from test_pr_followup import actions_check, inline, review
 
-from superagent import cli, webhook
+import superagent.intake._webhook as webhook
+from superagent import cli
 from superagent.common._config import SuperagentError
-from superagent.ingest import Reconciliation, ingest
+from superagent.intake._ingest import Reconciliation, ingest
 
 SECRET = 'webhook-secret-private'
 REPOSITORY = {'full_name': 'owner/project'}

@@ -23,13 +23,13 @@ from helpers import (
     turns,
 )
 
-from superagent import reactions
+import superagent.intake._reactions as reactions
 from superagent.adapters._github import PublicationAPI
 from superagent.common._config import BBConfig, Config, RouterConfig
 from superagent.common._store import connect
 from superagent.common._usage import AgentResult
-from superagent.dispatch import create_tasks, dispatch
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import create_tasks, dispatch
+from superagent.intake._ingest import ingest
 from superagent.plans._sync import approve, sync
 from superagent.triage._route import route
 

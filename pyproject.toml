@@ -37,7 +37,7 @@ line-length = 120
 quote-style = "preserve"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B", "C901", "PLC0415", "PLR0915", "PLR0917", "RUF100", "TID251"]
+select = ["E4", "E7", "E9", "F", "I", "B", "C901", "PLC0415", "PLR0915", "PLR0917", "RUF100"]
 ignore = ["B905"]
 
 [tool.ruff.lint.mccabe]
@@ -47,11 +47,5 @@ max-complexity = 15
 max-positional-args = 7
 max-statements = 50
 
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
-"superagent.cli".msg = "Importe do módulo responsável."
-"superagent.dispatch".msg = "O despacho é um ponto de entrada."
-"superagent.ingest".msg = "A ingestão é um ponto de entrada."
-
 [tool.ruff.lint.per-file-ignores]
-"superagent/cli.py" = ["TID251"]
-"tests/**" = ["B023", "C901", "PLC0415", "PLR0915", "PLR0917", "TID251"]
+"tests/**" = ["B023", "C901", "PLC0415", "PLR0915", "PLR0917"]

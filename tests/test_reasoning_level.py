@@ -3,7 +3,7 @@ from conftest import comment
 from helpers import issue
 
 from superagent.common._config import Config, SuperagentError
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 
 
 @pytest.mark.parametrize('approval', ['before_code', 'at_pr'])

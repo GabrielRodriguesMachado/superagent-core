@@ -7,8 +7,8 @@ from helpers import CYCLE, PRFeed, completed, issue
 from test_pr_followup import inline
 from test_publication import effects
 
-from superagent.dispatch import dispatch
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import ingest
 
 
 @pytest.mark.parametrize('opened_pr', [True, False])

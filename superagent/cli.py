@@ -11,7 +11,6 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 
-from . import reactions
 from .common import (
     Config,
     SuperagentError,
@@ -26,12 +25,11 @@ from .common import (
 )
 from .dispatch import dispatch, recover, retry_effect
 from .improvement import changes, metrics, portrait, utc_datetime
-from .ingest import Reconciliation, ingest
+from .intake import Reconciliation, WebhookServer, ingest, reactions
 from .memory import forget, list_notes
 from .plans import approve, sync
 from .triage import ACTIONS, mark_error, requeue, require_router_dependencies, route
 from .watchdog import format_status, record_heartbeat, status
-from .webhook import WebhookServer
 
 
 def positive_interval(value):

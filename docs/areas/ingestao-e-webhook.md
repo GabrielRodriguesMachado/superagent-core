@@ -216,8 +216,8 @@ As saídas de sucesso são JSON.
 
 ## Onde está no código
 
-- `superagent/ingest.py`: ciclo de ingestão, processamento das entregas e leitura por tarefa.
-- `superagent/fast_path.py`: decisão por política, menção e referência inicial.
+- `superagent/intake/_ingest.py`: ciclo de ingestão, processamento das entregas e leitura por tarefa.
+- `superagent/intake/_fast_path.py`: decisão por política, menção e referência inicial.
 - `superagent/adapters/_github.py`: consultas à API, paginação e limite de taxa.
-- `superagent/webhook.py`: receptor HTTP e gravação das entregas.
+- `superagent/intake/_webhook.py`: receptor HTTP e gravação das entregas.
 - `tests/test_ingest.py` e `tests/test_webhook.py`: testes da área.

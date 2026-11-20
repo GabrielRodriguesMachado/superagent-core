@@ -24,14 +24,14 @@ from superagent import cli
 from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._store import SCHEMA_VERSION, connect, save_event
-from superagent.dispatch import dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch, retry_effect
 from superagent.improvement._metrics import metrics
-from superagent.ingest import Reconciliation, ingest
+from superagent.intake._ingest import Reconciliation, ingest
+from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects, memory_document
 from superagent.plans._sync import sync
 from superagent.triage._route import conversation_context, requeue
 from superagent.watchdog._status import record_heartbeat, status
-from superagent.webhook import WebhookServer
 
 MINUTE = timedelta(minutes=1)
 DAY = timedelta(days=1)

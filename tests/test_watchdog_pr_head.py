@@ -11,8 +11,8 @@ from test_pr_followup import add_second_task
 
 import superagent.common._store as store
 import superagent.watchdog._rules as watchdog
-from superagent.dispatch import dispatch
-from superagent.ingest import Reconciliation
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import Reconciliation
 
 
 def at(seconds=0):

@@ -20,11 +20,11 @@ from superagent.adapters._github import Event as PageEvent
 from superagent.common._config import NotesConfig
 from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.delivery._publication import enqueue, plan_comment
-from superagent.dispatch import dispatch, related_tasks
+from superagent.dispatch._cycle import dispatch, related_tasks
+from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects
 from superagent.plans._sync import sync
 from superagent.triage._route import route
-from superagent.webhook import WebhookServer
 
 PATHS = (
     '/api/conversation',
@@ -1876,7 +1876,7 @@ def test_linear_new(page_api, message_route, database, config, fake_bb, fake_lin
         assert len(call['stdin']) <= 64000
     assert len(rows(database, 'linear_cards')) == 3
 
-    from superagent.dispatch import recover
+    from superagent.dispatch._cycle import recover
     from superagent.readings import _cycle as read_threads
 
     tasks = [task for task in rows(database, 'tasks') if task['trigger_id'].startswith('page:')]
@@ -2019,7 +2019,7 @@ def test_linear_limits(page_api, message_route, database, config, fake_bb, fake_
     assert len(events) == 4 and all(len(event['cards']) == 3 for event in events)
     assert len(fake_linear.calls) == 15
 
-    from superagent.dispatch import worker_prompt
+    from superagent.dispatch._cycle import worker_prompt
 
     stored_cards = [json.loads(row['data']) for row in snapshots if row['message_id']]
     origin = {'kind': 'page_request', 'author': 'alice', 'title': 'Pedido', 'body': 'x' * 8000, 'origin': True}

@@ -17,11 +17,11 @@ import superagent.delivery._publication as publication
 from superagent import cli
 from superagent.adapters._github import Event, PublicationAPI
 from superagent.common._config import Config
-from superagent.dispatch import dispatch, retry_effect
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch, retry_effect
+from superagent.intake._ingest import ingest
+from superagent.intake._webhook import WebhookServer
 from superagent.plans._sync import approve, sync
 from superagent.triage._route import route
-from superagent.webhook import WebhookServer
 
 PAGE_URL = 'page:request-1'
 PLAN = 'Implementar o pedido da página.'

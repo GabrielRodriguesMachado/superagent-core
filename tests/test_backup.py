@@ -10,7 +10,7 @@ from helpers import CYCLE, issue
 import superagent.common._backup as backup
 import superagent.common._store as store
 from superagent.common._config import SuperagentError
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 
 
 @pytest.mark.parametrize('journal_mode', ['delete', 'wal'])
