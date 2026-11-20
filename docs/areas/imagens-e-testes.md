@@ -13,7 +13,7 @@ O passo `Run tests` cria uma pasta exclusiva em `/dev/shm` a cada execução e e
 Os temporários do pytest ficam em memória, fora do `/tmp` compartilhado da máquina.
 Um `trap` remove essa pasta ao encerrar o passo, que é o último do job, inclusive quando os testes falham.
 O executor precisa permitir escrita e execução em `/dev/shm`, pois a suíte executa arquivos temporários.
-Somente nesse passo, `PYTEST_XDIST_AUTO_NUM_WORKERS=8` limita o pytest a oito processos, sem alterar a configuração local em `pyproject.toml`.
+Nesse passo, `PYTEST_XDIST_AUTO_NUM_WORKERS=8` define oito processos para o pytest.
 O workflow `.github/workflows/ci.yml` roda somente em pull requests.
 Os jobs `pytest` e `ruff` usam a variável do repositório `CI_RUNNER` para escolher o executor.
 Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.
@@ -43,6 +43,8 @@ docker run --rm -e BB_SERVER_URL -v "$PWD:/data" superagent-core-app \
 O alvo padrão `tests` e o CI instalam todos os grupos e executam a suíte completa com Python 3.12 e o lock de dependências.
 A suíte roda em paralelo por padrão no CI, no comando acima e na imagem `tests`.
 A opção `addopts = "-n auto"` em `pyproject.toml` centraliza essa configuração.
+Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, conforme o número de núcleos detectados.
+Se a variável estiver definida, `-n auto` usa o valor dela. Se o comando informar `-n N`, o pytest usa `N`.
 Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -q -n 0`.
 
 ### Regras da suíte
