@@ -11,8 +11,8 @@ from langchain_core.outputs import ChatGenerationChunk
 from test_router_agent import ScriptedModel, read_tools
 from test_usage import tokens
 
-import superagent.common._store as store
 from superagent import cli
+from superagent.common._schema import MIGRATION_V21
 from superagent.common._usage import AgentResult, usage
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import route
@@ -236,7 +236,7 @@ def test_v21_migration_preserves_existing_rows_and_usage(usage_data, database):
     db = sqlite3.connect(database)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
-    db.executescript(store.MIGRATION_V21)
+    db.executescript(MIGRATION_V21)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 21
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []

@@ -10,6 +10,7 @@ from conftest import BASELINE, comment, dispatch_effects, rows
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, PRFeed, completed, interaction, issue
 from test_pr_followup import PR_URL, check, inline, review
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters._github import normalize
 from superagent.common._config import ReviewConfig, RouterConfig, SuperagentError
@@ -361,9 +362,9 @@ def test_unowned_pr_keeps_author_filters(policy_config, database, run_cycle, aut
 def test_v18_preserves_rows_order_and_references(tmp_path):
     path = tmp_path / 'v17.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 18):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', 'deadline')")
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 1)")
         db.execute(
@@ -399,7 +400,7 @@ def test_v18_preserves_rows_order_and_references(tmp_path):
         task['thread_archived_at'] = None
         task['memory'] = '[]'
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert [row[0] for row in db.execute('SELECT identity FROM triggers ORDER BY rowid')] == [
@@ -416,9 +417,9 @@ def test_v18_preserves_rows_order_and_references(tmp_path):
 def test_v44_preserves_tasks_and_effects(tmp_path):
     path = tmp_path / 'v43.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 44):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.row_factory = sqlite3.Row
         event = normalize('issue', issue())
         store.save_event(db, event, 'candidate', None)
@@ -434,7 +435,7 @@ def test_v44_preserves_tasks_and_effects(tmp_path):
     before = {table: rows(path, table) for table in ('tasks', 'effects', 'triggers', 'effect_triggers')}
     before['tasks'][0].update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute("SELECT rowid FROM effects WHERE id = 'spawn'").fetchone()[0] == 8
     assert {table: rows(path, table) for table in before} == before

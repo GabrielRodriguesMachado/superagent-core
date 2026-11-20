@@ -11,6 +11,7 @@ from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interacti
 from test_message_plans import finish
 from test_watchdog import at, failed, warnings
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.common._config import Config, SuperagentError
 from superagent.delivery._publication import enqueue
@@ -264,7 +265,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
     dispatch(config, database)
     with sqlite3.connect(database) as db:
         db.executescript('DROP TABLE watchdog_occurrences;')
-        db.executescript(store.MIGRATION_V11)
+        db.executescript(schema.MIGRATION_V11)
         db.execute(
             "INSERT INTO watchdog_occurrences VALUES (7, ?, 'thread_error', ?, ?, '{}', ?)",
             (worker['id'], at().isoformat(), at(30).isoformat(), warnings(database)[0]['id']),
@@ -297,7 +298,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [

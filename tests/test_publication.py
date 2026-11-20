@@ -14,15 +14,8 @@ from helpers import CYCLE, TOKEN, completed, interaction
 from superagent import cli
 from superagent.adapters import _bb as bb
 from superagent.adapters._github import PublicationAPI, RateLimited
-from superagent.common._store import (
-    MIGRATION_V2,
-    MIGRATION_V3,
-    MIGRATION_V4,
-    SCHEMA_V1,
-    SCHEMA_VERSION,
-    connect,
-    list_tasks,
-)
+from superagent.common._schema import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION
+from superagent.common._store import connect, list_tasks
 from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
 from superagent.plans._sync import approve, sync
 

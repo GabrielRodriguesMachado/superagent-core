@@ -10,6 +10,7 @@ from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, complete
 from test_autonomy import next_completed
 from test_publication import effects, pushes
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import Config, SuperagentError
@@ -707,13 +708,13 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     path = tmp_path / 'v7.sqlite3'
     with sqlite3.connect(path) as db:
         for migration in (
-            store.SCHEMA_V1,
-            store.MIGRATION_V2,
-            store.MIGRATION_V3,
-            store.MIGRATION_V4,
-            store.MIGRATION_V5,
-            store.MIGRATION_V6,
-            store.MIGRATION_V7,
+            schema.SCHEMA_V1,
+            schema.MIGRATION_V2,
+            schema.MIGRATION_V3,
+            schema.MIGRATION_V4,
+            schema.MIGRATION_V5,
+            schema.MIGRATION_V6,
+            schema.MIGRATION_V7,
         ):
             db.executescript(migration)
         db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', 'deadline')")
@@ -774,7 +775,7 @@ def test_migration_v7_preserves_all_tables(tmp_path):
     for effect in expected['effects']:
         effect['tell_plan'] = 1 if effect['kind'] == 'tell' else None
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+    assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     db.close()
@@ -1075,7 +1076,7 @@ def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github
     assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
     assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
     with sqlite3.connect(database) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert (
             db.execute('''SELECT COUNT(*) FROM triggers JOIN effect_triggers ON identity = trigger_id
@@ -1504,9 +1505,9 @@ def test_conflict_reserves_unconfirmed_attempt(delivered, database, poll, feed, 
 def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
     path = tmp_path / 'v22.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 23):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute(
             "INSERT INTO triggers VALUES ('origin', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL, NULL, NULL, NULL)"
@@ -1537,7 +1538,7 @@ def test_v23_preserves_rows_order_and_trigger_references(tmp_path):
         before['conversations'] = [(*row, 'github') for row in before['conversations']]
     for _ in range(2):
         with store.connect(path) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+            assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
             for table in tables:

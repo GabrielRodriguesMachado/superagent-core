@@ -8,7 +8,7 @@ import pytest
 from helpers import CYCLE, issue
 
 import superagent.common._backup as backup
-import superagent.common._store as store
+import superagent.common._schema as schema
 from superagent.common._config import SuperagentError
 from superagent.dispatch._cycle import dispatch
 
@@ -39,12 +39,12 @@ def test_copy_preserves_rows_and_passes_integrity_check(
         result = backup.backup(database, directory, 86400, 7, clock=lambda: CYCLE)
     assert connections[0] == (f'{database.as_uri()}?mode=ro', {'uri': True})
     path = directory / result['file']
-    assert path.name == f'state-20260102T000000Z-v{store.SCHEMA_VERSION}.sqlite3'
-    assert result == {'file': path.name, 'size': path.stat().st_size, 'schema_version': store.SCHEMA_VERSION}
+    assert path.name == f'state-20260102T000000Z-v{schema.SCHEMA_VERSION}.sqlite3'
+    assert result == {'file': path.name, 'size': path.stat().st_size, 'schema_version': schema.SCHEMA_VERSION}
     assert list(directory.iterdir()) == [path]
     with closing(original_connect(path)) as copied:
         assert copied.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
-        assert copied.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert copied.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         for table, rows in expected.items():
             assert copied.execute(f'SELECT * FROM {table} ORDER BY id').fetchall() == rows
 
@@ -52,11 +52,11 @@ def test_copy_preserves_rows_and_passes_integrity_check(
 @pytest.mark.parametrize(
     'before_migration, version, elapsed, expected_connections',
     [
-        (False, store.SCHEMA_VERSION, 59, 0),
-        (False, store.SCHEMA_VERSION - 1, 59, 0),
-        (True, store.SCHEMA_VERSION - 1, 59, 2),
-        (True, store.SCHEMA_VERSION, 59, 1),
-        (False, store.SCHEMA_VERSION, 60, 2),
+        (False, schema.SCHEMA_VERSION, 59, 0),
+        (False, schema.SCHEMA_VERSION - 1, 59, 0),
+        (True, schema.SCHEMA_VERSION - 1, 59, 2),
+        (True, schema.SCHEMA_VERSION, 59, 1),
+        (False, schema.SCHEMA_VERSION, 60, 2),
     ],
 )
 def test_recent_copy_avoids_connection_unless_before_migration(

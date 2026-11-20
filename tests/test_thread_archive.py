@@ -5,6 +5,7 @@ import pytest
 from conftest import rows
 from helpers import UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.dispatch._cycle import dispatch
@@ -367,7 +368,7 @@ def test_v28_migration_preserves_data_and_archives_old_tasks(closed_tasks, datab
         }
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == before[

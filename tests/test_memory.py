@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from test_pr_followup import inline, pr_comment, review
 from test_router_agent import ScriptedModel, output
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import NotesConfig, SuperagentError
@@ -263,7 +264,7 @@ def test_v22_migration_preserves_existing_rows(router_worker, database):
     for _ in range(2):
         db = store.connect(database)
         try:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+            assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [
@@ -582,7 +583,7 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(router_worker, dat
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+    assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]

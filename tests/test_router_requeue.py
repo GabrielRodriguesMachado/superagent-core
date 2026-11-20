@@ -16,6 +16,7 @@ from fake_github import Crash
 from helpers import CYCLE, TOKEN, URL, decision, other_issue
 from test_router import ask
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import SuperagentError
@@ -430,9 +431,9 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
     # Constrói a versão anterior sem executar a migração em teste.
     database.unlink()
     with sqlite3.connect(database) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, start_version + 1):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute(
             "INSERT INTO source_state VALUES ('owner/project', ?, ?, NULL)", (CYCLE.isoformat(), CYCLE.isoformat())
         )
@@ -467,7 +468,7 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
     old_decisions = rows(database, 'router_decisions')
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         db.close()
@@ -500,9 +501,9 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
 def test_router_context_migration_preserves_v54_decisions(tmp_path):
     database = tmp_path / 'router-before-context.sqlite3'
     with sqlite3.connect(database) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 55):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute(
             'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 7, 0)',
             (URL, 'owner/project'),
@@ -514,7 +515,7 @@ def test_router_context_migration_preserves_v54_decisions(tmp_path):
         )
     before = rows(database, 'router_decisions')
     with closing(store.connect(database)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert rows(database, 'router_decisions') == before
     assert rows(database, 'router_decision_details') == []

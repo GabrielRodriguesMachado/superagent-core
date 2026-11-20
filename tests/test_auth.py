@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 import pytest
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.intake._webhook import WebhookServer
 
@@ -224,9 +225,9 @@ def test_logout(server, database):
 def test_migration_v37_preserves_data(tmp_path):
     path = tmp_path / 'v36.sqlite3'
     with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 37):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute(
             "INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at) VALUES ('delivery', 'issues', 'owner/project', '{}', '2026-01-01')"
         )
@@ -235,7 +236,7 @@ def test_migration_v37_preserves_data(tmp_path):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     with closing(store.connect(path)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('SELECT * FROM sessions').fetchall() == []
         assert {row[1] for row in db.execute('PRAGMA table_info(sessions)')} == {
             'token_hash',

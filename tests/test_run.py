@@ -16,6 +16,7 @@ from helpers import CYCLE, TOKEN, completed, issue
 from test_publication import pushes
 
 import superagent.common._backup as backup
+import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.improvement._changes as changes
 from superagent import cli
@@ -403,9 +404,9 @@ def test_run_checks_backup_each_cycle_without_copying_each_cycle(config_file, da
     assert len(copies) == 2
     for line, instant in zip(copies, [CYCLE, CYCLE + timedelta(seconds=60)], strict=True):
         result = line['result']
-        assert result['file'] == f'state-{instant:%Y%m%dT%H%M%SZ}-v{store.SCHEMA_VERSION}.sqlite3'
+        assert result['file'] == f'state-{instant:%Y%m%dT%H%M%SZ}-v{schema.SCHEMA_VERSION}.sqlite3'
         assert result['size'] == (directory / result['file']).stat().st_size
-        assert result['schema_version'] == store.SCHEMA_VERSION
+        assert result['schema_version'] == schema.SCHEMA_VERSION
 
 
 @pytest.mark.parametrize('version', [28, 29, 30])
@@ -416,21 +417,21 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
     database = tmp_path / 'legacy.sqlite3'
     directory = tmp_path / 'backups'
     with closing(sqlite3.connect(database)) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for number in range(2, version + 1):
-            db.executescript(getattr(store, f'MIGRATION_V{number}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{number}'))
     recent = backup.backup(database, directory, 86400, 7, clock=lambda: CYCLE - timedelta(seconds=1))
     checked = []
 
     def open_database(stage):
         paths = sorted(directory.iterdir())
-        assert len(paths) == (2 if version < store.SCHEMA_VERSION else 1)
+        assert len(paths) == (2 if version < schema.SCHEMA_VERSION else 1)
         for path in paths:
             with closing(sqlite3.connect(path)) as db:
                 assert db.execute('PRAGMA user_version').fetchone()[0] == version
                 assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         with closing(store.connect(database)) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+            assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         checked.append(stage)
         return {}
 
@@ -467,7 +468,7 @@ def test_startup_backup_precedes_migration_even_with_recent_copy(
     assert checked == (['webhook', 'ingest'] if with_webhook else ['ingest'])
     assert (directory / recent['file']).exists()
     logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert sum(line['step'] == 'backup' for line in logs) == (1 if version < store.SCHEMA_VERSION else 0)
+    assert sum(line['step'] == 'backup' for line in logs) == (1 if version < schema.SCHEMA_VERSION else 0)
 
 
 @pytest.mark.parametrize('failure', ['permission', 'integrity'])

@@ -23,6 +23,7 @@ from helpers import (
 from langchain_core.messages import AIMessage, ToolMessage
 from test_router_agent import ScriptedModel, output
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.common._usage import InvalidRouterOutput
 from superagent.dispatch._cycle import dispatch, recover, worker_prompt
@@ -479,7 +480,7 @@ def test_v34_migration_preserves_every_existing_table(memory_data, router_config
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
     assert before['router_decisions'] and before['tasks'] and before['task_records'] and before['subject_versions']
     with closing(store.connect(memory_data)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             after = [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')]

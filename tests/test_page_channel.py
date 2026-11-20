@@ -12,6 +12,7 @@ import pytest
 from conftest import rows
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.delivery._publication as publication
 from superagent import cli
@@ -285,9 +286,9 @@ def test_page_task_api_includes_thread(page_plan, database, config, monkeypatch)
 def test_migrated_issue_and_page_share_cycle(config, router_config, fake_bb, fake_github, capsys):
     database = fake_github.database
     with closing(sqlite3.connect(database)) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 39):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO conversations VALUES ('legacy', 'owner/project', 7, 0)")
         db.execute("""INSERT INTO triggers (rowid, identity, kind, external_id, conversation_url, author,
                       title, body, created_at, decision) VALUES (9, 'legacy', 'issue', 7, 'legacy', 'alice',
@@ -307,7 +308,7 @@ def test_migrated_issue_and_page_share_cycle(config, router_config, fake_bb, fak
     before['conversations'][0]['channel'] = 'github'
     before['tasks'][0].update(UNRECORDED_WORKER | UNRECORDED_TOKENS)
     with closing(store.connect(database)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, expected in before.items():
             assert [dict(row) for row in db.execute(f'SELECT rowid, * FROM {table} ORDER BY rowid')] == expected

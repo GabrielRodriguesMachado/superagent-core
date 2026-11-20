@@ -12,7 +12,7 @@ from test_publication import effects, pushes
 
 from superagent import cli
 from superagent.common._config import Config, SuperagentError
-from superagent.common._store import (
+from superagent.common._schema import (
     MIGRATION_V2,
     MIGRATION_V3,
     MIGRATION_V4,
@@ -20,8 +20,8 @@ from superagent.common._store import (
     MIGRATION_V6,
     SCHEMA_V1,
     SCHEMA_VERSION,
-    connect,
 )
+from superagent.common._store import connect
 from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
 from superagent.plans._sync import sync
 

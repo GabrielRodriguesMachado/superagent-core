@@ -7,7 +7,8 @@ from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns
 
 from superagent import cli
 from superagent.adapters import _bb as bb
-from superagent.common._store import SCHEMA_VERSION, connect
+from superagent.common._schema import SCHEMA_VERSION
+from superagent.common._store import connect
 from superagent.dispatch._cycle import dispatch
 
 DAY = '2026-11-18'

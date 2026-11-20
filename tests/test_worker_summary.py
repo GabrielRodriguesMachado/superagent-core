@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from test_publication import SHA, effects, pushes
 from test_router_agent import ScriptedModel
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.dispatch._cycle import dispatch
@@ -461,7 +462,7 @@ def test_v12_migration_preserves_application_data(router_worker, database, fake_
         }
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     db = store.connect(database)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+    assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
         assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
