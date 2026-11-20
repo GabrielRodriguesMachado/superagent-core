@@ -9,11 +9,11 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import changes, investigation, notes, portrait
+from . import changes, investigation, portrait
 from .adapters import WORKER_REQUEST_LIMIT, bb
 from .common import CUT_MARKER, BBConfig, SuperagentError, bounded_text, redact
 from .delivery import publication
-from .recall import MEMORY_READ_RULE, worker_memory_index
+from .memory import MEMORY_READ_RULE, notes, worker_memory_index
 from .tasks import worker_request
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.

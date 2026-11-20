@@ -20,8 +20,7 @@ from .common import (
 )
 from .conversation import route_messages
 from .delivery import route_summaries
-from .memory import repository_notes, route_memory
-from .recall import RepositoryObjects
+from .memory import RepositoryObjects, repository_notes, route_memory
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000

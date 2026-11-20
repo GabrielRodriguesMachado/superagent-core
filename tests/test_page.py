@@ -21,8 +21,8 @@ from superagent.common._config import NotesConfig
 from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.delivery._publication import enqueue, plan_comment
 from superagent.dispatch import dispatch, related_tasks
+from superagent.memory._recall import RepositoryObjects
 from superagent.plans import sync
-from superagent.recall import RepositoryObjects
 from superagent.route import route
 from superagent.webhook import WebhookServer
 

@@ -420,10 +420,10 @@ O núcleo e o worker devem usar a mesma credencial. Não grave valores de segred
 
 ## Onde está no código
 
-- `superagent/notes.py`: regras do pedido da rodada, disparo, e conferência e gravação de fichas e páginas.
+- `superagent/memory/_notes.py`: regras do pedido da rodada, disparo, e conferência e gravação de fichas e páginas.
 - `superagent/webhook.py`: rotas de leitura e de escrita da API da memória.
-- `superagent/recall.py`: índice, páginas e fichas para o router, e orientação de consulta dos workers.
-- `superagent/memory.py`: notas soltas, `forget` e a extração sem `[notes]`.
+- `superagent/memory/_recall.py`: índice, páginas e fichas para o router, e orientação de consulta dos workers.
+- `superagent/memory/_loose_notes.py`: notas soltas, `forget` e a extração sem `[notes]`.
 - `superagent/read_threads.py`: disparo e coleta da thread da rodada.
 - `deploy/worker/memoria`: comando de consulta e de escrita.
 - `tests/test_notes.py`, `tests/test_router_memory.py`, `tests/test_memory_group.py` e `tests/test_memory.py`: testes da área.

@@ -130,6 +130,6 @@ Não há e-mail, Slack, resumo diário ou recuperação automática.
 
 ## Onde está no código
 
-- `superagent/watchdog.py`: observações, ocorrências, prazos e textos dos avisos.
+- `superagent/watchdog/_rules.py`: observações, ocorrências, prazos e textos dos avisos.
 - `superagent/plans.py` e `superagent/dispatch.py`: chamadas do vigia em `sync` e `dispatch`.
 - `tests/test_watchdog.py`, `tests/test_watchdog_pr_head.py`, `tests/test_watchdog_reminders.py` e `tests/test_summary_watchdog.py`: testes da área.

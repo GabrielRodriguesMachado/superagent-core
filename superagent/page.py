@@ -11,9 +11,8 @@ from .adapters import BBError, Event, linear
 from .auth import session_login
 from .common import SuperagentError, connect, save_event
 from .conversation import read_conversation
-from .notes import SUBJECT_LIMITS
+from .memory import SUBJECT_LIMITS, index_item, issue_record, memory_index, subject_detail, subject_parts
 from .plans import approve_revision
-from .recall import index_item, issue_record, memory_index, subject_detail, subject_parts
 from .tasks import search_tasks, task_documents, task_items
 
 

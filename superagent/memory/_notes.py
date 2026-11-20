@@ -3,10 +3,10 @@ import os
 import re
 from uuid import uuid4
 
-from .adapters import WORKER_REQUEST_LIMIT
-from .common import SuperagentError, visible_text
-from .delivery import publication
-from .tasks import task_summary
+from ..adapters import WORKER_REQUEST_LIMIT
+from ..common import SuperagentError, visible_text
+from ..delivery import publication
+from ..tasks import task_summary
 
 SUBJECT_LIMITS = {'title': 80, 'description': 200, 'state': 1000}
 

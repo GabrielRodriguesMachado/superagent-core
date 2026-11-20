@@ -410,6 +410,6 @@ A marca serve de pista no retrato. Para voltar a analisar eventos, use [`requeue
 - `superagent/conversation.py`: contexto pessoal, histórico, execução das seis ações e leitura dos resultados.
 - `superagent/route.py`: ciclo de triagem, limites, validação da decisão, espera depois de falhas e `requeue`.
 - `superagent/router_model/_agent.py`: prompt, ferramentas de leitura e formato da decisão.
-- `superagent/recall.py`: leitura de objetos por ID e índice de memória.
+- `superagent/memory/_recall.py`: leitura de objetos por ID e índice de memória.
 - `superagent/tasks/_search.py`: documentos e busca de tarefas.
 - `tests/test_router.py`, `tests/test_router_agent.py`, `tests/test_recall.py` e `tests/test_task_search.py`: testes da área.

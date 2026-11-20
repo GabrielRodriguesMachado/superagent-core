@@ -12,8 +12,8 @@ from . import changes
 from .adapters import WORKER_REQUEST_LIMIT, PublicationAPI, issue_state, normalize
 from .common import SuperagentError, config_cli, save_event, visible_text
 from .delivery import publication
+from .memory import current_subjects
 from .metrics import repository_metrics, utc_datetime
-from .recall import current_subjects
 from .route import ACTIONS
 
 CANDIDATE_TYPES = ('rule', 'fix', 'lesson', 'config', 'eval_case')
