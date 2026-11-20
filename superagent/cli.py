@@ -4,7 +4,8 @@ import os
 import signal
 import sqlite3
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -97,7 +98,185 @@ def file_version(path):
     return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def run(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+@dataclass
+class _RunState:
+    config: Config
+    repository_configs: list[Config]
+    reconciliations: dict[str, Reconciliation]
+    reaction_pool: ThreadPoolExecutor
+    reaction_jobs: dict[str, list[Future]] = field(default_factory=dict)
+    stopped: bool = False
+
+    def stop(self, signum, frame):
+        self.stopped = True
+
+    def stopping(self):
+        return self.stopped
+
+
+def _cycle_repositories(config, previous, webhook_port, reconcile_interval):
+    configs = [config.for_repository(name) for name, _ in config.repository_projects]
+    reconciliations = {
+        name: previous.get(name) or Reconciliation(reconcile_interval)
+        for name in config.repository_names
+        if webhook_port is not None
+    }
+    return configs, reconciliations
+
+
+def _backup_step(database, backup_dir, backup_interval, backup_keep, clock, *, before_migration=False):
+    if backup_dir is None:
+        return
+    try:
+        result = backup(
+            database,
+            backup_dir,
+            backup_interval,
+            backup_keep,
+            before_migration=before_migration,
+            clock=clock,
+        )
+        if result is None:
+            return
+        outcome = {"result": result}
+    except (SuperagentError, OSError, sqlite3.Error) as error:
+        outcome = {"error": str(error)}
+    print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
+
+
+def _observe_config(database, config, instant, *, source):
+    try:
+        changes.record_config(database, config, instant, source=source)
+    except (SuperagentError, OSError, sqlite3.Error):
+        return {"error": "Falha ao gravar as mudanças da configuração."}
+    return {}
+
+
+def _reload_config(state, config_path, version, database, *, webhook_port, reconcile_interval, server, clock):
+    current = file_version(config_path)
+    if current == version:
+        return version
+    try:
+        candidate = Config.load(config_path)
+        if candidate.policy == "router":
+            require_router_dependencies()
+        outcome = {"result": "Configuração relida."} | _observe_config(
+            database, candidate, clock(), source="na releitura da configuração"
+        )
+    except SuperagentError as error:
+        outcome = {"error": str(error)}
+    else:
+        state.config = candidate
+        state.repository_configs, state.reconciliations = _cycle_repositories(
+            candidate, state.reconciliations, webhook_port, reconcile_interval
+        )
+        if server is not None:
+            server.config = candidate
+    print(
+        json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
+        flush=True,
+    )
+    return current
+
+
+def _finished_reaction_errors(jobs):
+    errors = []
+    while jobs and jobs[0].done():
+        job = jobs.pop(0)
+        if not job.cancelled() and (error := job.exception()) is not None:
+            errors.append(type(error).__name__)
+    return errors
+
+
+def _queue_reactions(state, config, database, outcome):
+    jobs = state.reaction_jobs.setdefault(config.repository, [])
+    errors = _finished_reaction_errors(jobs)
+    if not jobs or jobs[-1].running() or jobs[-1].done():
+        try:
+            jobs.append(state.reaction_pool.submit(reactions.send_pending, config, database, stopping=state.stopping))
+        except Exception as error:
+            errors.append(type(error).__name__)
+    if errors:
+        outcome.setdefault("result", {})["reactions_failed"] = errors
+
+
+def _run_cycle(state, database, wake):
+    config = state.config
+    configs = state.repository_configs
+    reconciliations = state.reconciliations
+    if reconciliations:
+        wake.clear()
+    for step, function, args in (
+        *(("ingest", ingest, (item, database)) for item in configs),
+        *((("route", route, (item, database)) for item in configs) if config.policy == "router" else ()),
+        ("sync", sync, (database,)),
+        *(("dispatch", dispatch, (item, database)) for item in configs),
+    ):
+        if state.stopped:
+            break
+        repository = {} if step == "sync" else {"repository": args[0].repository}
+        try:
+            kwargs = (
+                {"reconciliation": reconciliations[args[0].repository.casefold()]}
+                if step == "ingest" and reconciliations
+                else {}
+            )
+            outcome = {"result": function(*args, **kwargs)}
+        except SuperagentError as error:
+            outcome = {"error": str(error)}
+            if hasattr(error, "ingest_result"):
+                outcome["result"] = error.ingest_result
+        if step == "ingest" and not state.stopped and config.policy != "ignore":
+            _queue_reactions(state, args[0], database, outcome)
+        finished_at = datetime.now(UTC).isoformat()
+        print(
+            json.dumps(
+                {"time": finished_at, "step": step, **repository, **outcome},
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+        try:
+            repositories = config.repository_names if step == "sync" else (args[0].repository,)
+            record_heartbeat(database, repositories, step, finished_at, outcome)
+        except (sqlite3.Error, OSError, SuperagentError):
+            pass
+
+
+def _wait_for_cycle(state, wake, interval):
+    deadline = monotonic() + interval
+    while not state.stopped:
+        remaining = deadline - monotonic()
+        if remaining <= 0 or wake.wait(min(0.1, remaining)):
+            break
+
+
+def _shutdown_run(state, server, thread, previous, clock):
+    state.stopped = True
+    state.reaction_pool.shutdown(cancel_futures=True)
+    for repo, jobs in state.reaction_jobs.items():
+        if errors := _finished_reaction_errors(jobs):
+            print(
+                json.dumps(
+                    {
+                        "time": clock().isoformat(),
+                        "step": "reactions",
+                        "repository": repo,
+                        "result": {"reactions_failed": errors},
+                    }
+                ),
+                flush=True,
+            )
+    if server is not None:
+        if thread is not None:
+            server.shutdown()
+            thread.join()
+        server.server_close()
+    for sig, handler in previous.items():
+        signal.signal(sig, handler)
+
+
+def run(
     config_path: Path,
     database: Path,
     interval: int,
@@ -117,69 +296,15 @@ def run(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a f
     secret = os.environ.get("SUPERAGENT_WEBHOOK_SECRET") if webhook_port is not None else None
     if webhook_port is not None and not secret:
         raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
-    stopped = False
     wake = Event()
-
-    def cycle_repositories(config, previous):
-        configs = [config.for_repository(name) for name, _ in config.repository_projects]
-        reconciliations = {
-            name: previous.get(name) or Reconciliation(reconcile_interval)
-            for name in config.repository_names
-            if webhook_port is not None
-        }
-        return configs, reconciliations
-
-    configs, reconciliations = cycle_repositories(config, {})
+    configs, reconciliations = _cycle_repositories(config, {}, webhook_port, reconcile_interval)
     server = None
     thread = None
-
-    def stop(signum, frame):
-        nonlocal stopped
-        stopped = True
-
-    def backup_step(*, before_migration=False):
-        if backup_dir is None:
-            return
-        try:
-            result = backup(
-                database,
-                backup_dir,
-                backup_interval,
-                backup_keep,
-                before_migration=before_migration,
-                clock=clock,
-            )
-            if result is None:
-                return
-            outcome = {"result": result}
-        except (SuperagentError, OSError, sqlite3.Error) as error:
-            outcome = {"error": str(error)}
-        print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
-
-    def observe_config(config, instant, *, source):
-        try:
-            changes.record_config(database, config, instant, source=source)
-        except (SuperagentError, OSError, sqlite3.Error):
-            return {"error": "Falha ao gravar as mudanças da configuração."}
-        return {}
-
-    reaction_pool = ThreadPoolExecutor(max_workers=1)
-    reaction_jobs = {}
-
-    def stopping():
-        return stopped
-
-    def finished_reaction_errors(jobs):
-        errors = []
-        while jobs and jobs[0].done():
-            job = jobs.pop(0)
-            if not job.cancelled() and (error := job.exception()) is not None:
-                errors.append(type(error).__name__)
-        return errors
-
+    state = _RunState(config, configs, reconciliations, ThreadPoolExecutor(max_workers=1))
+    stop = state.stop
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
-        backup_step(before_migration=True)
+        _backup_step(database, backup_dir, backup_interval, backup_keep, clock, before_migration=True)
         if webhook_port is not None:
             try:
                 server = WebhookServer(webhook_port, database, config, secret, wake)
@@ -187,110 +312,30 @@ def run(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a f
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None
         if (
-            not stopped
+            not state.stopped
             and os.path.exists(database)
-            and (outcome := observe_config(config, startup_at, source="na partida do núcleo"))
+            and (outcome := _observe_config(database, config, startup_at, source="na partida do núcleo"))
         ):
             print(
                 json.dumps({"time": startup_at.isoformat(), "step": "config", **outcome}, ensure_ascii=False),
                 flush=True,
             )
-        while not stopped:
-            current = file_version(config_path)
-            if current != version:
-                version = current
-                try:
-                    candidate = Config.load(config_path)
-                    if candidate.policy == "router":
-                        require_router_dependencies()
-                    outcome = {"result": "Configuração relida."} | observe_config(
-                        candidate, clock(), source="na releitura da configuração"
-                    )
-                except SuperagentError as error:
-                    outcome = {"error": str(error)}
-                else:
-                    config = candidate
-                    configs, reconciliations = cycle_repositories(config, reconciliations)
-                    if server is not None:
-                        server.config = config
-                print(
-                    json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
-                    flush=True,
-                )
-            backup_step()
-            if reconciliations:
-                wake.clear()
-            for step, function, args in (
-                *(("ingest", ingest, (item, database)) for item in configs),
-                *((("route", route, (item, database)) for item in configs) if config.policy == "router" else ()),
-                ("sync", sync, (database,)),
-                *(("dispatch", dispatch, (item, database)) for item in configs),
-            ):
-                if stopped:
-                    break
-                repository = {} if step == "sync" else {"repository": args[0].repository}
-                try:
-                    kwargs = (
-                        {"reconciliation": reconciliations[args[0].repository.casefold()]}
-                        if step == "ingest" and reconciliations
-                        else {}
-                    )
-                    outcome = {"result": function(*args, **kwargs)}
-                except SuperagentError as error:
-                    outcome = {"error": str(error)}
-                    if hasattr(error, "ingest_result"):
-                        outcome["result"] = error.ingest_result
-                if step == "ingest" and not stopped and config.policy != "ignore":
-                    jobs = reaction_jobs.setdefault(args[0].repository, [])
-                    errors = finished_reaction_errors(jobs)
-                    if not jobs or jobs[-1].running() or jobs[-1].done():
-                        try:
-                            jobs.append(reaction_pool.submit(reactions.send_pending, *args, stopping=stopping))
-                        except Exception as error:
-                            errors.append(type(error).__name__)
-                    if errors:
-                        outcome.setdefault("result", {})["reactions_failed"] = errors
-                finished_at = datetime.now(UTC).isoformat()
-                print(
-                    json.dumps(
-                        {"time": finished_at, "step": step, **repository, **outcome},
-                        ensure_ascii=False,
-                    ),
-                    flush=True,
-                )
-                try:
-                    repositories = config.repository_names if step == "sync" else (args[0].repository,)
-                    record_heartbeat(database, repositories, step, finished_at, outcome)
-                except (sqlite3.Error, OSError, SuperagentError):
-                    pass
-            deadline = monotonic() + interval
-            while not stopped:
-                remaining = deadline - monotonic()
-                if remaining <= 0 or wake.wait(min(0.1, remaining)):
-                    break
+        while not state.stopped:
+            version = _reload_config(
+                state,
+                config_path,
+                version,
+                database,
+                webhook_port=webhook_port,
+                reconcile_interval=reconcile_interval,
+                server=server,
+                clock=clock,
+            )
+            _backup_step(database, backup_dir, backup_interval, backup_keep, clock)
+            _run_cycle(state, database, wake)
+            _wait_for_cycle(state, wake, interval)
     finally:
-        stopped = True
-        reaction_pool.shutdown(cancel_futures=True)
-        for repo, jobs in reaction_jobs.items():
-            if errors := finished_reaction_errors(jobs):
-                print(
-                    json.dumps(
-                        {
-                            "time": clock().isoformat(),
-                            "step": "reactions",
-                            "repository": repo,
-                            "result": {"reactions_failed": errors},
-                        }
-                    ),
-                    flush=True,
-                )
-        if server is not None:
-            if thread is not None:
-                server.shutdown()
-                thread.join()
-            server.server_close()
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
+        _shutdown_run(state, server, thread, previous, clock)
     return 0
 
 
@@ -299,11 +344,7 @@ def path_option(variable):
     return {"type": Path, "default": default, "required": default is None}
 
 
-def main(argv=None) -> int:  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
-    parser = argparse.ArgumentParser(prog="superagent")
-    commands = parser.add_subparsers(dest="command", required=True)
-    config_option = path_option("SUPERAGENT_CONFIG")
-    database_option = path_option("SUPERAGENT_DATABASE")
+def _add_service_commands(commands, config_option, database_option):
     config_cli.add_commands(commands, config_option)
     commands.add_parser("version", help="Mostra o commit em execução em JSON")
     status_parser = commands.add_parser("status", help="Mostra o estado do núcleo, só leitura")
@@ -352,6 +393,10 @@ def main(argv=None) -> int:  # noqa: C901, PLR0915 - acima do limite antes da re
     changes_parser.add_argument("--before")
     changes_parser.add_argument("--after")
     changes_parser.add_argument("--at", type=iso_datetime)
+    return ingest_parser, route_parser, usage_parser, portraits_parser, changes_parser
+
+
+def _add_task_commands(commands, config_option, database_option):
     requeue_parser = commands.add_parser(
         "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
     )
@@ -382,6 +427,10 @@ def main(argv=None) -> int:  # noqa: C901, PLR0915 - acima do limite antes da re
     effects_parser = commands.add_parser("effects", help="Lista os efeitos de uma tarefa em JSON")
     effects_parser.add_argument("task")
     effects_parser.add_argument("--database", **database_option)
+    return requeue_parser, dispatch_parser
+
+
+def _add_workflow_commands(commands, config_option, database_option):
     sync_parser = commands.add_parser("sync", help="Sincroniza planos e confere aprovações")
     sync_parser.add_argument("--database", **database_option)
     plans_parser = commands.add_parser("plans", help="Lista as revisões mais recentes em JSON")
@@ -409,128 +458,128 @@ def main(argv=None) -> int:  # noqa: C901, PLR0915 - acima do limite antes da re
     forget_parser.add_argument("--requester", required=True)
     forget_parser.add_argument("--config", **config_option)
     forget_parser.add_argument("--database", **database_option)
-    for command_parser in (ingest_parser, route_parser, dispatch_parser, usage_parser, requeue_parser, forget_parser):
-        command_parser.add_argument("--repository", help="Repositório configurado; obrigatório quando houver vários")
-    args = parser.parse_args(argv)
-    if args.command == "portraits" and args.id is None and args.config is None:
-        portraits_parser.error("Informe --config para listar os retratos e as investigações.")
-    if args.command == "changes":
-        add_options = (args.key, args.before, args.after, args.at)
-        if args.changes_action == "add":
-            if any(value is None for value in add_options):
-                changes_parser.error("changes add exige --key, --before, --after e --at.")
-        elif any(value is not None for value in add_options):
-            changes_parser.error("Use --key, --before, --after e --at com changes add.")
-    if args.command == "version":
-        print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
-        return 0
-    if args.command == "config":
-        try:
-            config_cli.execute(args)
-            return 0
-        except SuperagentError as error:
-            print(str(error), file=sys.stderr)
-        except OSError:
-            print("Falha ao acessar ou gravar o arquivo de configuração.", file=sys.stderr)
-        return 1
-    if args.command == "run":
-        if (args.webhook_port is None) != (args.reconcile_interval is None):
-            parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
-        if args.backup_dir is None and (args.backup_interval is not None or args.backup_keep is not None):
-            parser.error("--backup-interval e --backup-keep exigem --backup-dir.")
-        try:
-            return run(
-                args.config,
-                args.database,
-                args.interval,
-                webhook_port=args.webhook_port,
-                reconcile_interval=args.reconcile_interval,
-                backup_dir=args.backup_dir,
-                backup_interval=args.backup_interval if args.backup_interval is not None else 86400,
-                backup_keep=args.backup_keep if args.backup_keep is not None else 7,
-            )
-        except SuperagentError as error:
-            print(str(error), file=sys.stderr)
-            return 1
+    return forget_parser
+
+
+def _execute_config(args):
     try:
-        if hasattr(args, "repository") and args.command not in ("metrics", "portraits", "changes"):
-            config = Config.load(args.config).for_repository(args.repository)
-        if args.command == "ingest":
-            try:
-                result = ingest(config, args.database)
-            finally:
-                if config.policy != "ignore":
-                    reactions.send_pending(config, args.database)
-        elif args.command == "route":
-            result = route(config, args.database)
-        elif args.command == "usage":
-            result = usage(config, args.database)
-        elif args.command == "metrics":
-            result = metrics(
-                Config.load(args.config), args.database, args.since, args.until or datetime.now(UTC), args.repository
-            )
-        elif args.command in ("portraits", "changes"):
-            if args.command == "portraits" and args.id is not None:
-                result = portrait.read(args.database, portrait_id=args.id)
-            else:
-                config = Config.load(args.config)
-                repositories = (
-                    config.repository_names
-                    if args.repository is None
-                    else (config.for_repository(args.repository).repository.casefold(),)
-                )
-                if args.command == "changes":
-                    if args.changes_action == "add":
-                        if args.at > datetime.now(UTC):
-                            raise SuperagentError("--at não pode estar no futuro.")
-                        result = changes.add_config(
-                            args.database,
-                            repositories,
-                            args.key,
-                            config_change_value(args.key, args.before),
-                            config_change_value(args.key, args.after),
-                            args.at,
-                        )
-                    else:
-                        result = changes.read(args.database, repositories)
-                else:
-                    result = portrait.read(args.database, repositories=repositories)
-        elif args.command == "status":
-            result = status(Config.load(args.config), args.database, args.interval, datetime.now(UTC))
-            if not args.json:
-                print(format_status(result))
-                return 0
-        elif args.command == "requeue":
-            result = requeue(config, args.database, args.number, args.requester)
-        elif args.command == "router-error":
-            result = mark_error(config, args.database, args.number, args.expected, args.note, args.requester)
-        elif args.command == "dispatch":
-            result = dispatch(config, args.database)
-        elif args.command == "sync":
-            result = sync(args.database)
-        elif args.command == "plans":
-            result = list_plans(args.database)
-        elif args.command == "approve":
-            result = approve(Config.load(args.config), args.database, args.task, args.revision, args.approver)
-        elif args.command == "recover":
-            result = recover(Config.load(args.config), args.database, args.task, args.requester)
-        elif args.command == "retry":
-            result = retry_effect(Config.load(args.config), args.database, args.effect, args.requester)
-        elif args.command == "effects":
-            result = list_effects(args.database, args.task)
-        elif args.command == "notes":
-            result = list_notes(args.database)
-        elif args.command == "forget":
-            result = forget(config, args.database, args.note, args.requester)
-        elif args.command == "tasks":
-            result = list_tasks(args.database, include_issue=args.format == "text")
-            if args.format == "text":
-                print(format_tasks(result, datetime.now(UTC)))
-                return 0
-        elif args.command == "deliveries":
-            result = list_deliveries(args.database, args.state)
-        else:
-            result = list_triggers(args.database, args.decision)
+        config_cli.execute(args)
+        return 0
+    except SuperagentError as error:
+        print(str(error), file=sys.stderr)
+    except OSError:
+        print("Falha ao acessar ou gravar o arquivo de configuração.", file=sys.stderr)
+    return 1
+
+
+def _execute_run(parser, args):
+    if (args.webhook_port is None) != (args.reconcile_interval is None):
+        parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
+    if args.backup_dir is None and (args.backup_interval is not None or args.backup_keep is not None):
+        parser.error("--backup-interval e --backup-keep exigem --backup-dir.")
+    try:
+        return run(
+            args.config,
+            args.database,
+            args.interval,
+            webhook_port=args.webhook_port,
+            reconcile_interval=args.reconcile_interval,
+            backup_dir=args.backup_dir,
+            backup_interval=args.backup_interval if args.backup_interval is not None else 86400,
+            backup_keep=args.backup_keep if args.backup_keep is not None else 7,
+        )
+    except SuperagentError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+
+
+def _repository_command(args, config):
+    if args.command == "ingest":
+        try:
+            return ingest(config, args.database)
+        finally:
+            if config.policy != "ignore":
+                reactions.send_pending(config, args.database)
+    if args.command == "route":
+        return route(config, args.database)
+    if args.command == "usage":
+        return usage(config, args.database)
+    if args.command == "requeue":
+        return requeue(config, args.database, args.number, args.requester)
+    if args.command == "router-error":
+        return mark_error(config, args.database, args.number, args.expected, args.note, args.requester)
+    if args.command == "dispatch":
+        return dispatch(config, args.database)
+    return forget(config, args.database, args.note, args.requester)
+
+
+def _portraits_or_changes(args):
+    if args.command == "portraits" and args.id is not None:
+        return portrait.read(args.database, portrait_id=args.id)
+    config = Config.load(args.config)
+    repositories = (
+        config.repository_names
+        if args.repository is None
+        else (config.for_repository(args.repository).repository.casefold(),)
+    )
+    if args.command == "portraits":
+        return portrait.read(args.database, repositories=repositories)
+    if args.changes_action == "add":
+        if args.at > datetime.now(UTC):
+            raise SuperagentError("--at não pode estar no futuro.")
+        return changes.add_config(
+            args.database,
+            repositories,
+            args.key,
+            config_change_value(args.key, args.before),
+            config_change_value(args.key, args.after),
+            args.at,
+        )
+    return changes.read(args.database, repositories)
+
+
+def _command_result(args):
+    if hasattr(args, "repository") and args.command not in ("metrics", "portraits", "changes"):
+        config = Config.load(args.config).for_repository(args.repository)
+        return _repository_command(args, config)
+    if args.command == "metrics":
+        return metrics(
+            Config.load(args.config), args.database, args.since, args.until or datetime.now(UTC), args.repository
+        )
+    if args.command in ("portraits", "changes"):
+        return _portraits_or_changes(args)
+    if args.command == "status":
+        return status(Config.load(args.config), args.database, args.interval, datetime.now(UTC))
+    if args.command == "sync":
+        return sync(args.database)
+    if args.command == "plans":
+        return list_plans(args.database)
+    if args.command == "approve":
+        return approve(Config.load(args.config), args.database, args.task, args.revision, args.approver)
+    if args.command == "recover":
+        return recover(Config.load(args.config), args.database, args.task, args.requester)
+    if args.command == "retry":
+        return retry_effect(Config.load(args.config), args.database, args.effect, args.requester)
+    if args.command == "effects":
+        return list_effects(args.database, args.task)
+    if args.command == "notes":
+        return list_notes(args.database)
+    if args.command == "tasks":
+        return list_tasks(args.database, include_issue=args.format == "text")
+    if args.command == "deliveries":
+        return list_deliveries(args.database, args.state)
+    return list_triggers(args.database, args.decision)
+
+
+def _execute_command(args):
+    try:
+        result = _command_result(args)
+        if args.command == "status" and not args.json:
+            print(format_status(result))
+            return 0
+        if args.command == "tasks" and args.format == "text":
+            print(format_tasks(result, datetime.now(UTC)))
+            return 0
         print(json.dumps(result, ensure_ascii=False))
         if args.command in ("ingest", "sync", "dispatch") and (
             result.get("tasks_failed") or result.get("deliveries_failed")
@@ -553,6 +602,38 @@ def main(argv=None) -> int:  # noqa: C901, PLR0915 - acima do limite antes da re
     except (sqlite3.Error, OSError):
         print("Falha ao acessar ou gravar o banco; ciclo não concluído.", file=sys.stderr)
     return 1
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="superagent")
+    commands = parser.add_subparsers(dest="command", required=True)
+    config_option = path_option("SUPERAGENT_CONFIG")
+    database_option = path_option("SUPERAGENT_DATABASE")
+    ingest_parser, route_parser, usage_parser, portraits_parser, changes_parser = _add_service_commands(
+        commands, config_option, database_option
+    )
+    requeue_parser, dispatch_parser = _add_task_commands(commands, config_option, database_option)
+    forget_parser = _add_workflow_commands(commands, config_option, database_option)
+    for command_parser in (ingest_parser, route_parser, dispatch_parser, usage_parser, requeue_parser, forget_parser):
+        command_parser.add_argument("--repository", help="Repositório configurado; obrigatório quando houver vários")
+    args = parser.parse_args(argv)
+    if args.command == "portraits" and args.id is None and args.config is None:
+        portraits_parser.error("Informe --config para listar os retratos e as investigações.")
+    if args.command == "changes":
+        add_options = (args.key, args.before, args.after, args.at)
+        if args.changes_action == "add":
+            if any(value is None for value in add_options):
+                changes_parser.error("changes add exige --key, --before, --after e --at.")
+        elif any(value is not None for value in add_options):
+            changes_parser.error("Use --key, --before, --after e --at com changes add.")
+    if args.command == "version":
+        print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
+        return 0
+    if args.command == "config":
+        return _execute_config(args)
+    if args.command == "run":
+        return _execute_run(parser, args)
+    return _execute_command(args)
 
 
 if __name__ == "__main__":
