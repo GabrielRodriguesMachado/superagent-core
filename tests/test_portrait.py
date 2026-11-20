@@ -1123,7 +1123,7 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(
     assert checked['state'] == 'checked' and checked['verdict'] == verdict
     dispatch(updated, database, clock=lambda: second + 2 * MINUTE)
     assert [post['body']['title'] for post in fake_github.posts('/issues')] == (
-        [] if malformed else ['Restaurar modelo anterior']
+        [] if malformed else ['Configuração proposta: Restaurar modelo anterior']
     )
 
 
@@ -1258,12 +1258,33 @@ def test_portrait_publishes_valid_proposals_in_its_repository(database, enabled,
     for offset in (2, 3):
         dispatch(group, database, clock=lambda: CYCLE + offset * MINUTE)
     assert set(fake_github.issues) == {'owner/project'}
-    lesson, setting = fake_github.issues['owner/project']
-    for issue_data, proposal in zip((lesson, setting), proposals[:2], strict=True):
-        text = issue_data['body'].split('\n\n<!-- superagent-effect:')[0]
-        assert all(proposal[key] in text for key in ('evidence', 'target', 'proposal'))
-        assert text.splitlines()[-1] == 'Comentar `/aprovar` aplica a proposta. Fechar a issue recusa.'
-    assert 'Valor atual: 3' in setting['body'] and 'Valor atual:' not in lesson['body']
+    published = fake_github.issues['owner/project']
+    assert len(published) == 2
+    bodies = {issue['title']: issue['body'].split('\n\n<!-- superagent-effect:', 1)[0] for issue in published}
+    assert bodies == {
+        'Lição proposta: Proposta lesson': (
+            '## O que é\n\nUma lição para a memória do time. Nenhum código muda.\n\n'
+            '## Onde entra\n\n"CI" (`ci`)\n\n'
+            '## Texto que será gravado\n\nIsole os workers.\n\n'
+            '## Por que\n\n[Caso](https://github.com/owner/project/issues/1)\n\n'
+            '## Medida que deve mudar\n\nrework.mean_ci_failures\n\n'
+            '## O que acontece\n\n'
+            'Se uma pessoa autorizada comentar `/aprovar`, o núcleo grava o texto no assunto e fecha esta issue. '
+            'Se a issue for fechada sem isso, nada é gravado.\n\n'
+            f'Origem: retrato {portrait_id} de owner/project.'
+        ),
+        'Configuração proposta: Proposta config': (
+            '## O que é\n\nUma troca de valor na configuração do núcleo. Nenhum código muda.\n\n'
+            '## O que muda\n\nChave: `github.ci_fix_attempts`  \nValor atual: 3  \nValor proposto: 4\n\n'
+            '## Por que\n\n[Caso](https://github.com/owner/project/issues/1)\n\n'
+            '## Medida que deve mudar\n\nrework.mean_ci_failures\n\n'
+            '## O que acontece\n\n'
+            'Se uma pessoa autorizada comentar `/aprovar`, o núcleo grava o valor, e ele passa a valer '
+            'no ciclo seguinte, para todos os repositórios desta instalação. '
+            'Se a issue for fechada sem isso, nada muda.\n\n'
+            f'Origem: retrato {portrait_id} de owner/project.'
+        ),
+    }
     assert len(rows(database, 'tasks')) == 2
     assert [
         result['outcome'] for result in portrait.read(database, portrait_id=portrait_id)['result']['candidates']
@@ -1487,9 +1508,17 @@ def test_router_evaluation_warning_is_limited_to_requested_candidates(
     complete_portrait(database, enabled, closed_task, fake_bb, proposals)
     dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
     expected = (True, True, True, False, False, False, False)
-    for opened, includes_warning in zip(fake_github.issues['owner/project'], expected, strict=True):
+    published = fake_github.issues['owner/project']
+    for opened, includes_warning in zip(published, expected, strict=True):
         assert ('A avaliação da triagem não foi rodada.' in opened['body']) is includes_warning
         assert ('python -m evals.triagem.run' in opened['body']) is includes_warning
+    router_config = next(issue['body'] for issue in published if 'Chave: `router.model`' in issue['body'])
+    assert (
+        router_config.index('## Medida que deve mudar')
+        < router_config.index('A avaliação da triagem não foi rodada.')
+        < router_config.index('python -m evals.triagem.run')
+        < router_config.index('## O que acontece')
+    )
 
 
 def test_proposal_migration_preserves_v52_rows(tmp_path):

@@ -7,7 +7,7 @@ from .config import SuperagentError
 from .github import issue_state
 from .metrics import utc_datetime
 
-RULES = '''Investigue o sinal de defeito descrito nos dados. Responda em português.
+RULES = f'''Investigue o sinal de defeito descrito nos dados. Responda em português.
 Leia o código desta pasta de trabalho e confirme a causa antes de propor uma mudança.
 Se a causa estiver fora deste repositório ou não puder ser confirmada, relate o que encontrou e deixe candidates vazio.
 Você só pode ler o repositório. Não altere arquivos versionados, não faça commit e não publique nada.
@@ -20,6 +20,7 @@ sem blocos de código das linguagens `ui` ou `app`.
 Use rule para uma regra em AGENTS.md ou em um texto fixo do núcleo e fix para uma correção de código ou teste.
 Use eval_case só para uma decisão errada da triagem e indique evals/triagem/cases.jsonl.
 Em target, indique o arquivo. Em proposal, dê a causa e a mudança. Em measure, indique a medida que deve mudar.
+{portrait.CANDIDATE_LANGUAGE}
 Consulte o desfecho das investigações anteriores antes de propor uma mudança.
 
 Dados (JSON):
