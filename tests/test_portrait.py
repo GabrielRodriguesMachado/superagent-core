@@ -868,7 +868,10 @@ def test_portrait_records_merge_and_refusal_in_following_history(database, enabl
     assert json.loads(refused_candidate['refused_comments']) == comments
 
 
-def test_portrait_without_candidates_opens_report_without_task(database, enabled, closed_task, fake_bb, fake_github):
+@pytest.mark.parametrize('close_fails', [False, True])
+def test_portrait_without_candidates_closes_report_without_task(
+    database, enabled, closed_task, fake_bb, fake_github, close_fails
+):
     portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [])
     fake_github.crash_after = '/issues'
     with pytest.raises(Crash):
@@ -882,8 +885,26 @@ def test_portrait_without_candidates_opens_report_without_task(database, enabled
     ingest(enabled, database, transport=fake_github.transport, clock=lambda: CYCLE + 2 * MINUTE)
     fake_github.failures['GET', '/issues'] = httpx.Response(503)
     assert dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)['tasks_created'] == 0
+    assert report['state'] == 'open'
     del fake_github.failures['GET', '/issues']
+    report_endpoint = f"/issues/{report['number']}"
+    if close_fails:
+        fake_github.failures['PATCH', report_endpoint] = httpx.Response(503)
     assert dispatch(enabled, database, clock=lambda: CYCLE + 4 * MINUTE)['tasks_created'] == 0
+    assert dispatch(enabled, database, clock=lambda: CYCLE + 5 * MINUTE)['tasks_created'] == 0
+    (published,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'issue']
+    (closure,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'close_issue']
+    (patch,) = [call for call in fake_github.calls if call['method'] == 'PATCH' and call['suffix'] == report_endpoint]
+    assert patch['states'][published['id']] == 'accepted'
+    assert patch['states'][closure['id']] == 'inflight'
+    assert published['state'] == 'accepted'
+    if close_fails:
+        assert report['state'] == 'open'
+        assert closure['state'] == 'uncertain'
+    else:
+        assert report['state'] == 'closed'
+        assert closure['state'] == 'accepted'
+        assert json.loads(closure['receipt']) == {'number': report['number']}
     assert len(fake_github.posts('/issues')) == 1
     assert all(task['conversation_url'] != report['url'] for task in rows(database, 'tasks'))
 
@@ -1801,6 +1822,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         (opened,) = fake_github.issues['owner/project']
         assert 'Sinal: loop:ingest.' in opened['body']
     if proposals:
+        assert opened['state'] == 'open'
         task = next(task for task in rows(database, 'tasks') if task['conversation_url'] == opened['url'])
         assert task['approval'] == 'at_pr'
         assert '--plan' not in fake_bb.calls(['thread', 'spawn'])[-1]['args']
@@ -1815,7 +1837,10 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
             }
     elif outcome == 'report':
         assert opened['title'] == 'Investigação: loop:ingest'
+        assert opened['state'] == 'closed'
         assert all(task['conversation_url'] != opened['url'] for task in rows(database, 'tasks'))
+        if new_evidence:
+            opened.update(state='open', closed_at=None)
 
     def close_task(at):
         with connect(database) as db:
@@ -1843,18 +1868,18 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     repeat_at = CYCLE + interval
     dispatch(config, database, clock=lambda: repeat_at - timedelta(seconds=1))
     assert rows(database, 'read_threads') == [finished]
-    if outcome in ('closed', 'report'):
-        if outcome == 'closed':
-            opened.update(state='closed', closed_at=repeat_at.isoformat())
+    if outcome == 'closed':
+        opened.update(state='closed', closed_at=repeat_at.isoformat())
         dispatch(config, database, clock=lambda: repeat_at)
         assert rows(database, 'read_threads') == [finished]
         repeat_at += MINUTE
-        if outcome == 'closed':
-            opened.update(state='open', closed_at=None)
-            close_task(repeat_at)
-        else:
-            opened.update(state='closed', closed_at=repeat_at.isoformat())
+        opened.update(state='open', closed_at=None)
+        close_task(repeat_at)
     dispatch(config, database, clock=lambda: repeat_at)
+    if outcome == 'report':
+        assert not any(
+            call['method'] == 'GET' and call['suffix'] == f"/issues/{opened['number']}" for call in fake_github.calls
+        )
     if not new_evidence:
         assert rows(database, 'read_threads') == [finished]
         return
@@ -1865,7 +1890,7 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     assert evidence['finished_at'] == (CYCLE + 5 * MINUTE).isoformat()
     (previous,) = data['previous']
     assert previous['id'] == running['effect_id']
-    assert previous['outcome'] == {'closed': 'refused', 'report': 'closed'}.get(outcome, outcome)
+    assert previous['outcome'] == {'closed': 'refused', 'report': 'published'}.get(outcome, outcome)
     assert previous.get('issue_url') == (opened['html_url'] if opened else None)
     assert len(fake_github.posts('/issues')) == int(outcome != 'failed')
     if proposals:

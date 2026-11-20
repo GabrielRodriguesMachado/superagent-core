@@ -653,15 +653,21 @@ def admit_issue(db, effect, receipt):
         'UPDATE portrait_items SET conversation_url = ? WHERE issue_effect_id = ? RETURNING portrait_id, position',
         (receipt['url'], effect['id']),
     ).fetchone()
-    if (
-        item['position'] < 0
-        or db.execute(
-            'SELECT 1 FROM portrait_proposals WHERE portrait_id = ? AND position = ?',
-            (item['portrait_id'], item['position']),
-        ).fetchone()
-    ):
-        return
     payload = json.loads(effect['payload'])
+    if item['position'] < 0:
+        publication.enqueue(
+            db,
+            None,
+            'close_issue',
+            f"{effect['dedupe_key']}:close",
+            {'repository': payload['repository'], 'number': receipt['number']},
+        )
+        return
+    if db.execute(
+        'SELECT 1 FROM portrait_proposals WHERE portrait_id = ? AND position = ?',
+        (item['portrait_id'], item['position']),
+    ).fetchone():
+        return
     event = normalize(
         'issue',
         {

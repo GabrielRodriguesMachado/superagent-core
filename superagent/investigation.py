@@ -144,6 +144,7 @@ def history(db, repository, signal):
     return db.execute(
         """SELECT reading.effect_id AS id, reading.state, reading.error, reservation.created_at AS reserved_at,
                   json_extract(reading.result, '$.summary') AS summary,
+                  item.position < 0 AS is_report,
                   CASE WHEN item.position >= 0 THEN
                        json_extract(reading.result, '$.candidates[' || item.position || '].title') END AS title,
                   effects.state AS issue_state, json_extract(effects.receipt, '$.number') AS issue_number,
@@ -164,12 +165,14 @@ def closed_history(rows, api, failures):
     for row in rows:
         entry = {key: row[key] for key in ('id', 'summary', 'error', 'title') if row[key] is not None}
         outcome = row['state']
-        if row['issue_state'] in ('pending', 'inflight', 'uncertain'):
+        if not row['is_report'] and row['issue_state'] in ('pending', 'inflight', 'uncertain'):
             return None
         if row['issue_state'] == 'rejected':
             outcome = 'failed'
         elif row['issue_state'] == 'accepted':
-            if row['task_id'] is not None:
+            if row['is_report']:
+                outcome = 'published'
+            elif row['task_id'] is not None:
                 if row['closed_at'] is None:
                     return None
                 outcome = 'merged' if row['closed_reason'] == 'merged' else 'refused'
