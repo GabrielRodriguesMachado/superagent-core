@@ -4,7 +4,6 @@ from ._bb import WORKER_CUT, WORKER_REQUEST_LIMIT, BBError
 from ._github import (
     WORKER_EVENT_LIMIT,
     Event,
-    PublicationAPI,
     RateLimited,
     fetch_events,
     fetch_is_pull_request,
@@ -17,6 +16,7 @@ from ._github import (
     normalize_delivery,
     pr_event,
 )
+from ._github_publication import PublicationAPI
 
 __all__ = [
     "BBError",

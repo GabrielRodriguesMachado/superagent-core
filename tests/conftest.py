@@ -24,7 +24,7 @@ from helpers import (
 )
 
 import superagent.intake._reactions as reactions
-from superagent.adapters._github import PublicationAPI
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._config import BBConfig, Config, RouterConfig
 from superagent.common._store import connect
 from superagent.common._usage import AgentResult
