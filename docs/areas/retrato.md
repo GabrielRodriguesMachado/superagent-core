@@ -48,6 +48,8 @@ Se o pedido exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
 Para o retrato e a investigação, o núcleo pede Markdown comum em `summary`, `evidence` e `proposal` para publicação no GitHub. O pedido proíbe blocos de código `ui` e `app` nesses campos.
+O retrato e a investigação pedem frases curtas e diretas em `title`, `evidence` e `proposal`. O título diz o que muda.
+Cada nome interno do código leva uma explicação ao lado. Em `measure`, o nome da medida vem seguido do que ela conta, entre parênteses, em palavras simples.
 Para `rule`, `fix` e `eval_case`, use `repository` quando o alvo estiver em outro repositório configurado. Se o campo estiver ausente ou nulo, vale o repositório do retrato.
 Cada tipo de candidato define o alvo da proposta.
 
@@ -56,6 +58,13 @@ Cada tipo de candidato define o alvo da proposta.
 - `lesson` usa como alvo um slug de `subjects`. O campo `proposal` contém o texto da lição, com até 500 caracteres.
 - `config` usa como alvo uma das [chaves observadas na releitura](../configuracao.md#mudanças-observadas-na-releitura). O campo `proposal` contém somente o valor.
 - `eval_case` propõe um [caso de avaliação da triagem](#casos-de-avaliação-da-triagem). O alvo é o identificador de uma decisão em `router_clues`.
+
+A thread do retrato só propõe `lesson` quando as quatro condições valem.
+
+1. O mesmo erro aparece em duas ou mais tarefas dos dados ou repete um erro citado no retrato anterior.
+2. O código e os testes atuais ainda permitem o erro. A thread confere na pasta de trabalho.
+3. A lição diz quando vale e o que o worker deve fazer.
+4. O assunto em `subjects` trata da área do erro. Se faltar um assunto adequado, a thread registra a observação apenas no resumo.
 
 Se a evidência não sustentar nenhum tipo de candidato, a thread registra a evidência apenas no resumo. Uma lista vazia é válida.
 O núcleo aceita qualquer texto não vazio em `measure`.
@@ -88,11 +97,14 @@ O núcleo exige um alvo em `router_clues`, ações válidas e uma linha de até 
 O núcleo usa a conta do agente para abrir uma issue por candidato `rule`, `fix` ou `eval_case` no repositório de destino.
 O corpo traz, nesta ordem, a evidência com links, o alvo e a proposta, a medida e a origem. Fechar o PR sem merge recusa a proposta.
 Se o destino de um candidato `rule`, `fix` ou `eval_case` estiver fora da configuração, o núcleo marca `skipped`.
-O núcleo publica `lesson` e `config` no repositório do retrato. O corpo inclui evidência, alvo, proposta e, para `config`, o valor atual.
+O núcleo publica `lesson` e `config` no repositório do retrato. O título começa com `Lição proposta:` ou `Configuração proposta:`, seguido do título do candidato.
+O corpo explica que a proposta não altera código. Para `lesson`, mostra o título do assunto, o identificador e o texto que será gravado.
+Para `config`, mostra a chave, o valor atual e o valor proposto em linhas separadas. Ambos os tipos mostram a evidência e a medida que deve mudar.
+A seção `O que acontece` explica o efeito da aprovação e do fechamento sem aplicação. A linha de origem encerra o corpo.
 O núcleo marca `skipped` sem abrir issue se o slug não existir nesse repositório ou se a lição exceder 500 caracteres.
 O mesmo vale se a chave não for permitida ou se o valor já estiver em uso.
 O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em `router.model` e para `rule` ou `fix` em `superagent/router_agent.py`.
-O aviso inclui o comando de [avaliação da triagem](avaliacao.md).
+O aviso inclui o comando de [avaliação da triagem](avaliacao.md). Em `config`, o aviso vem antes de `O que acontece`.
 Se a lista não tiver candidatos dentro do formato, o núcleo abre uma issue de relato no repositório do retrato.
 O título é `Retrato de AAAA-MM-DD a AAAA-MM-DD: nenhuma mudança proposta`, com datas em UTC. O corpo contém o resumo. O relato fica sem tarefa.
 
@@ -102,10 +114,11 @@ A issue confirmada recebe a exceção ao filtro `self`. Pessoas autorizadas pode
 
 O candidato fica `open` após o recibo. Se a proposta tem tarefa, o candidato fica `merged` com merge ou `refused` no encerramento sem merge.
 Se o efeito `issue` terminar em `rejected`, o desfecho fica `failed`.
-Issues de `lesson` e `config` ficam sem tarefa. A última linha informa que comentar `/aprovar` aplica a proposta e fechar a issue recusa.
+Issues de `lesson` e `config` ficam sem tarefa.
 Para uma pessoa em `allowed_authors`, vale a mesma [regra de texto visível](planos-e-aprovacao.md#aprovação-por-comentário) dos planos.
 Com `/aprovar` válido, o despacho confirma que a issue está aberta e aplica a proposta. Os demais comentários ficam sem resposta.
 Para `config`, a gravação segue a [regra de retenção das cópias da configuração](../configuracao.md#edição-pelo-cli).
+O valor passa a valer no ciclo seguinte para todos os repositórios da instalação.
 Após aplicar, o núcleo grava `applied`, publica o que gravou e fecha a issue. Se a aplicação falhar, grava `failed`, publica o motivo e mantém a issue aberta.
 Cada novo `/aprovar` autorizado tenta de novo após uma falha. Se a issue fechar sem aplicação, o núcleo grava `refused`.
 Na recusa, o núcleo guarda até três comentários de pessoas da issue e do PR, se houver. Ordena pelo mais recente primeiro e limita cada texto a 300 caracteres.
