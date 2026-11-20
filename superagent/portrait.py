@@ -3,6 +3,7 @@ import re
 import sqlite3
 from bisect import bisect_left, bisect_right
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import isfinite
 from uuid import uuid4
@@ -507,107 +508,34 @@ def eval_case_line(db, clue, proposal):
     return line if len(line) <= 40000 else None
 
 
-def record_candidates(db, reading, result, config):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+@dataclass
+class _CandidateContext:
+    portrait_id: str
+    source: str
+    origin: str
+    clues: dict
+    reading_type: str
+
+
+def record_candidates(db, reading, result, config):
     portrait_id = reading['effect_id']
     source = reading['repository']
     data = json.loads(reading['request_data'])
     clues = {clue['id']: clue for clue in data.get('router_clues', [])}
-    signal = data['signal'] if reading['type'] == 'investigation' else None
+    reading_type = reading['type']
+    signal = data['signal'] if reading_type == 'investigation' else None
     origin = f'Origem: retrato {portrait_id} de {source}.'
     if signal is not None:
         origin = f'Origem: investigação {portrait_id} de {source}. Sinal: {signal}.'
-    investigation_repository = source if reading['type'] == 'investigation' else None
+    investigation_repository = source if reading_type == 'investigation' else None
+    context = _CandidateContext(portrait_id, source, origin, clues, reading_type)
     has_valid_candidate = False
     for position, candidate in enumerate(result['candidates']):
         if not valid_candidate(candidate, investigation_repository):
             record_item(db, portrait_id, position, None, 'skipped')
             continue
         has_valid_candidate = True
-        kind = candidate['type']
-        target = candidate['target']
-        direct = kind in PROPOSAL_TYPES
-        repository = candidate.get('repository')
-        repository = source if repository is None else repository.casefold()
-        effect_id = None
-        outcome = None
-        proposal = candidate['proposal']
-        eligible = repository in config.repository_names
-        if direct:
-            repository = source
-            outcome = 'pending'
-            if kind == 'lesson':
-                parts = current_subjects(db, (source,)) if len(proposal) <= 500 else ()
-                subject = next((part for part in parts if part['slug'] == target), None)
-                eligible = subject is not None
-            else:
-                eligible = target in changes.CONFIG_FIELDS
-                if eligible:
-                    value = changes.CONFIG_FIELDS[target](config)
-                    try:
-                        proposed = config_cli.scalar_value(target, proposal, config_cli.SCALAR_TYPES[target])
-                    except SuperagentError:
-                        proposed = proposal
-                    else:
-                        eligible = proposed != value
-            if not eligible:
-                outcome = 'skipped'
-        if eligible and kind == 'eval_case' and reading['type'] == 'portrait':
-            line = eval_case_line(db, clues.get(target), proposal)
-            eligible = line is not None
-            if eligible:
-                proposal = f'Acrescente esta linha a `{EVAL_CASES}`:\n\n```json\n{line}\n```'
-        router_warning = ''
-        if (kind == 'config' and target == 'router.model') or (
-            kind in ('rule', 'fix') and target == 'superagent/router_agent.py'
-        ):
-            router_warning = ROUTER_WARNING + '\n\n'
-        if eligible:
-            title = candidate['title']
-            evidence = candidate['evidence']
-            measure = candidate['measure']
-            if kind == 'lesson':
-                title = f'Lição proposta: {title}'
-                body = (
-                    '## O que é\n\nUma lição para a memória do time. Nenhum código muda.\n\n'
-                    f'## Onde entra\n\n"{subject["title"]}" (`{target}`)\n\n'
-                    f'## Texto que será gravado\n\n{proposal}\n\n'
-                    f'## Por que\n\n{evidence}\n\n'
-                    f'## Medida que deve mudar\n\n{measure}\n\n'
-                    '## O que acontece\n\n'
-                    'Se uma pessoa autorizada comentar `/aprovar`, o núcleo grava o texto no assunto e fecha esta issue. '
-                    'Se a issue for fechada sem isso, nada é gravado.\n\n'
-                    f'{origin}'
-                )
-            elif kind == 'config':
-                title = f'Configuração proposta: {title}'
-                body = (
-                    '## O que é\n\nUma troca de valor na configuração do núcleo. Nenhum código muda.\n\n'
-                    f'## O que muda\n\nChave: `{target}`  \n'
-                    f'Valor atual: {json.dumps(value, ensure_ascii=False)}  \n'
-                    f'Valor proposto: {json.dumps(proposed, ensure_ascii=False)}\n\n'
-                    f'## Por que\n\n{evidence}\n\n'
-                    f'## Medida que deve mudar\n\n{measure}\n\n'
-                    f'{router_warning}## O que acontece\n\n'
-                    'Se uma pessoa autorizada comentar `/aprovar`, o núcleo grava o valor, e ele passa a valer '
-                    'no ciclo seguinte, para todos os repositórios desta instalação. '
-                    'Se a issue for fechada sem isso, nada muda.\n\n'
-                    f'{origin}'
-                )
-            else:
-                body = (
-                    f'## O que se repete\n\n{evidence}\n\n'
-                    f'## Mudança proposta\n\nAlvo: {target}\n\n{proposal}\n\n'
-                    f'## Medida\n\n{measure}\n\n'
-                    f'{router_warning}{origin} Fechar o PR sem merge recusa a proposta.'
-                )
-            effect_id = publication.enqueue(
-                db,
-                None,
-                'issue',
-                f'portrait:{portrait_id}:{position}',
-                {'repository': repository, 'title': title, 'body': body},
-            )
-        record_item(db, portrait_id, position, effect_id, outcome)
+        _record_candidate(db, config, context, position, candidate)
 
     if has_valid_candidate:
         return
@@ -632,6 +560,94 @@ def record_candidates(db, reading, result, config):  # noqa: C901, PLR0915 - aci
         },
     )
     record_item(db, portrait_id, -1, effect_id)
+
+
+def _record_candidate(db, config, context, position, candidate):
+    kind = candidate['type']
+    target = candidate['target']
+    direct = kind in PROPOSAL_TYPES
+    repository = candidate.get('repository')
+    repository = context.source if repository is None else repository.casefold()
+    effect_id = None
+    outcome = None
+    proposal = candidate['proposal']
+    eligible = repository in config.repository_names
+    if direct:
+        repository = context.source
+        outcome = 'pending'
+        if kind == 'lesson':
+            parts = current_subjects(db, (context.source,)) if len(proposal) <= 500 else ()
+            subject = next((part for part in parts if part['slug'] == target), None)
+            eligible = subject is not None
+        else:
+            eligible = target in changes.CONFIG_FIELDS
+            if eligible:
+                value = changes.CONFIG_FIELDS[target](config)
+                try:
+                    proposed = config_cli.scalar_value(target, proposal, config_cli.SCALAR_TYPES[target])
+                except SuperagentError:
+                    proposed = proposal
+                else:
+                    eligible = proposed != value
+        if not eligible:
+            outcome = 'skipped'
+    if eligible and kind == 'eval_case' and context.reading_type == 'portrait':
+        line = eval_case_line(db, context.clues.get(target), proposal)
+        eligible = line is not None
+        if eligible:
+            proposal = f'Acrescente esta linha a `{EVAL_CASES}`:\n\n```json\n{line}\n```'
+    router_warning = ''
+    if (kind == 'config' and target == 'router.model') or (
+        kind in ('rule', 'fix') and target == 'superagent/router_agent.py'
+    ):
+        router_warning = ROUTER_WARNING + '\n\n'
+    if eligible:
+        title = candidate['title']
+        evidence = candidate['evidence']
+        measure = candidate['measure']
+        if kind == 'lesson':
+            title = f'Lição proposta: {title}'
+            body = (
+                '## O que é\n\nUma lição para a memória do time. Nenhum código muda.\n\n'
+                f'## Onde entra\n\n"{subject["title"]}" (`{target}`)\n\n'
+                f'## Texto que será gravado\n\n{proposal}\n\n'
+                f'## Por que\n\n{evidence}\n\n'
+                f'## Medida que deve mudar\n\n{measure}\n\n'
+                '## O que acontece\n\n'
+                'Se uma pessoa autorizada comentar `/aprovar`, o núcleo grava o texto no assunto e fecha esta issue. '
+                'Se a issue for fechada sem isso, nada é gravado.\n\n'
+                f'{context.origin}'
+            )
+        elif kind == 'config':
+            title = f'Configuração proposta: {title}'
+            body = (
+                '## O que é\n\nUma troca de valor na configuração do núcleo. Nenhum código muda.\n\n'
+                f'## O que muda\n\nChave: `{target}`  \n'
+                f'Valor atual: {json.dumps(value, ensure_ascii=False)}  \n'
+                f'Valor proposto: {json.dumps(proposed, ensure_ascii=False)}\n\n'
+                f'## Por que\n\n{evidence}\n\n'
+                f'## Medida que deve mudar\n\n{measure}\n\n'
+                f'{router_warning}## O que acontece\n\n'
+                'Se uma pessoa autorizada comentar `/aprovar`, o núcleo grava o valor, e ele passa a valer '
+                'no ciclo seguinte, para todos os repositórios desta instalação. '
+                'Se a issue for fechada sem isso, nada muda.\n\n'
+                f'{context.origin}'
+            )
+        else:
+            body = (
+                f'## O que se repete\n\n{evidence}\n\n'
+                f'## Mudança proposta\n\nAlvo: {target}\n\n{proposal}\n\n'
+                f'## Medida\n\n{measure}\n\n'
+                f'{router_warning}{context.origin} Fechar o PR sem merge recusa a proposta.'
+            )
+        effect_id = publication.enqueue(
+            db,
+            None,
+            'issue',
+            f'portrait:{context.portrait_id}:{position}',
+            {'repository': repository, 'title': title, 'body': body},
+        )
+    record_item(db, context.portrait_id, position, effect_id, outcome)
 
 
 def record_item(db, portrait_id, position, effect_id, outcome=None):
@@ -756,7 +772,7 @@ def apply_lesson(db, candidate, repository, author, issue_url, now):
     return f"Lição gravada em `{slug}`.\n\n{lesson['text']}"
 
 
-def process_approvals(db, api, failures):  # noqa: PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def process_approvals(db, api, failures):
     config = api.config
     repository = config.repository.casefold()
     authors = {author.casefold() for author in config.allowed_authors} - {config.agent_login.casefold()}
@@ -802,30 +818,7 @@ def process_approvals(db, api, failures):  # noqa: PLR0915 - acima do limite ant
                     closed_at = now
                 refuse_proposal(db, row['conversation_url'], (closed_at if closed_at.tzinfo else now).isoformat())
                 continue
-            candidate = json.loads(row['candidate'])
-            target = candidate['target']
-            db.execute('SAVEPOINT proposal_application')
-            try:
-                if candidate['type'] == 'lesson':
-                    body = apply_lesson(db, candidate, repository, row['author'], receipt['html_url'], now)
-                else:
-                    if target not in changes.CONFIG_FIELDS or config.path is None:
-                        raise SuperagentError('Configuração indisponível para esta proposta.')
-                    edits, _ = config_cli.set_values(config.path, [(target, candidate['proposal'])])
-                    value = json.dumps(edits[target][1], ensure_ascii=False)
-                    body = f'Valor gravado para `{target}`: {value}.'
-                outcome = 'applied'
-            except (SuperagentError, OSError, sqlite3.Error) as error:
-                db.execute('ROLLBACK TO proposal_application')
-                if isinstance(error, SuperagentError):
-                    reason = str(error)
-                elif isinstance(error, OSError):
-                    reason = 'Falha ao gravar o arquivo de configuração.'
-                else:
-                    reason = 'Falha ao gravar a lição no banco.'
-                body = f'Falha ao aplicar a proposta. {reason}'
-                outcome = 'failed'
-            db.execute('RELEASE proposal_application')
+            outcome, body = _apply_approval(db, config, repository, row, receipt, now)
             db.execute(
                 'UPDATE portrait_proposals SET outcome = ? WHERE portrait_id = ? AND position = ?',
                 (outcome, *item),
@@ -835,6 +828,34 @@ def process_approvals(db, api, failures):  # noqa: PLR0915 - acima do limite ant
             comment = publication.enqueue(db, None, 'comment', key, destination | {'body': body})
             if outcome == 'applied':
                 publication.enqueue(db, None, 'close_issue', key + ':close', destination, comment)
+
+
+def _apply_approval(db, config, repository, row, receipt, now):
+    candidate = json.loads(row['candidate'])
+    target = candidate['target']
+    db.execute('SAVEPOINT proposal_application')
+    try:
+        if candidate['type'] == 'lesson':
+            body = apply_lesson(db, candidate, repository, row['author'], receipt['html_url'], now)
+        else:
+            if target not in changes.CONFIG_FIELDS or config.path is None:
+                raise SuperagentError('Configuração indisponível para esta proposta.')
+            edits, _ = config_cli.set_values(config.path, [(target, candidate['proposal'])])
+            value = json.dumps(edits[target][1], ensure_ascii=False)
+            body = f'Valor gravado para `{target}`: {value}.'
+        outcome = 'applied'
+    except (SuperagentError, OSError, sqlite3.Error) as error:
+        db.execute('ROLLBACK TO proposal_application')
+        if isinstance(error, SuperagentError):
+            reason = str(error)
+        elif isinstance(error, OSError):
+            reason = 'Falha ao gravar o arquivo de configuração.'
+        else:
+            reason = 'Falha ao gravar a lição no banco.'
+        body = f'Falha ao aplicar a proposta. {reason}'
+        outcome = 'failed'
+    db.execute('RELEASE proposal_application')
+    return outcome, body
 
 
 def collect_refusals(db, api, failures):
