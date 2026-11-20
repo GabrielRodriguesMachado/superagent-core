@@ -9,13 +9,13 @@ from uuid import uuid4
 
 from .config import Config, SuperagentError
 from .conversation import route_messages
-from .fast_path import visible_text
 from .github import PublicationAPI, RateLimited
 from .memory import repository_notes, route_memory
 from .recall import RepositoryObjects
 from .store import connect
-from .usage import AgentResult, InvalidRouterOutput, agent_result
-from .worker_summary import daily_calls, route_summaries
+from .text import visible_text
+from .usage import AgentResult, InvalidRouterOutput, agent_result, daily_calls
+from .worker_summary import route_summaries
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000

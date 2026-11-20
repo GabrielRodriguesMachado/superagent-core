@@ -6,6 +6,7 @@ from . import bb, watchdog
 from .config import Config, SuperagentError
 from .publication import enqueue, plan_comment
 from .store import connect
+from .text import redact
 
 
 def record_approval(db, plan, state: str, *, receipt=None, error=None):
@@ -288,7 +289,7 @@ def _sync_task(db, task, failures, clock):
                         detail = event["data"].get("message")
                     parts = [value for value in (event["data"].get("code"), detail) if isinstance(value, str) and value]
                     error = f"Thread em erro: {': '.join(parts)}" if parts else "Thread em erro."
-            thread_error = {"error": watchdog.redact(error), "started": started}
+            thread_error = {"error": redact(error), "started": started}
             failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": error})
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -330,7 +331,7 @@ def _sync_task(db, task, failures, clock):
             db,
             task["id"],
             "pending_command",
-            {"command": watchdog.redact(command)} if command else None,
+            {"command": redact(command)} if command else None,
             clock(),
         )
         db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?", (command, task["id"]))

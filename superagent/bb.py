@@ -7,6 +7,8 @@ from contextvars import ContextVar
 from .config import BBConfig, SuperagentError
 
 CALL_TIMEOUT = 30
+WORKER_REQUEST_LIMIT = 64000
+WORKER_CUT = "\n[texto cortado pelo limite do worker]"
 _call_observer = ContextVar('bb_call_observer', default=None)
 
 

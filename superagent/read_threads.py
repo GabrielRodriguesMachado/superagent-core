@@ -9,16 +9,12 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import bb, changes, investigation, notes, portrait, publication, watchdog
+from . import bb, changes, investigation, notes, portrait, publication
+from .bb import WORKER_REQUEST_LIMIT
 from .config import BBConfig, SuperagentError
-from .recall import (
-    CUT_MARKER,
-    MEMORY_READ_RULE,
-    WORKER_REQUEST_LIMIT,
-    bounded_text,
-    worker_memory_index,
-    worker_request,
-)
+from .recall import MEMORY_READ_RULE, worker_memory_index
+from .task_request import worker_request
+from .text import CUT_MARKER, bounded_text, redact
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.
@@ -496,7 +492,7 @@ def dispatch(db, config, api, clock, failures, *, accept, record_failure):
                 {
                     'task_id': reading['task_id'],
                     'thread_id': reading['thread_id'],
-                    'error': watchdog.redact(str(failure)),
+                    'error': redact(str(failure)),
                 }
             )
 

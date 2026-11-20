@@ -9,13 +9,14 @@ from math import isfinite
 from uuid import uuid4
 
 from . import changes, config_cli, publication
+from .bb import WORKER_REQUEST_LIMIT
 from .config import SuperagentError
-from .fast_path import visible_text
 from .github import PublicationAPI, issue_state, normalize
 from .metrics import repository_metrics, utc_datetime
-from .recall import WORKER_REQUEST_LIMIT, current_subjects
+from .recall import current_subjects
 from .route import ACTIONS
 from .store import save_event
+from .text import visible_text
 
 CANDIDATE_TYPES = ('rule', 'fix', 'lesson', 'config', 'eval_case')
 ISSUE_TYPES = ('rule', 'fix', 'eval_case')

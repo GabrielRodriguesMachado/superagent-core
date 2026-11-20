@@ -13,7 +13,7 @@ from helpers import CYCLE, TOKEN, URL, decision, drop_worker_columns, other_issu
 
 from superagent import store
 from superagent.route import route
-from superagent.worker_summary import daily_calls
+from superagent.usage import daily_calls
 
 NOTICE = (
     'A triagem deste pedido falhou 3 vezes seguidas. '

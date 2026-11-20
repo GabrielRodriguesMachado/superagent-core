@@ -1,42 +1,8 @@
 import re
 from datetime import datetime
-from html.parser import HTMLParser
-
-from markdown_it import MarkdownIt
 
 from .config import Config
-
-
-class VisibleText(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.hidden = []
-        self.parts = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag in {"code", "pre", "blockquote", "script", "style"}:
-            self.hidden.append(tag)
-        self.parts.append(" ")
-
-    def handle_endtag(self, tag):
-        if tag in self.hidden:
-            del self.hidden[len(self.hidden) - 1 - self.hidden[::-1].index(tag) :]
-        self.parts.append(" ")
-
-    def handle_data(self, data):
-        if not self.hidden:
-            self.parts.append(data)
-
-    def handle_comment(self, data):
-        self.parts.append(" ")
-
-
-def visible_text(text: str) -> str:
-    # Renderizar mantém a semântica de Markdown e HTML antes de excluir código e citações.
-    visible = VisibleText()
-    visible.feed(MarkdownIt("commonmark").render(text))
-    visible.close()
-    return "".join(visible.parts)
+from .text import visible_text
 
 
 def has_mention(text: str, login: str) -> bool:

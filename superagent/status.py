@@ -3,9 +3,9 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 
-from . import watchdog
 from .store import connect
-from .worker_summary import daily_calls
+from .text import redact
+from .usage import daily_calls
 
 
 def record_heartbeat(database, repositories, step, finished_at, outcome):
@@ -18,7 +18,7 @@ def record_heartbeat(database, repositories, step, finished_at, outcome):
                 errors.extend(item.get('error') if isinstance(item, dict) else item for item in value)
     detail = '\n'.join(error for error in errors if isinstance(error, str))
     if detail:
-        detail = watchdog.redact(detail)[:300]
+        detail = redact(detail)[:300]
     with closing(connect(database)) as db, db:
         db.executemany(
             """INSERT INTO loop_heartbeats (repository, step, finished_at, failures, consecutive_failures, error)
