@@ -107,6 +107,8 @@ O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em 
 O aviso inclui o comando de [avaliação da triagem](avaliacao.md). Em `config`, o aviso vem antes de `O que acontece`.
 Se a lista não tiver candidatos dentro do formato, o núcleo abre uma issue de relato no repositório do retrato.
 O título é `Retrato de AAAA-MM-DD a AAAA-MM-DD: nenhuma mudança proposta`, com datas em UTC. O corpo contém o resumo. O relato fica sem tarefa.
+Ao aceitar o recibo da publicação do relato, o núcleo registra um efeito `close_issue` para a mesma issue.
+Se o fechamento falhar, o relato continua publicado e o núcleo não repete a abertura. O núcleo não registra fechamento retroativo para relatos com recibo já aceito.
 
 Cada publicação usa um efeito `issue` com chave única por retrato e candidato ou relato. Após envio incerto, o despacho procura o marcador no GitHub para reconciliar o efeito.
 Ao confirmar uma issue de `rule`, `fix` ou `eval_case`, o núcleo registra o corpo como pedido de origem. O despacho cria uma tarefa com `approval = 'at_pr'`.
@@ -170,8 +172,9 @@ Para o mesmo sinal e repositório, o núcleo espera `investigation_interval_hour
 O intervalo vale para qualquer desfecho, inclusive se a investigação falhar ou a issue fechar.
 Para reservar outra investigação, o núcleo também exige pelo menos uma linha de evidência com instante posterior à última reserva do mesmo sinal e repositório.
 Se uma proposta tem tarefa, o candidato bloqueia o sinal enquanto seu desfecho é `open`. O encerramento da tarefa libera a proposta, com ou sem merge.
-Um relato ou uma proposta ainda sem tarefa bloqueia o sinal enquanto sua issue está aberta no GitHub.
-Se o estado da publicação ou da issue que precisa consultar estiver incerto, o núcleo aguarda confirmação.
+Uma proposta ainda sem tarefa bloqueia o sinal enquanto sua issue está aberta no GitHub.
+Se o estado da publicação ou da issue da proposta estiver incerto, o núcleo aguarda confirmação.
+O relato fica no histórico. A reserva independe do estado do relato e não consulta sua issue no GitHub.
 
 A thread usa o projeto BB do repositório e os parâmetros da rodada do retrato.
 O pedido traz o sinal, as evidências do banco e os desfechos das investigações anteriores desse sinal. Cada texto de evidência tem até 300 caracteres.
@@ -181,6 +184,7 @@ Cada candidato `rule`, `fix` ou `eval_case` segue o fluxo do retrato, com uma is
 O núcleo grava `skipped` para candidatos fora do formato e os omite do histórico da investigação.
 Na investigação, o alvo de `eval_case` é o arquivo `evals/triagem/cases.jsonl`.
 Se a lista não tiver candidatos dentro do formato, o núcleo publica uma issue de relato com o sinal no título. Todas as issues indicam o sinal no corpo.
+Ao aceitar o recibo do relato da investigação, o núcleo registra o fechamento pelo mesmo fluxo do retrato.
 O retrato mantém seu próprio gatilho e período. A contagem do gatilho exclui as tarefas geradas por investigações.
 
 ## Consulta
