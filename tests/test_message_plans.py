@@ -11,8 +11,9 @@ from test_plans import calls
 from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
 
-from superagent import bb, store
-from superagent.config import SuperagentError
+import superagent.common._store as store
+from superagent import bb
+from superagent.common._config import SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import approve, sync
 

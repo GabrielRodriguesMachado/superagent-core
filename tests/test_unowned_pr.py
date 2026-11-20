@@ -10,8 +10,8 @@ from conftest import BASELINE, comment, dispatch_effects, rows
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, PRFeed, completed, interaction, issue
 from test_pr_followup import PR_URL, check, inline, review
 
-from superagent import store
-from superagent.config import ReviewConfig, RouterConfig, SuperagentError
+import superagent.common._store as store
+from superagent.common._config import ReviewConfig, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch, recover
 from superagent.github import normalize
 from superagent.ingest import ingest

@@ -9,12 +9,13 @@ from conftest import comment, dispatch_effects, restore_v16_plans, rows
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 from test_run import Cycles
 
-from superagent import cli, store, watchdog
-from superagent.config import Config, SuperagentError
+import superagent.common._store as store
+from superagent import cli, watchdog
+from superagent.common._config import Config, SuperagentError
+from superagent.common._store import list_tasks
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import sync
 from superagent.publication import enqueue
-from superagent.store import list_tasks
 
 
 def at(minutes=0):
@@ -642,7 +643,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
     from helpers import MODEL
     from test_router import ask
 
-    from superagent.config import RouterConfig
+    from superagent.common._config import RouterConfig
     from superagent.plans import approve
     from superagent.route import route
 

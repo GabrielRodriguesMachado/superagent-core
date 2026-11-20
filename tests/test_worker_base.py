@@ -9,10 +9,10 @@ from conftest import comment, dispatch_effects, rows
 from helpers import CYCLE, interaction, issue
 
 from superagent import cli
+from superagent.common._store import connect
 from superagent.dispatch import create_tasks, dispatch
 from superagent.github import PublicationAPI
 from superagent.plans import sync
-from superagent.store import connect
 
 
 def test_spawn_uses_remote_default_branch(pending_task, config, fake_bb, fake_github):

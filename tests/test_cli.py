@@ -10,11 +10,11 @@ from conftest import BASELINE, comment, rows
 from helpers import CYCLE, TOKEN, issue
 
 from superagent import cli
-from superagent.config import Config, SuperagentError
+from superagent.common._config import Config, SuperagentError
+from superagent.common._store import connect, list_tasks
 from superagent.dispatch import create_tasks
 from superagent.github import PublicationAPI
 from superagent.ingest import ingest
-from superagent.store import connect, list_tasks
 
 
 def test_changes_add_records_history_for_selected_repositories_once(config_file, database, capsys):
@@ -554,7 +554,7 @@ def test_cli_deliveries_invalid_state_is_usage_error(tmp_path, capsys):
 
 
 def test_cli_deliveries_does_not_migrate_legacy_database(tmp_path, capsys):
-    from superagent import store
+    import superagent.common._store as store
 
     database = tmp_path / 'legacy.sqlite3'
     with sqlite3.connect(database) as db:

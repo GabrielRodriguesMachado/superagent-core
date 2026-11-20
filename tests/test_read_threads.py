@@ -12,8 +12,9 @@ from fake_github import Crash
 from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, interaction, issue
 from test_worker_summary import route_summary
 
-from superagent import bb, store
-from superagent.config import Config, ReviewConfig, SuperagentError
+import superagent.common._store as store
+from superagent import bb
+from superagent.common._config import Config, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import sync
 from superagent.read_threads import REVIEW_RULES

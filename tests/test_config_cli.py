@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from superagent import config_cli
+import superagent.common._config_cli as config_cli
 from superagent.cli import main
 
 

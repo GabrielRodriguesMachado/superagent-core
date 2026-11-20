@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 import pytest
 
-from superagent import store
+import superagent.common._store as store
 from superagent.webhook import WebhookServer
 
 

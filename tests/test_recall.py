@@ -7,9 +7,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 from test_router_agent import ScriptedModel, output
 
 from superagent import router_agent
+from superagent.common._store import connect
 from superagent.recall import RepositoryObjects
 from superagent.route import conversation_context
-from superagent.store import connect
 from superagent.task_search import task_documents
 
 MARKER = '\n[texto cortado pelo limite do router]'

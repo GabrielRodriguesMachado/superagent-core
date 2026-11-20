@@ -15,9 +15,11 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 
+import superagent.common._store as store
 from evals.triagem.run import validate_case
-from superagent import changes, cli, notes, portrait, store
-from superagent.config import Config, PortraitConfig, SuperagentError
+from superagent import changes, cli, notes, portrait
+from superagent.common._config import Config, PortraitConfig, SuperagentError
+from superagent.common._store import SCHEMA_VERSION, connect, save_event
 from superagent.dispatch import dispatch, retry_effect
 from superagent.github import normalize, pr_event
 from superagent.ingest import Reconciliation, ingest
@@ -26,7 +28,6 @@ from superagent.plans import sync
 from superagent.recall import RepositoryObjects, memory_document
 from superagent.route import conversation_context, requeue
 from superagent.status import record_heartbeat, status
-from superagent.store import SCHEMA_VERSION, connect, save_event
 from superagent.webhook import WebhookServer
 
 MINUTE = timedelta(minutes=1)

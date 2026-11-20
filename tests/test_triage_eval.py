@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from evals.triagem import run as evaluation
-from superagent.usage import InvalidRouterOutput
+from superagent.common._usage import InvalidRouterOutput
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / 'evals/triagem/examples.jsonl'

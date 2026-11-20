@@ -7,8 +7,7 @@ from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, interaction
 from test_plans import calls
 
 from superagent import cli
-from superagent.plans import approve, sync
-from superagent.store import (
+from superagent.common._store import (
     MIGRATION_V2,
     MIGRATION_V3,
     MIGRATION_V4,
@@ -18,6 +17,7 @@ from superagent.store import (
     connect,
     list_tasks,
 )
+from superagent.plans import approve, sync
 
 
 def file_change(identifier='file-1'):

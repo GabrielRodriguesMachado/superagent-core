@@ -10,9 +10,9 @@ import pytest
 from conftest import rows
 from helpers import CYCLE
 
+from superagent.common._store import connect
 from superagent.dispatch import dispatch
 from superagent.recall import RepositoryObjects, memory_document
-from superagent.store import connect
 from superagent.webhook import WebhookServer
 
 RECORD = {'request': 'Corrigir CI.', 'cause': '', 'change': 'Executa lint.', 'files': [], 'review': ''}

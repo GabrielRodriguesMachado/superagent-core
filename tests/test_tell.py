@@ -9,10 +9,18 @@ from conftest import comment, rows
 from helpers import interaction, issue
 
 from superagent import bb, cli
-from superagent.config import SuperagentError
+from superagent.common._config import SuperagentError
+from superagent.common._store import (
+    MIGRATION_V2,
+    MIGRATION_V3,
+    SCHEMA_V1,
+    SCHEMA_VERSION,
+    connect,
+    list_effects,
+    list_tasks,
+)
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.plans import approve, sync
-from superagent.store import MIGRATION_V2, MIGRATION_V3, SCHEMA_V1, SCHEMA_VERSION, connect, list_effects, list_tasks
 
 
 @pytest.fixture

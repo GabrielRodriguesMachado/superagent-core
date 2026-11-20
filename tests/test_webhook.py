@@ -17,7 +17,7 @@ from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, PRFeed, issue
 from test_pr_followup import actions_check, inline, review
 
 from superagent import cli, webhook
-from superagent.config import SuperagentError
+from superagent.common._config import SuperagentError
 from superagent.ingest import Reconciliation, ingest
 
 SECRET = 'webhook-secret-private'
@@ -185,8 +185,8 @@ def enqueue(database, kind='issues', delivery='delivery-1', **payload):
 
 
 def task(database, number=7, pr_number=12):
+    from superagent.common._store import connect, save_event
     from superagent.github import normalize
-    from superagent.store import connect, save_event
 
     event = normalize(
         'issue', issue(id=number, number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')
@@ -569,7 +569,7 @@ def test_delivery_wakes_run_without_lost_signal(config_file, database, monkeypat
 
 
 def test_migration_24_preserves_existing_rows(tmp_path):
-    from superagent import store
+    import superagent.common._store as store
 
     path = tmp_path / 'migration.sqlite3'
     with sqlite3.connect(path) as db:
@@ -980,7 +980,7 @@ def test_malformed_marking_delivery_does_not_block_next(config, database, kind, 
 
 @pytest.mark.parametrize('version', [25, 26])
 def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_path, version):
-    from superagent import store
+    import superagent.common._store as store
 
     path = tmp_path / f'migration-{version}.sqlite3'
     with sqlite3.connect(path) as db:

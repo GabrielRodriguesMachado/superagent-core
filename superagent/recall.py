@@ -5,8 +5,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from .common import EVENT_TEXT_LIMIT, limited, visible_text
 from .task_search import search_tasks, task_documents, task_summary
-from .text import EVENT_TEXT_LIMIT, limited, visible_text
 
 MEMORY_READ_RULE = (
     'A memória do time guarda o estado atual de cada área do sistema e o que cada tarefa antiga mudou. '

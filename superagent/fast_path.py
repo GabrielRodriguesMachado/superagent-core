@@ -1,8 +1,7 @@
 import re
 from datetime import datetime
 
-from .config import Config
-from .text import visible_text
+from .common import Config, visible_text
 
 
 def has_mention(text: str, login: str) -> bool:

@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from helpers import CYCLE, issue
 
-from superagent import backup, store
-from superagent.config import SuperagentError
+import superagent.common._backup as backup
+import superagent.common._store as store
+from superagent.common._config import SuperagentError
 from superagent.dispatch import dispatch
 
 

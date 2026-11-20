@@ -12,10 +12,18 @@ from fake_github import Crash
 from helpers import CYCLE, TOKEN, completed, interaction
 
 from superagent import bb, cli
+from superagent.common._store import (
+    MIGRATION_V2,
+    MIGRATION_V3,
+    MIGRATION_V4,
+    SCHEMA_V1,
+    SCHEMA_VERSION,
+    connect,
+    list_tasks,
+)
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.github import PublicationAPI, RateLimited
 from superagent.plans import approve, sync
-from superagent.store import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION, connect, list_tasks
 
 SHA = 'a' * 40
 

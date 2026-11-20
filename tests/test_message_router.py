@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from evals.conversa import run as evaluation
+from superagent.common._usage import AgentResult, InvalidRouterOutput
 from superagent.message_router import validate_message_decision
-from superagent.usage import AgentResult, InvalidRouterOutput
 
 EXAMPLES = Path(__file__).resolve().parents[1] / 'evals/conversa/examples.jsonl'
 

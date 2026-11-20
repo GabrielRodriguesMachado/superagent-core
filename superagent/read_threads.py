@@ -11,10 +11,9 @@ from markdown_it import MarkdownIt
 
 from . import bb, changes, investigation, notes, portrait, publication
 from .bb import WORKER_REQUEST_LIMIT
-from .config import BBConfig, SuperagentError
+from .common import CUT_MARKER, BBConfig, SuperagentError, bounded_text, redact
 from .recall import MEMORY_READ_RULE, worker_memory_index
 from .task_request import worker_request
-from .text import CUT_MARKER, bounded_text, redact
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.

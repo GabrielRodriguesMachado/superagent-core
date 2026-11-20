@@ -9,8 +9,9 @@ from conftest import comment, dispatch_effects, rows
 from helpers import PRFeed, issue, turns
 from test_watchdog import failed
 
-from superagent import cli, router_agent, store
-from superagent.config import SuperagentError
+import superagent.common._store as store
+from superagent import cli, router_agent
+from superagent.common._config import SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import sync

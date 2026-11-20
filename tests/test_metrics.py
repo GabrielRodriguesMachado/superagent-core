@@ -6,8 +6,8 @@ from dataclasses import replace
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns
 
 from superagent import bb, cli
+from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.dispatch import dispatch
-from superagent.store import SCHEMA_VERSION, connect
 
 DAY = '2026-11-18'
 

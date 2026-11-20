@@ -11,10 +11,8 @@ from test_plans import calls
 from test_publication import effects, pushes
 
 from superagent import cli
-from superagent.config import Config, SuperagentError
-from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.plans import sync
-from superagent.store import (
+from superagent.common._config import Config, SuperagentError
+from superagent.common._store import (
     MIGRATION_V2,
     MIGRATION_V3,
     MIGRATION_V4,
@@ -24,6 +22,8 @@ from superagent.store import (
     SCHEMA_VERSION,
     connect,
 )
+from superagent.dispatch import create_tells, dispatch, retry_effect
+from superagent.plans import sync
 
 
 @pytest.mark.parametrize('approval', ['before_code', 'at_pr'])

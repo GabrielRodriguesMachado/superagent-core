@@ -9,7 +9,7 @@ from test_plans import calls
 from test_pr_followup import PR_URL
 from test_publication import effects
 
-from superagent import store
+import superagent.common._store as store
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import approve, sync

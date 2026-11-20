@@ -4,10 +4,9 @@ from datetime import timedelta
 
 from . import portrait
 from .bb import WORKER_REQUEST_LIMIT
-from .config import SuperagentError
+from .common import SuperagentError, redact
 from .github import issue_state
 from .metrics import utc_datetime
-from .text import redact
 
 RULES = f'''Investigue o sinal de defeito descrito nos dados. Responda em português.
 Leia o código desta pasta de trabalho e confirme a causa antes de propor uma mudança.

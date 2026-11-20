@@ -3,7 +3,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from .config import SuperagentError
+from ._config import SuperagentError
 
 SCHEMA_VERSION = 57
 

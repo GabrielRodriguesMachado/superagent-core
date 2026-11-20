@@ -25,6 +25,10 @@ name = "Imports sem ciclos no núcleo"
 type = "acyclic_siblings"
 ancestors = ["superagent"]
 
+[[tool.importlinter.contracts]]
+name = "Módulos privados só no próprio pacote"
+type = "private_modules"
+
 [tool.ruff]
 target-version = "py312"
 line-length = 120
