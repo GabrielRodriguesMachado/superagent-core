@@ -67,7 +67,7 @@ def before_pr_task(db, event, task):
     return True
 
 
-def apply_events(db, config, events, baseline, started_at):
+def apply_events(db, config, events, baseline, started_at):  # noqa: C901 - acima do limite antes da regra; sai quando a função for dividida
     repository = config.repository.casefold()
     count = 0
     for event in events:
@@ -208,7 +208,7 @@ def mark_task_reads(db, repository, event_type, payload):
     )
 
 
-def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
+def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):  # noqa: PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     result = {"deliveries_processed": 0, "deliveries_failed": [], "inserted": 0}
     # Um snapshot limita o ciclo; entregas posteriores acordam o próximo ciclo.
     pending = db.execute(
@@ -303,7 +303,7 @@ def advance_worktree(task, head):
     return True
 
 
-def ingest(
+def ingest(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     config: Config,
     database: Path,
     *,

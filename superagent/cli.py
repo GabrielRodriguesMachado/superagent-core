@@ -97,7 +97,7 @@ def file_version(path):
     return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def run(
+def run(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     config_path: Path,
     database: Path,
     interval: int,
@@ -299,7 +299,7 @@ def path_option(variable):
     return {"type": Path, "default": default, "required": default is None}
 
 
-def main(argv=None) -> int:
+def main(argv=None) -> int:  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
     config_option = path_option("SUPERAGENT_CONFIG")

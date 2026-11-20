@@ -148,7 +148,7 @@ def pr_body(task, config):
     return '\n\n'.join(parts)
 
 
-def create_deliveries(db, api):
+def create_deliveries(db, api):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     tasks = db.execute(
         """
         SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number, conversations.channel,

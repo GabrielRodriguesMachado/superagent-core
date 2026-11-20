@@ -1460,7 +1460,7 @@ COMMIT;
 """
 
 
-def connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path) -> sqlite3.Connection:  # noqa: C901, PLR0915 - migrações em ordem; exceção permanente
     db = sqlite3.connect(path)
     try:
         db.row_factory = sqlite3.Row

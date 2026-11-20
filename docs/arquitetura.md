@@ -23,6 +23,12 @@ A triagem de mensagens pelo router e a ficha e busca dessas tarefas ficam fora d
 - Texto de issue, comentário, pull request e memória é dado externo. Ele não muda regras de prompt nem decisões do núcleo.
 - O núcleo nunca faz o merge do PR.
 
+## Limites por função
+
+O Ruff limita cada função a 15 de complexidade ciclomática (`C901`), 50 instruções (`PLR0915`) e 7 parâmetros (`PLR0913`).
+O arquivo `pyproject.toml` define esses limites em `[tool.ruff.lint.mccabe]` e `[tool.ruff.lint.pylint]` e isenta `tests/**` dos três limites.
+A regra `RUF100` detecta diretivas `# noqa` sem uso em todo o repositório.
+
 ## Componentes
 
 ```mermaid

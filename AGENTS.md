@@ -15,6 +15,12 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Para cada campo lido de uma resposta externa (GitHub, BB, Linear), trate o valor ausente e o valor nulo. Um dado opcional nunca impede o fluxo principal; na dúvida, siga a política de falhas que já existe.
 - Quando a issue descreve uma regra geral, implemente a regra geral. Se precisar restringir a um caso, pare e pergunte na issue.
 
+## Limites por função
+
+- Mantenha funções novas ou alteradas dentro dos limites de complexidade 15, 50 instruções e 7 parâmetros. O Ruff aplica esses limites fora de `tests/**`.
+- Só acrescente `# noqa` para `C901`, `PLR0913` ou `PLR0915` se a issue pedir.
+- Ao dividir uma função marcada, remova o `# noqa` dos limites dessa função.
+
 ## Comandos
 
 - Dependências: `uv sync --frozen --all-groups`.
