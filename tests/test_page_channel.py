@@ -18,7 +18,8 @@ from superagent import cli
 from superagent.adapters._github import Event
 from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._config import Config
-from superagent.dispatch._cycle import dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
 from superagent.intake._ingest import ingest
 from superagent.intake._webhook import WebhookServer
 from superagent.plans._sync import approve, sync

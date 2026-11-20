@@ -15,7 +15,8 @@ from superagent import cli
 from superagent.common._config import Config, SuperagentError
 from superagent.common._store import list_tasks
 from superagent.delivery._publication import enqueue
-from superagent.dispatch._cycle import dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
 from superagent.plans._sync import sync
 
 
