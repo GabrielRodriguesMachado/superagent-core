@@ -18,7 +18,7 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 ## Comandos
 
 - Dependências: `uv sync --frozen --all-groups`.
-- Testes: `uv run --frozen --all-groups python -m pytest -q`. A suíte roda em paralelo por padrão.
+- Testes: `uv run --frozen --all-groups python -m pytest -q`. Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, conforme o número de núcleos detectados.
 - Linter: `uv run --frozen --all-groups ruff check .`.
 - Formatação: `uv run --frozen --all-groups ruff format --check .`.
 - Os três têm de passar antes do commit.
