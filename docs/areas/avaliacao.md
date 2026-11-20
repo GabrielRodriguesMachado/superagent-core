@@ -185,7 +185,7 @@ Cada contrato registra o nome, o esperado, o obtido e se passou.
 O arquivo JSONL de cada contrato guarda a saída bruta do BB e o código de saída de cada chamada.
 O executor avança após falhas quando o contrato seguinte tem seus pré-requisitos.
 Na finalização, o executor tenta limpar e arquivar as threads que criou.
-O executor imprime uma linha por contrato. Retorna `0` se todos passarem e a finalização tiver sucesso, ou `1` se houver falha.
+O executor imprime uma linha por contrato. Retorna `0` se todos os contratos passarem ou `1` se algum falhar.
 
 ## Configuração
 

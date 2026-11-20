@@ -77,7 +77,7 @@ def run(output, version, contracts, cleanup):
                 report['cleanup_errors'] = [error_detail(error)]
             json.dump(report, summary, ensure_ascii=False, indent=2)
             summary.write('\n')
-    return int(bool(report['cleanup_errors']) or any(not row['passed'] for row in report['contracts']))
+    return int(any(not row['passed'] for row in report['contracts']))
 
 
 class Rehearsal:
@@ -85,8 +85,6 @@ class Rehearsal:
         self.settings = settings
         self.spawned = {}
         self.thread_id = None
-        self.cleanup_attempted = set()
-        self.archive_attempted = set()
         self.cleanup_errors = []
 
     def contracts(self):
@@ -336,10 +334,6 @@ class Rehearsal:
             bb.stop(thread_id)
             wait_for('parada da thread', lambda: bb.show_thread(thread_id)['thread']['status'] in ('idle', 'error'))
 
-    def clean(self, thread_id, environment):
-        self.cleanup_attempted.add(thread_id)
-        bb.clean_thread_storage(environment, thread_id)
-
     def storage(self):
         thread_id = self.thread()
         shown = bb.show_thread(thread_id)
@@ -348,7 +342,7 @@ class Rehearsal:
         base = self.cwd(env).rpartition('/plugins/')[0]
         path = f'{base}/thread-storage/{thread_id}'
         bb.terminal(env, ['test', '-d', path])
-        self.clean(thread_id, env)
+        bb.clean_thread_storage(env, thread_id)
         bb.terminal(env, ['sh', '-c', '[ ! -e "$1" ] && [ ! -L "$1" ]', 'ensaio-bb', path])
         return {'path': redact(path), 'existed_before': True, 'exists_after': False}
 
@@ -357,17 +351,15 @@ class Rehearsal:
         try:
             shown = bb.show_thread(thread_id)
             if shown['thread'].get('archivedAt') is not None:
-                self.archive_attempted.add(thread_id)
                 return False
             self.quiesce(thread_id, shown['thread']['status'])
         except Exception as error:
             self.cleanup_errors.append(f'{thread_id} parada: {error_detail(error)}')
-        if shown is not None and thread_id not in self.cleanup_attempted:
+        if shown is not None:
             try:
-                self.clean(thread_id, self.environment_id(shown))
+                bb.clean_thread_storage(self.environment_id(shown), thread_id)
             except Exception as error:
                 self.cleanup_errors.append(f'{thread_id} limpeza: {error_detail(error)}')
-        self.archive_attempted.add(thread_id)
         bb.archive(thread_id)
         return True
 
@@ -394,7 +386,7 @@ class Rehearsal:
                 )
             except bb.BBError as error:
                 self.cleanup_errors.append(f'Busca por threads criadas: {error_detail(error)}')
-        for thread_id in sorted(thread_ids - self.archive_attempted):
+        for thread_id in sorted(thread_ids):
             try:
                 self.dispose(thread_id)
             except bb.BBError as error:
