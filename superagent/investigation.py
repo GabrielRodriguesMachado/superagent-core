@@ -27,7 +27,7 @@ Dados (JSON):
 '''
 
 
-def signals(db, repository, settings, now):
+def signals(db, repository, settings, now):  # noqa: C901 - acima do limite antes da regra; sai quando a função for dividida
     for row in db.execute(
         """SELECT step, finished_at, failures, consecutive_failures, error FROM loop_heartbeats
            WHERE repository = ? AND consecutive_failures >= ? ORDER BY step""",

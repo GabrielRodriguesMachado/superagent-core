@@ -174,7 +174,7 @@ def request_review(db, config, event, task, focus):
     db.execute('INSERT INTO effect_triggers VALUES (?, ?)', (event.identity, effect_id))
 
 
-def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None):
+def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None):  # noqa: PLR0913 - acima do limite antes da regra; sai quando a função for dividida
     previous = db.execute(
         """SELECT effect_id FROM read_threads WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
            AND type = ? AND state = 'completed' ORDER BY rowid DESC LIMIT 1""",
@@ -350,7 +350,7 @@ def finish(db, reading, config, *, result=None, error=None):
         return ('failed' if error else 'completed') if changed else None
 
 
-def collect(db, reading, config, now):
+def collect(db, reading, config, now):  # noqa: C901 - acima do limite antes da regra; sai quando a função for dividida
     kind = reading['type']
     if kind not in ('review', 'notes', 'portrait', 'investigation'):
         raise SuperagentError('Tipo de thread de leitura desconhecido.')
@@ -441,7 +441,7 @@ def review_environment(thread_id, settings, previous_model):
     return None
 
 
-def dispatch(db, config, api, clock, failures):
+def dispatch(db, config, api, clock, failures):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     from .dispatch import accept, record_failure
 
     sections = {

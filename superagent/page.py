@@ -234,7 +234,7 @@ def search(db, repositories, query):
     return result
 
 
-def handle(handler):
+def handle(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     server = handler.server
     url = urlsplit(handler.path)
     path = unquote(url.path)
@@ -554,7 +554,7 @@ def write_memory_request(handler, subject):
     handler.respond_json(201, {'ok': True})
 
 
-def write(handler):
+def write(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     path = unquote(urlsplit(handler.path).path)
     thread_action = re.fullmatch(r'/api/tasks/([^/]+)/(follow|unfollow|seen)', path)
     if handler.command == 'POST' and thread_action:

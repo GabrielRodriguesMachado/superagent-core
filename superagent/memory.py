@@ -122,7 +122,7 @@ def memory_context(db, config, task):
     return context
 
 
-def route_memory(db, config, result, calls, remember, clock):
+def route_memory(db, config, result, calls, remember, clock):  # noqa: PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     if config.notes is not None:
         return
     repository = config.repository.casefold()

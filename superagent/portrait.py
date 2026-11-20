@@ -509,7 +509,7 @@ def eval_case_line(db, clue, proposal):
     return line if len(line) <= 40000 else None
 
 
-def record_candidates(db, reading, result, config):
+def record_candidates(db, reading, result, config):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     portrait_id = reading['effect_id']
     source = reading['repository']
     data = json.loads(reading['request_data'])
@@ -758,7 +758,7 @@ def apply_lesson(db, candidate, repository, author, issue_url, now):
     return f"Lição gravada em `{slug}`.\n\n{lesson['text']}"
 
 
-def process_approvals(db, api, failures):
+def process_approvals(db, api, failures):  # noqa: PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     config = api.config
     repository = config.repository.casefold()
     authors = {author.casefold() for author in config.allowed_authors} - {config.agent_login.casefold()}

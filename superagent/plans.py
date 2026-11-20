@@ -239,7 +239,7 @@ def archive_closed_threads(db, failures, clock):
     return archived
 
 
-def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
+def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     db = connect(database)
     try:
         created = 0

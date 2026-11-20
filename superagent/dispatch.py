@@ -532,7 +532,7 @@ def shrink_cards(cards):
         cards.pop()
 
 
-def worker_prompt(
+def worker_prompt(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     effect,
     permission_mode: str,
     events,
@@ -664,7 +664,7 @@ def worker_prompt(
     return rules + json.dumps(request, ensure_ascii=False)
 
 
-def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: datetime.now(UTC)) -> dict:
+def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: datetime.now(UTC)) -> dict:  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     db = connect(database)
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
