@@ -76,7 +76,7 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py` |
 | 2 | `intake/` | Recebe webhooks, ingere eventos, identifica candidatos e envia reações de recebimento. | `__init__.py`, `_fast_path.py`, `_ingest.py`, `_reactions.py`, `_webhook.py` |
 | 3 | `readings/` | Coordena as threads de leitura para revisão, notas, retrato e investigação. | `__init__.py`, `_cycle.py` |
-| 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. | `__init__.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py` |
+| 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. | `__init__.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py`, `_portrait_proposals.py`, `_portrait_query.py`, `_portrait_recording.py`, `_portrait_validation.py` |
 | 4 | `page/` | Atende à API da página do time e gerencia autenticação e sessões. | `__init__.py`, `_api.py`, `_auth.py` |
 | 5 | `plans/` | Captura planos, processa aprovações e arquiva threads encerradas. | `__init__.py`, `_sync.py` |
 | 5 | `triage/` | Processa a triagem de eventos e as decisões sobre mensagens da Conversa pessoal. | `__init__.py`, `_conversation.py`, `_message_router.py`, `_route.py` |
