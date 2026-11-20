@@ -200,7 +200,7 @@ def test_missing_origin_and_existing_payload_keep_issue(reply_task, database, fa
         # Simula um efeito preparado pela versão anterior, antes de receber o novo destino.
         from superagent.adapters._github import PublicationAPI
         from superagent.common._store import connect
-        from superagent.publication import create_deliveries
+        from superagent.delivery._publication import create_deliveries
 
         db = connect(database)
         api = PublicationAPI(db, reply_task, transport=fake_github.transport)

@@ -13,7 +13,8 @@ from conftest import rows
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER
 
 import superagent.common._store as store
-from superagent import cli, publication
+import superagent.delivery._publication as publication
+from superagent import cli
 from superagent.adapters._github import Event, PublicationAPI
 from superagent.common._config import Config
 from superagent.dispatch import dispatch, retry_effect

@@ -9,11 +9,12 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import changes, investigation, notes, portrait, publication
+from . import changes, investigation, notes, portrait
 from .adapters import WORKER_REQUEST_LIMIT, bb
 from .common import CUT_MARKER, BBConfig, SuperagentError, bounded_text, redact
+from .delivery import publication
 from .recall import MEMORY_READ_RULE, worker_memory_index
-from .task_request import worker_request
+from .tasks import worker_request
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.

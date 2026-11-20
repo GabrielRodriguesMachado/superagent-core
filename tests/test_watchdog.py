@@ -13,9 +13,9 @@ import superagent.common._store as store
 from superagent import cli, watchdog
 from superagent.common._config import Config, SuperagentError
 from superagent.common._store import list_tasks
+from superagent.delivery._publication import enqueue
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import sync
-from superagent.publication import enqueue
 
 
 def at(minutes=0):

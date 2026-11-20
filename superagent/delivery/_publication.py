@@ -3,9 +3,9 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from .adapters import RateLimited, bb, issue_state
-from .common import SuperagentError, bounded_text
-from .worker_summary import FINAL_TEXT_LIMIT
+from ..adapters import RateLimited, bb, issue_state
+from ..common import SuperagentError, bounded_text
+from ._worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue")
 

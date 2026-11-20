@@ -2,7 +2,7 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 
-from .publication import enqueue
+from .delivery import enqueue
 
 
 def code_block(text):

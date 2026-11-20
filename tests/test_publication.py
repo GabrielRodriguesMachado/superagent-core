@@ -261,7 +261,7 @@ def test_dependency_failure_blocks_following_effects(ready, database, config, fa
 
 def test_crash_after_push_reconciles_once(ready, database, config, config_file, fake_bb, fake_github):
     # Prepara a entrega sem enviar: as consultas externas permanecem simuladas neste processo.
-    from superagent.publication import create_deliveries
+    from superagent.delivery._publication import create_deliveries
 
     db = connect(database)
     create_deliveries(db, PublicationAPI(db, config, transport=fake_github.transport))

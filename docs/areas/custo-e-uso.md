@@ -129,5 +129,5 @@ Os preços vêm de `input_price_per_mtok` e `output_price_per_mtok`, na tabela `
 
 - `superagent/common/_usage.py`: soma dos tokens e comando `usage`.
 - `superagent/metrics.py`: medidas por período do comando `metrics`.
-- `superagent/route.py`, `superagent/worker_summary.py` e `superagent/memory.py`: registro dos tokens de cada chamada.
+- `superagent/route.py`, `superagent/delivery/_worker_summary.py` e `superagent/memory.py`: registro dos tokens de cada chamada.
 - `tests/test_usage.py`: testes da área.

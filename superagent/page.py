@@ -14,7 +14,7 @@ from .conversation import read_conversation
 from .notes import SUBJECT_LIMITS
 from .plans import approve_revision
 from .recall import index_item, issue_record, memory_index, subject_detail, subject_parts
-from .task_search import search_tasks, task_documents, task_items
+from .tasks import search_tasks, task_documents, task_items
 
 
 def thread_status(db, task, login, agent_login):

@@ -9,7 +9,7 @@ from .adapters import Event, linear
 from .common import agent_result, bounded_text, daily_calls, save_event
 from .message_router import validate_message_decision
 from .recall import RepositoryObjects
-from .task_search import search_tasks, task_documents, task_items
+from .tasks import search_tasks, task_documents, task_items
 
 FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
 

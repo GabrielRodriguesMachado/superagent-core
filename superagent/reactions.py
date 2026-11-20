@@ -1,9 +1,9 @@
 from contextlib import closing
 from datetime import UTC, datetime
 
-from . import publication
 from .adapters import PublicationAPI, RateLimited
 from .common import SuperagentError, connect
+from .delivery import publication
 
 
 def enqueue(db, event):
