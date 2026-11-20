@@ -173,6 +173,6 @@ def test_message_evaluation_results_and_tags(tmp_path):
 
 
 def test_issue_triage_schema_keeps_three_actions():
-    from superagent.router_agent import RESPONSE_SCHEMA
+    from superagent.router_model._agent import RESPONSE_SCHEMA
 
     assert RESPONSE_SCHEMA['properties']['action']['enum'] == ['start_task', 'ask', 'ignore']

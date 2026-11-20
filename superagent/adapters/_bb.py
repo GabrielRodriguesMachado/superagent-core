@@ -4,7 +4,7 @@ import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from .common import BBConfig, SuperagentError
+from ..common import BBConfig, SuperagentError
 
 CALL_TIMEOUT = 30
 WORKER_REQUEST_LIMIT = 64000

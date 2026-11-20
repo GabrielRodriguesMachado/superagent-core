@@ -14,9 +14,10 @@ from test_publication import SHA, effects, pushes
 from test_router_agent import ScriptedModel
 
 import superagent.common._store as store
-from superagent import cli, router_agent
+from superagent import cli
 from superagent.dispatch import dispatch
 from superagent.route import route
+from superagent.router_model import _agent as router_agent
 
 
 def route_summary(config, database, summarize, **kwargs):
@@ -248,12 +249,14 @@ def test_other_policy_keeps_delivery_without_sdk(
     original = builtins.__import__
 
     def importing(name, *args, **kwargs):
-        if name in ('router_agent', 'deepagents', 'langchain', 'langchain_anthropic'):
+        if name in ('router_model', 'deepagents', 'langchain', 'langchain_anthropic'):
             pytest.fail('Política sem router importou SDK')
         return original(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, '__import__', importing)
-    monkeypatch.setattr(router_agent, 'summarize', lambda *_: pytest.fail('Política sem router chamou modelo'))
+    monkeypatch.setattr(
+        'superagent.router_model.summarize', lambda *_: pytest.fail('Política sem router chamou modelo')
+    )
     turns(fake_bb, 'Resultado', 'Resultado seguinte')
     dispatch(config, database)
     assert route(config, database) == {'status': 'disabled'}
@@ -537,7 +540,7 @@ def test_summary_cli_failure_exit_code(router_worker, database, fake_bb, router_
     def fail(*args):
         raise TimeoutError('não imprimir')
 
-    monkeypatch.setattr(router_agent, 'summarize', fail)
+    monkeypatch.setattr('superagent.router_model.summarize', fail)
     assert cli.main(['route', '--config', str(router_file), '--database', str(database)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result['summaries_failed'][0]['error'] == 'Falha na execução do resumo: TimeoutError.'

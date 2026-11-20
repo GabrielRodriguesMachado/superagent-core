@@ -8,11 +8,12 @@ import pytest
 from conftest import comment, dispatch_effects, rows
 from helpers import issue
 
-from superagent import bb, cli
+from superagent import cli
+from superagent.adapters import _bb as bb
+from superagent.adapters._github import PublicationAPI
 from superagent.common._config import Config, SuperagentError
 from superagent.common._store import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION, connect, list_triggers
 from superagent.dispatch import dispatch, recover, retry_effect
-from superagent.github import PublicationAPI
 
 
 def summary_totals(result):

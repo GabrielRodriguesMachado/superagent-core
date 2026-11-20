@@ -48,7 +48,7 @@ def route_summaries(db, config, result, calls, summarize, clock):
                 calls += 1
                 try:
                     if summarize is None:
-                        from .router_agent import summarize as summarize_with_model  # noqa: PLC0415 - SDK opcional do router.
+                        from .router_model import summarize as summarize_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                         summarize = summarize_with_model
                     payload = json.loads(item['payload'])

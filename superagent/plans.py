@@ -2,7 +2,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import bb, watchdog
+from . import watchdog
+from .adapters import bb
 from .common import Config, SuperagentError, connect, redact
 from .publication import enqueue, plan_comment
 

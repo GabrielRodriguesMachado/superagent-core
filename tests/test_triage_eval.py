@@ -420,7 +420,7 @@ blocked = ('deepagents', 'langchain', 'langgraph', 'anthropic')
 original = builtins.__import__
 attempts = []
 def guarded(name, *args, **kwargs):
-    if name.startswith(blocked) or name == 'superagent.router_agent':
+    if name.startswith(blocked) or name == 'superagent.router_model._agent':
         attempts.append(name)
         raise AssertionError('SDK importado')
     return original(name, *args, **kwargs)
@@ -436,10 +436,10 @@ except AssertionError:
     pass
 else:
     raise AssertionError('Entrada real não importou o router')
-assert attempts == ['superagent.router_agent']
+assert attempts == ['superagent.router_model._agent']
 builtins.__import__ = original
 calls = []
-sys.modules['superagent.router_agent'] = types.SimpleNamespace(
+sys.modules['superagent.router_model._agent'] = types.SimpleNamespace(
     decide=lambda model, context: calls.append((model, context)) or {'action': 'ignore', 'reason': 'Simulado.'})
 context = {'sentinel': 1}
 assert real_decide('provider:model', context) == {'action': 'ignore', 'reason': 'Simulado.'}
@@ -507,7 +507,7 @@ def test_search_and_recall_through_evaluation(tmp_path, monkeypatch, with_object
     from langchain_core.messages import AIMessage, ToolMessage
     from test_router_agent import ScriptedModel, output
 
-    from superagent import router_agent
+    from superagent.router_model import _agent as router_agent
 
     item = case(acceptable=['start_task'])
     task = {

@@ -159,7 +159,7 @@ def route_memory(db, config, result, calls, remember, clock):
         input_tokens = output_tokens = None
         try:
             if remember is None:
-                from .router_agent import remember as remember_with_model  # noqa: PLC0415 - SDK opcional do router.
+                from .router_model import remember as remember_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                 remember = remember_with_model
             response = agent_result(remember(config.router.model, memory_context(db, config, task)))

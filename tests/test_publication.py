@@ -11,7 +11,9 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, completed, interaction
 
-from superagent import bb, cli
+from superagent import cli
+from superagent.adapters import _bb as bb
+from superagent.adapters._github import PublicationAPI, RateLimited
 from superagent.common._store import (
     MIGRATION_V2,
     MIGRATION_V3,
@@ -22,7 +24,6 @@ from superagent.common._store import (
     list_tasks,
 )
 from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.github import PublicationAPI, RateLimited
 from superagent.plans import approve, sync
 
 SHA = 'a' * 40

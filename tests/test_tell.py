@@ -8,7 +8,8 @@ import pytest
 from conftest import comment, rows
 from helpers import interaction, issue
 
-from superagent import bb, cli
+from superagent import cli
+from superagent.adapters import _bb as bb
 from superagent.common._config import SuperagentError
 from superagent.common._store import (
     MIGRATION_V2,

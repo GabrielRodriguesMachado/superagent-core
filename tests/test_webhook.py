@@ -185,8 +185,8 @@ def enqueue(database, kind='issues', delivery='delivery-1', **payload):
 
 
 def task(database, number=7, pr_number=12):
+    from superagent.adapters._github import normalize
     from superagent.common._store import connect, save_event
-    from superagent.github import normalize
 
     event = normalize(
         'issue', issue(id=number, number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')

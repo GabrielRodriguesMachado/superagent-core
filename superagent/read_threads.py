@@ -9,8 +9,8 @@ from uuid import uuid4
 
 from markdown_it import MarkdownIt
 
-from . import bb, changes, investigation, notes, portrait, publication
-from .bb import WORKER_REQUEST_LIMIT
+from . import changes, investigation, notes, portrait, publication
+from .adapters import WORKER_REQUEST_LIMIT, bb
 from .common import CUT_MARKER, BBConfig, SuperagentError, bounded_text, redact
 from .recall import MEMORY_READ_RULE, worker_memory_index
 from .task_request import worker_request

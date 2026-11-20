@@ -12,10 +12,10 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 from test_router import ask
 
-from superagent import router_agent
 from superagent.common._store import connect
 from superagent.dispatch import dispatch
 from superagent.route import conversation_context, requeue, route
+from superagent.router_model import _agent as router_agent
 
 
 class ScriptedModel(BaseChatModel):

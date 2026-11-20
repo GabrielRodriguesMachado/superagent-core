@@ -6,12 +6,11 @@ from pathlib import Path
 
 import httpx
 
-from . import bb, changes, portrait, reactions, read_threads, watchdog
-from .common import Config, SuperagentError, connect, save_event, visible_text
-from .fast_path import decide, has_mention
-from .github import (
+from . import changes, portrait, reactions, read_threads, watchdog
+from .adapters import (
     Event,
     RateLimited,
+    bb,
     fetch_events,
     fetch_is_pull_request,
     fetch_pr,
@@ -20,6 +19,8 @@ from .github import (
     identity,
     normalize_delivery,
 )
+from .common import Config, SuperagentError, connect, save_event, visible_text
+from .fast_path import decide, has_mention
 
 
 @dataclass

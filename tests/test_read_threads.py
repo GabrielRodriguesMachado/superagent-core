@@ -13,7 +13,7 @@ from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, in
 from test_worker_summary import route_summary
 
 import superagent.common._store as store
-from superagent import bb
+from superagent.adapters import _bb as bb
 from superagent.common._config import Config, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch, retry_effect
 from superagent.plans import sync
@@ -37,7 +37,7 @@ def finding(kind='bug'):
         'id': kind,
         'class': kind,
         'title': f'Título {kind}',
-        'file': 'superagent/bb.py',
+        'file': 'superagent/adapters/_bb.py',
         'line': 17,
         'evidence': f'Evidência {kind}',
         'request': f'Pedido {kind}',

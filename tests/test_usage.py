@@ -11,11 +11,12 @@ from test_router_agent import ScriptedModel, output, read_tools
 from test_triage_eval import case, execute
 
 import superagent.common._store as store
-from superagent import cli, router_agent
+from superagent import cli
 from superagent.common._config import Config, SuperagentError
 from superagent.common._usage import AgentResult, model_usage, usage
 from superagent.dispatch import dispatch
 from superagent.route import route
+from superagent.router_model import _agent as router_agent
 
 
 def tokens(message, input_tokens, output_tokens):

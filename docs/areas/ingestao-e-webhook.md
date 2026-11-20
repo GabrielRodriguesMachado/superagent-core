@@ -218,6 +218,6 @@ As saídas de sucesso são JSON.
 
 - `superagent/ingest.py`: ciclo de ingestão, processamento das entregas e leitura por tarefa.
 - `superagent/fast_path.py`: decisão por política, menção e referência inicial.
-- `superagent/github.py`: consultas à API, paginação e limite de taxa.
+- `superagent/adapters/_github.py`: consultas à API, paginação e limite de taxa.
 - `superagent/webhook.py`: receptor HTTP e gravação das entregas.
 - `tests/test_ingest.py` e `tests/test_webhook.py`: testes da área.

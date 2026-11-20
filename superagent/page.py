@@ -7,12 +7,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
-from . import linear
+from .adapters import BBError, Event, linear
 from .auth import session_login
-from .bb import BBError
 from .common import SuperagentError, connect, save_event
 from .conversation import read_conversation
-from .github import Event
 from .notes import SUBJECT_LIMITS
 from .plans import approve_revision
 from .recall import index_item, issue_record, memory_index, subject_detail, subject_parts

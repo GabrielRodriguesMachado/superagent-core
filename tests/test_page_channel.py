@@ -14,9 +14,9 @@ from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER
 
 import superagent.common._store as store
 from superagent import cli, publication
+from superagent.adapters._github import Event, PublicationAPI
 from superagent.common._config import Config
 from superagent.dispatch import dispatch, retry_effect
-from superagent.github import Event, PublicationAPI
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
 from superagent.route import route

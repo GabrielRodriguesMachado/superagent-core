@@ -6,7 +6,7 @@ from conftest import rows
 from helpers import UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 
 import superagent.common._store as store
-from superagent import bb
+from superagent.adapters import _bb as bb
 from superagent.dispatch import dispatch
 from superagent.plans import sync
 

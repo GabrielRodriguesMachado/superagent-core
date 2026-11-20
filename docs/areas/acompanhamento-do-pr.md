@@ -172,6 +172,6 @@ Uma tarefa encerrada não reabre.
 
 ## Onde está no código
 
-- `superagent/ingest.py` e `superagent/github.py`: leitura do PR, das revisões, dos check runs e dos logs; encerramento da tarefa.
+- `superagent/ingest.py` e `superagent/adapters/_github.py`: leitura do PR, das revisões, dos check runs e dos logs; encerramento da tarefa.
 - `superagent/dispatch.py`: avisos de CI e de conflito, e o limite de tentativas.
 - `tests/test_pr_followup.py`, `tests/test_branch_update.py`, `tests/test_issue_closure.py` e `tests/test_unowned_pr.py`: testes da área.

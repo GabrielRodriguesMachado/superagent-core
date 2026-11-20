@@ -18,7 +18,8 @@ from conftest import rows
 from helpers import CYCLE, UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, interaction
 
 import superagent.common._store as store
-from superagent import bb, notes, publication
+from superagent import notes, publication
+from superagent.adapters import _bb as bb
 from superagent.common._config import Config, NotesConfig, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.plans import sync

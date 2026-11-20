@@ -5,9 +5,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import linear
+from .adapters import Event, linear
 from .common import agent_result, bounded_text, daily_calls, save_event
-from .github import Event
 from .message_router import validate_message_decision
 from .recall import RepositoryObjects
 from .task_search import search_tasks, task_documents, task_items
@@ -196,7 +195,7 @@ def route_messages(db, config, result, calls, decide, clock):
                     for card in linear.cards(db, message_id=message['id'])
                 ]
             if decide is None:
-                from .router_agent import decide_message  # noqa: PLC0415 - SDK opcional do router.
+                from .router_model import decide_message  # noqa: PLC0415 - SDK opcional do router.
 
                 decide = decide_message
             response = agent_result(decide(config.router.model, context))

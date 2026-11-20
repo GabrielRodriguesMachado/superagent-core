@@ -720,7 +720,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
 def test_bb_failure_preserves_occurrence_and_other_task_advances(
     worker, config, database, run_cycle, fake_bb, fake_github, monkeypatch
 ):
-    from superagent import bb
+    from superagent.adapters import _bb as bb
 
     failed(fake_bb)
     cycle(config, database, 0)

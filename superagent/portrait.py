@@ -9,9 +9,8 @@ from math import isfinite
 from uuid import uuid4
 
 from . import changes, publication
-from .bb import WORKER_REQUEST_LIMIT
+from .adapters import WORKER_REQUEST_LIMIT, PublicationAPI, issue_state, normalize
 from .common import SuperagentError, config_cli, save_event, visible_text
-from .github import PublicationAPI, issue_state, normalize
 from .metrics import repository_metrics, utc_datetime
 from .recall import current_subjects
 from .route import ACTIONS
@@ -597,7 +596,7 @@ def _record_candidate(db, config, context, position, candidate):
             proposal = f'Acrescente esta linha a `{EVAL_CASES}`:\n\n```json\n{line}\n```'
     router_warning = ''
     if (kind == 'config' and target == 'router.model') or (
-        kind in ('rule', 'fix') and target == 'superagent/router_agent.py'
+        kind in ('rule', 'fix') and target == 'superagent/router_model/_agent.py'
     ):
         router_warning = ROUTER_WARNING + '\n\n'
     if eligible:

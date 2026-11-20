@@ -10,7 +10,7 @@ O núcleo valida a escolha e executa em código: o modelo não escolhe máquina,
 
 ### Decisão de mensagens soltas
 
-`router_agent.decide_message(model_name, context)` decide o destino de uma mensagem sem tarefa vinculada.
+`superagent.router_model.decide_message(model_name, context)` decide o destino de uma mensagem sem tarefa vinculada.
 Essa função tem prompt e esquema próprios. `route` chama a função e executa somente a decisão validada.
 A triagem das issues continua usando `decide`, com `start_task`, `ask` e `ignore`.
 
@@ -409,7 +409,7 @@ A marca serve de pista no retrato. Para voltar a analisar eventos, use [`requeue
 
 - `superagent/conversation.py`: contexto pessoal, histórico, execução das seis ações e leitura dos resultados.
 - `superagent/route.py`: ciclo de triagem, limites, validação da decisão, espera depois de falhas e `requeue`.
-- `superagent/router_agent.py`: prompt, ferramentas de leitura e formato da decisão.
+- `superagent/router_model/_agent.py`: prompt, ferramentas de leitura e formato da decisão.
 - `superagent/recall.py`: leitura de objetos por ID e índice de memória.
 - `superagent/task_search.py`: documentos e busca de tarefas.
 - `tests/test_router.py`, `tests/test_router_agent.py`, `tests/test_recall.py` e `tests/test_task_search.py`: testes da área.

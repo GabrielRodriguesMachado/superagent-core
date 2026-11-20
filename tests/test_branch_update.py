@@ -9,7 +9,7 @@ from conftest import rows
 from helpers import BASE, CYCLE, DELIVERED, UPDATED, completed
 from test_pr_followup import actions_check, add_second_task, review
 
-from superagent import bb
+from superagent.adapters import _bb as bb
 from superagent.dispatch import dispatch
 from superagent.ingest import Reconciliation, ingest
 

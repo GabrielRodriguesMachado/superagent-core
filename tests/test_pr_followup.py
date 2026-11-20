@@ -864,7 +864,7 @@ def test_failure_before_rate_limit_still_reports_task(
 
 
 def test_closure_before_pending_claim_blocks_send(delivered, database, poll, feed, fake_bb, run_cycle, monkeypatch):
-    from superagent import bb
+    from superagent.adapters import _bb as bb
 
     first, second = add_second_task(delivered, database, run_cycle, fake_bb)
     feed.comments = [

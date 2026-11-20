@@ -13,13 +13,14 @@ from test_pr_followup import inline, pr_comment, review
 from test_router_agent import ScriptedModel, output
 
 import superagent.common._store as store
-from superagent import cli, router_agent
+from superagent import cli
 from superagent.common._config import NotesConfig, SuperagentError
 from superagent.common._usage import InvalidMemoryOutput, daily_calls
 from superagent.dispatch import dispatch, recover
 from superagent.ingest import ingest
 from superagent.memory import forget, list_notes
 from superagent.route import conversation_context, route
+from superagent.router_model import _agent as router_agent
 
 
 def memory_route(config, database, remember=lambda *_: [], **kwargs):
@@ -501,7 +502,7 @@ def test_other_policy_no_call_import_or_notes(router_worker, database, monkeypat
     original = builtins.__import__
 
     def importing(name, *args, **kwargs):
-        if name in ('router_agent', 'deepagents', 'langchain', 'langchain_anthropic'):
+        if name in ('router_model', 'deepagents', 'langchain', 'langchain_anthropic'):
             pytest.fail('SDK importado')
         return original(name, *args, **kwargs)
 
