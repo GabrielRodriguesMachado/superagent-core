@@ -8,8 +8,8 @@ from time import monotonic, sleep
 from uuid import uuid4
 
 from superagent import bb
-from superagent.config import BBConfig
-from superagent.text import redact
+from superagent.common._config import BBConfig
+from superagent.common._text import redact
 
 TURN_TIMEOUT = 120
 

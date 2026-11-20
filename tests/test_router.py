@@ -13,12 +13,13 @@ from helpers import CYCLE, MODEL, UNRECORDED_TOKENS, UNRECORDED_WORKER, URL, PRF
 from test_pr_followup import PR_URL
 from test_run import Cycles
 
-from superagent import cli, store
-from superagent.config import Config, SuperagentError
+import superagent.common._store as store
+from superagent import cli
+from superagent.common._config import Config, SuperagentError
+from superagent.common._usage import InvalidRouterOutput
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.route import conversation_context, route, validate_decision
-from superagent.usage import InvalidRouterOutput
 
 
 def test_open_tasks_origin_visibility_scope_and_order(router_config, database, run_cycle):
@@ -739,7 +740,7 @@ def test_other_policies_never_import_or_call_sdk():
 import builtins
 from dataclasses import replace
 from pathlib import Path
-from superagent.config import Config, BBConfig, RouterConfig
+from superagent.common._config import Config, BBConfig, RouterConfig
 from superagent.route import route
 original = builtins.__import__
 attempts = []

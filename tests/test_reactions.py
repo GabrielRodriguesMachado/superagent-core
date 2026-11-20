@@ -9,8 +9,9 @@ from conftest import BASELINE, comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, issue, other_issue
 
-from superagent import cli, reactions, store
-from superagent.config import ReviewConfig
+import superagent.common._store as store
+from superagent import cli, reactions
+from superagent.common._config import ReviewConfig
 from superagent.github import normalize
 from superagent.ingest import ingest
 

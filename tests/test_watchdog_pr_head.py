@@ -9,7 +9,8 @@ from helpers import CYCLE, DELIVERED, UNRECORDED_TOKENS, UPDATED, completed, dro
 from test_branch_update import poll
 from test_pr_followup import add_second_task
 
-from superagent import store, watchdog
+import superagent.common._store as store
+from superagent import watchdog
 from superagent.dispatch import dispatch
 from superagent.ingest import Reconciliation
 

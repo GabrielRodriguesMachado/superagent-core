@@ -13,7 +13,8 @@ from langchain_core.messages import AIMessage
 from test_publication import SHA, effects, pushes
 from test_router_agent import ScriptedModel
 
-from superagent import cli, router_agent, store
+import superagent.common._store as store
+from superagent import cli, router_agent
 from superagent.dispatch import dispatch
 from superagent.route import route
 

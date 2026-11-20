@@ -11,8 +11,8 @@ from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interacti
 from test_message_plans import finish
 from test_watchdog import at, failed, warnings
 
-from superagent import store
-from superagent.config import Config, SuperagentError
+import superagent.common._store as store
+from superagent.common._config import Config, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.plans import approve, sync
 from superagent.publication import enqueue

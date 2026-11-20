@@ -17,8 +17,9 @@ import pytest
 from conftest import rows
 from helpers import CYCLE, UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, interaction
 
-from superagent import bb, notes, publication, store
-from superagent.config import Config, NotesConfig, ReviewConfig, SuperagentError
+import superagent.common._store as store
+from superagent import bb, notes, publication
+from superagent.common._config import Config, NotesConfig, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.plans import sync
 from superagent.recall import current_subjects

@@ -4,9 +4,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from . import bb
-from .config import SuperagentError
+from .common import SuperagentError, bounded_text
 from .github import RateLimited, issue_state
-from .text import bounded_text
 from .worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue")

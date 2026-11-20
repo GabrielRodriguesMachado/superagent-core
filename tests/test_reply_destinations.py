@@ -198,9 +198,9 @@ def test_missing_origin_and_existing_payload_keep_issue(reply_task, database, fa
     fake_bb.configure(commit='b' * 40)
     if legacy:
         # Simula um efeito preparado pela versão anterior, antes de receber o novo destino.
+        from superagent.common._store import connect
         from superagent.github import PublicationAPI
         from superagent.publication import create_deliveries
-        from superagent.store import connect
 
         db = connect(database)
         api = PublicationAPI(db, reply_task, transport=fake_github.transport)

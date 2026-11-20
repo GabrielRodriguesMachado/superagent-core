@@ -70,9 +70,9 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 | Arquivo em `superagent/` | Responsabilidade |
 | --- | --- |
 | `cli.py` | Comandos, laço `run` e parada por sinal. |
-| `config.py` | Leitura e validação do TOML. |
-| `store.py` | Esquema, migrações e acesso ao banco. |
-| `backup.py` | Cópias agendadas do banco. |
+| `common/_config.py` | Leitura e validação do TOML. |
+| `common/_store.py` | Esquema, migrações e acesso ao banco. |
+| `common/_backup.py` | Cópias agendadas do banco. |
 | `ingest.py` | Ciclo de ingestão, entregas de webhook e leitura do PR de cada tarefa. |
 | `fast_path.py` | Decisão por política, autor, menção e referência inicial. |
 | `github.py` | Chamadas à API do GitHub. |
@@ -90,7 +90,7 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 | `worker_summary.py` | Resumo do turno do worker. |
 | `read_threads.py` | Threads de leitura: revisão automática e rodada de notas. |
 | `watchdog.py` | Vigia de tarefas paradas. |
-| `usage.py` | Tokens e custo estimado. |
+| `common/_usage.py` | Tokens e custo estimado. |
 
 ## Documentos por área
 

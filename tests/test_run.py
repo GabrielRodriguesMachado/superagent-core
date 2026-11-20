@@ -15,7 +15,9 @@ from conftest import rows
 from helpers import CYCLE, TOKEN, completed, issue
 from test_publication import pushes
 
-from superagent import backup, cli, store
+import superagent.common._backup as backup
+import superagent.common._store as store
+from superagent import cli
 from superagent.ingest import ingest
 
 

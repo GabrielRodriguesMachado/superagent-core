@@ -3,9 +3,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 
-from .store import connect
-from .text import redact
-from .usage import daily_calls
+from .common import connect, daily_calls, redact
 
 
 def record_heartbeat(database, repositories, step, finished_at, outcome):

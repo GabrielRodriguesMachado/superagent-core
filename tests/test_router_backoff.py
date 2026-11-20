@@ -11,9 +11,9 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, URL, decision, drop_worker_columns, other_issue
 
-from superagent import store
+import superagent.common._store as store
+from superagent.common._usage import daily_calls
 from superagent.route import route
-from superagent.usage import daily_calls
 
 NOTICE = (
     'A triagem deste pedido falhou 3 vezes seguidas. '
@@ -123,7 +123,7 @@ import json
 from pathlib import Path
 import sys
 import httpx
-from superagent.config import Config
+from superagent.common._config import Config
 from superagent.route import route
 
 def forbidden(*_):

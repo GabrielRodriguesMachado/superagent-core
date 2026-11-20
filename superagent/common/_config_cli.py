@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 
 import tomli_w
 
-from .config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, Config, SuperagentError, read_toml
+from ._config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, Config, SuperagentError, read_toml
 
 BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
 

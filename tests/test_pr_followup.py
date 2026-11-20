@@ -10,8 +10,9 @@ from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, complete
 from test_autonomy import next_completed
 from test_publication import effects, pushes
 
-from superagent import cli, store
-from superagent.config import Config, SuperagentError
+import superagent.common._store as store
+from superagent import cli
+from superagent.common._config import Config, SuperagentError
 from superagent.dispatch import create_tells, dispatch, retry_effect
 from superagent.ingest import ingest
 from superagent.plans import approve, sync

@@ -11,9 +11,10 @@ from langchain_core.outputs import ChatGenerationChunk
 from test_router_agent import ScriptedModel, read_tools
 from test_usage import tokens
 
-from superagent import cli, router_agent, store
+import superagent.common._store as store
+from superagent import cli, router_agent
+from superagent.common._usage import AgentResult, usage
 from superagent.route import route
-from superagent.usage import AgentResult, usage
 
 
 @pytest.mark.parametrize(

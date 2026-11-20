@@ -16,11 +16,12 @@ from fake_github import Crash
 from helpers import CYCLE, TOKEN, URL, decision, other_issue
 from test_router import ask
 
-from superagent import cli, store
-from superagent.config import SuperagentError
+import superagent.common._store as store
+from superagent import cli
+from superagent.common._config import SuperagentError
+from superagent.common._usage import InvalidRouterOutput
 from superagent.dispatch import dispatch
 from superagent.route import requeue, route
-from superagent.usage import InvalidRouterOutput
 
 NOTICE = 'Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @robot.'
 

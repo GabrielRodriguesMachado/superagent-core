@@ -5,7 +5,7 @@ import pytest
 from conftest import comment, rows
 from helpers import issue
 
-from superagent.config import RouterConfig
+from superagent.common._config import RouterConfig
 from superagent.dispatch import dispatch, recover
 
 

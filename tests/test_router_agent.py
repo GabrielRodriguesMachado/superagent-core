@@ -13,9 +13,9 @@ from pydantic import Field
 from test_router import ask
 
 from superagent import router_agent
+from superagent.common._store import connect
 from superagent.dispatch import dispatch
 from superagent.route import conversation_context, requeue, route
-from superagent.store import connect
 
 
 class ScriptedModel(BaseChatModel):

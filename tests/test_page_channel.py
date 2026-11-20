@@ -12,8 +12,9 @@ import pytest
 from conftest import rows
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER
 
-from superagent import cli, publication, store
-from superagent.config import Config
+import superagent.common._store as store
+from superagent import cli, publication
+from superagent.common._config import Config
 from superagent.dispatch import dispatch, retry_effect
 from superagent.github import Event, PublicationAPI
 from superagent.ingest import ingest

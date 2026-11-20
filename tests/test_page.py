@@ -14,15 +14,16 @@ from conftest import comment, rows
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, issue
 from test_message_plans import finish
 
-from superagent import cli, store
-from superagent.config import NotesConfig
+import superagent.common._store as store
+from superagent import cli
+from superagent.common._config import NotesConfig
+from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.dispatch import dispatch, related_tasks
 from superagent.github import Event as PageEvent
 from superagent.plans import sync
 from superagent.publication import enqueue, plan_comment
 from superagent.recall import RepositoryObjects
 from superagent.route import route
-from superagent.store import SCHEMA_VERSION, connect
 from superagent.webhook import WebhookServer
 
 PATHS = (

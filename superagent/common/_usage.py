@@ -1,7 +1,7 @@
 import sqlite3
 from dataclasses import dataclass
 
-from .config import SuperagentError
+from ._config import SuperagentError
 
 
 @dataclass(frozen=True)

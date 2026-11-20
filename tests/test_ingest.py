@@ -9,10 +9,10 @@ import pytest
 from conftest import BASELINE, comment, rows
 from helpers import CYCLE, TOKEN, issue
 
-from superagent.config import SuperagentError
+from superagent.common._config import SuperagentError
+from superagent.common._store import SCHEMA_VERSION, list_triggers
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.store import SCHEMA_VERSION, list_triggers
 
 
 def test_new_issue_is_candidate_and_request_contract(run_cycle, database):

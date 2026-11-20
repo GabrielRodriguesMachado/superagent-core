@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 
 from . import bb, changes, portrait, reactions, read_threads, watchdog
-from .config import Config, SuperagentError
+from .common import Config, SuperagentError, connect, save_event, visible_text
 from .fast_path import decide, has_mention
 from .github import (
     Event,
@@ -20,8 +20,6 @@ from .github import (
     identity,
     normalize_delivery,
 )
-from .store import connect, save_event
-from .text import visible_text
 
 
 @dataclass
