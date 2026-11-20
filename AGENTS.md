@@ -17,8 +17,8 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 
 ## Limites por função
 
-- Mantenha funções novas ou alteradas dentro dos limites de complexidade 15, 50 instruções e 7 parâmetros. O Ruff aplica esses limites fora de `tests/**`.
-- Só acrescente `# noqa` para `C901`, `PLR0913` ou `PLR0915` se a issue pedir.
+- Mantenha funções novas ou alteradas dentro dos limites de complexidade 15, 50 instruções e 7 parâmetros posicionais. O Ruff aplica esses limites fora de `tests/**`.
+- Só acrescente `# noqa` para `C901`, `PLR0917` ou `PLR0915` se a issue pedir.
 - Ao dividir uma função marcada, remova o `# noqa` dos limites dessa função.
 
 ## Comandos
