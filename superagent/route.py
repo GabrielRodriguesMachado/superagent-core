@@ -179,7 +179,7 @@ def require_router_dependencies():
         raise SuperagentError("Dependências do grupo router ausentes; instale com uv sync --group router.") from None
 
 
-def route(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def route(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     config: Config,
     database: Path,
     *,

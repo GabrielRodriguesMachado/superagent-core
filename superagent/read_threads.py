@@ -180,7 +180,7 @@ def request_review(db, config, event, task, focus):
     db.execute('INSERT INTO effect_triggers VALUES (?, ?)', (event.identity, effect_id))
 
 
-def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None):  # noqa: PLR0913 - acima do limite antes da regra; sai quando a função for dividida
+def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None):
     previous = db.execute(
         """SELECT effect_id FROM read_threads WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
            AND type = ? AND state = 'completed' ORDER BY rowid DESC LIMIT 1""",

@@ -507,7 +507,7 @@ def shrink_cards(cards):
         cards.pop()
 
 
-def worker_prompt(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def worker_prompt(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     effect,
     permission_mode: str,
     events,

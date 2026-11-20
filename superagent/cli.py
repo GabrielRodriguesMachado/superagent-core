@@ -97,7 +97,7 @@ def file_version(path):
     return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def run(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def run(  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     config_path: Path,
     database: Path,
     interval: int,
