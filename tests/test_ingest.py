@@ -10,7 +10,8 @@ from conftest import BASELINE, comment, rows
 from helpers import CYCLE, TOKEN, issue
 
 from superagent.common._config import SuperagentError
-from superagent.common._store import SCHEMA_VERSION, list_triggers
+from superagent.common._schema import SCHEMA_VERSION
+from superagent.common._store import list_triggers
 from superagent.dispatch._cycle import dispatch
 from superagent.intake._ingest import ingest
 

@@ -86,7 +86,7 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | 7 | `tasks/` | Monta pedidos ao worker e fornece busca e resumos de tarefas. | `__init__.py`, `_request.py`, `_search.py` |
 | 8 | `adapters/` | Integra o núcleo com BB, GitHub e Linear. | `__init__.py`, `_bb.py`, `_github.py`, `_github_publication.py`, `_linear.py` |
 | 8 | `router_model/` | Define prompts, ferramentas e chamadas ao modelo do router. | `__init__.py`, `_agent.py` |
-| 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_store.py`, `_text.py`, `_usage.py` |
+| 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_schema.py`, `_store.py`, `_text.py`, `_usage.py` |
 
 ## Documentos por área
 

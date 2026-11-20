@@ -11,6 +11,7 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, URL, decision, drop_worker_columns, other_issue
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.common._usage import daily_calls
 from superagent.triage._route import route
@@ -258,7 +259,7 @@ def test_v24_migration_preserves_populated_tables_and_failure_history(usage_data
     for _ in range(2):
         db = store.connect(database)
         try:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+            assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == set(
                 tables

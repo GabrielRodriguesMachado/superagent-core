@@ -17,6 +17,7 @@ import pytest
 from conftest import rows
 from helpers import CYCLE, UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, interaction
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.delivery._publication as publication
 import superagent.memory._notes as notes
@@ -473,9 +474,9 @@ def test_late_receipt_after_failed_round_is_stopped_and_archived(ready, config, 
 def test_v32_migration_preserves_existing_data_and_constraints(tmp_path, config):
     path = tmp_path / 'v31.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 32):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 1, 0)")
         db.execute("""INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
                       VALUES ('issue', 'issue', 1, 'url', 'alice', 'Título', 'Pedido', '2026-01-01', 'candidate')""")
@@ -508,7 +509,7 @@ def test_v32_migration_preserves_existing_data_and_constraints(tmp_path, config)
         columns = {table: ', '.join(row[1] for row in db.execute(f'PRAGMA table_info({table})')) for table in tables}
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == values
@@ -594,9 +595,9 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
     fake_github.database = path
     with sqlite3.connect(path) as db:
         db.row_factory = sqlite3.Row
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 33):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 1, 0)")
         db.execute("""INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
                       VALUES ('issue', 'issue', 1, 'url', 'alice', 'Título', 'Pedido', '2026-01-01', 'candidate')""")
@@ -652,7 +653,7 @@ def test_v33_migration_preserves_existing_data(tmp_path, config, fake_bb, fake_g
         for conversation in before['conversations']:
             conversation['channel'] = 'github'
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         migrated = {name: [dict(row) for row in db.execute(f'SELECT * FROM {name} ORDER BY rowid')] for name in before}
         assert db.execute('SELECT * FROM task_records').fetchall() == []
@@ -1141,7 +1142,7 @@ def test_v35_migration_preserves_all_data(ready, config, database, tmp_path):
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] for table in tables}
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             after = [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')]
@@ -1181,7 +1182,7 @@ def test_v36_migration_preserves_subject_versions(reading, database):
         db.execute('PRAGMA user_version = 35')
     before = rows(database, 'subject_versions')
     with store.connect(database) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
     after = rows(database, 'subject_versions')
     assert len(after) == len(before) == 3
     for index, issues in enumerate((['acme/api#26', 'acme/api#82'], ['acme/api#82', 'acme/api#26'])):

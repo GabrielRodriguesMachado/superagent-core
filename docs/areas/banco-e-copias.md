@@ -63,7 +63,8 @@ SQLite contém `source_state`, `conversations`, `triggers`, `tasks`, `effects`, 
 
 ### Versão do esquema
 
-Ao abrir o banco para escrita, o núcleo aplica as migrações explícitas de `superagent/common/_store.py`, em ordem, até `SCHEMA_VERSION`.
+Ao abrir o banco para escrita, `connect`, em `superagent/common/_store.py`, aplica as migrações explícitas em ordem.
+`superagent/common/_schema.py` define o SQL das migrações e a versão de destino, `SCHEMA_VERSION`.
 As migrações preservam os registros e os vínculos existentes.
 Versões desconhecidas são recusadas.
 
@@ -111,7 +112,8 @@ Uma falha da cópia anterior à migração também não bloqueia a abertura do b
 
 ## Onde está no código
 
-- `superagent/common/_store.py`: esquema, migrações, `SCHEMA_VERSION` e abertura do banco.
+- `superagent/common/_schema.py`: esquema, SQL das migrações e `SCHEMA_VERSION`.
+- `superagent/common/_store.py`: abertura do banco, aplicação das migrações e listagens.
 - `superagent/common/_backup.py`: cópia, conferência de integridade e rotação.
 - `superagent/cli.py`: opções de cópia do comando `run`.
 - `tests/test_backup.py`: testes das cópias.

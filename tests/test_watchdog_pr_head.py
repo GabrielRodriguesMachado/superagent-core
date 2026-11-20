@@ -9,6 +9,7 @@ from helpers import CYCLE, DELIVERED, UNRECORDED_TOKENS, UPDATED, completed, dro
 from test_branch_update import poll
 from test_pr_followup import add_second_task
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.watchdog._rules as watchdog
 from superagent.dispatch._cycle import dispatch
@@ -310,9 +311,9 @@ def test_lost_response_reconciles_without_republishing(delivered, database, fake
 def test_v29_migration_preserves_data_and_constraints(delivered, database):
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE watchdog_occurrences')
-        db.executescript(store.MIGRATION_V11)
-        db.executescript(store.MIGRATION_V19)
-        db.executescript(store.MIGRATION_V20)
+        db.executescript(schema.MIGRATION_V11)
+        db.executescript(schema.MIGRATION_V19)
+        db.executescript(schema.MIGRATION_V20)
         task = db.execute('SELECT id FROM tasks').fetchone()[0]
         effect = db.execute("SELECT id FROM effects WHERE kind = 'comment'").fetchone()[0]
         db.execute(
@@ -343,7 +344,7 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [

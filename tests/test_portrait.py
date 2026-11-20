@@ -15,7 +15,7 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 
-import superagent.common._store as store
+import superagent.common._schema as schema
 import superagent.improvement._changes as changes
 import superagent.improvement._portrait as portrait
 import superagent.improvement._portrait_query as portrait_query
@@ -24,7 +24,8 @@ from evals.triagem.run import validate_case
 from superagent import cli
 from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
-from superagent.common._store import SCHEMA_VERSION, connect, save_event
+from superagent.common._schema import SCHEMA_VERSION
+from superagent.common._store import connect, save_event
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.improvement._metrics import metrics
@@ -574,7 +575,7 @@ def saved_router_decision(database, enabled):
         fields = {'pull_request': {}} if is_pr else {}
         event = normalize('issue', issue(id=number, number=number, url=url, body=body, **fields))
         with closing(connect(database)) as db, db:
-            store.save_event(db, event, 'router_pending', None)
+            save_event(db, event, 'router_pending', None)
             context = conversation_context(db, url, replace(enabled, repository=repository))
             context |= {'objects': {}, 'pending_event_ids': [event.identity]}
             db.execute(
@@ -1188,9 +1189,9 @@ def test_changes_cli_lists_state_and_verdict_without_writing(config_file, databa
 def test_config_observation_migration_preserves_v55_changes(tmp_path):
     database = tmp_path / 'legacy.sqlite3'
     with closing(sqlite3.connect(database)) as db, db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 56):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute(
             '''INSERT INTO changes (repository, type, title, description, target, applied_at, config_values)
                VALUES ('owner/project', 'config', 'Modelo', 'Troca de modelo', 'bb.model', ?, ?)''',
@@ -1551,9 +1552,9 @@ def test_router_evaluation_warning_is_limited_to_requested_candidates(
 def test_proposal_migration_preserves_v52_rows(tmp_path):
     database = tmp_path / 'before-proposals.sqlite3'
     with sqlite3.connect(database) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 53):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute(
             '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
                VALUES ('old', 'read_spawn', 'accepted', 'dev-mac', ?, ?)''',
@@ -1928,9 +1929,9 @@ def test_investigation_migration_preserves_v53_data(tmp_path):
     database = tmp_path / 'before-investigations.sqlite3'
     at = CYCLE.isoformat()
     with sqlite3.connect(database) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 54):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'ingest', ?, 4)", (at,))
         db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'dispatch', ?, 0)", (at,))
         db.execute(

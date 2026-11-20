@@ -13,6 +13,7 @@ from helpers import CYCLE, MODEL, UNRECORDED_TOKENS, UNRECORDED_WORKER, URL, PRF
 from test_pr_followup import PR_URL
 from test_run import Cycles
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import Config, SuperagentError
@@ -565,15 +566,15 @@ def test_v10_preserves_populated_v9(tmp_path):
     path = tmp_path / 'v9.sqlite3'
     with sqlite3.connect(path) as db:
         for migration in (
-            store.SCHEMA_V1,
-            store.MIGRATION_V2,
-            store.MIGRATION_V3,
-            store.MIGRATION_V4,
-            store.MIGRATION_V5,
-            store.MIGRATION_V6,
-            store.MIGRATION_V7,
-            store.MIGRATION_V8,
-            store.MIGRATION_V9,
+            schema.SCHEMA_V1,
+            schema.MIGRATION_V2,
+            schema.MIGRATION_V3,
+            schema.MIGRATION_V4,
+            schema.MIGRATION_V5,
+            schema.MIGRATION_V6,
+            schema.MIGRATION_V7,
+            schema.MIGRATION_V8,
+            schema.MIGRATION_V9,
         ):
             db.executescript(migration)
         db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', 'deadline')")
@@ -616,7 +617,7 @@ def test_v10_preserves_populated_v9(tmp_path):
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT identity FROM triggers ORDER BY rowid').fetchall()[0][0] == 'origin'
     finally:

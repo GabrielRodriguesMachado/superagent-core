@@ -570,13 +570,14 @@ def test_delivery_wakes_run_without_lost_signal(config_file, database, monkeypat
 
 
 def test_migration_24_preserves_existing_rows(tmp_path):
+    import superagent.common._schema as schema
     import superagent.common._store as store
 
     path = tmp_path / 'migration.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 25):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', 'deadline')")
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute("""INSERT INTO triggers VALUES ('trigger', 'issue', 1, 'url', 'alice', 'title', 'body',
@@ -589,7 +590,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         before['conversations'] = [(*row, 'github') for row in before['conversations']]
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
             assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
@@ -981,13 +982,14 @@ def test_malformed_marking_delivery_does_not_block_next(config, database, kind, 
 
 @pytest.mark.parametrize('version', [25, 26])
 def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_path, version):
+    import superagent.common._schema as schema
     import superagent.common._store as store
 
     path = tmp_path / f'migration-{version}.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for migration in range(2, version + 1):
-            db.executescript(getattr(store, f'MIGRATION_V{migration}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{migration}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute("""INSERT INTO triggers VALUES ('trigger', 'issue', 1, 'url', 'alice', 'title', 'body',
                       'created', 'candidate', NULL, NULL, NULL, NULL)""")
@@ -1008,7 +1010,7 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
         before['conversations'] = [(*row, 'github') for row in before['conversations']]
     for _ in range(2):
         with store.connect(path) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+            assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:
                 assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [

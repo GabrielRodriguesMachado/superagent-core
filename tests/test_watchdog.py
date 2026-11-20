@@ -9,6 +9,7 @@ from conftest import comment, dispatch_effects, restore_v16_plans, rows
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, drop_worker_columns, interaction, issue
 from test_run import Cycles
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.watchdog._rules as watchdog
 from superagent import cli
@@ -425,7 +426,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, records in before.items():
             assert [tuple(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY rowid')] == [
@@ -705,7 +706,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         }
     db = store.connect(database)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():

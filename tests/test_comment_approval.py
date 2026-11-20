@@ -9,6 +9,7 @@ from test_plans import calls
 from test_pr_followup import PR_URL
 from test_publication import effects
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.dispatch._cycle import dispatch
 from superagent.intake._ingest import ingest
@@ -198,14 +199,14 @@ def test_v9_preserves_populated_v8_database(tmp_path):
     path = tmp_path / 'v8.sqlite3'
     with sqlite3.connect(path) as db:
         for migration in (
-            store.SCHEMA_V1,
-            store.MIGRATION_V2,
-            store.MIGRATION_V3,
-            store.MIGRATION_V4,
-            store.MIGRATION_V5,
-            store.MIGRATION_V6,
-            store.MIGRATION_V7,
-            store.MIGRATION_V8,
+            schema.SCHEMA_V1,
+            schema.MIGRATION_V2,
+            schema.MIGRATION_V3,
+            schema.MIGRATION_V4,
+            schema.MIGRATION_V5,
+            schema.MIGRATION_V6,
+            schema.MIGRATION_V7,
+            schema.MIGRATION_V8,
         ):
             db.executescript(migration)
         db.execute("INSERT INTO source_state VALUES ('owner/project', 'baseline', 'cursor', NULL)")
@@ -249,7 +250,7 @@ def test_v9_preserves_populated_v8_database(tmp_path):
     for plan in before['plan_revisions']:
         plan.update(turn_seq=None, approval_effect_id=None)
     db = store.connect(path)
-    assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+    assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     db.close()
     assert {table: rows(path, table) for table in tables} == before

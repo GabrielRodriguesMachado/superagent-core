@@ -11,15 +11,8 @@ from helpers import interaction, issue
 from superagent import cli
 from superagent.adapters import _bb as bb
 from superagent.common._config import SuperagentError
-from superagent.common._store import (
-    MIGRATION_V2,
-    MIGRATION_V3,
-    SCHEMA_V1,
-    SCHEMA_VERSION,
-    connect,
-    list_effects,
-    list_tasks,
-)
+from superagent.common._schema import MIGRATION_V2, MIGRATION_V3, SCHEMA_V1, SCHEMA_VERSION
+from superagent.common._store import connect, list_effects, list_tasks
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.dispatch._tasks import create_tells

@@ -7,16 +7,8 @@ from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, interaction
 from test_plans import calls
 
 from superagent import cli
-from superagent.common._store import (
-    MIGRATION_V2,
-    MIGRATION_V3,
-    MIGRATION_V4,
-    MIGRATION_V5,
-    SCHEMA_V1,
-    SCHEMA_VERSION,
-    connect,
-    list_tasks,
-)
+from superagent.common._schema import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, SCHEMA_V1, SCHEMA_VERSION
+from superagent.common._store import connect, list_tasks
 from superagent.plans._sync import approve, sync
 
 

@@ -9,6 +9,7 @@ from conftest import BASELINE, comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, issue, other_issue
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.intake._reactions as reactions
 from superagent import cli
@@ -85,9 +86,9 @@ def test_ignored_items_have_no_reaction(config, database, run_cycle, fake_github
 def test_reread_and_restart_keep_one_reaction(config, config_file, tmp_path, fake_github, monkeypatch, lost_receipt):
     path = tmp_path / 'state.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 47):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.row_factory = sqlite3.Row
         event = normalize('issue', issue(id=98, url='https://api.github.com/repos/owner/project/issues/98'))
         store.save_event(db, event, 'candidate', None)

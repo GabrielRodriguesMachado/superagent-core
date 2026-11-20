@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ._config import SuperagentError
-from ._store import SCHEMA_VERSION
+from ._schema import SCHEMA_VERSION
 
 BACKUP_NAME = re.compile(r"state-(\d{8}T\d{6}Z)-v\d+\.sqlite3")
 

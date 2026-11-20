@@ -554,11 +554,11 @@ def test_cli_deliveries_invalid_state_is_usage_error(tmp_path, capsys):
 
 
 def test_cli_deliveries_does_not_migrate_legacy_database(tmp_path, capsys):
-    import superagent.common._store as store
+    import superagent.common._schema as schema
 
     database = tmp_path / 'legacy.sqlite3'
     with sqlite3.connect(database) as db:
-        db.executescript(store.MIGRATION_V25)
+        db.executescript(schema.MIGRATION_V25)
     before = database.read_bytes(), database.stat().st_mtime_ns
     assert cli.main(['deliveries', '--database', str(database)]) == 1
     assert capsys.readouterr().err

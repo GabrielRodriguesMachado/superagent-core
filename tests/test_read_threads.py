@@ -12,6 +12,7 @@ from fake_github import Crash
 from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, interaction, issue
 from test_worker_summary import route_summary
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.common._config import Config, ReviewConfig, SuperagentError
@@ -842,9 +843,9 @@ def test_valid_review_config(config_file, effort):
 def test_review_migrations_preserve_data(tmp_path, version):
     path = tmp_path / f'v{version}.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for migration in range(2, version + 1):
-            db.executescript(getattr(store, f'MIGRATION_V{migration}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{migration}'))
         db.execute(
             "INSERT INTO conversations (url, repository, number, is_pull_request) VALUES ('url', 'owner/project', 7, 0)"
         )
@@ -898,7 +899,7 @@ def test_review_migrations_preserve_data(tmp_path, version):
         before = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
             assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == values

@@ -14,11 +14,12 @@ from conftest import comment, rows
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns, issue
 from test_message_plans import finish
 
-import superagent.common._store as store
+import superagent.common._schema as schema
 from superagent import cli
 from superagent.adapters._github import Event as PageEvent
 from superagent.common._config import NotesConfig
-from superagent.common._store import SCHEMA_VERSION, connect
+from superagent.common._schema import SCHEMA_VERSION
+from superagent.common._store import connect, save_event
 from superagent.delivery._publication import enqueue, plan_comment
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._prompt import related_tasks
@@ -894,7 +895,7 @@ def page_task(page_api, database, config, fake_bb, fake_github, run_cycle, reque
         run_cycle([issue()])
     else:
         with closing(connect(database)) as db, db:
-            store.save_event(
+            save_event(
                 db,
                 PageEvent(
                     identity='page:fixture',
@@ -1295,9 +1296,9 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
     legacy = tmp_path / 'legacy.sqlite3'
     with closing(sqlite3.connect(legacy)) as db, db:
         db.row_factory = sqlite3.Row
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for migration in range(2, 40):
-            db.executescript(getattr(store, f'MIGRATION_V{migration}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{migration}'))
         for table, records in before.items():
             for record in records:
                 if table == 'tasks':
@@ -1311,7 +1312,7 @@ def test_thread_migration(page_task, page_api, database, tmp_path, person_sessio
                     tuple(record.values()),
                 )
         if version == 40:
-            db.executescript(store.MIGRATION_V40)
+            db.executescript(schema.MIGRATION_V40)
             before['task_visits'] = [dict(row) for row in db.execute('SELECT rowid, * FROM task_visits')]
             before['task_follows'] = []
         assert db.execute('PRAGMA user_version').fetchone()[0] == version

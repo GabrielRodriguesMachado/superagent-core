@@ -11,6 +11,7 @@ from test_plans import calls
 from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.common._config import SuperagentError
@@ -686,9 +687,9 @@ def test_authorization_line_only_in_plan_requests(config, database, run_cycle, f
 def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, has_plan):
     path = tmp_path / 'v16.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 17):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute("INSERT INTO conversations VALUES ('url', 'owner/project', 7, 0)")
         db.execute(
             "INSERT INTO triggers VALUES ('origin', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate', NULL, NULL, NULL, NULL)"
@@ -714,7 +715,7 @@ def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, h
         task['thread_archived_at'] = None
         task['memory'] = '[]'
     with store.connect(path) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     for plan in before['plan_revisions']:

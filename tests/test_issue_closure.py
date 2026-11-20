@@ -9,6 +9,7 @@ from conftest import comment, dispatch_effects, rows
 from helpers import PRFeed, issue, turns
 from test_watchdog import failed
 
+import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import SuperagentError
@@ -337,9 +338,9 @@ def test_missing_issue_state_or_date_aborts_cycle(task, database, run_cycle, fie
 def test_v14_migration_preserves_all_task_references(tmp_path):
     path = tmp_path / 'v13.sqlite3'
     with sqlite3.connect(path) as db:
-        db.executescript(store.SCHEMA_V1)
+        db.executescript(schema.SCHEMA_V1)
         for version in range(2, 14):
-            db.executescript(getattr(store, f'MIGRATION_V{version}'))
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute('PRAGMA foreign_keys = ON')
         for index, reason in enumerate(['merged', 'closed', None]):
             task_id, url, trigger_id = f'task-{index}', f'url-{index}', f'trigger-{index}'
@@ -426,7 +427,7 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         foreign_keys = {table: db.execute(f'PRAGMA foreign_key_list({table})').fetchall() for table in tables}
     db = store.connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
