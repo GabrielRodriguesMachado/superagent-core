@@ -57,6 +57,6 @@ COPY superagent ./superagent
 COPY tests ./tests
 COPY deploy ./deploy
 COPY evals ./evals
-COPY config.example.toml README.md ./
+COPY conftest.py config.example.toml README.md ./
 COPY Dockerfile .bb-env-teardown.sh ./
 CMD ["uv", "run", "--frozen", "--all-groups", "python", "-m", "pytest", "-q"]

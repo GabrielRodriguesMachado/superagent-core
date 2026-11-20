@@ -30,3 +30,7 @@ ignore = ["B905"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["B023"]
+
+[tool.ruff.lint.isort]
+# Nos testes, esse import aponta para tests/conftest.py.
+known-third-party = ["conftest"]
