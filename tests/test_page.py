@@ -1876,8 +1876,8 @@ def test_linear_new(page_api, message_route, database, config, fake_bb, fake_lin
         assert len(call['stdin']) <= 64000
     assert len(rows(database, 'linear_cards')) == 3
 
-    from superagent import read_threads
     from superagent.dispatch import recover
+    from superagent.readings import _cycle as read_threads
 
     tasks = [task for task in rows(database, 'tasks') if task['trigger_id'].startswith('page:')]
     assert len(tasks) == 2

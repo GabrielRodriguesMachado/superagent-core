@@ -424,6 +424,6 @@ O núcleo e o worker devem usar a mesma credencial. Não grave valores de segred
 - `superagent/webhook.py`: rotas de leitura e de escrita da API da memória.
 - `superagent/memory/_recall.py`: índice, páginas e fichas para o router, e orientação de consulta dos workers.
 - `superagent/memory/_loose_notes.py`: notas soltas, `forget` e a extração sem `[notes]`.
-- `superagent/read_threads.py`: disparo e coleta da thread da rodada.
+- `superagent/readings/_cycle.py`: disparo e coleta da thread da rodada.
 - `deploy/worker/memoria`: comando de consulta e de escrita.
 - `tests/test_notes.py`, `tests/test_router_memory.py`, `tests/test_memory_group.py` e `tests/test_memory.py`: testes da área.

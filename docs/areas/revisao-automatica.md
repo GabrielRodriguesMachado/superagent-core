@@ -190,7 +190,7 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
 
 ## Onde está no código
 
-- `superagent/read_threads.py`: regras do revisor, disparo, coleta, validação do resultado, comentário e mensagem de achados.
+- `superagent/readings/_cycle.py`: regras do revisor, disparo, coleta, validação do resultado, comentário e mensagem de achados.
 - `superagent/delivery/_publication.py`: destino das respostas e configuração da thread de leitura.
 - `superagent/ingest.py`: encaminha o comentário `/revisar` de um PR de tarefa.
 - `superagent/common/_store.py`: tabela `read_threads`, que guarda tarefa, tipo, commit revisado, referência base
