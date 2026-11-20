@@ -9,7 +9,7 @@ from test_publication import pushes
 from test_watchdog import failed, warnings
 from test_worker_summary import route_summary, summary
 
-from superagent.dispatch import dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch, retry_effect
 from superagent.plans._sync import sync
 
 

@@ -17,8 +17,8 @@ import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import Config, SuperagentError
 from superagent.common._usage import InvalidRouterOutput
-from superagent.dispatch import dispatch
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import ingest
 from superagent.triage._route import conversation_context, route, validate_decision
 
 

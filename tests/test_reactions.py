@@ -10,10 +10,11 @@ from fake_github import Crash
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, issue, other_issue
 
 import superagent.common._store as store
-from superagent import cli, reactions
+import superagent.intake._reactions as reactions
+from superagent import cli
 from superagent.adapters._github import normalize
 from superagent.common._config import ReviewConfig
-from superagent.ingest import ingest
+from superagent.intake._ingest import ingest
 
 
 def test_reacts_to_accepted_items(delivered, database, fake_github, run_cycle, feed, router_config, existing_pr):

@@ -16,8 +16,8 @@ import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import NotesConfig, SuperagentError
 from superagent.common._usage import InvalidMemoryOutput, daily_calls
-from superagent.dispatch import dispatch, recover
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch, recover
+from superagent.intake._ingest import ingest
 from superagent.memory._loose_notes import forget, list_notes
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import conversation_context, route

@@ -22,10 +22,10 @@ import superagent.delivery._publication as publication
 import superagent.memory._notes as notes
 from superagent.adapters import _bb as bb
 from superagent.common._config import Config, NotesConfig, ReviewConfig, SuperagentError
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import current_subjects
 from superagent.plans._sync import sync
-from superagent.webhook import WebhookServer
 
 
 @pytest.fixture

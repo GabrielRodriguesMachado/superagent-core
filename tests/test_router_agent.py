@@ -13,7 +13,7 @@ from pydantic import Field
 from test_router import ask
 
 from superagent.common._store import connect
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import conversation_context, requeue, route
 

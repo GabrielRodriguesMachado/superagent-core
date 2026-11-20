@@ -5,7 +5,7 @@ from conftest import rows
 from helpers import interaction
 from test_publication import pushes
 
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 from superagent.plans._sync import approve, sync
 
 

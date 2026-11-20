@@ -19,7 +19,7 @@ import superagent.common._backup as backup
 import superagent.common._store as store
 import superagent.improvement._changes as changes
 from superagent import cli
-from superagent.ingest import ingest
+from superagent.intake._ingest import ingest
 
 
 class Cycles:

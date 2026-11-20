@@ -13,7 +13,7 @@ from superagent.adapters import _bb as bb
 from superagent.adapters._github import PublicationAPI
 from superagent.common._config import Config, SuperagentError
 from superagent.common._store import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION, connect, list_triggers
-from superagent.dispatch import dispatch, recover, retry_effect
+from superagent.dispatch._cycle import dispatch, recover, retry_effect
 
 
 def summary_totals(result):
@@ -596,7 +596,7 @@ def test_migration_v2_preserves_accepted_task_and_spawn(tmp_path):
 
 def test_dispatch_isolates_repository_effects(repository_issues, multi_config, database, fake_bb, fake_github):
     from superagent.delivery._publication import enqueue
-    from superagent.dispatch import create_tasks
+    from superagent.dispatch._cycle import create_tasks
 
     first = multi_config.for_repository('owner/project')
     second = multi_config.for_repository('acme/other')
@@ -642,7 +642,7 @@ def test_retry_selects_effect_repository(
     repository_issues, multi_config, config_file, database, fake_bb, fake_github, capsys
 ):
     from superagent.delivery._publication import enqueue
-    from superagent.dispatch import create_tasks
+    from superagent.dispatch._cycle import create_tasks
 
     with connect(database) as db:
         config = multi_config.for_repository('acme/other')

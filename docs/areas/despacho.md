@@ -274,7 +274,7 @@ O limite da API mantém o prazo compartilhado e interrompe a preparação das en
 
 ## Onde está no código
 
-- `superagent/dispatch.py`: ciclo, criação de tarefas, pedido ao worker, envio e conferência de efeitos.
+- `superagent/dispatch/_cycle.py`: ciclo, criação de tarefas, pedido ao worker, envio e conferência de efeitos.
 - `superagent/adapters/_bb.py`: chamadas ao BB (`spawn`, `tell`, terminal, log e interações).
 - `superagent/tasks/_search.py`: busca das tarefas relacionadas.
 - `superagent/common/_store.py`: listagem de tarefas e de efeitos.

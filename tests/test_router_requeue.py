@@ -20,7 +20,7 @@ import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import SuperagentError
 from superagent.common._usage import InvalidRouterOutput
-from superagent.dispatch import dispatch
+from superagent.dispatch._cycle import dispatch
 from superagent.triage._route import requeue, route
 
 NOTICE = 'Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @robot.'

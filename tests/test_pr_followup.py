@@ -13,8 +13,8 @@ from test_publication import effects, pushes
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import Config, SuperagentError
-from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
+from superagent.intake._ingest import ingest
 from superagent.plans._sync import approve, sync
 
 PR_URL = 'https://api.github.com/repos/owner/project/issues/12'

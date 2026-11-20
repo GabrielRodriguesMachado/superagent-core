@@ -12,8 +12,8 @@ from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
 
 from superagent.adapters import _bb as bb
-from superagent.dispatch import dispatch
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import ingest
 from superagent.plans._sync import approve, sync
 
 

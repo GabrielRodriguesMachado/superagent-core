@@ -33,7 +33,6 @@ A regra `RUF100` detecta diretivas `# noqa` sem uso em todo o repositório.
 
 - O contrato `acyclic_siblings` proíbe ciclos de imports em `superagent/`.
 - O Ruff exige imports no topo. Imports locais do SDK opcional do router têm `# noqa: PLC0415` com justificativa. A regra não se aplica a `tests/**`.
-- A regra `TID251` proíbe imports de `superagent.cli`, `superagent.dispatch` e `superagent.ingest`, com exceções em `superagent/cli.py` e `tests/**`.
 
 ## Componentes
 
@@ -73,10 +72,10 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 | `common/_config.py` | Leitura e validação do TOML. |
 | `common/_store.py` | Esquema, migrações e acesso ao banco. |
 | `common/_backup.py` | Cópias agendadas do banco. |
-| `ingest.py` | Ciclo de ingestão, entregas de webhook e leitura do PR de cada tarefa. |
-| `fast_path.py` | Decisão por política, autor, menção e referência inicial. |
+| `intake/_ingest.py` | Ciclo de ingestão, entregas de webhook e leitura do PR de cada tarefa. |
+| `intake/_fast_path.py` | Decisão por política, autor, menção e referência inicial. |
 | `adapters/_github.py` | Chamadas à API do GitHub. |
-| `webhook.py` | Receptor de webhook e API da memória. |
+| `intake/_webhook.py` | Receptor de webhook e API da memória. |
 | `triage/_route.py` | Ciclo de triagem, limites e `requeue`. |
 | `router_model/_agent.py` | Prompt, ferramentas e formato da decisão e do resumo. |
 | `memory/_recall.py` | Leitura da memória por ID e índice de assuntos. |
@@ -84,7 +83,7 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 | `memory/_loose_notes.py` | Notas soltas, quando não há `[notes]`. |
 | `memory/_notes.py` | Rodada de notas: disparo, pedido e escrita de fichas e páginas. |
 | `plans/_sync.py` | `sync`: planos, aprovações e arquivamento. |
-| `dispatch.py` | `dispatch`: tarefas, pedido ao worker, envio e conferência de efeitos. |
+| `dispatch/_cycle.py` | `dispatch`: tarefas, pedido ao worker, envio e conferência de efeitos. |
 | `adapters/_bb.py` | Chamadas ao CLI do BB. |
 | `delivery/_publication.py` | Entregas: push, PR, comentário e conferência dos recibos. |
 | `delivery/_worker_summary.py` | Resumo do turno do worker. |

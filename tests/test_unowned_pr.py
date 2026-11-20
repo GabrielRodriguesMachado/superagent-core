@@ -13,8 +13,8 @@ from test_pr_followup import PR_URL, check, inline, review
 import superagent.common._store as store
 from superagent.adapters._github import normalize
 from superagent.common._config import ReviewConfig, RouterConfig, SuperagentError
-from superagent.dispatch import dispatch, recover
-from superagent.ingest import ingest
+from superagent.dispatch._cycle import dispatch, recover
+from superagent.intake._ingest import ingest
 from superagent.plans._sync import approve, sync
 from superagent.triage._route import route
 
@@ -38,7 +38,7 @@ def test_unowned_events_never_reach_router_or_worker(
         feed.inline = [inline(body=body)]
     else:
         event = normalize('review', {**review(body=body), 'issue_url': PR_URL, 'created_at': '2026-01-01T14:00:00Z'})
-        monkeypatch.setattr(importlib.import_module('superagent.ingest'), 'fetch_events', lambda *_: [event])
+        monkeypatch.setattr(importlib.import_module('superagent.intake._ingest'), 'fetch_events', lambda *_: [event])
     for day in range(2):
         result = ingest(policy_config, database, clock=lambda: CYCLE + timedelta(days=day), transport=feed.transport)
         assert result['inserted'] == (1 if day == 0 else 0)
@@ -66,7 +66,7 @@ def test_explicit_mention_preserves_admission(policy_config, database, fake_bb, 
         event = normalize(
             'review', {**review(body='@RoBoT revise'), 'issue_url': PR_URL, 'created_at': '2026-01-01T14:00:00Z'}
         )
-        monkeypatch.setattr(importlib.import_module('superagent.ingest'), 'fetch_events', lambda *_: [event])
+        monkeypatch.setattr(importlib.import_module('superagent.intake._ingest'), 'fetch_events', lambda *_: [event])
     ingest(policy_config, database, clock=lambda: CYCLE, transport=feed.transport)
     if kind == 'review_comment':
         assert rows(database, 'triggers') == []
@@ -265,7 +265,7 @@ def test_task_in_pr_conversation_keeps_followups(
             )
     if kind == 'review':
         event = normalize('review', {**review(body='corrija'), 'issue_url': origin['url'], 'created_at': followup_time})
-        monkeypatch.setattr(importlib.import_module('superagent.ingest'), 'fetch_events', lambda *_: [event])
+        monkeypatch.setattr(importlib.import_module('superagent.intake._ingest'), 'fetch_events', lambda *_: [event])
         run_cycle(selected_config=policy_config)
     else:
         run_cycle(comments=[comment(body='corrija', created_at=followup_time)], selected_config=policy_config)

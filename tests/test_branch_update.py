@@ -10,8 +10,8 @@ from helpers import BASE, CYCLE, DELIVERED, UPDATED, completed
 from test_pr_followup import actions_check, add_second_task, review
 
 from superagent.adapters import _bb as bb
-from superagent.dispatch import dispatch
-from superagent.ingest import Reconciliation, ingest
+from superagent.dispatch._cycle import dispatch
+from superagent.intake._ingest import Reconciliation, ingest
 
 
 def poll(config, database, feed, schedule=None, seconds=0):
