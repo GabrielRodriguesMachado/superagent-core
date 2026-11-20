@@ -4,6 +4,7 @@
 
 As avaliações de triagem de issues e de decisão de mensagens chamam o modelo e custam dinheiro.
 A avaliação da busca de tarefas relacionadas só lê um banco.
+O ensaio dos contratos do BB usa uma máquina conectada e faz pedidos curtos ao modelo.
 
 ## Como funciona hoje
 
@@ -157,6 +158,35 @@ Uma ação aceita com tarefa ou repositório divergente continua contando em `ac
 Uma rodada completa retorna 0, mesmo com decisões incorretas; erros de arquivo ou argumentos retornam 1.
 Os resultados medem ação e destino, sem julgar a qualidade do texto nem acrescentar um modelo avaliador.
 
+### Ensaio dos contratos do BB
+
+Execute a partir do repositório, com o CLI `bb` autenticado e a versão do BB que deseja conferir.
+Informe o ID de um projeto de ensaio com uma origem Git e uma máquina conectada com acesso ao clone.
+Use um provedor e um modelo disponíveis nessa máquina.
+
+```sh
+python -m evals.bb.run --project PROJETO --machine MÁQUINA --provider PROVEDOR --model MODELO --output DIRETÓRIO
+```
+
+O ensaio roda manualmente, fora do pytest e do CI, e reutiliza uma thread para os pedidos de modelo.
+
+- **Base válida.** Cria uma worktree a partir de `origin/<branch padrão>` e lê `id`, `branchName` e `path` em `thread show`.
+- **Base inexistente.** Tenta criar uma worktree a partir de um SHA inexistente e guarda a mensagem de rejeição.
+- **Terminal.** Confere a saída dos comandos, o código do comando que falha, um argumento com espaço e o diretório inicial sob `<base>/plugins/`.
+- **Turno.** Confere o pedido, o início, o término com `status` e a resposta final no log. Verifica a recuperação do marcador `superagent-effect:` por `turn_events`.
+- **Mensagem em turno.** Envia uma mensagem durante um turno ativo. Confere que `queue` espera e inicia outro turno, e que `auto` inclui os dois pedidos no mesmo turno.
+- **Tokens.** Lê os seis contadores inteiros que `thread_token_usage` devolve depois de um turno.
+- **Plano.** Pede um plano curto e o lê pelo mesmo caminho do núcleo, por mensagem final ou interação pendente.
+- **Limpeza.** Confere que a pasta de armazenamento existe e que `clean_thread_storage` a remove.
+- **Arquivamento.** Arquiva a thread duas vezes, confere `archivedAt` em `thread show` e relê o log depois do arquivamento.
+
+Use um diretório de saída novo para cada rodada. O ensaio grava `report.json` com versão do BB, data, resultados e eventuais falhas na finalização.
+Cada contrato registra o nome, o esperado, o obtido e se passou.
+O arquivo JSONL de cada contrato guarda a saída bruta do BB e o código de saída de cada chamada.
+O executor avança após falhas quando o contrato seguinte tem seus pré-requisitos.
+Na finalização, o executor tenta limpar e arquivar as threads que criou.
+O executor imprime uma linha por contrato. Retorna `0` se todos os contratos passarem ou `1` se algum falhar.
+
 ## Configuração
 
 A avaliação da triagem recebe `--cases`, `--model`, `--repetitions` e `--output`, e lê `ANTHROPIC_API_KEY` do ambiente.
@@ -177,3 +207,4 @@ O executor não calcula dólar, pois não lê a configuração do núcleo.
 - `tests/test_triage_eval.py` e `tests/test_trilha_eval.py`: testes dos executores.
 - `evals/conversa/run.py` e `evals/conversa/examples.jsonl`: avaliação de mensagens e exemplos sintéticos.
 - `tests/test_message_router.py`: validação de mensagens, executor simulado e contraprova do esquema da triagem.
+- `evals/bb/run.py` e `tests/test_bb_eval.py`: ensaio dos contratos do BB e teste offline do executor.

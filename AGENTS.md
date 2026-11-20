@@ -31,6 +31,7 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Não use `skip` nem `xfail` para fazer a suíte passar.
 - Cada garantia nova precisa de contraprova: um caso em que a condição não vale e o resultado muda.
 - Os testes não usam rede. Use os simuladores `fake_bb` e `fake_github`.
+- Quando o núcleo passar a depender de um comportamento do BB, acrescente o contrato em `evals/bb/run.py`.
 - Fixture usada por mais de um módulo fica em `tests/conftest.py`. Não importe fixture de outro módulo de teste.
 - Teste intermitente é defeito. Corrija a causa quando ele aparecer; não repita a execução até passar.
 - Um arquivo lido por um teste tem de ser copiado no alvo `tests` do `Dockerfile`.
