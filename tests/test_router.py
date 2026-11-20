@@ -745,7 +745,7 @@ from superagent.route import route
 original = builtins.__import__
 attempts = []
 def guarded(name, *args, **kwargs):
-    if name == 'router_agent' or name.startswith(('deepagents', 'langchain', 'anthropic')):
+    if name == 'router_model' or name.startswith(('deepagents', 'langchain', 'anthropic')):
         attempts.append(name)
         raise ImportError('SDK bloqueado pelo teste')
     return original(name, *args, **kwargs)

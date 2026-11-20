@@ -11,9 +11,9 @@ from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, UNRECORDED_WORKER, PRFeed, 
 from test_pr_followup import PR_URL, check, inline, review
 
 import superagent.common._store as store
+from superagent.adapters._github import normalize
 from superagent.common._config import ReviewConfig, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch, recover
-from superagent.github import normalize
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
 from superagent.route import route

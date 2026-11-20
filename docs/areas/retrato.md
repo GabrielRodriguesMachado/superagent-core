@@ -103,7 +103,7 @@ Para `config`, mostra a chave, o valor atual e o valor proposto em linhas separa
 A seção `O que acontece` explica o efeito da aprovação e do fechamento sem aplicação. A linha de origem encerra o corpo.
 O núcleo marca `skipped` sem abrir issue se o slug não existir nesse repositório ou se a lição exceder 500 caracteres.
 O mesmo vale se a chave não for permitida ou se o valor já estiver em uso.
-O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em `router.model` e para `rule` ou `fix` em `superagent/router_agent.py`.
+O corpo avisa que a avaliação da triagem ainda precisa rodar para `config` em `router.model` e para `rule` ou `fix` em `superagent/router_model/_agent.py`.
 O aviso inclui o comando de [avaliação da triagem](avaliacao.md). Em `config`, o aviso vem antes de `O que acontece`.
 Se a lista não tiver candidatos dentro do formato, o núcleo abre uma issue de relato no repositório do retrato.
 O título é `Retrato de AAAA-MM-DD a AAAA-MM-DD: nenhuma mudança proposta`, com datas em UTC. O corpo contém o resumo. O relato fica sem tarefa.

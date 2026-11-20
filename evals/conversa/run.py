@@ -158,7 +158,7 @@ def load_cases(path):
 
 
 def real_decide(model, context):
-    from superagent.router_agent import decide_message  # noqa: PLC0415 - SDK opcional do router.
+    from superagent.router_model._agent import decide_message  # noqa: PLC0415 - SDK opcional do router.
 
     return decide_message(model, context)
 

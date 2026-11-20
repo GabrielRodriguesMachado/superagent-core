@@ -11,7 +11,7 @@ O ensaio dos contratos do BB usa uma máquina conectada e faz pedidos curtos ao 
 ### Avaliação da triagem
 
 O executor em `evals/triagem/run.py` mede a triagem antes de mudar o prompt ou o modelo.
-Ele chama `router_agent.decide` e `route.validate_decision`, sem modelo juiz, banco, publicação ou execução de tarefas.
+Ele chama `superagent.router_model._agent.decide` e `route.validate_decision`, sem modelo juiz, banco, publicação ou execução de tarefas.
 A rodada paga não integra o pytest nem o CI. Os testes do executor usam uma função de triagem simulada.
 
 O conjunto real fica em `evals/triagem/cases.jsonl`. Uma pessoa pode escrever um caso ou revisar uma proposta do retrato.
@@ -101,7 +101,7 @@ A saída é um JSON em uma linha: `cases` conta todos os casos; `hits`, os casos
 
 ### Avaliação da decisão de mensagens
 
-`evals/conversa/run.py` chama `router_agent.decide_message` e `message_router.validate_message_decision`.
+`evals/conversa/run.py` chama `superagent.router_model._agent.decide_message` e `message_router.validate_message_decision`.
 Cada chamada avalia uma mensagem com seu contexto, mesmo quando a decisão propõe várias tarefas.
 O executor não executa decisões, não publica conteúdo e não acessa o banco do núcleo.
 A rodada paga fica fora do pytest e do CI. Os testes usam uma decisão simulada e três exemplos sintéticos.

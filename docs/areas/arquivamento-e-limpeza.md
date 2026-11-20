@@ -68,7 +68,7 @@ Se o executável `docker` faltar, o serviço estiver parado ou a remoção falha
 ## Onde está no código
 
 - `superagent/plans.py`: `archive_closed_threads`, chamada pelo `sync`.
-- `superagent/bb.py`: comando de limpeza no terminal da thread.
+- `superagent/adapters/_bb.py`: comando de limpeza no terminal da thread.
 - `.bb-env-teardown.sh`: limpeza das imagens na destruição da pasta de trabalho.
 - `Dockerfile`: etiqueta `io.superagent.project` dos três alvos.
 - `tests/test_thread_archive.py` e `tests/test_docker_cleanup.py`: testes da área.

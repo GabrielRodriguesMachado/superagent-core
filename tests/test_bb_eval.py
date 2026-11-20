@@ -2,7 +2,7 @@ import json
 from subprocess import CompletedProcess
 
 from evals.bb.run import run
-from superagent import bb
+from superagent.adapters import _bb as bb
 
 
 def test_runs_independent_contracts_and_cleans_up_after_failure(tmp_path, capsys, monkeypatch):

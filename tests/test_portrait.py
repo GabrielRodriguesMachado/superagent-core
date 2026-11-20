@@ -18,10 +18,10 @@ from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 import superagent.common._store as store
 from evals.triagem.run import validate_case
 from superagent import changes, cli, notes, portrait
+from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._store import SCHEMA_VERSION, connect, save_event
 from superagent.dispatch import dispatch, retry_effect
-from superagent.github import normalize, pr_event
 from superagent.ingest import Reconciliation, ingest
 from superagent.metrics import metrics
 from superagent.plans import sync
@@ -1520,8 +1520,8 @@ def test_router_evaluation_warning_is_limited_to_requested_candidates(
     add_subject(database)
     proposals = [
         candidate('config', target='router.model', proposal='anthropic:novo-modelo'),
-        candidate('rule', target='superagent/router_agent.py'),
-        candidate('fix', target='superagent/router_agent.py'),
+        candidate('rule', target='superagent/router_model/_agent.py'),
+        candidate('fix', target='superagent/router_model/_agent.py'),
         candidate('rule', target='AGENTS.md'),
         candidate('fix'),
         candidate('config', target='bb.model', proposal='novo-modelo'),

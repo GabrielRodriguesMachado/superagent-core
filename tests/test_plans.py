@@ -9,7 +9,8 @@ import pytest
 from conftest import rows
 from helpers import interaction, issue
 
-from superagent import bb, cli
+from superagent import cli
+from superagent.adapters import _bb as bb
 from superagent.common._store import MIGRATION_V2, SCHEMA_V1, list_plans
 from superagent.dispatch import dispatch
 from superagent.plans import approve, sync

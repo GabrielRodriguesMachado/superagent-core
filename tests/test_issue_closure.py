@@ -10,12 +10,13 @@ from helpers import PRFeed, issue, turns
 from test_watchdog import failed
 
 import superagent.common._store as store
-from superagent import cli, router_agent
+from superagent import cli
 from superagent.common._config import SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import sync
 from superagent.route import route
+from superagent.router_model import _agent as router_agent
 
 
 @pytest.fixture

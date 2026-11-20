@@ -75,17 +75,17 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 | `common/_backup.py` | Cópias agendadas do banco. |
 | `ingest.py` | Ciclo de ingestão, entregas de webhook e leitura do PR de cada tarefa. |
 | `fast_path.py` | Decisão por política, autor, menção e referência inicial. |
-| `github.py` | Chamadas à API do GitHub. |
+| `adapters/_github.py` | Chamadas à API do GitHub. |
 | `webhook.py` | Receptor de webhook e API da memória. |
 | `route.py` | Ciclo de triagem, limites e `requeue`. |
-| `router_agent.py` | Prompt, ferramentas e formato da decisão e do resumo. |
+| `router_model/_agent.py` | Prompt, ferramentas e formato da decisão e do resumo. |
 | `recall.py` | Leitura da memória por ID e índice de assuntos. |
 | `task_search.py` | Busca de tarefas por palavras. |
 | `memory.py` | Notas soltas, quando não há `[notes]`. |
 | `notes.py` | Rodada de notas: disparo, pedido e escrita de fichas e páginas. |
 | `plans.py` | `sync`: planos, aprovações e arquivamento. |
 | `dispatch.py` | `dispatch`: tarefas, pedido ao worker, envio e conferência de efeitos. |
-| `bb.py` | Chamadas ao CLI do BB. |
+| `adapters/_bb.py` | Chamadas ao CLI do BB. |
 | `publication.py` | Entregas: push, PR, comentário e conferência dos recibos. |
 | `worker_summary.py` | Resumo do turno do worker. |
 | `read_threads.py` | Threads de leitura: revisão automática e rodada de notas. |

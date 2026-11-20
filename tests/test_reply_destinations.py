@@ -11,7 +11,7 @@ from test_pr_followup import PR_URL, inline, review
 from test_publication import effects, pushes
 from test_worker_summary import route_summary, summary
 
-from superagent import bb
+from superagent.adapters import _bb as bb
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
 from superagent.plans import approve, sync
@@ -198,8 +198,8 @@ def test_missing_origin_and_existing_payload_keep_issue(reply_task, database, fa
     fake_bb.configure(commit='b' * 40)
     if legacy:
         # Simula um efeito preparado pela versão anterior, antes de receber o novo destino.
+        from superagent.adapters._github import PublicationAPI
         from superagent.common._store import connect
-        from superagent.github import PublicationAPI
         from superagent.publication import create_deliveries
 
         db = connect(database)

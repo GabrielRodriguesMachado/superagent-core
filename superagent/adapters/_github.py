@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from .common import SuperagentError
+from ..common import SuperagentError
 
 WORKER_EVENT_LIMIT = 10000
 CI_LOG_LIMIT = 3000

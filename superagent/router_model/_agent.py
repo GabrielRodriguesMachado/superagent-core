@@ -13,7 +13,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import message_chunk_to_message
 
-from .common import (
+from ..common import (
     EVENT_TEXT_LIMIT,
     AgentResult,
     InvalidMemoryOutput,

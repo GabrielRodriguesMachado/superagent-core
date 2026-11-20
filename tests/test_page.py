@@ -16,10 +16,10 @@ from test_message_plans import finish
 
 import superagent.common._store as store
 from superagent import cli
+from superagent.adapters._github import Event as PageEvent
 from superagent.common._config import NotesConfig
 from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.dispatch import dispatch, related_tasks
-from superagent.github import Event as PageEvent
 from superagent.plans import sync
 from superagent.publication import enqueue, plan_comment
 from superagent.recall import RepositoryObjects
@@ -1785,7 +1785,7 @@ def test_linear_message(page_api, message_route, database, fake_linear, monkeypa
         )[0]
         == 201
     )
-    from superagent import router_agent
+    from superagent.router_model import _agent as router_agent
 
     contexts = []
     payloads = []
@@ -1967,7 +1967,7 @@ def test_linear_failures(page_task, page_api, message_route, database, config, f
     assert message_route(decide)['messages_failed'] == []
     assert contexts[0]['cards'] == []
     assert request(f'/api/tasks/{page_task}/messages', method='POST', data={'body': body})[0] == 200
-    from superagent import bb
+    from superagent.adapters import _bb as bb
 
     original = bb.show_thread
     monkeypatch.setattr(bb, 'show_thread', Mock(side_effect=bb.BBError('Worker indisponível.')))

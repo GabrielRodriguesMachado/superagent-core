@@ -7,7 +7,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
 
-from superagent import bb
+from superagent.adapters import _bb as bb
 from superagent.common._config import BBConfig
 from superagent.common._text import redact
 

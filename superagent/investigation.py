@@ -3,9 +3,8 @@ from collections import defaultdict
 from datetime import timedelta
 
 from . import portrait
-from .bb import WORKER_REQUEST_LIMIT
+from .adapters import WORKER_REQUEST_LIMIT, issue_state
 from .common import SuperagentError, redact
-from .github import issue_state
 from .metrics import utc_datetime
 
 RULES = f'''Investigue o sinal de defeito descrito nos dados. Responda em português.

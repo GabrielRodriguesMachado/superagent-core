@@ -4,7 +4,7 @@ import re
 from uuid import uuid4
 
 from . import publication
-from .bb import WORKER_REQUEST_LIMIT
+from .adapters import WORKER_REQUEST_LIMIT
 from .common import SuperagentError, visible_text
 from .task_search import task_summary
 

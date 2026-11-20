@@ -5,7 +5,8 @@ from dataclasses import replace
 
 from helpers import UNRECORDED_TOKENS, UNRECORDED_WORKER, drop_worker_columns
 
-from superagent import bb, cli
+from superagent import cli
+from superagent.adapters import _bb as bb
 from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.dispatch import dispatch
 

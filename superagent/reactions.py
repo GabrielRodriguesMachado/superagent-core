@@ -2,8 +2,8 @@ from contextlib import closing
 from datetime import UTC, datetime
 
 from . import publication
+from .adapters import PublicationAPI, RateLimited
 from .common import SuperagentError, connect
-from .github import PublicationAPI, RateLimited
 
 
 def enqueue(db, event):
