@@ -1034,7 +1034,7 @@ def test_request_too_large_without_tasks(ready, config, database, fake_bb, monke
     with store.connect(database) as db:
         notes.reserve(db, config, CYCLE)
     token = secrets.token_urlsafe(32)
-    monkeypatch.setattr('superagent.readings._cycle.secrets.token_urlsafe', lambda _: token)
+    monkeypatch.setattr('superagent.memory._notes_reading.secrets.token_urlsafe', lambda _: token)
     data = {'home': 'owner/project', 'tasks': [], 'write_token': token}
     size = len(notes.RULES + '\n' + json.dumps(data, ensure_ascii=False))
     monkeypatch.setattr(notes, 'WORKER_REQUEST_LIMIT', size if fits_without_tasks else size - 1)

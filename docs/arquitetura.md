@@ -75,18 +75,18 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | 1 | `cli.py` | Ponto de entrada dos comandos, laço `run` e parada por sinal. | `cli.py` |
 | 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py`, `_effects.py`, `_prompt.py`, `_tasks.py`, `_tell.py` |
 | 2 | `intake/` | Recebe webhooks, ingere eventos, identifica candidatos e envia reações de recebimento. | `__init__.py`, `_fast_path.py`, `_ingest.py`, `_reactions.py`, `_webhook.py` |
-| 3 | `readings/` | Coordena as threads de leitura para revisão, notas, retrato e investigação. | `__init__.py`, `_cycle.py` |
-| 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. | `__init__.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py`, `_portrait_proposals.py`, `_portrait_query.py`, `_portrait_recording.py`, `_portrait_validation.py` |
+| 3 | `readings/` | Mantém o registro dos tipos e o ciclo comum em `_cycle.py`. Implementa `ReviewReading` em `_review.py`. | `__init__.py`, `_cycle.py`, `_review.py` |
+| 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. Implementa `PortraitReading` e `InvestigationReading` em `_candidate_readings.py`. | `__init__.py`, `_candidate_readings.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py`, `_portrait_proposals.py`, `_portrait_query.py`, `_portrait_recording.py`, `_portrait_validation.py` |
 | 4 | `page/` | Atende à API da página do time e gerencia autenticação e sessões. | `__init__.py`, `_api.py`, `_auth.py` |
 | 5 | `plans/` | Captura planos, processa aprovações e arquiva threads encerradas. | `__init__.py`, `_sync.py` |
 | 5 | `triage/` | Processa a triagem de eventos e as decisões sobre mensagens da Conversa pessoal. | `__init__.py`, `_conversation.py`, `_message_router.py`, `_route.py` |
-| 6 | `memory/` | Mantém notas soltas, coordena rodadas de notas e consulta a memória do repositório. | `__init__.py`, `_loose_notes.py`, `_notes.py`, `_recall.py` |
+| 6 | `memory/` | Mantém notas soltas e consulta a memória do repositório. Implementa `NotesReading` em `_notes_reading.py`. | `__init__.py`, `_loose_notes.py`, `_notes.py`, `_notes_reading.py`, `_recall.py` |
 | 6 | `watchdog/` | Acompanha o estado do núcleo e registra ocorrências que exigem atenção. | `__init__.py`, `_rules.py`, `_status.py` |
 | 7 | `delivery/` | Prepara efeitos de publicação, confere entregas e resume turnos do worker. | `__init__.py`, `_publication.py`, `_worker_summary.py` |
 | 7 | `tasks/` | Monta pedidos ao worker e fornece busca e resumos de tarefas. | `__init__.py`, `_request.py`, `_search.py` |
 | 8 | `adapters/` | Integra o núcleo com BB, GitHub e Linear. | `__init__.py`, `_bb.py`, `_github.py`, `_github_publication.py`, `_linear.py` |
 | 8 | `router_model/` | Define prompts, ferramentas e chamadas ao modelo do router. | `__init__.py`, `_agent.py` |
-| 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_schema.py`, `_store.py`, `_text.py`, `_usage.py` |
+| 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. Define a interface dos tipos de leitura em `_reading.py`. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_reading.py`, `_schema.py`, `_store.py`, `_text.py`, `_usage.py` |
 
 ## Documentos por área
 

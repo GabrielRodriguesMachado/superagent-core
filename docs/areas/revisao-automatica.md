@@ -190,13 +190,13 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
 
 ## Onde está no código
 
-- `superagent/readings/_cycle.py`: regras do revisor, disparo, coleta, validação do resultado, comentário e mensagem de achados.
+- `superagent/readings/_review.py`: `ReviewReading` prepara a revisão, valida o resultado e registra os efeitos de comentário e de mensagem de achados.
+- `superagent/readings/_cycle.py`: registro dos tipos de leitura e ciclo comum de consulta, reserva, envio, coleta e encerramento.
 - `superagent/delivery/_publication.py`: destino das respostas e configuração da thread de leitura.
 - `superagent/intake/_ingest.py`: encaminha o comentário `/revisar` de um PR de tarefa.
 - `superagent/common/_schema.py`: tabela `read_threads`, que guarda tarefa, tipo, commit revisado, referência base
   (na coluna `base_sha`), thread, estado, resultado validado ou causa da falha, solicitante, foco e vínculo com a revisão anterior.
 - `tests/test_read_threads.py`: testes da área.
 
-A thread de leitura tem dois tipos: `review` e `notes`, o da rodada de notas da memória.
-Os dois compartilham o efeito `read_spawn`, o disparo, os recibos, a coleta, o prazo e a parada.
+Os tipos `review`, `notes`, `portrait` e `investigation` compartilham o efeito `read_spawn`, o disparo, os recibos, a coleta, o prazo e a parada.
 Uma rodada de notas existe sem tarefa e sem PR.
