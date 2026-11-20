@@ -20,6 +20,7 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 - Para rodar em contêiner, use a imagem `app`: veja [imagens e testes](areas/imagens-e-testes.md#imagens).
 - A implantação na VPS, com o daemon de máquina do BB no mesmo contêiner, está em [deploy/vps/README.md](../deploy/vps/README.md).
 - O comando `version` informa o commit em execução: veja [comandos](comandos.md#version).
+- Quando a versão do BB mudar, execute manualmente o [ensaio dos contratos do BB](areas/avaliacao.md#ensaio-dos-contratos-do-bb) em um projeto de ensaio.
 
 ## Acrescentar um repositório
 

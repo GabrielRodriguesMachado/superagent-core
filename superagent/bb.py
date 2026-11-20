@@ -1,10 +1,13 @@
 import json
 import re
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .config import BBConfig, SuperagentError
 
 CALL_TIMEOUT = 30
+_call_observer = ContextVar('bb_call_observer', default=None)
 
 
 class BBError(SuperagentError):
@@ -19,16 +22,30 @@ class HostDisconnected(BBError):
     pass
 
 
+@contextmanager
+def observe_calls(observer):
+    token = _call_observer.set(observer)
+    try:
+        yield
+    finally:
+        _call_observer.reset(token)
+
+
 def call(args: list[str], *, prompt: str | None = None):
     args = [*args, "--json"] if "--" not in args else [*args[: args.index("--")], "--json", *args[args.index("--") :]]
+    observer = _call_observer.get()
     try:
         result = subprocess.run(
             ["bb", *args], input=prompt, text=True, encoding="utf-8", capture_output=True, timeout=CALL_TIMEOUT
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        if observer is not None:
+            observer(error.cmd, None, error.stdout, error.stderr)
         raise BBError("Prazo da chamada ao BB esgotado.") from None
     except (OSError, UnicodeError):
         raise BBError("Falha ao executar o CLI do BB.") from None
+    if observer is not None:
+        observer(result.args, result.returncode, result.stdout, result.stderr)
     try:
         payload = json.loads(result.stdout)
     except ValueError:
