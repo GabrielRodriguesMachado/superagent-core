@@ -1027,15 +1027,13 @@ def test_spawn_error_does_not_persist_token(ready, config, database, monkeypatch
 
 @pytest.mark.parametrize('fits_without_tasks', [False, True])
 def test_request_too_large_without_tasks(ready, config, database, fake_bb, monkeypatch, fits_without_tasks):
-    from superagent import dispatch as dispatch_module
-
     with store.connect(database) as db:
         notes.reserve(db, config, CYCLE)
     token = secrets.token_urlsafe(32)
     monkeypatch.setattr('superagent.read_threads.secrets.token_urlsafe', lambda _: token)
     data = {'home': 'owner/project', 'tasks': [], 'write_token': token}
     size = len(notes.RULES + '\n' + json.dumps(data, ensure_ascii=False))
-    monkeypatch.setattr(dispatch_module, 'WORKER_REQUEST_LIMIT', size if fits_without_tasks else size - 1)
+    monkeypatch.setattr(notes, 'WORKER_REQUEST_LIMIT', size if fits_without_tasks else size - 1)
     result = dispatch(config, database, clock=lambda: CYCLE)
     assert result['notes_dispatched'] == int(fits_without_tasks)
     assert result['notes_failed'] == int(not fits_without_tasks)

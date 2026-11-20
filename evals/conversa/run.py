@@ -7,9 +7,8 @@ from pathlib import Path
 from time import perf_counter
 
 from superagent.message_router import ACTIONS, validate_message_decision
-from superagent.route import InvalidRouterOutput
 from superagent.task_search import search_tasks
-from superagent.usage import agent_result
+from superagent.usage import InvalidRouterOutput, agent_result
 
 
 class CaseObjects(dict):
@@ -159,7 +158,7 @@ def load_cases(path):
 
 
 def real_decide(model, context):
-    from superagent.router_agent import decide_message
+    from superagent.router_agent import decide_message  # noqa: PLC0415 - SDK opcional do router.
 
     return decide_message(model, context)
 

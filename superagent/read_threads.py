@@ -10,8 +10,14 @@ from markdown_it import MarkdownIt
 
 from . import bb, changes, investigation, notes, portrait, publication, watchdog
 from .config import BBConfig, SuperagentError
-from .recall import MEMORY_READ_RULE, worker_memory_index
-from .worker_summary import CUT_MARKER, bounded_text
+from .recall import (
+    CUT_MARKER,
+    MEMORY_READ_RULE,
+    WORKER_REQUEST_LIMIT,
+    bounded_text,
+    worker_memory_index,
+    worker_request,
+)
 
 REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.
@@ -200,8 +206,6 @@ def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester
 
 
 def prompt(db, reading, config, base, marker='', pr=None):
-    from .dispatch import WORKER_REQUEST_LIMIT, worker_request
-
     rules = marker + REVIEW_RULES
     if os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         rules = rules.replace('além de consultas do git.', 'além de consultas do git e do comando memoria.')
@@ -441,9 +445,7 @@ def review_environment(thread_id, settings, previous_model):
     return None
 
 
-def dispatch(db, config, api, clock, failures):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
-    from .dispatch import accept, record_failure
-
+def dispatch(db, config, api, clock, failures, *, accept, record_failure):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
     sections = {
         'review': config.review,
         'notes': config.notes,

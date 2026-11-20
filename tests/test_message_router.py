@@ -6,8 +6,7 @@ import pytest
 
 from evals.conversa import run as evaluation
 from superagent.message_router import validate_message_decision
-from superagent.route import InvalidRouterOutput
-from superagent.usage import AgentResult
+from superagent.usage import AgentResult, InvalidRouterOutput
 
 EXAMPLES = Path(__file__).resolve().parents[1] / 'evals/conversa/examples.jsonl'
 

@@ -1062,10 +1062,10 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     assert request['tasks']
     limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': []}, ensure_ascii=False))
     with monkeypatch.context() as patch:
-        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', limit - 1)
+        patch.setattr('superagent.portrait.WORKER_REQUEST_LIMIT', limit - 1)
         with pytest.raises(SuperagentError, match='O retrato excede o limite do pedido'):
             portrait.prompt(reading)
-        patch.setattr('superagent.dispatch.WORKER_REQUEST_LIMIT', limit)
+        patch.setattr('superagent.portrait.WORKER_REQUEST_LIMIT', limit)
         assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
     data = sent_data(fake_bb)
     assert data['period'] == {'since': first.isoformat(), 'until': second.isoformat()}

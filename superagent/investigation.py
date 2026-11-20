@@ -6,6 +6,7 @@ from . import portrait, watchdog
 from .config import SuperagentError
 from .github import issue_state
 from .metrics import utc_datetime
+from .recall import WORKER_REQUEST_LIMIT
 
 RULES = f'''Investigue o sinal de defeito descrito nos dados. Responda em português.
 Leia o código desta pasta de trabalho e confirme a causa antes de propor uma mudança.
@@ -223,8 +224,6 @@ def reserve(db, api, now, failures):
 
 
 def prompt(reading):
-    from .dispatch import WORKER_REQUEST_LIMIT
-
     data = json.loads(reading['request_data'])
     for key in ('evidence', 'previous'):
         for item in data[key]:

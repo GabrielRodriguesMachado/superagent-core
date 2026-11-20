@@ -27,9 +27,16 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Testes: `uv run --frozen --all-groups python -m pytest -q`. Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, conforme o número de núcleos detectados.
 - Linter: `uv run --frozen --all-groups ruff check .`.
 - Formatação: `uv run --frozen --all-groups ruff format --check .`.
-- Os três têm de passar antes do commit.
+- Ciclos de imports: `uv run --frozen --all-groups lint-imports`.
+- Os quatro checks Python têm de passar antes do commit.
 - Front (Node 24, na pasta `web/`): `npm ci`, `npm run typecheck`, `npm test` e `npm run build`.
 - Se alterar o front, os checks de tipos, testes e construção também têm de passar antes do commit.
+
+## Imports
+
+- Os módulos de `superagent/` não podem formar ciclos de imports.
+- Coloque imports no topo do arquivo. Se um import depende do SDK opcional do router, mantenha-o local e justifique o `# noqa: PLC0415`. A regra não se aplica a `tests/**`.
+- Não importe `superagent.cli`, `superagent.dispatch` nem `superagent.ingest`. A regra `TID251` tem exceções em `superagent/cli.py` e `tests/**`.
 
 ## Testes
 

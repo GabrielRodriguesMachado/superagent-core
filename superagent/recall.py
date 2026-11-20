@@ -6,9 +6,13 @@ from contextlib import closing
 from pathlib import Path
 
 from .fast_path import visible_text
+from .github import WORKER_EVENT_LIMIT
 from .task_search import search_tasks, task_documents, task_summary
 
 EVENT_TEXT_LIMIT = 8000
+CUT_MARKER = '\n[texto cortado pelo limite do router]'
+WORKER_REQUEST_LIMIT = 64000
+WORKER_CUT = "\n[texto cortado pelo limite do worker]"
 MEMORY_READ_RULE = (
     'A memória do time guarda o estado atual de cada área do sistema e o que cada tarefa antiga mudou. '
     'O campo memory_index lista os assuntos que existem. Antes de planejar, alterar ou revisar uma área '
@@ -129,6 +133,41 @@ def issue_record(db, repository, number):
     if row:
         return memory_document(db, (repository.casefold(),), 'task:' + row['id'])
     return None
+
+
+def worker_request(db, task_id, config, *, through_latest=False):
+    origin = db.execute(
+        """SELECT triggers.*, triggers.rowid AS position FROM tasks
+                           JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?""",
+        (task_id,),
+    ).fetchone()
+    allowed = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
+    events = []
+    for row in db.execute(
+        """SELECT * FROM triggers WHERE conversation_url = ?
+                             AND (? OR created_at < ? OR (created_at = ? AND rowid <= ?))
+                             ORDER BY created_at, rowid""",
+        (origin["conversation_url"], through_latest, origin["created_at"], origin["created_at"], origin["position"]),
+    ):
+        if row["author"].casefold() not in allowed:
+            continue
+        event = {key: row[key] for key in ("kind", "author", "title", "body")}
+        event["origin"] = row["identity"] == origin["identity"]
+        while (excess := len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT) > 0:
+            field = max(("title", "body"), key=lambda key: len(event[key]))
+            text = event[field].removesuffix(WORKER_CUT)
+            # Um caractere pode ocupar seis posições quando escapado no JSON.
+            cut = (excess + 5) // 6 + (0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT))
+            event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
+        events.append(event)
+    return events
+
+
+def bounded_text(text, limit):
+    secret = os.environ.get('ANTHROPIC_API_KEY')
+    if secret:
+        text = text.replace(secret, '[credencial removida]')
+    return text if len(text) <= limit else text[: limit - len(CUT_MARKER)] + CUT_MARKER
 
 
 def limited(text, limit):

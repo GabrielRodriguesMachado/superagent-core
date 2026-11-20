@@ -17,7 +17,8 @@ from superagent import cli, store
 from superagent.config import Config, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.route import InvalidRouterOutput, conversation_context, route, validate_decision
+from superagent.route import conversation_context, route, validate_decision
+from superagent.usage import InvalidRouterOutput
 
 
 def test_open_tasks_origin_visibility_scope_and_order(router_config, database, run_cycle):

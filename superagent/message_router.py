@@ -1,4 +1,4 @@
-from .route import InvalidRouterOutput
+from .usage import InvalidRouterOutput
 
 ACTIONS = ('new', 'join', 'follow', 'answer', 'ask', 'none')
 

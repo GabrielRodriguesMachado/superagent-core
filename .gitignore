@@ -1,6 +1,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+.import_linter_cache/
 *.sqlite3
 *.sqlite3-journal
 eval-results/

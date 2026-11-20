@@ -8,12 +8,11 @@ from uuid import uuid4
 from . import linear
 from .github import Event
 from .message_router import validate_message_decision
-from .page import task_items
-from .recall import RepositoryObjects
+from .recall import RepositoryObjects, bounded_text
 from .store import save_event
-from .task_search import search_tasks, task_documents
+from .task_search import search_tasks, task_documents, task_items
 from .usage import agent_result
-from .worker_summary import bounded_text, daily_calls
+from .worker_summary import daily_calls
 
 FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
 
@@ -199,7 +198,7 @@ def route_messages(db, config, result, calls, decide, clock):
                     for card in linear.cards(db, message_id=message['id'])
                 ]
             if decide is None:
-                from .router_agent import decide_message
+                from .router_agent import decide_message  # noqa: PLC0415 - SDK opcional do router.
 
                 decide = decide_message
             response = agent_result(decide(config.router.model, context))

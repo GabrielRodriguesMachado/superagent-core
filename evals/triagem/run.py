@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
-from superagent.route import ACTIONS, InvalidRouterOutput, validate_decision
+from superagent.route import ACTIONS, validate_decision
 from superagent.task_search import search_tasks
-from superagent.usage import agent_result
+from superagent.usage import InvalidRouterOutput, agent_result
 
 
 class CaseObjects(dict):
@@ -139,7 +139,7 @@ def load_cases(path):
 
 
 def real_decide(model, context):
-    from superagent.router_agent import decide
+    from superagent.router_agent import decide  # noqa: PLC0415 - SDK opcional do router.
 
     return decide(model, context)
 

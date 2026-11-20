@@ -29,6 +29,12 @@ O Ruff limita cada função a 15 de complexidade ciclomática (`C901`), 50 instr
 O arquivo `pyproject.toml` define esses limites em `[tool.ruff.lint.mccabe]` e `[tool.ruff.lint.pylint]` e isenta `tests/**` dos três limites.
 A regra `RUF100` detecta diretivas `# noqa` sem uso em todo o repositório.
 
+## Imports
+
+- O contrato `acyclic_siblings` proíbe ciclos de imports em `superagent/`.
+- O Ruff exige imports no topo. Imports locais do SDK opcional do router têm `# noqa: PLC0415` com justificativa. A regra não se aplica a `tests/**`.
+- A regra `TID251` proíbe imports de `superagent.cli`, `superagent.dispatch` e `superagent.ingest`, com exceções em `superagent/cli.py` e `tests/**`.
+
 ## Componentes
 
 ```mermaid
