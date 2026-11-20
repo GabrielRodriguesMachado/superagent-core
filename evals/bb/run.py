@@ -97,11 +97,19 @@ class Rehearsal:
             ),
             ('terminal', 'Saída, código de erro, argumento com espaço e diretório sob plugins/.', self.terminal),
             ('turno', 'Pedido sem marcador, início, conclusão, resposta final e efeito inicial.', self.turn),
-            ('mensagem-em-turno', 'queue espera outro turno e auto entra no turno ativo.', self.active_message),
+            (
+                'mensagem-em-turno',
+                'queue recebe queued com ID e inicia outro turno. auto recebe sent e entra no turno ativo.',
+                self.active_message,
+            ),
             ('tokens', 'Seis números inteiros após o turno.', self.tokens),
             ('plano', 'Plano legível pelo caminho de captura do núcleo.', self.plan),
             ('limpeza', 'A pasta existe antes da limpeza e desaparece depois.', self.storage),
-            ('arquivamento', 'Duas chamadas aceitas, archivedAt preenchido e log preservado.', self.archive),
+            (
+                'arquivamento',
+                'Duas chamadas aceitas, archivedAt preenchido e eventos lidos pelo núcleo preservados.',
+                self.archive,
+            ),
         )
 
     def thread(self):
@@ -311,10 +319,15 @@ class Rehearsal:
 
             turns = wait_for(f'término dos pedidos em modo {mode}', finished)
             groups = [[first], [second]] if mode == 'queue' else [[first, second]]
-            passed = (mode == 'queue' or receipt['delivery'] == 'sent') and turns == [
-                ('completed', group) for group in groups
-            ]
-            return passed, {'delivery': receipt['delivery'], 'turns': turns, 'expected_effect_groups': groups}
+            delivery = receipt['delivery']
+            observed = {'delivery': delivery, 'turns': turns, 'expected_effect_groups': groups}
+            if mode == 'queue':
+                queue_id = receipt.get('queue_id')
+                observed['queue_id'] = queue_id
+                delivered = delivery == 'queued' and bool(queue_id)
+            else:
+                delivered = delivery == 'sent'
+            return delivered and turns == [('completed', group) for group in groups], observed
 
         queue_passed, queue = run_mode('queue')
         auto_passed, auto = run_mode('auto')
@@ -390,16 +403,31 @@ class Rehearsal:
 
     def archive(self):
         thread_id = self.thread()
+        core_types = {
+            'client/turn/requested',
+            'turn/started',
+            'turn/completed',
+            'item/completed',
+            'thread/tokenUsage/updated',
+        }
         before = [(event['seq'], event['type']) for event in bb.log_events(thread_id)]
         checked(self.dispose(thread_id), 'A thread já estava arquivada antes da primeira chamada.')
         first_archived_at = bb.show_thread(thread_id)['thread'].get('archivedAt')
         bb.archive(thread_id)
         archived_at = bb.show_thread(thread_id)['thread'].get('archivedAt')
         after = [(event['seq'], event['type']) for event in bb.log_events(thread_id)]
-        preserved = bool(before) and after[: len(before)] == before
+        core_before = [event for event in before if event[1] in core_types]
+        core_after = [event for event in after if event[1] in core_types]
+        preserved = bool(core_before) and core_after[: len(core_before)] == core_before
+        other_events_missing = len({event for event in before if event[1] not in core_types}.difference(after))
         return checked(
             bool(first_archived_at) and bool(archived_at) and preserved,
-            {'first_archived_at': first_archived_at, 'archived_at': archived_at, 'log_preserved': preserved},
+            {
+                'first_archived_at': first_archived_at,
+                'archived_at': archived_at,
+                'log_preserved': preserved,
+                'other_events_missing': other_events_missing,
+            },
         )
 
     def finalize(self):

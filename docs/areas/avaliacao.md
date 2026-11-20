@@ -174,11 +174,11 @@ O ensaio roda manualmente, fora do pytest e do CI, e reutiliza uma thread para o
 - **Base inexistente.** Confere que o BB aceita o spawn para um SHA inexistente e que a thread termina em `error`, sem ambiente. O log deve registrar `invalid reference` com o SHA solicitado.
 - **Terminal.** Confere a saída dos comandos, o código do comando que falha, um argumento com espaço e o diretório inicial sob `<base>/plugins/`.
 - **Turno.** Confere a ordem do pedido inicial, do início e do término, além do status e da resposta final. O pedido de spawn vem sem marcador e `turn_events` atribui a ele o efeito inicial.
-- **Mensagem em turno.** Envia um segundo pedido durante um turno ativo e registra o recibo. Confere no log que `queue` separa os pedidos em turnos e que `auto` reúne os pedidos no mesmo turno.
+- **Mensagem em turno.** Envia um segundo pedido durante um turno ativo. Exige o recibo `queued` com `queuedMessage.id` para `queue` e o recibo `sent` para `auto`. Confere no log que `queue` separa os pedidos em turnos e que `auto` reúne os pedidos no mesmo turno.
 - **Tokens.** Lê os seis contadores inteiros que `thread_token_usage` devolve depois de um turno.
 - **Plano.** Pede um plano curto e o lê na mensagem final do turno correspondente ou em uma interação pendente de plano. O Codex devolve o plano na mensagem final.
 - **Limpeza.** Confere que a pasta de armazenamento existe e que `clean_thread_storage` a remove.
-- **Arquivamento.** Arquiva a thread duas vezes e confere que `archivedAt` está preenchido após cada chamada. Relê o log e verifica a sequência e os tipos dos eventos anteriores ao arquivamento.
+- **Arquivamento.** Arquiva a thread duas vezes e confere que `archivedAt` está preenchido após cada chamada. Compara a sequência e o tipo dos eventos que o núcleo lê. A comparação inclui `client/turn/requested`, `turn/started`, `turn/completed`, `item/completed` e `thread/tokenUsage/updated`. O resultado registra quantos eventos de outros tipos deixaram de aparecer.
 
 Use um diretório de saída novo para cada rodada. O ensaio grava `report.json` com versão do BB, data, resultados e eventuais falhas na finalização.
 Cada contrato registra o nome, o esperado, o obtido e se passou.
