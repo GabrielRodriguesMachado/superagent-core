@@ -200,7 +200,26 @@ def search(db, repositories, query):
     return result
 
 
-def handle(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def _task_list(db, repositories, login, agent_login, path):
+    data = []
+    for item in task_items(db, repositories):
+        status = thread_status(db, item, login, agent_login)
+        item['unseen'] = status['unseen']
+        if path == '/api/me/threads':
+            if not status['following'] or (item['closed_at'] is not None and not status['unseen']):
+                continue
+            item['needs_you'] = item['stage'] == 'plan_pending'
+            item['last_activity_at'] = status['last_activity_at']
+        data.append(item)
+    if path == '/api/me/threads':
+        data.sort(
+            key=lambda item: (item['needs_you'], datetime.fromisoformat(item['last_activity_at'])),
+            reverse=True,
+        )
+    return data
+
+
+def handle(handler):
     server = handler.server
     url = urlsplit(handler.path)
     path = unquote(url.path)
@@ -244,21 +263,7 @@ def handle(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sa
             elif path == '/api/repositories':
                 data = repositories
             elif path in ('/api/tasks', '/api/me/threads'):
-                data = []
-                for item in task_items(db, repositories):
-                    status = thread_status(db, item, login, handler.config.agent_login)
-                    item['unseen'] = status['unseen']
-                    if path == '/api/me/threads':
-                        if not status['following'] or (item['closed_at'] is not None and not status['unseen']):
-                            continue
-                        item['needs_you'] = item['stage'] == 'plan_pending'
-                        item['last_activity_at'] = status['last_activity_at']
-                    data.append(item)
-                if path == '/api/me/threads':
-                    data.sort(
-                        key=lambda item: (item['needs_you'], datetime.fromisoformat(item['last_activity_at'])),
-                        reverse=True,
-                    )
+                data = _task_list(db, repositories, login, handler.config.agent_login, path)
             elif task:
                 data = task_detail(db, repositories, task[1])
                 if data is not None:
@@ -518,7 +523,7 @@ def write_memory_request(handler, subject):
     handler.respond_json(201, {'ok': True})
 
 
-def write(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai quando a função for dividida
+def write(handler):
     path = unquote(urlsplit(handler.path).path)
     thread_action = re.fullmatch(r'/api/tasks/([^/]+)/(follow|unfollow|seen)', path)
     if handler.command == 'POST' and thread_action:
@@ -539,6 +544,10 @@ def write(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sai
     if subject is None or handler.command not in (('POST',) if subject[4] else ('PUT', 'DELETE')):
         handler.respond_json(404)
         return
+    _write_subject(handler, subject)
+
+
+def _write_subject(handler, subject):
     repository = (subject[1] + '/' + subject[2]).casefold()
     slug = subject[3]
     try:
