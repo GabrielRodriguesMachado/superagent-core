@@ -2,10 +2,10 @@ import json
 from collections import defaultdict
 from datetime import timedelta
 
-from . import portrait
-from .adapters import WORKER_REQUEST_LIMIT, issue_state
-from .common import SuperagentError, redact
-from .metrics import utc_datetime
+from ..adapters import WORKER_REQUEST_LIMIT, issue_state
+from ..common import SuperagentError, redact
+from . import _portrait as portrait
+from ._metrics import utc_datetime
 
 RULES = f'''Investigue o sinal de defeito descrito nos dados. Responda em português.
 Leia o código desta pasta de trabalho e confirme a causa antes de propor uma mudança.

@@ -2,7 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 
-from .common import connect
+from ..common import connect
 
 
 def record_merge(db, task_id):

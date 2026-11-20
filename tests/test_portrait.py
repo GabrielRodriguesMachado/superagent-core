@@ -16,16 +16,18 @@ from fake_github import Crash
 from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 
 import superagent.common._store as store
+import superagent.improvement._changes as changes
+import superagent.improvement._portrait as portrait
 import superagent.memory._notes as notes
 from evals.triagem.run import validate_case
-from superagent import changes, cli, portrait
+from superagent import cli
 from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._store import SCHEMA_VERSION, connect, save_event
 from superagent.dispatch import dispatch, retry_effect
+from superagent.improvement._metrics import metrics
 from superagent.ingest import Reconciliation, ingest
 from superagent.memory._recall import RepositoryObjects, memory_document
-from superagent.metrics import metrics
 from superagent.plans._sync import sync
 from superagent.triage._route import conversation_context, requeue
 from superagent.watchdog._status import record_heartbeat, status
@@ -1064,10 +1066,10 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     assert request['tasks']
     limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': []}, ensure_ascii=False))
     with monkeypatch.context() as patch:
-        patch.setattr('superagent.portrait.WORKER_REQUEST_LIMIT', limit - 1)
+        patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', limit - 1)
         with pytest.raises(SuperagentError, match='O retrato excede o limite do pedido'):
             portrait.prompt(reading)
-        patch.setattr('superagent.portrait.WORKER_REQUEST_LIMIT', limit)
+        patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', limit)
         assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
     data = sent_data(fake_bb)
     assert data['period'] == {'since': first.isoformat(), 'until': second.isoformat()}

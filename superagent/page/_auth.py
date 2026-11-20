@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
-from .common import connect
+from ..common import connect
 
 
 def cookie(name, value, path, max_age):

@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 
-from . import changes, portrait, reactions
+from . import reactions
 from .common import (
     Config,
     SuperagentError,
@@ -25,9 +25,9 @@ from .common import (
     usage,
 )
 from .dispatch import dispatch, recover, retry_effect
+from .improvement import changes, metrics, portrait, utc_datetime
 from .ingest import Reconciliation, ingest
 from .memory import forget, list_notes
-from .metrics import metrics, utc_datetime
 from .plans import approve, sync
 from .triage import ACTIONS, mark_error, requeue, require_router_dependencies, route
 from .watchdog import format_status, record_heartbeat, status

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from . import changes, portrait, reactions, read_threads
+from . import reactions, read_threads
 from .adapters import (
     Event,
     RateLimited,
@@ -21,6 +21,7 @@ from .adapters import (
 )
 from .common import Config, SuperagentError, connect, save_event, visible_text
 from .fast_path import decide, has_mention
+from .improvement import changes, portrait
 from .watchdog import watchdog
 
 

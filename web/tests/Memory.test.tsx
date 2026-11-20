@@ -17,7 +17,7 @@ const part: SubjectPart = {
   title: "Mapa do serviço",
   description: "Interfaces do serviço.",
   state: "O núcleo coordena tarefas. Expõe uma API.",
-  evidence: "superagent/page.py:67",
+  evidence: "superagent/page/_api.py:67",
   lessons: [],
   written_at: "2026-11-16T12:00:00Z",
   versions: 4,
