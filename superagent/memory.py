@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from .config import SuperagentError
+from .recall import bounded_text
 from .store import connect
-from .usage import InvalidAgentOutput, agent_result
-from .worker_summary import bounded_text, daily_calls
+from .usage import InvalidMemoryOutput, agent_result
+from .worker_summary import daily_calls
 
 NOTE_LIMIT = 500
 CALL_NOTE_LIMIT = 2
@@ -16,10 +17,6 @@ CONTEXT_LIMIT = 128000
 
 
 class MemoryContextTooLarge(RuntimeError):
-    pass
-
-
-class InvalidMemoryOutput(InvalidAgentOutput):
     pass
 
 
@@ -166,7 +163,7 @@ def route_memory(db, config, result, calls, remember, clock):  # noqa: PLR0915 -
         input_tokens = output_tokens = None
         try:
             if remember is None:
-                from .router_agent import remember as remember_with_model
+                from .router_agent import remember as remember_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                 remember = remember_with_model
             response = agent_result(remember(config.router.model, memory_context(db, config, task)))

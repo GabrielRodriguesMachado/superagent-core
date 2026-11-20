@@ -12,7 +12,7 @@ from .config import SuperagentError
 from .fast_path import visible_text
 from .github import PublicationAPI, issue_state, normalize
 from .metrics import repository_metrics, utc_datetime
-from .recall import current_subjects
+from .recall import WORKER_REQUEST_LIMIT, current_subjects
 from .route import ACTIONS
 from .store import save_event
 
@@ -358,8 +358,6 @@ def task_data(db, repository, task, observations):
 
 
 def prompt(reading):
-    from .dispatch import WORKER_REQUEST_LIMIT
-
     data = json.loads(reading['request_data'])
     request = RULES + json.dumps(data, ensure_ascii=False)
     if len(request) <= WORKER_REQUEST_LIMIT:

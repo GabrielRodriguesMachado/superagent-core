@@ -11,47 +11,13 @@ from . import linear
 from .auth import session_login
 from .bb import BBError
 from .config import SuperagentError
+from .conversation import read_conversation
 from .github import Event
 from .notes import SUBJECT_LIMITS
 from .plans import approve_revision
 from .recall import index_item, issue_record, memory_index, subject_detail, subject_parts
 from .store import connect, save_event
-from .task_search import search_tasks, task_documents
-
-
-def task_items(db, repositories, task_id=None):
-    return [
-        {key: row[key] for key in row.keys() if key != 'position'}
-        for row in db.execute(
-            """SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue, conversations.channel,
-                      COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
-                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
-                      origin.author AS requester, tasks.created_at, tasks.closed_at, tasks.closed_reason,
-                      tasks.pr_number,
-                      CASE WHEN tasks.closed_at IS NOT NULL THEN
-                               CASE WHEN tasks.closed_reason = 'merged' THEN 'merged' ELSE 'closed' END
-                           WHEN tasks.approval = 'before_code' AND plan.revision IS NOT NULL
-                               AND plan.approval_state IS NOT 'accepted' THEN 'plan_pending'
-                           WHEN tasks.pr_number IS NOT NULL THEN 'pr_open'
-                           ELSE 'working' END AS stage, tasks.rowid AS position
-               FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
-               JOIN triggers AS origin ON origin.identity = tasks.trigger_id
-               LEFT JOIN plan_revisions AS plan ON plan.task_id = tasks.id
-                   AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = tasks.id)
-               WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?))
-                   AND (? IS NULL OR tasks.id = ?)
-               UNION ALL
-               SELECT NULL, lower(conversations.repository), NULL, conversations.channel,
-                      triggers.title, triggers.author, triggers.created_at, NULL, NULL, NULL, 'queued', triggers.rowid
-               FROM triggers JOIN conversations ON conversations.url = triggers.conversation_url
-               WHERE ? IS NULL AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
-                   AND conversations.channel = 'page' AND triggers.kind = 'page_request'
-                   AND triggers.decision = 'candidate' AND NOT EXISTS (
-                       SELECT 1 FROM tasks WHERE tasks.conversation_url = conversations.url)
-               ORDER BY created_at DESC, position DESC""",
-            (json.dumps(repositories), task_id, task_id, task_id, json.dumps(repositories)),
-        )
-    ]
+from .task_search import search_tasks, task_documents, task_items
 
 
 def thread_status(db, task, login, agent_login):
@@ -274,8 +240,6 @@ def handle(handler):  # noqa: C901, PLR0915 - acima do limite antes da regra; sa
                 handler.respond_json(401)
                 return
             if path == '/api/conversation':
-                from .conversation import read_conversation
-
                 data = read_conversation(db, login, repositories, handler.config.router)
             elif path == '/api/repositories':
                 data = repositories

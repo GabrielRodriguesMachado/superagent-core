@@ -6,6 +6,7 @@ from uuid import uuid4
 from . import publication
 from .config import SuperagentError
 from .fast_path import visible_text
+from .recall import WORKER_REQUEST_LIMIT
 from .task_search import task_summary
 
 SUBJECT_LIMITS = {'title': 80, 'description': 200, 'state': 1000}
@@ -168,8 +169,6 @@ def reserve_reading(db, config, now, data):
 
 
 def prompt(db, reading, write_token):
-    from .dispatch import WORKER_REQUEST_LIMIT
-
     if memory_request(db, reading['effect_id']) is not None:
         return (
             REQUEST_RULES

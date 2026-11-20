@@ -26,7 +26,8 @@ from test_router_agent import ScriptedModel, output
 from superagent import router_agent, store
 from superagent.dispatch import dispatch, recover, worker_prompt
 from superagent.recall import RepositoryObjects, memory_document
-from superagent.route import InvalidRouterOutput, route, validate_decision
+from superagent.route import route, validate_decision
+from superagent.usage import InvalidRouterOutput
 from superagent.webhook import WebhookServer
 
 MEMORY_RULE = (

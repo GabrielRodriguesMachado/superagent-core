@@ -19,7 +19,8 @@ from test_router import ask
 from superagent import cli, store
 from superagent.config import SuperagentError
 from superagent.dispatch import dispatch
-from superagent.route import InvalidRouterOutput, requeue, route
+from superagent.route import requeue, route
+from superagent.usage import InvalidRouterOutput
 
 NOTICE = 'Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @robot.'
 

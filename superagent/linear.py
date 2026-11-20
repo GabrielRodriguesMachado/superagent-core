@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from .worker_summary import bounded_text
+from .recall import bounded_text
 
 LINK = re.compile(r'https://linear\.app/[^/\s<>]+/issue/([A-Z0-9]+-[0-9]+)(?=$|[^A-Za-z0-9_-])')
 QUERY = '''query($id: String!) {

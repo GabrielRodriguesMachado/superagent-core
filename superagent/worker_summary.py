@@ -1,24 +1,12 @@
 import json
-import os
 from datetime import UTC
 
-from .usage import InvalidAgentOutput, agent_result
+from .recall import bounded_text
+from .usage import InvalidSummaryOutput, agent_result
 
 FINAL_TEXT_LIMIT = 16000
 CONVERSATION_TEXT_LIMIT = 8000
 SUMMARY_LIMIT = 2000
-CUT_MARKER = '\n[texto cortado pelo limite do router]'
-
-
-class InvalidSummaryOutput(InvalidAgentOutput):
-    pass
-
-
-def bounded_text(text, limit):
-    secret = os.environ.get('ANTHROPIC_API_KEY')
-    if secret:
-        text = text.replace(secret, '[credencial removida]')
-    return text if len(text) <= limit else text[: limit - len(CUT_MARKER)] + CUT_MARKER
 
 
 def daily_calls(db, repository, day):
@@ -79,7 +67,7 @@ def route_summaries(db, config, result, calls, summarize, clock):
                 calls += 1
                 try:
                     if summarize is None:
-                        from .router_agent import summarize as summarize_with_model
+                        from .router_agent import summarize as summarize_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                         summarize = summarize_with_model
                     payload = json.loads(item['payload'])

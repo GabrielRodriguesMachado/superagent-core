@@ -10,12 +10,20 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-xdist==3.8.0", "ruff==0.17.5"]
+dev = ["import-linter==2.17", "pytest>=8,<10", "pytest-xdist==3.8.0", "ruff==0.17.5"]
 router = ["deepagents==0.7.35", "langchain-anthropic==1.7.10"]
 
 [tool.pytest.ini_options]
 addopts = "-n auto"
 testpaths = ["tests"]
+
+[tool.importlinter]
+root_package = "superagent"
+
+[[tool.importlinter.contracts]]
+name = "Imports sem ciclos no núcleo"
+type = "acyclic_siblings"
+ancestors = ["superagent"]
 
 [tool.ruff]
 target-version = "py312"
@@ -25,7 +33,7 @@ line-length = 120
 quote-style = "preserve"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B", "C901", "PLR0913", "PLR0915", "RUF100"]
+select = ["E4", "E7", "E9", "F", "I", "B", "C901", "PLC0415", "PLR0913", "PLR0915", "RUF100", "TID251"]
 ignore = ["B905"]
 
 [tool.ruff.lint.mccabe]
@@ -35,5 +43,11 @@ max-complexity = 15
 max-args = 7
 max-statements = 50
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"superagent.cli".msg = "Importe do módulo responsável."
+"superagent.dispatch".msg = "O despacho é um ponto de entrada."
+"superagent.ingest".msg = "A ingestão é um ponto de entrada."
+
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["B023", "C901", "PLR0913", "PLR0915"]
+"superagent/cli.py" = ["TID251"]
+"tests/**" = ["B023", "C901", "PLC0415", "PLR0913", "PLR0915", "TID251"]

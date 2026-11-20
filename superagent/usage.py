@@ -18,6 +18,18 @@ class InvalidAgentOutput(ValueError):
         self.output_tokens = output_tokens
 
 
+class InvalidRouterOutput(InvalidAgentOutput):
+    pass
+
+
+class InvalidMemoryOutput(InvalidAgentOutput):
+    pass
+
+
+class InvalidSummaryOutput(InvalidAgentOutput):
+    pass
+
+
 def agent_result(value):
     """Preserva funções injetadas que retornam somente o valor, sem uso."""
     return value if isinstance(value, AgentResult) else AgentResult(value)

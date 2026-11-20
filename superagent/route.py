@@ -7,21 +7,18 @@ from pathlib import Path
 from uuid import uuid4
 
 from .config import Config, SuperagentError
+from .conversation import route_messages
 from .fast_path import visible_text
 from .github import PublicationAPI, RateLimited
 from .memory import repository_notes, route_memory
 from .recall import RepositoryObjects
 from .store import connect
-from .usage import InvalidAgentOutput, agent_result
+from .usage import InvalidRouterOutput, agent_result
 from .worker_summary import daily_calls, route_summaries
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
 ACTIONS = ("start_task", "ask", "ignore")
-
-
-class InvalidRouterOutput(InvalidAgentOutput):
-    pass
 
 
 def validate_decision(value):
@@ -174,8 +171,8 @@ def requeue(config: Config, database: Path, number: int, requester: str, *, cloc
 
 def require_router_dependencies():
     try:
-        import deepagents  # noqa: F401 - Verifica se o SDK do router está instalado.
-        import langchain_anthropic  # noqa: F401 - Verifica se o SDK do router está instalado.
+        import deepagents  # noqa: F401, PLC0415 - SDK opcional do router.
+        import langchain_anthropic  # noqa: F401, PLC0415 - SDK opcional do router.
     except ModuleNotFoundError as error:
         if error.name not in ("deepagents", "langchain_anthropic"):
             raise
@@ -197,7 +194,7 @@ def route(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai
         return {"status": "disabled"}
     if decide is None:
         require_router_dependencies()
-        from .router_agent import decide as decide_with_model
+        from .router_agent import decide as decide_with_model  # noqa: PLC0415 - SDK opcional do router.
 
         decide = decide_with_model
     result = {
@@ -341,8 +338,6 @@ def route(  # noqa: C901, PLR0913, PLR0915 - acima do limite antes da regra; sai
                 result["conversations_decided"][action] += 1
                 if error:
                     result["conversations_failed"].append({"conversation_url": url, "error": error})
-            from .conversation import route_messages
-
             calls = route_messages(db, config, result, calls, decide_message, clock)
             calls = route_summaries(db, config, result, calls, summarize, clock)
             route_memory(db, config, result, calls, remember, clock)
