@@ -88,7 +88,7 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 | `adapters/_bb.py` | Chamadas ao CLI do BB. |
 | `delivery/_publication.py` | Entregas: push, PR, comentário e conferência dos recibos. |
 | `delivery/_worker_summary.py` | Resumo do turno do worker. |
-| `read_threads.py` | Threads de leitura: revisão automática e rodada de notas. |
+| `readings/_cycle.py` | Threads de leitura: revisão automática e rodada de notas. |
 | `watchdog/_rules.py` | Vigia de tarefas paradas. |
 | `common/_usage.py` | Tokens e custo estimado. |
 
