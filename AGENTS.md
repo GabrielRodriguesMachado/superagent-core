@@ -62,6 +62,7 @@ common
 - Fora do pacote, importe nomes pela fachada com `from .pacote import nome` na raiz ou `from ..pacote import nome` em outro pacote. Chame as funções importadas diretamente.
 - Dentro do pacote, importe nomes diretamente dos módulos vizinhos, como em `from ._store import connect`. Reserve os módulos com prefixo `_` ao próprio pacote.
 - Em `tests/` e `evals/`, importe o módulo interno diretamente e aplique `monkeypatch` no módulo onde o código procura o nome.
+- Um tipo novo de thread de leitura exige uma classe nova e uma linha no registro de `readings/_cycle.py`.
 
 ## Testes
 

@@ -32,6 +32,8 @@ Após uma falha, a próxima reserva exige um encerramento posterior ao instante 
 
 ## Thread e resultado
 
+`PortraitReading` fica em `superagent/improvement/_candidate_readings.py`. A classe prepara o pedido, valida o resultado, registra os vereditos e grava os candidatos.
+
 A thread usa o projeto BB do repositório, a máquina de `[bb]` e uma worktree a partir de `origin/<branch padrão>`. Roda sem plano, com prazo de `watchdog.stale_minutes`.
 O pedido contém as medidas de `metrics`, o último retrato concluído e os casos do período. A lista de casos exclui tarefas originadas de candidatos.
 O campo `subjects` lista o `slug` e o título de cada parte ativa da memória no repositório do retrato.
@@ -155,6 +157,8 @@ Se `candidate_index` apontar para um candidato fora do formato, o núcleo guarda
 Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo guarda os vereditos e marca as mudanças como conferidas.
 
 ## Investigação por sinal
+
+`InvestigationReading` fica em `superagent/improvement/_candidate_readings.py`. A classe prepara o pedido e compartilha com o retrato a validação do resultado e a gravação de candidatos.
 
 Com `[portrait]`, cada `dispatch` consulta cinco sinais no banco do repositório selecionado.
 Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `config set --config ARQUIVO portrait.<chave> VALOR` para alterá-los.

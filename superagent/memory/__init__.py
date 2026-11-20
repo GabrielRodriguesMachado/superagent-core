@@ -1,6 +1,7 @@
 from . import _notes as notes
 from ._loose_notes import forget, list_notes, repository_notes, route_memory
 from ._notes import SUBJECT_LIMITS
+from ._notes_reading import NotesReading
 from ._recall import (
     MEMORY_READ_RULE,
     RepositoryObjects,
@@ -16,6 +17,7 @@ from ._recall import (
 
 __all__ = [
     "MEMORY_READ_RULE",
+    "NotesReading",
     "SUBJECT_LIMITS",
     "RepositoryObjects",
     "current_subjects",

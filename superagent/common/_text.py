@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from html.parser import HTMLParser
@@ -58,3 +59,18 @@ def redact(text):
         if value and re.search(r"(?:TOKEN|KEY|PASSWORD|SECRET|CREDENTIAL)$", name, re.I):
             text = text.replace(value, "[credencial omitida]")
     return text
+
+
+def json_result(text, *, only_block=False):
+    if not isinstance(text, str):
+        raise ValueError('Texto final ausente.')
+    tokens = MarkdownIt().parse(text)
+    if only_block and len(tokens) != 1:
+        raise ValueError('O texto deve conter só um bloco JSON.')
+    blocks = [token for token in tokens if token.type == 'fence']
+    if len(blocks) != 1 or blocks[0].info.strip() != 'json' or not blocks[0].markup.startswith('```'):
+        raise ValueError('O texto deve conter um único bloco JSON.')
+    closing = text.splitlines()[blocks[0].map[1] - 1]
+    if not re.fullmatch(rf' {{0,3}}`{{{len(blocks[0].markup)},}}[ \t]*', closing):
+        raise ValueError('Bloco JSON sem fechamento.')
+    return json.loads(blocks[0].content)

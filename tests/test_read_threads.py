@@ -19,7 +19,7 @@ from superagent.common._config import Config, ReviewConfig, SuperagentError
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.plans._sync import sync
-from superagent.readings._cycle import REVIEW_RULES
+from superagent.readings._review import REVIEW_RULES
 
 HEAD = 'a' * 40
 BASE = 'b' * 40
