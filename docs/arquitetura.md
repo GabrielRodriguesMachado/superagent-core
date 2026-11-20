@@ -32,6 +32,8 @@ A regra `RUF100` detecta diretivas `# noqa` sem uso em todo o repositório.
 ## Imports
 
 - O contrato `acyclic_siblings` proíbe ciclos de imports em `superagent/`.
+- O contrato `private_modules` restringe os imports de módulos privados ao próprio pacote.
+- O contrato `layers` aplica a ordem do [mapa de pacotes](#pacotes). Permite imports entre seus itens apenas para camadas abaixo. Exige uma camada para cada módulo ou pacote diretamente abaixo de `superagent`.
 - O Ruff exige imports no topo. Imports locais do SDK opcional do router têm `# noqa: PLC0415` com justificativa. A regra não se aplica a `tests/**`.
 
 ## Componentes
@@ -64,32 +66,27 @@ A memória vale para o grupo, que são todos os repositórios configurados ([mem
 4. `dispatch`: cria as tarefas, dispara os workers, prepara as entregas e envia os efeitos pendentes ([despacho](areas/despacho.md), [publicação e entrega](areas/publicacao-e-entrega.md)).
    O mesmo passo dispara as revisões automáticas e as rodadas de notas, e avalia os prazos do [vigia](areas/vigia.md).
 
-## Módulos
+## Pacotes
 
-| Arquivo em `superagent/` | Responsabilidade |
-| --- | --- |
-| `cli.py` | Comandos, laço `run` e parada por sinal. |
-| `common/_config.py` | Leitura e validação do TOML. |
-| `common/_store.py` | Esquema, migrações e acesso ao banco. |
-| `common/_backup.py` | Cópias agendadas do banco. |
-| `intake/_ingest.py` | Ciclo de ingestão, entregas de webhook e leitura do PR de cada tarefa. |
-| `intake/_fast_path.py` | Decisão por política, autor, menção e referência inicial. |
-| `adapters/_github.py` | Chamadas à API do GitHub. |
-| `intake/_webhook.py` | Receptor de webhook e API da memória. |
-| `triage/_route.py` | Ciclo de triagem, limites e `requeue`. |
-| `router_model/_agent.py` | Prompt, ferramentas e formato da decisão e do resumo. |
-| `memory/_recall.py` | Leitura da memória por ID e índice de assuntos. |
-| `tasks/_search.py` | Busca de tarefas por palavras. |
-| `memory/_loose_notes.py` | Notas soltas, quando não há `[notes]`. |
-| `memory/_notes.py` | Rodada de notas: disparo, pedido e escrita de fichas e páginas. |
-| `plans/_sync.py` | `sync`: planos, aprovações e arquivamento. |
-| `dispatch/_cycle.py` | `dispatch`: tarefas, pedido ao worker, envio e conferência de efeitos. |
-| `adapters/_bb.py` | Chamadas ao CLI do BB. |
-| `delivery/_publication.py` | Entregas: push, PR, comentário e conferência dos recibos. |
-| `delivery/_worker_summary.py` | Resumo do turno do worker. |
-| `readings/_cycle.py` | Threads de leitura: revisão automática e rodada de notas. |
-| `watchdog/_rules.py` | Vigia de tarefas paradas. |
-| `common/_usage.py` | Tokens e custo estimado. |
+As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à mesma camada.
+
+| Camada | Item em `superagent/` | Responsabilidade | Arquivos |
+| --- | --- | --- | --- |
+| 1 | `cli.py` | Ponto de entrada dos comandos, laço `run` e parada por sinal. | `cli.py` |
+| 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py` |
+| 2 | `intake/` | Recebe webhooks, ingere eventos, identifica candidatos e envia reações de recebimento. | `__init__.py`, `_fast_path.py`, `_ingest.py`, `_reactions.py`, `_webhook.py` |
+| 3 | `readings/` | Coordena as threads de leitura para revisão, notas, retrato e investigação. | `__init__.py`, `_cycle.py` |
+| 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. | `__init__.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py` |
+| 4 | `page/` | Atende à API da página do time e gerencia autenticação e sessões. | `__init__.py`, `_api.py`, `_auth.py` |
+| 5 | `plans/` | Captura planos, processa aprovações e arquiva threads encerradas. | `__init__.py`, `_sync.py` |
+| 5 | `triage/` | Processa a triagem de eventos e as decisões sobre mensagens da Conversa pessoal. | `__init__.py`, `_conversation.py`, `_message_router.py`, `_route.py` |
+| 6 | `memory/` | Mantém notas soltas, coordena rodadas de notas e consulta a memória do repositório. | `__init__.py`, `_loose_notes.py`, `_notes.py`, `_recall.py` |
+| 6 | `watchdog/` | Acompanha o estado do núcleo e registra ocorrências que exigem atenção. | `__init__.py`, `_rules.py`, `_status.py` |
+| 7 | `delivery/` | Prepara efeitos de publicação, confere entregas e resume turnos do worker. | `__init__.py`, `_publication.py`, `_worker_summary.py` |
+| 7 | `tasks/` | Monta pedidos ao worker e fornece busca e resumos de tarefas. | `__init__.py`, `_request.py`, `_search.py` |
+| 8 | `adapters/` | Integra o núcleo com BB, GitHub e Linear. | `__init__.py`, `_bb.py`, `_github.py`, `_linear.py` |
+| 8 | `router_model/` | Define prompts, ferramentas e chamadas ao modelo do router. | `__init__.py`, `_agent.py` |
+| 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_store.py`, `_text.py`, `_usage.py` |
 
 ## Documentos por área
 

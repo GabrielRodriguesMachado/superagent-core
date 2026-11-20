@@ -39,7 +39,25 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 
 ## Pacotes
 
-- Cada pacote importa apenas de pacotes abaixo dele. O `__init__.py` importa dos módulos internos e lista em `__all__` apenas os nomes e grupos usados fora do pacote.
+A ordem das camadas é de cima para baixo.
+
+```text
+cli
+dispatch | intake
+readings
+improvement | page
+plans | triage
+memory | watchdog
+delivery | tasks
+adapters | router_model
+common
+```
+
+- Entre camadas, importe apenas das camadas abaixo. Pacotes na mesma linha não podem importar uns dos outros.
+- Inclua cada pacote novo na ordem em `pyproject.toml`, no mesmo PR que cria o pacote.
+- Comece o nome de cada arquivo novo de um pacote com `_`.
+- Mantenha um assunto por arquivo. Se um arquivo passar a tratar de dois, divida o arquivo.
+- O `__init__.py` importa dos módulos internos. Liste em `__all__` apenas os nomes e grupos usados fora do pacote.
 - Exporte módulos usados como grupo com `from . import _modulo as grupo`. Preserve as chamadas `grupo.funcao(...)`.
 - Fora do pacote, importe nomes pela fachada com `from .pacote import nome` na raiz ou `from ..pacote import nome` em outro pacote. Chame as funções importadas diretamente.
 - Dentro do pacote, importe nomes diretamente dos módulos vizinhos, como em `from ._store import connect`. Reserve os módulos com prefixo `_` ao próprio pacote.
