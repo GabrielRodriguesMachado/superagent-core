@@ -19,7 +19,7 @@ from superagent.common._config import Config, SuperagentError
 from superagent.common._usage import InvalidRouterOutput
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.route import conversation_context, route, validate_decision
+from superagent.triage._route import conversation_context, route, validate_decision
 
 
 def test_open_tasks_origin_visibility_scope_and_order(router_config, database, run_cycle):
@@ -629,7 +629,7 @@ def test_concurrent_route_respects_daily_limit_and_receipt(pending, router_confi
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    route_module = importlib.import_module('superagent.route')
+    route_module = importlib.import_module('superagent.triage._route')
     run_cycle([other_issue()], selected_config=router_config)
     router_config = replace(router_config, router=replace(router_config.router, daily_event_limit=1))
     entered, waiting, release = Event(), Event(), Event()
@@ -741,7 +741,7 @@ import builtins
 from dataclasses import replace
 from pathlib import Path
 from superagent.common._config import Config, BBConfig, RouterConfig
-from superagent.route import route
+from superagent.triage._route import route
 original = builtins.__import__
 attempts = []
 def guarded(name, *args, **kwargs):

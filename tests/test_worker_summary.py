@@ -16,8 +16,8 @@ from test_router_agent import ScriptedModel
 import superagent.common._store as store
 from superagent import cli
 from superagent.dispatch import dispatch
-from superagent.route import route
 from superagent.router_model import _agent as router_agent
+from superagent.triage._route import route
 
 
 def route_summary(config, database, summarize, **kwargs):
@@ -421,7 +421,7 @@ def test_v12_migration_preserves_application_data(router_worker, database, fake_
         selected_config=router_worker,
     )
     route_summary(router_worker, database, summary)
-    from superagent.plans import sync
+    from superagent.plans._sync import sync
 
     fake_bb.configure(thread_status='error')
     sync(database, clock=lambda: CYCLE)
@@ -511,7 +511,7 @@ def test_before_code_delivers_new_commits_and_summaries_per_turn(
 ):
     from helpers import interaction
 
-    from superagent.plans import approve, sync
+    from superagent.plans._sync import approve, sync
 
     run_cycle([issue()], selected_config=router_config)
     dispatch(router_config, database)

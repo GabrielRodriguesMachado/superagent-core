@@ -5,11 +5,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .adapters import Event, linear
-from .common import agent_result, bounded_text, daily_calls, save_event
-from .memory import RepositoryObjects
-from .message_router import validate_message_decision
-from .tasks import search_tasks, task_documents, task_items
+from ..adapters import Event, linear
+from ..common import agent_result, bounded_text, daily_calls, save_event
+from ..memory import RepositoryObjects
+from ..tasks import search_tasks, task_documents, task_items
+from ._message_router import validate_message_decision
 
 FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
 
@@ -195,7 +195,7 @@ def route_messages(db, config, result, calls, decide, clock):
                     for card in linear.cards(db, message_id=message['id'])
                 ]
             if decide is None:
-                from .router_model import decide_message  # noqa: PLC0415 - SDK opcional do router.
+                from ..router_model import decide_message  # noqa: PLC0415 - SDK opcional do router.
 
                 decide = decide_message
             response = agent_result(decide(config.router.model, context))

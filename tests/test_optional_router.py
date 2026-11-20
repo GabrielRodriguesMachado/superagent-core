@@ -118,7 +118,7 @@ def test_unrelated_import_error_is_preserved(sdk_process):
     result = sdk_process(
         ('langchain_core',),
         '''
-from superagent.route import require_router_dependencies
+from superagent.triage._route import require_router_dependencies
 require_router_dependencies()
 ''',
     )

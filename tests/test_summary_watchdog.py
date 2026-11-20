@@ -10,7 +10,7 @@ from test_watchdog import failed, warnings
 from test_worker_summary import route_summary, summary
 
 from superagent.dispatch import dispatch, retry_effect
-from superagent.plans import sync
+from superagent.plans._sync import sync
 
 
 def test_pending_summary_does_not_create_watchdog_occurrence(router_worker, database, fake_bb, fake_github):

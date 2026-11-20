@@ -8,9 +8,9 @@ from test_router_agent import ScriptedModel, output
 
 from superagent.common._store import connect
 from superagent.memory._recall import RepositoryObjects
-from superagent.route import conversation_context
 from superagent.router_model import _agent as router_agent
 from superagent.tasks._search import task_documents
+from superagent.triage._route import conversation_context
 
 MARKER = '\n[texto cortado pelo limite do router]'
 DATE = '2026-01-02T00:00:00+00:00'

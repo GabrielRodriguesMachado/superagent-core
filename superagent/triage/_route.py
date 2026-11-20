@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from .adapters import PublicationAPI, RateLimited
-from .common import (
+from ..adapters import PublicationAPI, RateLimited
+from ..common import (
     AgentResult,
     Config,
     InvalidRouterOutput,
@@ -18,9 +18,9 @@ from .common import (
     daily_calls,
     visible_text,
 )
-from .conversation import route_messages
-from .delivery import route_summaries
-from .memory import RepositoryObjects, repository_notes, route_memory
+from ..delivery import route_summaries
+from ..memory import RepositoryObjects, repository_notes, route_memory
+from ._conversation import route_messages
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
@@ -200,7 +200,7 @@ def route(
         return {"status": "disabled"}
     if decide is None:
         require_router_dependencies()
-        from .router_model import decide as decide_with_model  # noqa: PLC0415 - SDK opcional do router.
+        from ..router_model import decide as decide_with_model  # noqa: PLC0415 - SDK opcional do router.
 
         decide = decide_with_model
     result = {

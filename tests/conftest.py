@@ -30,8 +30,8 @@ from superagent.common._store import connect
 from superagent.common._usage import AgentResult
 from superagent.dispatch import create_tasks, dispatch
 from superagent.ingest import ingest
-from superagent.plans import approve, sync
-from superagent.route import route
+from superagent.plans._sync import approve, sync
+from superagent.triage._route import route
 
 BASELINE = datetime(2026, 1, 1, tzinfo=UTC)
 

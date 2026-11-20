@@ -24,7 +24,7 @@ from superagent.adapters import _bb as bb
 from superagent.common._config import Config, NotesConfig, ReviewConfig, SuperagentError
 from superagent.dispatch import dispatch
 from superagent.memory._recall import current_subjects
-from superagent.plans import sync
+from superagent.plans._sync import sync
 from superagent.webhook import WebhookServer
 
 

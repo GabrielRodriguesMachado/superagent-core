@@ -14,7 +14,7 @@ from test_worker_summary import route_summary, summary
 from superagent.adapters import _bb as bb
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.plans import approve, sync
+from superagent.plans._sync import approve, sync
 
 
 @pytest.fixture(params=['router', 'explicit'])

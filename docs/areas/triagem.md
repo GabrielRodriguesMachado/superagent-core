@@ -81,7 +81,7 @@ Um pedido para dois repositórios produz uma tarefa por repositório; um reposit
 Se não conseguir identificar o repositório, o agente pergunta com opções de repositório.
 Mensagens, títulos, memória e conteúdo consultado são dados externos e não mudam essas regras.
 
-`message_router.validate_message_decision(value, context)` valida a saída e devolve somente os campos da ação.
+`superagent.triage._message_router.validate_message_decision(value, context)` valida a saída e devolve somente os campos da ação.
 Uma saída inválida gera `InvalidRouterOutput`, a mesma classe usada pela triagem de issues.
 O validador exige repositórios configurados, respeita a escolha da pessoa e exige IDs de `open_tasks` para `join` e `follow`.
 Cada título deve ser não vazio, em uma linha, até 80 caracteres; cada pedido deve ser não vazio, até 10.000 caracteres.
@@ -407,8 +407,8 @@ A marca serve de pista no retrato. Para voltar a analisar eventos, use [`requeue
 
 ## Onde está no código
 
-- `superagent/conversation.py`: contexto pessoal, histórico, execução das seis ações e leitura dos resultados.
-- `superagent/route.py`: ciclo de triagem, limites, validação da decisão, espera depois de falhas e `requeue`.
+- `superagent/triage/_conversation.py`: contexto pessoal, histórico, execução das seis ações e leitura dos resultados.
+- `superagent/triage/_route.py`: ciclo de triagem, limites, validação da decisão, espera depois de falhas e `requeue`.
 - `superagent/router_model/_agent.py`: prompt, ferramentas de leitura e formato da decisão.
 - `superagent/memory/_recall.py`: leitura de objetos por ID e índice de memória.
 - `superagent/tasks/_search.py`: documentos e busca de tarefas.

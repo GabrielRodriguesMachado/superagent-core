@@ -15,8 +15,8 @@ from superagent import cli
 from superagent.common._config import Config, SuperagentError
 from superagent.common._usage import AgentResult, model_usage, usage
 from superagent.dispatch import dispatch
-from superagent.route import route
 from superagent.router_model import _agent as router_agent
+from superagent.triage._route import route
 
 
 def tokens(message, input_tokens, output_tokens):

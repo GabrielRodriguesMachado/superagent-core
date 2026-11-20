@@ -13,7 +13,7 @@ from helpers import CYCLE, TOKEN, URL, decision, drop_worker_columns, other_issu
 
 import superagent.common._store as store
 from superagent.common._usage import daily_calls
-from superagent.route import route
+from superagent.triage._route import route
 
 NOTICE = (
     'A triagem deste pedido falhou 3 vezes seguidas. '
@@ -51,7 +51,7 @@ def test_backoff_boundaries_cap_and_pending_events(pending, router_config, fake_
 def test_waiting_conversation_skips_context_and_cycle_budget(pending, router_config, run_cycle, monkeypatch):
     import importlib
 
-    module = importlib.import_module('superagent.route')
+    module = importlib.import_module('superagent.triage._route')
     route(router_config, pending, decide=fail, clock=lambda: CYCLE)
     run_cycle([other_issue()], comments=[comment(body='Mais detalhes')], selected_config=router_config)
     original = module.conversation_context
@@ -124,7 +124,7 @@ from pathlib import Path
 import sys
 import httpx
 from superagent.common._config import Config
-from superagent.route import route
+from superagent.triage._route import route
 
 def forbidden(*_):
     raise AssertionError('Chamada indevida')

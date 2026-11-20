@@ -17,7 +17,7 @@ from superagent.common._store import (
     connect,
     list_tasks,
 )
-from superagent.plans import approve, sync
+from superagent.plans._sync import approve, sync
 
 
 def file_change(identifier='file-1'):

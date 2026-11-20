@@ -19,8 +19,8 @@ from superagent.adapters._github import Event, PublicationAPI
 from superagent.common._config import Config
 from superagent.dispatch import dispatch, retry_effect
 from superagent.ingest import ingest
-from superagent.plans import approve, sync
-from superagent.route import route
+from superagent.plans._sync import approve, sync
+from superagent.triage._route import route
 from superagent.webhook import WebhookServer
 
 PAGE_URL = 'page:request-1'
