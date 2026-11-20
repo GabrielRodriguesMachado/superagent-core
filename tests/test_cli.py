@@ -10,10 +10,10 @@ from conftest import BASELINE, comment, rows
 from helpers import CYCLE, TOKEN, issue
 
 from superagent import cli
-from superagent.adapters._github import PublicationAPI
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._config import Config, SuperagentError
 from superagent.common._store import connect, list_tasks
-from superagent.dispatch._cycle import create_tasks
+from superagent.dispatch._tasks import create_tasks
 from superagent.intake._ingest import ingest
 
 

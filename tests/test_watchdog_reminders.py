@@ -28,7 +28,7 @@ def advance(monkeypatch):
         def now(cls, tz=None):
             return cls.instant.astimezone(tz)
 
-    for name in ('dispatch._cycle', 'delivery._publication', 'plans._sync'):
+    for name in ('dispatch._cycle', 'dispatch._effects', 'dispatch._tasks', 'delivery._publication', 'plans._sync'):
         monkeypatch.setattr(importlib.import_module(f'superagent.{name}'), 'datetime', Clock)
 
     def move(minutes):

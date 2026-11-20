@@ -25,7 +25,8 @@ from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._schema import SCHEMA_VERSION
 from superagent.common._store import connect, save_event
-from superagent.dispatch._cycle import dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
 from superagent.improvement._metrics import metrics
 from superagent.intake._ingest import Reconciliation, ingest
 from superagent.intake._webhook import WebhookServer

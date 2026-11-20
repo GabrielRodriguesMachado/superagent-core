@@ -13,10 +13,13 @@ from helpers import CYCLE, TOKEN, completed, interaction
 
 from superagent import cli
 from superagent.adapters import _bb as bb
-from superagent.adapters._github import PublicationAPI, RateLimited
+from superagent.adapters._github import RateLimited
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._schema import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION
 from superagent.common._store import connect, list_tasks
-from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
+from superagent.dispatch._tasks import create_tells
 from superagent.plans._sync import approve, sync
 
 SHA = 'a' * 40
@@ -526,7 +529,7 @@ def test_delivery_preparation_failure_does_not_block_other_tasks(
 ):
     from helpers import issue
 
-    from superagent.dispatch._cycle import create_tasks
+    from superagent.dispatch._tasks import create_tasks
 
     run_cycle([issue(), issue(id=124, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
     dispatch(config, database)

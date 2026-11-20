@@ -16,7 +16,8 @@ import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.common._config import Config, ReviewConfig, SuperagentError
-from superagent.dispatch._cycle import dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
 from superagent.plans._sync import sync
 from superagent.readings._cycle import REVIEW_RULES
 

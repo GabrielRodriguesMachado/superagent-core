@@ -14,7 +14,9 @@ import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import Config, SuperagentError
-from superagent.dispatch._cycle import create_tells, dispatch, retry_effect
+from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
+from superagent.dispatch._tasks import create_tells
 from superagent.intake._ingest import ingest
 from superagent.plans._sync import approve, sync
 
