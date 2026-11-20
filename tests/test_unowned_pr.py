@@ -15,8 +15,8 @@ from superagent.adapters._github import normalize
 from superagent.common._config import ReviewConfig, RouterConfig, SuperagentError
 from superagent.dispatch import dispatch, recover
 from superagent.ingest import ingest
-from superagent.plans import approve, sync
-from superagent.route import route
+from superagent.plans._sync import approve, sync
+from superagent.triage._route import route
 
 
 @pytest.fixture(params=['explicit', 'router'])

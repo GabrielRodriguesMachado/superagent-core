@@ -10,7 +10,7 @@ from test_publication import effects
 from superagent import cli
 from superagent.common._config import SuperagentError
 from superagent.dispatch import dispatch, recover, retry_effect
-from superagent.plans import sync
+from superagent.plans._sync import sync
 
 
 @pytest.fixture(params=['before_code', 'at_pr'])
@@ -132,7 +132,7 @@ def test_recovery_queue_and_retry(failed_worker, database, fake_bb):
 def test_recovered_worker_resumes_delivery(failed_worker, database, fake_bb, fake_github):
     from helpers import interaction
 
-    from superagent.plans import approve
+    from superagent.plans._sync import approve
 
     config, task = failed_worker
     recover(config, database, task['id'], 'alice')

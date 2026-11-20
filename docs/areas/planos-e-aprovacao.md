@@ -186,7 +186,7 @@ Só autores de `allowed_authors` aprovam.
 
 ## Onde está no código
 
-- `superagent/plans.py`: `sync`, captura de planos, aprovações e arquivamento.
+- `superagent/plans/_sync.py`: `sync`, captura de planos, aprovações e arquivamento.
 - `superagent/ingest.py`: reconhecimento do comentário `/aprovar`.
 - `superagent/delivery/_publication.py`: comentário do plano.
 - `tests/test_plans.py`, `tests/test_message_plans.py`, `tests/test_comment_approval.py` e `tests/test_file_changes.py`: testes da área.

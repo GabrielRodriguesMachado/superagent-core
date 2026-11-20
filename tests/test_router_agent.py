@@ -14,8 +14,8 @@ from test_router import ask
 
 from superagent.common._store import connect
 from superagent.dispatch import dispatch
-from superagent.route import conversation_context, requeue, route
 from superagent.router_model import _agent as router_agent
+from superagent.triage._route import conversation_context, requeue, route
 
 
 class ScriptedModel(BaseChatModel):

@@ -21,7 +21,7 @@ from superagent.common._store import (
     list_tasks,
 )
 from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.plans import approve, sync
+from superagent.plans._sync import approve, sync
 
 
 @pytest.fixture

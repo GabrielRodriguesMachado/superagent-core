@@ -23,7 +23,7 @@ from superagent.common._store import (
     connect,
 )
 from superagent.dispatch import create_tells, dispatch, retry_effect
-from superagent.plans import sync
+from superagent.plans._sync import sync
 
 
 @pytest.mark.parametrize('approval', ['before_code', 'at_pr'])

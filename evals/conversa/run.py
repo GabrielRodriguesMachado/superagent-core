@@ -7,8 +7,8 @@ from pathlib import Path
 from time import perf_counter
 
 from superagent.common._usage import InvalidRouterOutput, agent_result
-from superagent.message_router import ACTIONS, validate_message_decision
 from superagent.tasks._search import search_tasks
+from superagent.triage._message_router import ACTIONS, validate_message_decision
 
 
 class CaseObjects(dict):

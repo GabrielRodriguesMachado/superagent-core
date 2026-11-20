@@ -14,7 +14,7 @@ from .common import SuperagentError, config_cli, save_event, visible_text
 from .delivery import publication
 from .memory import current_subjects
 from .metrics import repository_metrics, utc_datetime
-from .route import ACTIONS
+from .triage import ACTIONS
 
 CANDIDATE_TYPES = ('rule', 'fix', 'lesson', 'config', 'eval_case')
 ISSUE_TYPES = ('rule', 'fix', 'eval_case')

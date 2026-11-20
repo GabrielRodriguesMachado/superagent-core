@@ -14,8 +14,8 @@ from test_usage import tokens
 import superagent.common._store as store
 from superagent import cli
 from superagent.common._usage import AgentResult, usage
-from superagent.route import route
 from superagent.router_model import _agent as router_agent
+from superagent.triage._route import route
 
 
 @pytest.mark.parametrize(

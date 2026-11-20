@@ -6,7 +6,7 @@ from helpers import interaction
 from test_publication import pushes
 
 from superagent.dispatch import dispatch
-from superagent.plans import approve, sync
+from superagent.plans._sync import approve, sync
 
 
 @pytest.fixture(params=['at_pr', 'before_code_first', 'before_code_followup'])

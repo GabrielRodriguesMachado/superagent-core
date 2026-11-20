@@ -22,8 +22,8 @@ from superagent.common._store import SCHEMA_VERSION, connect
 from superagent.delivery._publication import enqueue, plan_comment
 from superagent.dispatch import dispatch, related_tasks
 from superagent.memory._recall import RepositoryObjects
-from superagent.plans import sync
-from superagent.route import route
+from superagent.plans._sync import sync
+from superagent.triage._route import route
 from superagent.webhook import WebhookServer
 
 PATHS = (
@@ -2144,7 +2144,7 @@ def test_linear_reads(page_api, message_route, database, config, fake_linear):
 
 
 def test_linear_github_counterexample(page_api, message_route, database, run_cycle, router_config, fake_linear):
-    from superagent.route import conversation_context
+    from superagent.triage._route import conversation_context
 
     body = 'Leia https://linear.app/equipe/issue/CORE-123'
     run_cycle([issue(body=body)], selected_config=router_config)

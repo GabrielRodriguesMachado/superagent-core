@@ -16,7 +16,7 @@ from superagent.common._config import Config, SuperagentError
 from superagent.common._store import list_tasks
 from superagent.delivery._publication import enqueue
 from superagent.dispatch import dispatch, retry_effect
-from superagent.plans import sync
+from superagent.plans._sync import sync
 
 
 def at(minutes=0):
@@ -645,8 +645,8 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
     from test_router import ask
 
     from superagent.common._config import RouterConfig
-    from superagent.plans import approve
-    from superagent.route import route
+    from superagent.plans._sync import approve
+    from superagent.triage._route import route
 
     fake_bb.configure(interactions=[interaction()])
     sync(database, clock=lambda: at())

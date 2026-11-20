@@ -21,7 +21,7 @@ from superagent import cli
 from superagent.common._config import SuperagentError
 from superagent.common._usage import InvalidRouterOutput
 from superagent.dispatch import dispatch
-from superagent.route import requeue, route
+from superagent.triage._route import requeue, route
 
 NOTICE = 'Não consegui analisar este pedido. Para iniciar o trabalho, comente mencionando @robot.'
 
@@ -347,7 +347,7 @@ def test_requeue_rolls_back_when_audit_fails(pending, router_config):
 
 
 def test_requeue_waits_for_running_route_without_losing_events(pending, router_config, run_cycle, monkeypatch):
-    route_module = importlib.import_module('superagent.route')
+    route_module = importlib.import_module('superagent.triage._route')
     run_cycle([other_issue()], selected_config=router_config)
     entered, waiting, release = Event(), Event(), Event()
     original_lock = route_module.fcntl.flock
@@ -394,7 +394,7 @@ def test_requeue_waits_for_running_route_without_losing_events(pending, router_c
 def test_concurrent_requeues_return_events_once(pending, router_config, monkeypatch):
     route(router_config, pending, decide=lambda *_: None)
     entered, waiting, release = Event(), Event(), Event()
-    route_module = importlib.import_module('superagent.route')
+    route_module = importlib.import_module('superagent.triage._route')
     original_lock = route_module.fcntl.flock
 
     def lock(file, operation):

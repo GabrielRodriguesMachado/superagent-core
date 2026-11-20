@@ -15,7 +15,7 @@ import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.common._config import SuperagentError
 from superagent.dispatch import dispatch, retry_effect
-from superagent.plans import approve, sync
+from superagent.plans._sync import approve, sync
 
 WARNING = 'Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.'
 AUTHORIZATION = (

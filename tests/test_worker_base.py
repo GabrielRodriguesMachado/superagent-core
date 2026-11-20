@@ -12,7 +12,7 @@ from superagent import cli
 from superagent.adapters._github import PublicationAPI
 from superagent.common._store import connect
 from superagent.dispatch import create_tasks, dispatch
-from superagent.plans import sync
+from superagent.plans._sync import sync
 
 
 def test_spawn_uses_remote_default_branch(pending_task, config, fake_bb, fake_github):

@@ -2,10 +2,10 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .adapters import bb
-from .common import Config, SuperagentError, connect, redact
-from .delivery import enqueue, plan_comment
-from .watchdog import watchdog
+from ..adapters import bb
+from ..common import Config, SuperagentError, connect, redact
+from ..delivery import enqueue, plan_comment
+from ..watchdog import watchdog
 
 
 def record_approval(db, plan, state: str, *, receipt=None, error=None):

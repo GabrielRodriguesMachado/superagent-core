@@ -12,7 +12,7 @@ from test_publication import effects
 import superagent.common._store as store
 from superagent.dispatch import dispatch
 from superagent.ingest import ingest
-from superagent.plans import approve, sync
+from superagent.plans._sync import approve, sync
 
 
 @pytest.fixture
