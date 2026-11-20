@@ -197,5 +197,5 @@ Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `
 - `superagent/delivery/_publication.py`: preparação das entregas, destinos, push, PR, comentário e conferência dos recibos.
 - `superagent/delivery/_worker_summary.py`: chamada de resumo do turno.
 - `superagent/router_model/_agent.py`: pedido e formato do resumo.
-- `superagent/adapters/_github.py`: chamadas ao GitHub.
+- `superagent/adapters/_github_publication.py`: chamadas ao GitHub.
 - `tests/test_publication.py`, `tests/test_worker_publication.py`, `tests/test_reply_destinations.py` e `tests/test_worker_summary.py`: testes da área.

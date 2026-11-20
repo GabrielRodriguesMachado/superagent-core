@@ -9,7 +9,7 @@ from conftest import comment, dispatch_effects, rows
 from helpers import CYCLE, interaction, issue
 
 from superagent import cli
-from superagent.adapters._github import PublicationAPI
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._store import connect
 from superagent.dispatch._cycle import create_tasks, dispatch
 from superagent.plans._sync import sync

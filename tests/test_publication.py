@@ -13,7 +13,8 @@ from helpers import CYCLE, TOKEN, completed, interaction
 
 from superagent import cli
 from superagent.adapters import _bb as bb
-from superagent.adapters._github import PublicationAPI, RateLimited
+from superagent.adapters._github import RateLimited
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._store import (
     MIGRATION_V2,
     MIGRATION_V3,

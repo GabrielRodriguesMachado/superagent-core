@@ -1,0 +1,338 @@
+import json
+import os
+import re
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from urllib.parse import quote
+
+import httpx
+
+from ..common import SuperagentError
+from ._github import (
+    RateLimited,
+    check_response,
+    conflict_commits,
+    fetch_failed_checks,
+    fetch_list,
+    fetch_review_threads,
+    issue_is_pull_request,
+)
+
+
+class PublicationAPI:
+    def __init__(self, db, config, *, transport=None, clock=lambda: datetime.now(UTC)):
+        self.db = db
+        self.config = config
+        self.transport = transport
+        self.clock = clock
+        self.endpoint = f"https://api.github.com/repos/{config.repository}"
+
+    def blocked_until(self):
+        state = self.db.execute(
+            "SELECT next_poll_at FROM source_state WHERE repository = ?", (self.config.repository.casefold(),)
+        ).fetchone()
+        if state and state[0] and self.clock() < datetime.fromisoformat(state[0]):
+            return datetime.fromisoformat(state[0])
+        return None
+
+    @contextmanager
+    def client(self):
+        if until := self.blocked_until():
+            raise RateLimited(until)
+        token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
+        if not token:
+            raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN no ambiente para consultar o GitHub.")
+        try:
+            with httpx.Client(
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                transport=self.transport,
+            ) as client:
+                yield client
+        except RateLimited as error:
+            with self.db:
+                self.db.execute(
+                    """UPDATE source_state SET next_poll_at = ? WHERE repository = ?
+                                   AND (next_poll_at IS NULL OR next_poll_at < ?)""",
+                    (error.until.isoformat(), self.config.repository.casefold(), error.until.isoformat()),
+                )
+            raise
+        except httpx.HTTPError:
+            raise SuperagentError("Falha de comunicação com o GitHub.") from None
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def request(self, method, suffix, *, body=None, params=None, missing=False):
+        with self.client() as client:
+            response = client.request(
+                method, self.endpoint + suffix, json=body, params=params, timeout=30, follow_redirects=False
+            )
+            check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
+            return (None if response.status_code == 404 else response.json()), response.links
+
+    def react(self, target):
+        with self.client() as client:
+            response = client.post(self.endpoint + target + '/reactions', json={'content': 'eyes'}, timeout=30)
+            # O limite de uma reação não adia a ingestão nem a publicação da tarefa.
+            if response.status_code not in (200, 201):
+                raise SuperagentError(f'GitHub HTTP {response.status_code} ao enviar reação.')
+            item = response.json()
+            if not isinstance(item, dict) or type(item.get('id')) is not int:
+                raise SuperagentError('Recibo da reação inválido.')
+            return str(item['id'])
+
+    def default_branch(self):
+        item, _ = self.request("GET", "")
+        if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:
+            raise SuperagentError("Branch padrão do GitHub inválida.")
+        return item["default_branch"]
+
+    def pr_context(self, number, target, cutoff):
+        with self.client() as client:
+            response = client.get(f"{self.endpoint}/pulls/{number}", timeout=30, follow_redirects=False)
+            check_response(response, self.clock())
+            pr = response.json()
+            mergeable = pr["mergeable"]
+            if mergeable is None:
+                return None
+            if not isinstance(mergeable, bool):
+                raise ValueError("Estado de conflito do PR inválido")
+            start_commit = pr["head"]["sha"]
+            if not re.fullmatch(r"[0-9a-f]{40}", start_commit):
+                raise ValueError("SHA da ponta do PR inválido")
+            context = dict(target.get("context", {}))
+            if mergeable:
+                context.pop("pr_conflict", None)
+            else:
+                context["pr_conflict"] = conflict_commits(pr)
+            if "context" in target:
+                if start_commit == target["start_commit"]:
+                    return start_commit, context
+                context.pop("ci_failure", None)
+            else:
+                reviews = list(fetch_review_threads(client, self.config.repository, number, self.clock, cutoff))
+                for review in fetch_list(
+                    client, f"{self.endpoint}/pulls/{number}/reviews", {"per_page": 100}, self.clock
+                ):
+                    if review["state"].upper() == "PENDING" or not review.get("body"):
+                        continue
+                    date = datetime.fromisoformat(review["submitted_at"])
+                    if date < cutoff:
+                        reviews.append(
+                            (
+                                date,
+                                {
+                                    "id": review["id"],
+                                    "author": (review["user"] or {}).get("login"),
+                                    "state": review["state"].upper(),
+                                    "body": review["body"],
+                                },
+                            )
+                        )
+                context["reviews"] = [item for _, item in sorted(reviews, key=lambda pair: pair[0])]
+            failure = fetch_failed_checks(
+                client,
+                self.config.repository,
+                start_commit,
+                self.clock,
+                include_ci_logs=True,
+                require_all_completed=False,
+            )
+            if failure:
+                context["ci_failure"] = json.loads(failure)
+            return start_commit, context
+
+    def local_pr(self, number):
+        try:
+            pr, _ = self.request("GET", f"/pulls/{number}")
+            if pr["state"] == "closed":
+                return None, "o PR está fechado"
+            if pr["state"] != "open":
+                raise ValueError
+            head = pr["head"]
+            repository = head["repo"]
+            if repository is not None and not (isinstance(repository["full_name"], str) and repository["full_name"]):
+                raise ValueError
+            if repository is None or repository["full_name"].casefold() != self.config.repository.casefold():
+                return None, "a branch do PR fica em outro repositório (fork)"
+            base = pr["base"]["ref"]
+            if not all(isinstance(ref, str) and ref for ref in (base, head["ref"])):
+                raise ValueError
+            if not re.fullmatch(r"[0-9a-f]{40}", head["sha"]):
+                raise ValueError
+            return pr, None
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def adoption_target(self, number, is_pull_request):
+        try:
+            if is_pull_request is None:
+                issue, _ = self.request("GET", f"/issues/{number}")
+                if not issue_is_pull_request(issue, self.config.repository, number):
+                    return None, None
+            pr, reason = self.local_pr(number)
+            if reason:
+                return None, reason
+            if pr["base"]["ref"] != self.default_branch():
+                return None, "a base do PR não é a branch padrão"
+            return {"branch": pr["head"]["ref"], "base": pr["base"]["ref"]}, None
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def review_diff(self, pr):
+        try:
+            contract = {"title": pr["title"], "body": pr["body"], "author": pr["user"]["login"]}
+            if contract["body"] is None:
+                contract["body"] = ""
+            if not all(isinstance(contract[key], str) for key in ("title", "body", "author")):
+                raise ValueError
+            base = quote(pr["base"]["ref"], safe="")
+            comparison, _ = self.request("GET", f"/compare/{base}...{pr['head']['sha']}", params={"per_page": 1})
+            ancestor = comparison["merge_base_commit"]["sha"]
+            if not re.fullmatch(r"[0-9a-f]{40}", ancestor):
+                raise ValueError
+            return contract, ancestor
+        except (KeyError, TypeError, ValueError):
+            raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def push_receipt(self, payload):
+        item, _ = self.request("GET", "/branches/" + quote(payload["branch"], safe=""), missing=True)
+        if item is None:
+            return None
+        if not isinstance(item, dict) or not isinstance(item.get("commit"), dict):
+            raise SuperagentError("Resposta da branch do GitHub inválida.")
+        return {"commit": payload["commit"]} if item["commit"].get("sha") == payload["commit"] else None
+
+    def pr_receipt(self, payload):
+        items, _ = self.request(
+            "GET",
+            "/pulls",
+            params={"head": self.config.repository.split("/")[0] + ":" + payload["branch"], "state": "all"},
+        )
+        if not isinstance(items, list):
+            raise SuperagentError("Lista de PRs do GitHub inválida.")
+        return self.receipt(items[0], "number") if items else None
+
+    def issue_receipt(self, item):
+        receipt = self.receipt(item, "number")
+        url = item.get("url")
+        expected = f"{self.endpoint}/issues/{receipt['number']}"
+        if type(receipt["number"]) is not int or not isinstance(url, str) or url.casefold() != expected.casefold():
+            raise SuperagentError("Recibo de issue inválido.")
+        user = item.get("user")
+        author = user.get("login") if isinstance(user, dict) else None
+        if isinstance(author, str) and author.casefold() != self.config.agent_login.casefold():
+            raise SuperagentError("A issue não pertence à conta configurada do agente.")
+        created_at = item.get("created_at")
+        try:
+            created_at = datetime.fromisoformat(created_at)
+            if created_at.tzinfo is None:
+                created_at = None
+        except (TypeError, ValueError):
+            created_at = None
+        return receipt | {
+            "url": url,
+            "id": item.get("id") if type(item.get("id")) is int else None,
+            "created_at": created_at.isoformat() if created_at else None,
+            "author": self.config.agent_login,
+        }
+
+    def find_issue_receipt(self, marker):
+        login = self.config.agent_login
+        with self.client() as client:
+            for item in fetch_list(
+                client,
+                self.endpoint + "/issues",
+                {"state": "all", "creator": login, "per_page": 100},
+                self.clock,
+                repository_pages=True,
+            ):
+                if (
+                    isinstance(item, dict)
+                    and "pull_request" not in item
+                    and isinstance(item.get("user"), dict)
+                    and isinstance(item["user"].get("login"), str)
+                    and item["user"]["login"].casefold() == login.casefold()
+                    and isinstance(item.get("body"), str)
+                    and item["body"].endswith(marker)
+                ):
+                    return self.issue_receipt(item)
+        return None
+
+    def refusal_comments(self, issue_number, pr_number, closed_at):
+        cutoff = datetime.fromisoformat(closed_at)
+        sources = [(f"/issues/{issue_number}/comments", "created_at")]
+        if pr_number is not None:
+            sources.extend(
+                [
+                    (f"/issues/{pr_number}/comments", "created_at"),
+                    (f"/pulls/{pr_number}/comments", "created_at"),
+                    (f"/pulls/{pr_number}/reviews", "submitted_at"),
+                ]
+            )
+        comments = []
+        with self.client() as client:
+            for suffix, timestamp in sources:
+                for item in fetch_list(
+                    client, self.endpoint + suffix, {"per_page": 100}, self.clock, repository_pages=True
+                ):
+                    if not isinstance(item, dict) or not isinstance(item.get("user"), dict):
+                        continue
+                    user = item["user"]
+                    login, body, when = user.get("login"), item.get("body"), item.get(timestamp)
+                    if (
+                        user.get("type") not in (None, "User")
+                        or not isinstance(login, str)
+                        or not login
+                        or login.casefold() == self.config.agent_login.casefold()
+                        or login.casefold().endswith("[bot]")
+                        or not isinstance(body, str)
+                        or not body.strip()
+                        or not isinstance(when, str)
+                    ):
+                        continue
+                    try:
+                        when = datetime.fromisoformat(when)
+                    except ValueError:
+                        continue
+                    if when.tzinfo is not None and when <= cutoff:
+                        comments.append((when, body[:300]))
+        comments.sort(key=lambda comment: comment[0], reverse=True)
+        return [body for _, body in comments[:3]]
+
+    def comment_receipt(self, payload, marker, *, include_created_at=False):
+        suffix = f"/issues/{payload['number']}/comments"
+        params = {"per_page": 100}
+        while True:
+            items, links = self.request("GET", suffix, params=params)
+            if not isinstance(items, list):
+                raise SuperagentError("Lista de comentários do GitHub inválida.")
+            for item in items:
+                if (
+                    isinstance(item, dict)
+                    and isinstance(item.get("user"), dict)
+                    and isinstance(item["user"].get("login"), str)
+                    and item["user"]["login"].casefold() == self.config.agent_login.casefold()
+                    and isinstance(item.get("body"), str)
+                    and item["body"].endswith(marker)
+                ):
+                    return self.receipt(item, "id", include_created_at=include_created_at)
+            next_url = links.get("next", {}).get("url")
+            if not next_url:
+                return None
+            parsed = httpx.URL(next_url)
+            if parsed.copy_with(query=None) != httpx.URL(self.endpoint + suffix):
+                raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
+            params = parsed.params
+
+    @staticmethod
+    def receipt(item, key, *, include_created_at=False):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get(key), int)
+            or not isinstance(item.get("html_url"), str)
+        ):
+            raise SuperagentError("Recibo do GitHub inválido.")
+        receipt = {key: item[key], "html_url": item["html_url"]}
+        if include_created_at and isinstance(item.get("created_at"), str):
+            receipt["created_at"] = item["created_at"]
+        return receipt
