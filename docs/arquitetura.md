@@ -73,7 +73,7 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | Camada | Item em `superagent/` | Responsabilidade | Arquivos |
 | --- | --- | --- | --- |
 | 1 | `cli.py` | Ponto de entrada dos comandos, laço `run` e parada por sinal. | `cli.py` |
-| 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py` |
+| 2 | `dispatch/` | Cria tarefas, despacha pedidos e processa os efeitos pendentes. | `__init__.py`, `_cycle.py`, `_effects.py`, `_prompt.py`, `_tasks.py`, `_tell.py` |
 | 2 | `intake/` | Recebe webhooks, ingere eventos, identifica candidatos e envia reações de recebimento. | `__init__.py`, `_fast_path.py`, `_ingest.py`, `_reactions.py`, `_webhook.py` |
 | 3 | `readings/` | Coordena as threads de leitura para revisão, notas, retrato e investigação. | `__init__.py`, `_cycle.py` |
 | 4 | `improvement/` | Registra mudanças observadas e prepara métricas, retratos e investigações. | `__init__.py`, `_changes.py`, `_investigation.py`, `_metrics.py`, `_portrait.py`, `_portrait_proposals.py`, `_portrait_query.py`, `_portrait_recording.py`, `_portrait_validation.py` |
@@ -84,7 +84,7 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | 6 | `watchdog/` | Acompanha o estado do núcleo e registra ocorrências que exigem atenção. | `__init__.py`, `_rules.py`, `_status.py` |
 | 7 | `delivery/` | Prepara efeitos de publicação, confere entregas e resume turnos do worker. | `__init__.py`, `_publication.py`, `_worker_summary.py` |
 | 7 | `tasks/` | Monta pedidos ao worker e fornece busca e resumos de tarefas. | `__init__.py`, `_request.py`, `_search.py` |
-| 8 | `adapters/` | Integra o núcleo com BB, GitHub e Linear. | `__init__.py`, `_bb.py`, `_github.py`, `_linear.py` |
+| 8 | `adapters/` | Integra o núcleo com BB, GitHub e Linear. | `__init__.py`, `_bb.py`, `_github.py`, `_github_publication.py`, `_linear.py` |
 | 8 | `router_model/` | Define prompts, ferramentas e chamadas ao modelo do router. | `__init__.py`, `_agent.py` |
 | 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_store.py`, `_text.py`, `_usage.py` |
 

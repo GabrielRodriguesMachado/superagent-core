@@ -9,7 +9,8 @@ from test_publication import effects
 
 from superagent import cli
 from superagent.common._config import SuperagentError
-from superagent.dispatch._cycle import dispatch, recover, retry_effect
+from superagent.dispatch._cycle import dispatch, recover
+from superagent.dispatch._effects import retry_effect
 from superagent.plans._sync import sync
 
 
