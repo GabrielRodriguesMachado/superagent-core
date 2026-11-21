@@ -150,21 +150,13 @@ def test_agent_usage_on_success_and_failure(router_worker, database, fake_bb, ru
         dispatch(router_worker, database)
     else:
         close(database)
-    name, value = {
-        'triage': ('RouterDecision', decision()),
-        'summary': ('WorkerSummary', {'summary': 'Resumo'}),
-        'memory': ('RepositoryMemory', {'new_notes': ['Nota']}),
-    }[kind]
-    if outcome == 'invalid_object':
-        value = {'unexpected': 'invalid'}
-    message = AIMessage(
-        content='',
-        tool_calls=[{'name': name, 'args': value, 'id': str(i)} for i in range(2 if outcome == 'sdk_refusal' else 1)],
-    )
-    if kind == 'triage':
-        message = AIMessage(content='JSON inválido' if outcome == 'sdk_refusal' else json.dumps(value))
-    if outcome == 'missing':
-        message = AIMessage(content='null' if kind == 'triage' else 'Sem objeto')
+    value = {'triage': decision(), 'summary': {'summary': 'Resumo'}, 'memory': {'new_notes': ['Nota']}}[kind]
+    content = {
+        'invalid_object': '{"unexpected": "invalid"}',
+        'sdk_refusal': 'JSON inválido',
+        'missing': 'null',
+    }.get(outcome, json.dumps(value))
+    message = AIMessage(content=content)
 
     class TimeoutModel(ScriptedModel):
         def _generate(self, *args, **kwargs):
@@ -186,6 +178,10 @@ def test_agent_usage_on_success_and_failure(router_worker, database, fake_bb, ru
         assert 'recusada pelo SDK' in saved['error']
     if outcome == 'missing':
         assert 'sem resposta estruturada' in saved['error']
+    if outcome == 'invalid_object' and kind == 'summary':
+        assert saved['error'] == 'Objeto de resumo inválido; esperado somente o campo summary.'
+    if outcome == 'invalid_object' and kind == 'memory':
+        assert saved['error'] == 'Objeto de memória inválido; esperado somente o campo new_notes.'
 
 
 @pytest.mark.parametrize('key', ['input_price_per_mtok', 'output_price_per_mtok'])
