@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from ..delivery import effects, publication
 from ..tasks import close_page_task
-from ._rules import observe_reminder, stale_pr_activity
+from ._rules import stale_pr_activity
 
 _PREFIX = 'watchdog:close:'
 _DATE = '%d/%m/%Y às %H:%M UTC'
@@ -116,13 +116,11 @@ def _cancellation(db, row):
     return None
 
 
-def _stale_pr_cancellation(db, config, row, now):
+def _stale_pr_cancellation(db, config, row):
     if row['closed_at'] is not None and config.pr_stale_minutes is not None:
         return 'a ocorrência foi encerrada'
-    details, since = stale_pr_activity(db, row['task_id'], row)
+    details, _ = stale_pr_activity(db, row['task_id'], row)
     if details != json.loads(row['details']):
-        if config.pr_stale_minutes is not None:
-            observe_reminder(db, row['task_id'], 'stale_pr', details, since, now)
         return 'o PR recebeu atividade'
     return None
 
@@ -224,7 +222,7 @@ def ready_effect(db, config, now, effect):
         return _ready_origin_close(db, effect, now)
     reason = _cancellation(db, row)
     if reason is None and stale_pr:
-        reason = _stale_pr_cancellation(db, config, row, now)
+        reason = _stale_pr_cancellation(db, config, row)
     if reason is None:
         finals = (row['final_state'], row['pr_final_state']) if stale_pr else (row['final_state'],)
         if close and all(state in _SENT_STATES for state in finals):

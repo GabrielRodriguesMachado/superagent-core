@@ -599,6 +599,33 @@ def test_activity_cancels_inactive_pr_closure_and_restarts_deadline(pr_task, dat
     assert not any(call['method'] == 'PATCH' for call in fake_github.calls)
 
 
+def test_commit_delivered_in_same_dispatch_cancels_inactive_pr_closure(
+    pr_task, database, fake_bb, fake_github, advance
+):
+    config = replace(pr_task, close_stale_pr_minutes=60, close_notice_minutes=20)
+    fake_github.issues[config.repository] = [issue()]
+    advance(40)
+    dispatch(config, database)
+    notices = closure_effects(database)
+    assert [notice['state'] for notice in notices] == ['accepted', 'accepted']
+
+    advance(60)
+    fake_bb.configure(commit='b' * 40)
+    completed(fake_bb, seq=2)
+    dispatch(config, database)
+
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'b' * 40
+    assert not any(call['method'] == 'PATCH' for call in fake_github.calls)
+    effects = closure_effects(database)
+    assert effects[:2] == notices
+    assert [(effect['state'], effect['error']) for effect in effects[2:]] == [
+        ('rejected', 'Encerramento cancelado: o PR recebeu atividade.')
+    ] * 4
+    first, second = rows(database, 'watchdog_occurrences')
+    assert first['closed_at'] == second['first_seen_at'] == at(60).isoformat()
+    assert second['closed_at'] is None
+
+
 def test_inactive_pr_closure_skips_adopted_pr(config, database, fake_github, run_cycle, existing_pr, advance):
     config = replace(config, approval='at_pr', pr_stale_minutes=20, close_stale_pr_minutes=60, close_notice_minutes=20)
     existing_pr(7)
