@@ -13,7 +13,7 @@ from ..improvement import investigation, portrait
 from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
-from ..watchdog import watchdog
+from ..watchdog import machine_offline, watchdog
 from ._effects import EFFECT_REACTIONS, reconcile, reject_closed_pending
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
@@ -30,6 +30,7 @@ class _DispatchCycle:
     connected: set[str] | None = None
     base_branch: str | None = None
     base_error: str | None = None
+    machine_notice_ready: bool = True
 
 
 def _prepare_dispatch(cycle: _DispatchCycle) -> int:
@@ -49,6 +50,8 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
 
 def _publication_ready(cycle: _DispatchCycle, effect) -> bool:
     db, config, api = cycle.db, cycle.config, cycle.api
+    if not cycle.machine_notice_ready and machine_offline.is_notice(effect):
+        return False
     if (
         config.policy == "router"
         and db.execute(
@@ -139,7 +142,11 @@ def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=No
 def _send_publication(cycle: _DispatchCycle, effect):
     db, api = cycle.db, cycle.api
     try:
-        receipt = publication.send(db, api, effect)
+        receipt = None
+        if effect['kind'] == 'close_issue' and effect['depends_on'] is None and machine_offline.is_notice(effect):
+            receipt = publication.find_receipt(api, effect)
+        if receipt is None:
+            receipt = publication.send(db, api, effect)
     except bb.BranchAdvanced as failure:
         payload = json.loads(effect["payload"])
         now = datetime.now(UTC).isoformat()
@@ -300,6 +307,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         cycle = _DispatchCycle(db, config, api, clock)
         created = _prepare_dispatch(cycle)
+        cycle.machine_notice_ready = machine_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)
         readings = _dispatch_readings(cycle)
         return _dispatch_summary(cycle, created, readings)

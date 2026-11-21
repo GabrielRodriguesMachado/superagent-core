@@ -15,7 +15,7 @@ INVALID_CONFIG = (
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
-    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes e watchdog.turn_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
+    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes e watchdog.machine_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
 
 
@@ -107,6 +107,7 @@ class Config:
     portrait: PortraitConfig | None = None
     path: Path | None = field(default=None, compare=False, repr=False)
     turn_minutes: int | None = None
+    machine_offline_minutes: int | None = None
 
     @property
     def repository_projects(self):
@@ -145,6 +146,7 @@ class Config:
             stale_minutes = watchdog["stale_minutes"]
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             turn_minutes = watchdog.get("turn_minutes")
+            machine_offline_minutes = watchdog.get("machine_offline_minutes")
             router = data.get("router")
             review = data.get("review")
             notes = data.get("notes")
@@ -251,11 +253,16 @@ class Config:
                     and isinstance(review.get("deliver_findings", False), bool)
                     and ("reasoning_level" not in review or re.fullmatch(r"\S+", review["reasoning_level"]))
                 )
-                and set(watchdog) - {"pr_stale_minutes", "turn_minutes"} == {"stale_minutes"}
+                and set(watchdog) - {"pr_stale_minutes", "turn_minutes", "machine_offline_minutes"} == {"stale_minutes"}
                 and type(stale_minutes) is int
                 and stale_minutes > 0
                 and (pr_stale_minutes is None or type(pr_stale_minutes) is int and pr_stale_minutes > 0)
                 and (turn_minutes is None or type(turn_minutes) is int and turn_minutes > 0)
+                and (
+                    machine_offline_minutes is None
+                    or type(machine_offline_minutes) is int
+                    and machine_offline_minutes > 0
+                )
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int
                 and ci_fix_attempts > 0
@@ -300,6 +307,7 @@ class Config:
                     page_public_url,
                     PortraitConfig(**portrait) if portrait is not None else None,
                     turn_minutes=turn_minutes,
+                    machine_offline_minutes=machine_offline_minutes,
                 )
         except (ValueError, KeyError, TypeError, OverflowError):
             pass

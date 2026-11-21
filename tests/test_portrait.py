@@ -431,6 +431,26 @@ def complete_portrait(database, config, closed_task, fake_bb, candidates):
     return portrait_id
 
 
+def test_machine_notice_acceptance_keeps_portrait_admission(database, enabled, closed_task, fake_bb, fake_github):
+    portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [])
+    config = replace(enabled, machine_offline_minutes=30)
+    fake_bb.configure(machines=[{'name': 'dev-mac', 'status': 'disconnected', 'lastSeenAt': CYCLE.timestamp() * 1000}])
+    dispatch(config, database, clock=lambda: CYCLE + 31 * MINUTE)
+    dispatch(config, database, clock=lambda: CYCLE + 32 * MINUTE)
+
+    effects = {effect['dedupe_key']: effect for effect in rows(database, 'effects') if effect['kind'] == 'issue'}
+    notice = next(effect for key, effect in effects.items() if key.startswith('machine-offline:'))
+    report = effects[f'portrait:{portrait_id}:report']
+    assert notice['state'] == report['state'] == 'accepted'
+    (item,) = rows(database, 'portrait_items')
+    assert item['issue_effect_id'] == report['id']
+    assert item['conversation_url'] == json.loads(report['receipt'])['url']
+    assert rows(database, 'portrait_proposals') == [] and rows(database, 'portrait_approvals') == []
+    states = {item['number']: item['state'] for item in fake_github.issues['owner/project']}
+    assert states[json.loads(notice['receipt'])['number']] == 'open'
+    assert states[json.loads(report['receipt'])['number']] == 'closed'
+
+
 def test_portrait_publishes_each_eligible_candidate_once(database, enabled, closed_task, fake_bb, fake_github):
     kinds = ('rule', 'fix', 'lesson', 'config', 'eval_case')
     portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [candidate(kind) for kind in kinds])

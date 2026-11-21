@@ -9,10 +9,16 @@ from ..delivery import publication
 from ..improvement import portrait
 from ..plans import accept_plan_approval, mark_plan_approval_uncertain
 from ..readings import read_threads
+from ..watchdog import machine_offline
 
 
 def set_task_thread(db, effect, receipt):
     db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
+
+
+def _admit_portrait_issue(db, effect, receipt):
+    if not machine_offline.is_notice(effect):
+        portrait.admit_issue(db, effect, receipt)
 
 
 EFFECT_REACTIONS = {
@@ -20,7 +26,7 @@ EFFECT_REACTIONS = {
     "spawn": {"accepted": (set_task_thread,), "failed": ()},
     "read_spawn": {"accepted": (read_threads.set_read_thread,), "failed": ()},
     "pr": {"accepted": (publication.set_pr_number, read_threads.reserve_review), "failed": ()},
-    "issue": {"accepted": (portrait.admit_issue,), "failed": ()},
+    "issue": {"accepted": (_admit_portrait_issue,), "failed": ()},
     "push": {"accepted": (read_threads.reserve_review,), "failed": ()},
     "comment": {"accepted": (publication.set_delivered_commit,), "failed": ()},
     "close_issue": {"accepted": (), "failed": ()},

@@ -89,6 +89,7 @@ class Rehearsal:
 
     def contracts(self):
         return (
+            ('lista-de-maquinas', 'Cada máquina tem status textual e lastSeenAt numérico.', self.machine_list),
             ('base-valida', 'Worktree em origin/<branch padrão> com id, branchName e path.', self.valid_base),
             (
                 'base-inexistente',
@@ -145,6 +146,15 @@ class Rehearsal:
         )
         self.spawned[title] = thread_id
         return thread_id
+
+    def machine_list(self):
+        machines = bb.machines()
+        for machine in machines:
+            checked(
+                isinstance(machine.get('status'), str) and type(machine.get('lastSeenAt')) in (int, float),
+                f"Máquina {redact(machine['name'])} sem status textual ou lastSeenAt numérico.",
+            )
+        return {'machines': len(machines)}
 
     def valid_base(self):
         machines = [

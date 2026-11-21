@@ -15,6 +15,20 @@ Com `[portrait]`, o despacho usa os avisos publicados nas últimas 24 horas para
 Um aviso entra nessa contagem quando o efeito tem recibo.
 Se a data da publicação estiver indisponível, o despacho usa a data da confirmação.
 
+### Máquina dos workers desconectada
+
+Com `watchdog.machine_offline_minutes` configurado, o despacho do repositório principal consulta o BB uma vez por ciclo para verificar a máquina de `[bb] machine`.
+Se a máquina estiver desconectada há mais que o prazo contado de `lastSeenAt`, o núcleo abre uma issue no repositório principal.
+Cada queda gera uma issue. Quando o BB informar `connected`, o núcleo comenta o horário da observação e fecha a issue.
+Se uma pessoa já tiver fechado a issue, o núcleo registra o fechamento sem publicar o comentário.
+
+Se a consulta falhar ou a máquina não constar na lista, o núcleo adia a abertura e o fechamento no ciclo.
+Se a máquina estiver desconectada e `lastSeenAt` for inutilizável, o despacho também registra a falha na batida do ciclo.
+O comando `status` mostra a contagem de falhas do despacho.
+
+Ao remover a chave, o núcleo suspende a verificação. Os efeitos já enfileirados seguem o fluxo de publicação.
+Uma issue aberta sem fechamento enfileirado aguarda a reativação da chave ou o fechamento manual.
+
 ### Avisos de bloqueio
 
 O núcleo mantém os três avisos de bloqueio, separadamente por tarefa:
