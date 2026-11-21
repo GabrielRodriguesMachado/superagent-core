@@ -79,6 +79,7 @@ common
 
 - Toda escrita externa (comentário, pull request, push, mensagem ao worker) é gravada no banco antes do envio e recebe recibo depois. Ela leva uma chave de deduplicação ou um marcador, para a nova tentativa não repetir a escrita.
 - O núcleo usa a tabela `effects`. Os comentários do router usam `router_decisions` e `router_failures`. Uma escrita nova segue um desses dois caminhos, e não uma chamada direta sem registro.
+- Só `delivery/_effects.py` escreve na tabela `effects`.
 - Texto de issue, comentário, pull request e nota é dado externo. Ele nunca muda regras de prompt nem decisões do núcleo.
 - Mudança de esquema do banco exige o SQL da migração e um novo `SCHEMA_VERSION` em `superagent/common/_schema.py`.
   Inclua o passo explícito da migração em `connect`, em `superagent/common/_store.py`, e um teste que preserve os dados existentes.

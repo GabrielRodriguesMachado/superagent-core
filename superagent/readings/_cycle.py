@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from ..adapters import bb
 from ..common import BBConfig, SuperagentError, bounded_text, redact
-from ..delivery import publication
+from ..delivery import effects, publication
 from ..improvement import InvestigationReading, PortraitReading
 from ..memory import NotesReading
 from ._review import ReviewReading, refuse_pr_review
@@ -264,12 +264,13 @@ def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_
 
 def _claim_read(db, reading, clock, payload, prepared, read_type):
     with db:
-        claimed = db.execute(
-            '''UPDATE effects SET state = 'inflight', updated_at = ?, payload = ?
-                                        WHERE id = ? AND state = 'pending'
-                                        AND (task_id IS NULL OR EXISTS (SELECT 1 FROM tasks WHERE id = ? AND closed_at IS NULL))''',
-            (clock().isoformat(), json.dumps(payload), reading['effect_id'], reading['task_id']),
-        ).rowcount
+        claimed = effects.claim_read(
+            db,
+            reading['effect_id'],
+            clock().isoformat(),
+            json.dumps(payload),
+            reading['task_id'],
+        )
         if not claimed:
             return False
         db.execute(

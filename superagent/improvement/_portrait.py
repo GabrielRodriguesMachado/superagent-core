@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT
 from ..common import SuperagentError
-from ..delivery import publication
+from ..delivery import effects, publication
 from ..memory import current_subjects
 from . import _changes as changes
 from ._metrics import repository_metrics, utc_datetime
@@ -294,17 +294,14 @@ def reserve(db, config, now):
 
 def reserve_reading(db, config, now, kind, data):
     effect_id = str(uuid4())
-    db.execute(
-        """INSERT INTO effects (id, kind, state, machine, created_at, updated_at, payload, dedupe_key)
-           VALUES (?, 'read_spawn', 'pending', ?, ?, ?, ?, ?)""",
-        (
-            effect_id,
-            config.bb.machine,
-            now.isoformat(),
-            now.isoformat(),
-            json.dumps(publication.read_payload(config, config.portrait)),
-            f'read:{kind}:{effect_id}',
-        ),
+    effects.create_read_spawn(
+        db,
+        effect_id,
+        config.bb.machine,
+        now.isoformat(),
+        now.isoformat(),
+        json.dumps(publication.read_payload(config, config.portrait)),
+        f'read:{kind}:{effect_id}',
     )
     db.execute(
         """INSERT INTO read_threads (effect_id, type, state, repository, request_data)

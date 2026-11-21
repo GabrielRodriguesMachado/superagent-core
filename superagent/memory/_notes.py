@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT
 from ..common import SuperagentError, visible_text
-from ..delivery import publication
+from ..delivery import effects, publication
 from ..tasks import task_summary
 
 SUBJECT_LIMITS = {'title': 80, 'description': 200, 'state': 1000}
@@ -143,17 +143,14 @@ def reserve_reading(db, config, now, data):
     repository = config.repository.casefold()
     effect_id = str(uuid4())
     settings = publication.read_payload(config, config.notes)
-    db.execute(
-        '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at, payload, dedupe_key)
-           VALUES (?, 'read_spawn', 'pending', ?, ?, ?, ?, ?)''',
-        (
-            effect_id,
-            config.bb.machine,
-            now.isoformat(),
-            now.isoformat(),
-            json.dumps(settings),
-            f'read:notes:{effect_id}',
-        ),
+    effects.create_read_spawn(
+        db,
+        effect_id,
+        config.bb.machine,
+        now.isoformat(),
+        now.isoformat(),
+        json.dumps(settings),
+        f'read:notes:{effect_id}',
     )
     db.execute(
         '''INSERT INTO read_threads (effect_id, type, state, repository, request_data)

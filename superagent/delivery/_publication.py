@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from ..adapters import RateLimited, bb, issue_state
 from ..common import SuperagentError, bounded_text
+from ._effects import create_publication
 from ._worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue")
@@ -30,12 +31,15 @@ def enqueue(db, task_id, kind, key, payload, depends_on=None):
         payload = {**payload, 'conversation_url': conversation['conversation_url']}
     effect_id = str(uuid4())
     now = datetime.now(UTC).isoformat()
-    db.execute(
-        """
-        INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, dedupe_key, depends_on)
-        VALUES (?, ?, ?, 'pending', '', ?, ?, ?, ?, ?)
-    """,
-        (effect_id, task_id, kind, now, now, json.dumps(payload, ensure_ascii=False), key, depends_on),
+    create_publication(
+        db,
+        effect_id,
+        task_id,
+        kind,
+        now,
+        json.dumps(payload, ensure_ascii=False),
+        dedupe_key=key,
+        depends_on=depends_on,
     )
     return effect_id
 

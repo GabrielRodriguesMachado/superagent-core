@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from ..adapters import PublicationAPI, RateLimited
 from ..common import SuperagentError, connect
+from ..delivery import effects as effect_writes
 from ..delivery import publication
 
 
@@ -47,8 +48,11 @@ def send_pending(config, database, *, stopping=lambda: False):
             else:
                 state, error = 'accepted', None
             with db:
-                db.execute(
-                    """UPDATE effects SET state = ?, receipt = ?, error = ?, updated_at = ?
-                       WHERE id = ? AND state != 'accepted'""",
-                    (state, receipt, error, datetime.now(UTC).isoformat(), effect['id']),
+                effect_writes.record_reaction_result(
+                    db,
+                    effect['id'],
+                    state,
+                    receipt,
+                    error,
+                    datetime.now(UTC).isoformat(),
                 )

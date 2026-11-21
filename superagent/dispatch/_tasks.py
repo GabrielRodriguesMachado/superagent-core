@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from ..adapters import pr_event
 from ..common import Config, SuperagentError, save_event
-from ..delivery import publication
+from ..delivery import effects, publication
 from ..memory import memory_document
 
 
@@ -122,12 +122,13 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
                     (task_id, origin['issue_effect_id']),
                 )
             effect_id = str(uuid4())
-            db.execute(
-                """
-                INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload)
-                VALUES (?, ?, 'spawn', 'pending', ?, ?, ?, ?)
-            """,
-                (effect_id, task_id, config.bb.machine, now, now, json.dumps(target) if target else None),
+            effects.create_spawn(
+                db,
+                effect_id,
+                task_id,
+                config.bb.machine,
+                now,
+                json.dumps(target) if target else None,
             )
             db.execute("INSERT INTO effect_triggers VALUES (?, ?)", (trigger["identity"], effect_id))
             if target:
@@ -230,13 +231,7 @@ def create_tells(db, ci_fix_attempts: int, repository: str):
             )
             effect_id = str(uuid4())
             now = datetime.now(UTC).isoformat()
-            db.execute(
-                """
-                INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, tell_plan)
-                VALUES (?, ?, 'tell', 'pending', ?, ?, ?, ?)
-            """,
-                (effect_id, task["id"], task["machine"], now, now, not direct),
-            )
+            effects.create_tell(db, effect_id, task["id"], task["machine"], now, not direct)
             db.executemany(
                 "INSERT INTO effect_triggers VALUES (?, ?)", [(trigger["identity"], effect_id) for trigger in triggers]
             )

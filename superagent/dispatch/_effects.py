@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ..adapters import PublicationAPI, bb
 from ..common import Config, SuperagentError, connect
+from ..delivery import effects as effect_writes
 from ..delivery import publication
 from ..improvement import portrait
 from ..readings import read_threads
@@ -11,17 +12,12 @@ from ..readings import read_threads
 
 def accept(db, effect, receipt):
     with db:
-        changed = db.execute(
-            """
-            UPDATE effects SET state = 'accepted', receipt = ?, error = NULL, updated_at = ?
-            WHERE id = ? AND state IN ('inflight', 'uncertain')
-        """,
-            (
-                receipt if effect["kind"] in ("spawn", "read_spawn") else json.dumps(receipt),
-                datetime.now(UTC).isoformat(),
-                effect["id"],
-            ),
-        ).rowcount
+        changed = effect_writes.mark_accepted(
+            db,
+            effect["id"],
+            receipt if effect["kind"] in ("spawn", "read_spawn") else json.dumps(receipt),
+            datetime.now(UTC).isoformat(),
+        )
         if changed and effect["kind"] == "tell":
             db.execute(
                 """UPDATE plan_revisions SET approval_state = 'accepted', receipt = ?, error = NULL
@@ -54,13 +50,7 @@ def accept(db, effect, receipt):
 
 def record_failure(db, effect, state: str, error: str):
     with db:
-        changed = db.execute(
-            """
-            UPDATE effects SET state = ?, error = ?, updated_at = ?
-            WHERE id = ? AND state IN ('inflight', 'uncertain')
-        """,
-            (state, error, datetime.now(UTC).isoformat(), effect["id"]),
-        ).rowcount
+        changed = effect_writes.mark_failed(db, effect["id"], state, error, datetime.now(UTC).isoformat())
         if changed and effect["kind"] == "tell" and state == "uncertain":
             db.execute(
                 """UPDATE plan_revisions SET approval_state = 'uncertain', error = ?
@@ -140,24 +130,14 @@ def retry_effect(
             )
         except SuperagentError as failure:
             with db:
-                db.execute(
-                    "UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'uncertain'",
-                    (str(failure), datetime.now(UTC).isoformat(), effect_id),
-                )
+                effect_writes.set_uncertain_error(db, effect_id, str(failure), datetime.now(UTC).isoformat())
             raise
         if receipt:
             accept(db, effect, receipt)
         else:
             now = datetime.now(UTC).isoformat()
             with db:
-                changed = db.execute(
-                    """
-                    UPDATE effects SET state = 'pending', error = NULL, retry_requested_by = ?,
-                                       retry_requested_at = ?, updated_at = ?
-                    WHERE id = ? AND state = 'uncertain'
-                """,
-                    (requester, now, now, effect_id),
-                ).rowcount
+                changed = effect_writes.retry(db, effect_id, requester, now)
                 if changed:
                     db.execute(
                         """UPDATE plan_revisions SET approval_state = 'inflight', error = NULL
