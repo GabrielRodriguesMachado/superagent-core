@@ -13,6 +13,7 @@ stale_minutes = 30
 # machine_offline_minutes = 30
 # close_awaiting_reply_minutes = 10080
 # close_pending_plan_minutes = 10080
+# close_stale_pr_minutes = 10080
 # close_notice_minutes = 1440
 
 [bb]

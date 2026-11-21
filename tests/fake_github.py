@@ -25,6 +25,10 @@ class FakeGitHub:
         self.oauth_token = None
         self.oauth_login = 'Alice'
 
+    def _pull(self, repository, number):
+        url = f'https://github.com/{repository}/pull/{number}'
+        return next((pr for pr in self.prs if pr['html_url'] == url), None)
+
     def respond(self, request):
         path = request.url.path
         if path in ('/login/oauth/access_token', '/user'):
@@ -97,7 +101,8 @@ class FakeGitHub:
             elif suffix.startswith('/pulls/') and suffix.endswith(('/reviews', '/comments')):
                 data = []
             elif suffix.startswith('/pulls/'):
-                data = {'state': 'open', 'merged': False, 'base': {'sha': 'b' * 40, 'ref': 'main'}}
+                pr = self._pull(repository, int(suffix.removeprefix('/pulls/'))) or {}
+                data = {'state': pr.get('state', 'open'), 'merged': False, 'base': {'sha': 'b' * 40, 'ref': 'main'}}
             elif suffix.startswith('/commits/') and suffix.endswith('/check-runs'):
                 data = {'total_count': 0, 'check_runs': []}
             elif suffix == '/pulls':
@@ -127,6 +132,9 @@ class FakeGitHub:
                     (item for item in self.issues.get(repository, []) if item['number'] == number),
                     issue(number=number, url=url),
                 )
+                pr = self._pull(repository, number)
+                if pr is not None and pr.get('state') == 'closed':
+                    data.update(state='closed', closed_at=pr['closed_at'], pull_request={})
             else:
                 raise AssertionError(str(request.url))
             return httpx.Response(200, json=data)
@@ -135,8 +143,12 @@ class FakeGitHub:
 
             number = int(suffix.removeprefix('/issues/'))
             assert body == {'state': 'closed'}
-            data = next(item for item in self.issues[repository] if item['number'] == number)
+            data = self._pull(repository, number)
+            if data is None:
+                data = next(item for item in self.issues[repository] if item['number'] == number)
             data.update(body, closed_at=CYCLE.isoformat())
+            if self.crash_after == suffix:
+                raise Crash()
             return httpx.Response(200, json=data)
         assert request.method == 'POST'
         if suffix.endswith('/reactions'):

@@ -15,13 +15,20 @@ INVALID_CONFIG = (
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
-    "Confira também watchdog.close_awaiting_reply_minutes, watchdog.close_pending_plan_minutes e watchdog.close_notice_minutes "
-    "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento). "
+    "Confira também watchdog.close_awaiting_reply_minutes, watchdog.close_pending_plan_minutes, "
+    "watchdog.close_stale_pr_minutes e watchdog.close_notice_minutes "
+    "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento; "
+    "close_stale_pr_minutes exige pr_stale_minutes). "
     "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes e watchdog.machine_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
 
 DEFAULT_CLOSE_NOTICE_MINUTES = 1440
-WATCHDOG_CLOSE_KEYS = {"close_awaiting_reply_minutes", "close_pending_plan_minutes", "close_notice_minutes"}
+WATCHDOG_CLOSE_KEYS = {
+    "close_awaiting_reply_minutes",
+    "close_pending_plan_minutes",
+    "close_stale_pr_minutes",
+    "close_notice_minutes",
+}
 
 
 def _valid_close_settings(settings):
@@ -129,6 +136,7 @@ class Config:
     close_awaiting_reply_minutes: int | None = None
     close_pending_plan_minutes: int | None = None
     close_notice_minutes: int = DEFAULT_CLOSE_NOTICE_MINUTES
+    close_stale_pr_minutes: int | None = None
 
     @property
     def repository_projects(self):
@@ -280,6 +288,7 @@ class Config:
                 - WATCHDOG_CLOSE_KEYS
                 == {"stale_minutes"}
                 and _valid_close_settings(close_settings)
+                and ("close_stale_pr_minutes" not in close_settings or pr_stale_minutes is not None)
                 and type(stale_minutes) is int
                 and stale_minutes > 0
                 and (pr_stale_minutes is None or type(pr_stale_minutes) is int and pr_stale_minutes > 0)
