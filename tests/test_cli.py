@@ -400,6 +400,7 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
         ('pending_command', 'comando aguardando aprovação'),
         ('uncertain_effect', 'efeito incerto'),
         ('pending_plan', 'plano aguardando aprovação'),
+        ('awaiting_reply', 'worker aguardando resposta'),
         ('pr_head_diverged', 'cabeça do PR divergente'),
     ],
 )

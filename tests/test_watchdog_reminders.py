@@ -1,22 +1,25 @@
 import importlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 
 import httpx
 import pytest
 from conftest import comment, rows
-from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interaction
+from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interaction, issue
 from test_message_plans import finish
 from test_watchdog import at, failed, warnings
 
 import superagent.common._schema as schema
 import superagent.common._store as store
+from superagent.adapters._github import Event
 from superagent.common._config import Config, SuperagentError
 from superagent.delivery._publication import enqueue
 from superagent.dispatch._cycle import dispatch
 from superagent.plans._sync import approve, sync
+from superagent.triage._route import route
 
 
 @pytest.fixture(autouse=True)
@@ -263,6 +266,142 @@ def test_closed_pr_never_warns(pr_task, database, fake_github, run_cycle, advanc
     assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
 
 
+@pytest.mark.parametrize(
+    'channel, action',
+    [
+        ('github', 'Comente nesta issue para continuar, ou feche a issue para encerrar a tarefa.'),
+        ('page', 'Escreva no fio para continuar, ou encerre a tarefa pelo botão Encerrar tarefa.'),
+    ],
+)
+def test_awaiting_reply_deadline_and_single_notice(
+    channel, action, config, database, run_cycle, fake_bb, fake_github, advance
+):
+    if channel == 'github':
+        config = replace(config, approval='at_pr')
+        run_cycle([issue()])
+    else:
+        event = Event(
+            identity='page:request',
+            kind='page_request',
+            external_id=1,
+            repository=config.repository,
+            number=None,
+            conversation_url='page:request',
+            is_pull_request=None,
+            author='alice',
+            title='Pedido da página',
+            body='Confira o resultado.',
+            created_at=at().isoformat(),
+            channel='page',
+        )
+        with closing(store.connect(database)) as db, db:
+            store.save_event(db, event, 'candidate', None)
+    dispatch(config, database)
+    if channel == 'page':
+        fake_bb.configure(interactions=[interaction()])
+        sync(database)
+        dispatch(config, database)
+        assert [row['reason'] for row in rows(database, 'watchdog_occurrences')] == ['pending_plan']
+        approve(config, database, rows(database, 'tasks')[0]['id'], 1, 'alice')
+        fake_bb.configure(interactions=[])
+
+    fake_bb.configure(commit_count=0)
+    completed(fake_bb)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(10).isoformat(),))
+    advance(2)
+    dispatch(config, database)
+    assert all(row['closed_at'] is not None for row in rows(database, 'watchdog_occurrences'))
+    advance(10)
+    dispatch(config, database)
+    (occurrence,) = [row for row in rows(database, 'watchdog_occurrences') if row['closed_at'] is None]
+    assert occurrence['reason'] == 'awaiting_reply' and occurrence['first_seen_at'] == at(10).isoformat()
+    (delivery,) = [row for row in rows(database, 'effects') if (row['dedupe_key'] or '').startswith('delivery:')]
+    assert json.loads(occurrence['details']) == {'effect_id': delivery['id']}
+
+    advance(39.999)
+    dispatch(config, database)
+    assert warnings(database) == []
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(42).isoformat(),))
+    advance(40)
+    dispatch(config, database)
+    (notice,) = warnings(database)
+    assert notice['state'] == 'pending'
+    occurrence['effect_id'] = notice['id']
+    advance(42)
+    dispatch(config, database)
+    assert warnings(database)[0]['state'] == 'accepted'
+    for minute in (43, 100):
+        advance(minute)
+        dispatch(config, database)
+
+    assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'awaiting_reply'] == [occurrence]
+    (notice,) = warnings(database)
+    expected = (
+        'A tarefa aguarda resposta desde 02/01/2026 às 00:10 UTC: '
+        f'o worker terminou o turno sem alteração e não há PR.\n\n{action}'
+    )
+    if channel == 'github':
+        _, published = fake_github.comments
+        assert published['body'] == f"{expected}\n\n<!-- superagent-effect: {notice['id']} -->"
+    else:
+        _, _, published = rows(database, 'page_comments')
+        assert published['body'] == expected
+    assert json.loads(notice['receipt'])['id'] == (published['id'] if channel == 'github' else published['effect_id'])
+
+
+def test_awaiting_reply_worker_message_and_next_turn(router_worker, database, run_cycle, fake_bb, advance):
+    fake_bb.configure(commit_count=0)
+    completed(fake_bb)
+    dispatch(router_worker, database)
+    route(router_worker, database, decide=lambda *_: pytest.fail('Evento inesperado no router'))
+    dispatch(router_worker, database)
+    (first,) = rows(database, 'watchdog_occurrences')
+
+    advance(10)
+    run_cycle(comments=[comment(user={'login': 'bob'})], now=at(10), selected_config=router_worker)
+    dispatch(router_worker, database)
+    assert rows(database, 'watchdog_occurrences') == [first]
+    assert not any(row['kind'] == 'tell' for row in rows(database, 'effects'))
+
+    advance(30)
+    run_cycle(comments=[comment(id=457)], now=at(30), selected_config=router_worker)
+    dispatch(router_worker, database)
+    (closed,) = rows(database, 'watchdog_occurrences')
+    assert closed == {**first, 'closed_at': at(30).isoformat()}
+    assert warnings(database) == []
+
+    (tell,) = [row for row in rows(database, 'effects') if row['kind'] == 'tell']
+    assert tell['state'] == 'accepted'
+    advance(31)
+    completed_seq = finish(fake_bb, None, request_effect=tell['id'])
+    dispatch(router_worker, database)
+    route(router_worker, database, decide=lambda *_: pytest.fail('Evento inesperado no router'))
+    dispatch(router_worker, database)
+    _, second = rows(database, 'watchdog_occurrences')
+    assert second['reason'] == 'awaiting_reply' and second['closed_at'] is None
+    assert second['first_seen_at'] == at(31).isoformat() and second['details'] != first['details']
+    assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == completed_seq
+
+
+def test_awaiting_reply_skips_pr_even_with_no_change_receipt(router_worker, database, fake_bb, advance):
+    completed(fake_bb)
+    dispatch(router_worker, database)
+    route(router_worker, database, decide=lambda *_: pytest.fail('Evento inesperado no router'))
+    dispatch(router_worker, database)
+    assert rows(database, 'tasks')[0]['pr_number'] is not None
+    advance(1)
+    completed(fake_bb, seq=2)
+    dispatch(router_worker, database)
+    route(router_worker, database, decide=lambda *_: pytest.fail('Evento inesperado no router'))
+    dispatch(router_worker, database)
+    (comment_effect,) = [row for row in rows(database, 'effects') if row['dedupe_key'] == 'turn:2']
+    assert comment_effect['state'] == 'accepted' and comment_effect['receipt'] is not None
+    assert 'commit' not in json.loads(comment_effect['payload'])
+    assert rows(database, 'watchdog_occurrences') == []
+
+
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v19_migration_preserves_occurrences_and_constraints(worker, config, database, fake_bb, advance):
     failed(fake_bb)
@@ -332,3 +471,33 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
             )
     finally:
         db.close()
+
+
+def test_v58_migration_preserves_occurrences_and_index(worker, database):
+    with sqlite3.connect(database) as db:
+        db.executescript('DROP TABLE watchdog_occurrences;')
+        db.executescript(schema.MIGRATION_V11)
+        db.executescript(schema.MIGRATION_V29)
+        db.execute('PRAGMA user_version = 57')
+        effect_id = enqueue(db, worker['id'], 'comment', 'watchdog:7', {'number': 7, 'body': 'Aviso'})
+        db.executemany(
+            'INSERT INTO watchdog_occurrences VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [
+                (7, worker['id'], 'pending_plan', at().isoformat(), at(10).isoformat(), '{"revision":1}', effect_id),
+                (12, worker['id'], 'pending_command', at(10).isoformat(), None, '{"command":"git diff"}', None),
+            ],
+        )
+    before = rows(database, 'watchdog_occurrences')
+    with closing(store.connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 58
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert rows(database, 'watchdog_occurrences') == before
+        insert = 'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)'
+        awaiting_reply = (worker['id'], 'awaiting_reply', at(30).isoformat(), '{}')
+        db.execute(insert, awaiting_reply)
+        with pytest.raises(sqlite3.IntegrityError, match='UNIQUE'):
+            db.execute(insert, awaiting_reply)
+        with pytest.raises(sqlite3.IntegrityError, match='CHECK'):
+            db.execute(insert, (worker['id'], 'unknown', at(30).isoformat(), '{}'))
+        uncertain_effect = (worker['id'], 'uncertain_effect', at(30).isoformat(), '[]')
+        db.executemany(insert, [uncertain_effect, uncertain_effect])

@@ -51,7 +51,7 @@ O motivo não altera o acompanhamento de CI, o tratamento de conflitos nem as te
 
 ### Lembretes de espera por uma pessoa
 
-O vigia também acompanha dois motivos de espera por uma pessoa:
+O vigia também acompanha três motivos de espera por uma pessoa:
 
 - `pending_plan`: a revisão mais recente de uma tarefa `before_code` tem comentário publicado, sem aprovação pedida.
   O prazo de `stale_minutes` começa quando o efeito desse comentário recebe confirmação de publicação.
@@ -61,6 +61,14 @@ O vigia também acompanha dois motivos de espera por uma pessoa:
   Uma revisão nova encerra a ocorrência anterior e reinicia o prazo quando seu comentário é publicado.
   Uma aprovação pedida encerra a ocorrência, mesmo enquanto sua entrega ao worker estiver pendente ou incerta.
   A regra vale para planos por interação e por mensagem.
+- `awaiting_reply`: o worker terminou um turno sem alteração, a tarefa está aberta e não tem PR.
+  O prazo de `stale_minutes` começa no recibo do comentário do turno.
+  Efeitos pendentes, em envio ou incertos impedem a ocorrência, exceto os avisos do próprio vigia.
+  A reserva de uma mensagem ao worker, uma nova revisão de plano, a obtenção de um PR ou o encerramento da tarefa fecha a ocorrência.
+  Se o router ignorar um comentário da pessoa, a ocorrência mantém o prazo.
+  Em `before_code`, a espera pela aprovação da revisão atual usa `pending_plan`.
+  Fora da política `router`, a ocorrência acompanha o comentário existente e só reabre quando outro turno sem alteração gera um novo comentário com recibo.
+  O vigia avisa uma vez por ocorrência e orienta continuar pelo comentário na issue ou pelo fio da página, conforme o canal.
 - `stale_pr`: a tarefa tem PR aberto e não registra atividade por `pr_stale_minutes`.
   A chave opcional aceita somente inteiro maior que zero. Sem ela, o lembrete de PR fica desligado.
   O prazo considera os eventos da issue e do PR, além da criação ou atualização dos efeitos da tarefa.
@@ -70,7 +78,7 @@ O vigia também acompanha dois motivos de espera por uma pessoa:
   Cada período de inatividade gera um lembrete. Atividade nova encerra a ocorrência e inicia outro prazo.
   O estado do PR usa o encerramento registrado pela ingestão, sem consulta adicional do vigia ao GitHub.
 
-Os dois lembretes usam ocorrências persistidas e efeitos `comment` com recibo, como os três avisos existentes.
+Os lembretes usam ocorrências persistidas e efeitos `comment` com recibo.
 Um lembrete já enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar; tarefas encerradas continuam sem envio.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 

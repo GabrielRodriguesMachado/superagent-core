@@ -85,6 +85,15 @@ def warning(occurrence, thread_id, *, channel="github"):
             else "Aprove com um comentário que contém somente `/aprovar`, ou comente para pedir revisão."
         )
         return f"O plano da revisão {details['revision']} aguarda aprovação desde {since}.\n\n{action}"
+    if occurrence["reason"] == "awaiting_reply":
+        action = (
+            "Escreva no fio para continuar, ou encerre a tarefa pelo botão Encerrar tarefa."
+            if channel == "page"
+            else "Comente nesta issue para continuar, ou feche a issue para encerrar a tarefa."
+        )
+        return (
+            f"A tarefa aguarda resposta desde {since}: o worker terminou o turno sem alteração e não há PR.\n\n{action}"
+        )
     if occurrence["reason"] == "stale_pr":
         return (
             f"A tarefa do PR #{details['pr_number']} está sem atividade desde {since}.\n\n"
@@ -156,6 +165,7 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
         datetime.fromisoformat(plan["updated_at"]) if plan else now,
         now,
     )
+    observe_awaiting_reply(db, task_id, now)
     details, since = None, now
     if pr_stale_minutes is not None and task["pr_number"] is not None and task["closed_at"] is None:
         events = db.execute(
@@ -193,6 +203,47 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
             "effect": max((row["position"] for row in effects), default=0),
         }
     observe_reminder(db, task_id, "stale_pr", details, since, now)
+
+
+def observe_awaiting_reply(db, task_id, now):
+    comment = db.execute(
+        """
+        SELECT comment.id, comment.updated_at FROM tasks AS task
+        LEFT JOIN plan_revisions AS plan ON plan.task_id = task.id
+            AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = task.id)
+        JOIN effects AS comment ON comment.task_id = task.id AND comment.kind = 'comment'
+            AND comment.dedupe_key IN (
+                'turn:' || task.last_evaluated_turn_seq,
+                CASE WHEN task.approval = 'at_pr' THEN 'delivery:no-change' ELSE 'delivery:' || plan.revision END
+            )
+        WHERE task.id = ? AND task.closed_at IS NULL AND task.pr_number IS NULL
+        AND comment.state = 'accepted' AND comment.receipt IS NOT NULL AND json_type(comment.payload, '$.commit') IS NULL
+        AND (task.approval = 'at_pr' OR (
+            plan.approval_state = 'accepted' AND comment.rowid > (
+                SELECT rowid FROM effects WHERE task_id = task.id AND dedupe_key = 'plan:' || plan.revision
+            )
+        ))
+        AND NOT EXISTS (
+            SELECT 1 FROM effects AS tell WHERE tell.task_id = task.id AND tell.kind = 'tell'
+            AND (tell.rowid > comment.rowid OR (tell.state = 'accepted' AND tell.updated_at > comment.updated_at))
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM effects AS outstanding WHERE outstanding.task_id = task.id
+            AND outstanding.state IN ('pending', 'inflight', 'uncertain')
+            AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = outstanding.id)
+        )
+        ORDER BY comment.rowid DESC LIMIT 1
+        """,
+        (task_id,),
+    ).fetchone()
+    observe_reminder(
+        db,
+        task_id,
+        "awaiting_reply",
+        {"effect_id": comment["id"]} if comment else None,
+        datetime.fromisoformat(comment["updated_at"]) if comment else now,
+        now,
+    )
 
 
 def observe_uncertain(db, task_id, now):
