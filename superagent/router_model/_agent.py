@@ -8,7 +8,7 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends import StateBackend
-from langchain.agents.structured_output import ProviderStrategy, StructuredOutputError, ToolStrategy
+from langchain.agents.structured_output import ProviderStrategy, StructuredOutputError
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import message_chunk_to_message
@@ -319,7 +319,7 @@ SUMMARY_SCHEMA = {
     "title": "WorkerSummary",
     "type": "object",
     "additionalProperties": False,
-    "properties": {"summary": {"type": "string", "minLength": 1}},
+    "properties": {"summary": {"type": "string"}},
     "required": ["summary"],
 }
 
@@ -339,7 +339,7 @@ def summarize(model_name, context):
         backend=backend,
         middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])],
         subagents=[],
-        response_format=ToolStrategy(SUMMARY_SCHEMA, handle_errors=False),
+        response_format=ProviderStrategy(SUMMARY_SCHEMA),
     )
     try:
         result = agent.invoke(
@@ -401,7 +401,7 @@ def remember(model_name, context):
         backend=backend,
         middleware=[FilesystemMiddleware(backend=backend, tools=['read_file'])],
         subagents=[],
-        response_format=ToolStrategy(MEMORY_SCHEMA, handle_errors=False),
+        response_format=ProviderStrategy(MEMORY_SCHEMA),
     )
     try:
         result = agent.invoke(

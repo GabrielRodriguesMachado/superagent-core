@@ -384,8 +384,8 @@ Devolva action e reason. Inclua question somente em ask.
     assert router_agent.SYSTEM_PROMPT == expected
 
 
-def test_native_strategy_only_for_triage(monkeypatch):
-    from langchain.agents.structured_output import ProviderStrategy, ToolStrategy
+def test_native_strategy_for_triage_summary_and_memory(monkeypatch):
+    from langchain.agents.structured_output import ProviderStrategy
 
     formats = []
     create = router_agent.create_deep_agent
@@ -397,10 +397,8 @@ def test_native_strategy_only_for_triage(monkeypatch):
     model = ScriptedModel(
         responses=[
             output(),
-            AIMessage(
-                content='', tool_calls=[{'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': 'summary'}]
-            ),
-            AIMessage(content='', tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': 'memory'}]),
+            output({'summary': 'Resumo'}),
+            output({'new_notes': []}),
         ]
     )
     monkeypatch.setattr(router_agent, 'create_deep_agent', capture)
@@ -408,9 +406,9 @@ def test_native_strategy_only_for_triage(monkeypatch):
     assert router_agent.decide(MODEL, {'conversation': {'number': 7}, 'pending_event_ids': []}).value == decision()
     assert router_agent.summarize(MODEL, {}).value == {'summary': 'Resumo'}
     assert router_agent.remember(MODEL, {}).value == []
-    assert [type(strategy) for strategy in formats] == [ProviderStrategy, ToolStrategy, ToolStrategy]
-    assert 'tool_choice' not in model.bindings[0]
-    assert [binding['tool_choice'] for binding in model.bindings[1:]] == ['any', 'any']
+    assert [type(strategy) for strategy in formats] == [ProviderStrategy] * 3
+    assert len(model.bindings) == 3
+    assert all('tool_choice' not in binding for binding in model.bindings)
 
 
 @pytest.mark.parametrize(

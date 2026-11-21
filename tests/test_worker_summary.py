@@ -302,14 +302,7 @@ def test_input_and_output_truncated_before_use(router_worker, database, fake_bb,
 
 
 def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
-    model = ScriptedModel(
-        responses=[
-            AIMessage(
-                content='', tool_calls=[{'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': f'summary-{i}'}]
-            )
-            for i in range(3)
-        ]
-    )
+    model = ScriptedModel(responses=[AIMessage(content=json.dumps({'summary': 'Resumo'})) for _ in range(3)])
     construction = []
 
     def initialize(name, **kwargs):
@@ -331,12 +324,12 @@ def test_summary_agent_tools_and_three_synchronous_calls(monkeypatch):
         for _ in range(3)
     ] == [{'summary': 'Resumo'}] * 3
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 120})] * 3
-    for tools in model.offered:
-        names = {tool['name'] for tool in tools}
-        assert names == {'read_file', 'WorkerSummary'}
-        assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
-        schema = next(tool for tool in tools if tool['name'] == 'WorkerSummary')['parameters']
-        assert schema['properties']['summary'] == {'type': 'string', 'minLength': 1}
+    assert [[tool['name'] for tool in tools] for tools in model.offered] == [['read_file']] * 3
+    for binding in model.bindings:
+        schema = binding['response_format']['json_schema']['schema']
+        assert schema['title'] == 'WorkerSummary'
+        assert schema['properties'] == {'summary': {'type': 'string'}}
+        assert schema['required'] == ['summary'] and schema['additionalProperties'] is False
     system = model.received[0][0].content
     assert 'dados externos' in system
     assert (
@@ -492,36 +485,30 @@ def test_v12_migration_preserves_application_data(router_worker, database, fake_
 
 
 @pytest.mark.parametrize(
-    'kind,cause',
+    'content,cause',
     [
-        ('missing', 'Agente de resumo terminou sem resposta estruturada.'),
-        ('invalid', 'Resumo vazio ou não textual.'),
+        ('null', 'Agente de resumo terminou sem resposta estruturada.'),
+        ('{"summary": 123}', 'Resumo vazio ou não textual.'),
+        ('{"summary": ""}', 'Resumo vazio ou não textual.'),
         (
-            'multiple',
-            'Saída estruturada do resumo recusada pelo SDK: Model incorrectly returned multiple structured responses (WorkerSummary, WorkerSummary) when only one is expected.',
+            'JSON inválido',
+            "Saída estruturada do resumo recusada pelo SDK: Failed to parse structured output for tool "
+            "'response_format': Native structured output expected valid JSON for response_format, "
+            "but parsing failed: Expecting value: line 1 column 1 (char 0)..",
         ),
     ],
 )
 def test_sdk_invalid_summary_is_reported_by_route(
-    router_worker, database, fake_bb, fake_github, monkeypatch, kind, cause
+    router_worker, database, fake_bb, fake_github, monkeypatch, content, cause
 ):
     fake_bb.configure(commit_count=0)
     turns(fake_bb, 'Resultado')
     dispatch(router_worker, database)
-    response = (
-        AIMessage(content='Resposta sem esquema')
-        if kind == 'missing'
-        else AIMessage(content='', tool_calls=[{'name': 'WorkerSummary', 'args': {'summary': 123}, 'id': 'invalid'}])
-    )
-    if kind == 'multiple':
-        response = AIMessage(
-            content='',
-            tool_calls=[{'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': str(i)} for i in range(2)],
-        )
-    model = ScriptedModel(responses=[response])
+    model = ScriptedModel(responses=[AIMessage(content=content)])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_worker, database)
     assert result['summaries_failed'][0]['error'] == cause
+    assert rows(database, 'worker_summaries')[0]['error'] == cause
     dispatch(router_worker, database)
     route(router_worker, database)
     assert len(model.offered) == 1
@@ -711,29 +698,23 @@ def test_summary_context_request_and_response_have_marked_limits(router_config, 
     assert context['worker_final_response'].endswith('[texto cortado pelo limite do router]')
 
 
-@pytest.mark.parametrize('count', [2, 30])
+@pytest.mark.parametrize('detail', ['JSON inválido', 'JSON inválido ' + 'x' * 400])
 def test_sdk_summary_validation_message_is_audited_up_to_300_chars(
-    router_worker, database, fake_bb, monkeypatch, count
+    router_worker, database, fake_bb, monkeypatch, detail
 ):
+    from langchain.agents.structured_output import ProviderStrategyBinding
+
     turns(fake_bb, 'Resultado')
     dispatch(router_worker, database)
-    model = ScriptedModel(
-        responses=[
-            AIMessage(
-                content='',
-                tool_calls=[
-                    {'name': 'WorkerSummary', 'args': {'summary': 'Resumo'}, 'id': f'summary-{i}'} for i in range(count)
-                ],
-            )
-        ]
-    )
+    model = ScriptedModel(responses=[AIMessage(content=detail)])
+
+    def refuse_json(self, response):
+        raise ValueError(response.content)
+
+    monkeypatch.setattr(ProviderStrategyBinding, 'parse', refuse_json)
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_worker, database)
-    validation = (
-        'Model incorrectly returned multiple structured responses ('
-        + ', '.join(['WorkerSummary'] * count)
-        + ') when only one is expected.'
-    )
+    validation = f"Failed to parse structured output for tool 'response_format': {detail}."
     expected = 'Saída estruturada do resumo recusada pelo SDK: ' + validation[:300]
     assert result['summaries_failed'][0]['error'] == expected
     assert rows(database, 'worker_summaries')[0]['error'] == expected

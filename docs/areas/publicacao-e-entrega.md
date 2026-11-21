@@ -137,7 +137,7 @@ O prompt declara os eventos e a resposta do worker como dados externos.
 O router resume somente ações, conclusões e motivos relatados pelo worker, no idioma do pedido daquele turno.
 Ele não avalia o cumprimento do pedido original nem afirma ou nega push, pull request ou publicação, pois o núcleo publica depois do turno.
 Ele não informa se o turno gerou entrega nem cita o número do PR. Também não repete links ou commits que já constam no comentário.
-O esquema não impõe tamanho máximo ao texto livre. Após validar, o núcleo limita o resumo a 2000 caracteres.
+O núcleo recusa resumo vazio ou não textual. Após validar, limita o resumo a 2000 caracteres.
 Os cortes incluem o marcador `[texto cortado pelo limite do router]` dentro dos limites.
 O valor de `ANTHROPIC_API_KEY`, se aparecer nesses textos, é removido antes da gravação ou do uso pelo modelo.
 
@@ -159,8 +159,8 @@ O núcleo separa a frase, o aviso e a resposta com linhas em branco. A regra val
 Se a resposta for nula, vazia ou contiver apenas espaços em branco, o comentário contém somente a frase sobre a execução.
 O resultado de `route` inclui `summaries_written` e `summaries_failed`, com tarefa, turno e causa; falhas resultam em código 1.
 Falhas de execução identificam a classe da exceção, sem mensagem interna. Saídas inválidas identificam a situação encontrada.
-Recusas estruturadas do SDK incluem os primeiros 300 caracteres da mensagem de validação, originada na saída do modelo.
-O núcleo remove credenciais antes de gravar ou devolver esse diagnóstico.
+Se o SDK recusar a saída estruturada, o núcleo grava o prefixo da recusa e os primeiros 300 caracteres do diagnóstico.
+O núcleo remove a credencial do provedor antes de gravar ou devolver esse diagnóstico.
 Não existe nova tentativa de resumo para o mesmo turno.
 
 Antes da chamada, o núcleo grava `running`, modelo e instante UTC. Depois, grava `done`, resumo ou erro.
@@ -170,8 +170,8 @@ Cada chamada iniciada de resumo consome os limites compartilhados de ciclo e dia
 A política de contagem de falhas da triagem permanece igual.
 
 O resumo usa `invoke` síncrono, prazo de 120 segundos por requisição e `recursion_limit = 20`, sem retry do SDK.
-O agente não recebe ferramentas próprias; o SDK exige apenas `read_file` no backend virtual, além do esquema `WorkerSummary`.
-Ele não recebe `execute`, `task`, `delete`, `write_file` nem `edit_file`, nem acesso a arquivos reais.
+O agente pede a saída JSON nativa do provedor com `ProviderStrategy` e o esquema `WorkerSummary`.
+A única ferramenta disponível é `read_file` no backend virtual. O agente não força a escolha de ferramenta.
 O comentário mantém o efeito `comment`, o marcador, o recibo e a reconciliação existentes.
 A chave do comentário usa o turno, sem depender do texto do resumo ou do commit, para impedir duplicatas.
 

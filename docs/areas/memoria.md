@@ -297,6 +297,8 @@ Com `[notes]`, `route_memory` retorna sem processar tarefas: não há chamada de
 Cada tarefa encerrada como `merged`, `closed` ou `issue_closed` passa por essa extração uma vez.
 O núcleo processa as tarefas pelo encerramento mais antigo; em empate, usa a ordem de criação no banco.
 O agente usa o modelo de `[router]`, configurado como `anthropic:claude-haiku-5-5`.
+Ele pede a saída JSON nativa do provedor com `ProviderStrategy` e o esquema `RepositoryMemory`.
+A única ferramenta disponível é `read_file` no backend virtual. O agente não força a escolha de ferramenta.
 
 O contexto contém eventos da origem e do PR, somente de autores permitidos e do próprio agente.
 Inclui decisões de triagem da origem, resumos publicados de `worker_summaries.summary`, notas atuais e o motivo do encerramento decidido pelo núcleo.
@@ -345,6 +347,8 @@ Uma falha de execução mantém a tarefa pendente e registra a classe da exceç�
 Cada tarefa admite até três tentativas, uma por ciclo. A terceira falha encerra as tentativas com estado `failed`.
 Uma chamada interrompida também consome uma tentativa; o próximo ciclo registra a interrupção antes de continuar.
 Saída inválida encerra o processamento sem notas, com a causa exata. Uma tarefa com falha não impede as outras.
+Se o SDK recusar a saída estruturada, o núcleo grava o prefixo da recusa e o diagnóstico.
+O diagnóstico remove a credencial do provedor e tem até 300 caracteres, incluindo o marcador de corte.
 
 `memory_calls` registra tarefa, modelo, momento, estado, notas aceitas, descartes, notas removidas pelo limite e erro de cada chamada.
 O resultado de `route` informa `notes_written`, `notes_evicted` e `memory_failed`; falhas retornam código 1, depois de processar as outras tarefas.
