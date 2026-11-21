@@ -22,10 +22,6 @@ _CONTEXT = """
            occurrence.closed_at, occurrence.details, tasks.closed_at AS task_closed_at, tasks.created_at,
            tasks.pr_number, tasks.conversation_url,
            conversations.repository, conversations.channel, conversations.number,
-           CASE WHEN occurrence.reason = 'stale_pr' THEN EXISTS (
-               SELECT 1 FROM effects AS pr WHERE pr.task_id = tasks.id AND pr.kind = 'pr' AND pr.state = 'accepted'
-                   AND json_extract(pr.receipt, '$.number') = tasks.pr_number
-           ) END AS owned_pr,
            notice.id AS notice_id, notice.state AS notice_state, notice.payload AS notice_payload,
            pr_notice.id AS pr_notice_id, pr_notice.state AS pr_notice_state, pr_notice.payload AS pr_notice_payload,
            final.id AS final_id, final.state AS final_state, pr_final.state AS pr_final_state
@@ -45,8 +41,13 @@ def _open(db, config, *, page_only=False):
     return db.execute(
         _CONTEXT
         + """WHERE occurrence.closed_at IS NULL AND tasks.closed_at IS NULL AND lower(conversations.repository) = :repository
-             AND ((tasks.pr_number IS NULL AND occurrence.reason IN ('awaiting_reply', 'pending_plan'))
-                  OR (:stale_pr AND occurrence.reason = 'stale_pr' AND owned_pr))
+             AND (
+                 (tasks.pr_number IS NULL AND occurrence.reason IN ('awaiting_reply', 'pending_plan'))
+                 OR (:stale_pr AND occurrence.reason = 'stale_pr' AND EXISTS (
+                     SELECT 1 FROM effects AS pr WHERE pr.task_id = tasks.id AND pr.kind = 'pr' AND pr.state = 'accepted'
+                         AND json_extract(pr.receipt, '$.number') = tasks.pr_number
+                 ))
+             )
              AND (NOT :page_only OR (conversations.channel = 'page' AND final.state = 'accepted'))""",
         {
             'prefix': _PREFIX,
@@ -77,7 +78,7 @@ def _cancellation(db, row):
     if row['task_closed_at'] is not None:
         return 'a tarefa foi encerrada'
     if row['reason'] == 'stale_pr':
-        return None if row['owned_pr'] else 'a tarefa não tem PR aberto pelo núcleo'
+        return None
     if row['pr_number'] is not None:
         return 'a tarefa tem PR'
     details = json.loads(row['details'])

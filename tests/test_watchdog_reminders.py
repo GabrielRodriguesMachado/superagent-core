@@ -470,13 +470,17 @@ def test_closes_inactive_github_pr_and_issue(pr_task, database, fake_github, run
     origin_notice, pr_notice = closure_effects(database)
     assert (origin_notice['state'], pr_notice['state']) == ('accepted', 'pending')
 
+    advance(60)
+    dispatch(config, database)
+    assert closure_effects(database) == [origin_notice, pr_notice]
+
     blocked = None
-    advance(45)
+    advance(65)
     dispatch(config, database)
     origin_notice, pr_notice = closure_effects(database)
     notices = fake_github.comments[-2:]
     for notice, effect, number, time in zip(
-        notices, (origin_notice, pr_notice), (7, 12), ('01:00', '01:05'), strict=True
+        notices, (origin_notice, pr_notice), (7, 12), ('01:00', '01:25'), strict=True
     ):
         assert notice['issue_url'].endswith(f'/{number}')
         assert notice['body'] == (
@@ -487,24 +491,24 @@ def test_closes_inactive_github_pr_and_issue(pr_task, database, fake_github, run
     run_cycle(
         comments=[
             comment(**notice, created_at=at(minute).isoformat())
-            for notice, minute in zip(notices, (40, 45), strict=True)
+            for notice, minute in zip(notices, (40, 65), strict=True)
         ],
-        now=at(46),
+        now=at(66),
         selected_config=config,
     )
-    advance(64.999)
+    advance(84.999)
     dispatch(config, database)
     assert closure_effects(database) == [origin_notice, pr_notice]
 
     blocked = ':final:destination:12'
-    advance(65)
+    advance(85)
     dispatch(config, database)
     _, _, origin_final, pr_final, close_pr, close_issue = closure_effects(database)
     assert origin_final['state'] == 'accepted' and pr_final['state'] == 'pending'
     assert not any(call['method'] == 'PATCH' for call in fake_github.calls)
 
     blocked = ':pr'
-    advance(66)
+    advance(86)
     dispatch(config, database)
     for effect, number, publication in zip((origin_final, pr_final), (7, 12), fake_github.comments[-2:], strict=True):
         assert publication['issue_url'].endswith(f'/{number}')
@@ -524,8 +528,8 @@ def test_closes_inactive_github_pr_and_issue(pr_task, database, fake_github, run
     assert fake_github.prs[0]['state'] == 'closed' and original_issue['state'] == 'open'
     assert rows(database, 'tasks')[0]['closed_at'] is None
 
-    advance(67)
-    run_cycle(now=at(67), selected_config=config)
+    advance(87)
+    run_cycle(now=at(87), selected_config=config)
     assert rows(database, 'tasks')[0]['closed_reason'] == 'closed'
     fake_github.failures['GET', '/issues/12'] = httpx.Response(503)
     dispatch(config, database)
