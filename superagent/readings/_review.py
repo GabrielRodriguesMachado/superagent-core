@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT, bb
 from ..common import CUT_MARKER, ReadRequest, ReadType, SuperagentError, json_result
-from ..delivery import publication
+from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
 
@@ -225,10 +225,7 @@ class ReviewReading(ReadType):
         if not reason:
             return True, pr
         with db:
-            rejected = db.execute(
-                "UPDATE effects SET state = 'rejected', error = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
-                (reason, clock().isoformat(), reading['effect_id']),
-            ).rowcount
+            rejected = effects.reject_pending(db, reading['effect_id'], reason, clock().isoformat())
             if rejected:
                 db.execute(
                     "UPDATE read_threads SET state = 'failed', error = ? WHERE effect_id = ?",
@@ -297,19 +294,13 @@ class ReviewReading(ReadType):
                 message = (
                     f'superagent-effect: {effect_id}\n' + FINDINGS_RULES + json.dumps(findings, ensure_ascii=False)
                 )
-                db.execute(
-                    '''INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at,
-                                           tell_plan, payload, dedupe_key)
-                       SELECT ?, task_id, 'tell', 'pending', machine, ?, ?, 0, ?, ?
-                       FROM effects WHERE task_id = ? AND kind = 'spawn' ''',
-                    (
-                        effect_id,
-                        now,
-                        now,
-                        json.dumps({'message': message}, ensure_ascii=False),
-                        f'review:tell{suffix}',
-                        reading['task_id'],
-                    ),
+                effects.create_review_tell(
+                    db,
+                    effect_id,
+                    now,
+                    json.dumps({'message': message}, ensure_ascii=False),
+                    f'review:tell{suffix}',
+                    reading['task_id'],
                 )
                 heading = 'Revisão automática. O worker recebeu os achados que exigem resposta.'
         publication.enqueue(

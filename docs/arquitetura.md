@@ -82,7 +82,7 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | 5 | `triage/` | Processa a triagem de eventos e as decisões sobre mensagens da Conversa pessoal. | `__init__.py`, `_conversation.py`, `_message_router.py`, `_route.py` |
 | 6 | `memory/` | Mantém notas soltas e consulta a memória do repositório. Implementa `NotesReading` em `_notes_reading.py`. | `__init__.py`, `_loose_notes.py`, `_notes.py`, `_notes_reading.py`, `_recall.py` |
 | 6 | `watchdog/` | Acompanha o estado do núcleo e registra ocorrências que exigem atenção. | `__init__.py`, `_rules.py`, `_status.py` |
-| 7 | `delivery/` | Prepara efeitos de publicação, confere entregas e resume turnos do worker. | `__init__.py`, `_publication.py`, `_worker_summary.py` |
+| 7 | `delivery/` | Grava efeitos, prepara e confere entregas e resume turnos do worker. | `__init__.py`, `_effects.py`, `_publication.py`, `_worker_summary.py` |
 | 7 | `tasks/` | Monta pedidos ao worker e fornece busca e resumos de tarefas. | `__init__.py`, `_request.py`, `_search.py` |
 | 8 | `adapters/` | Integra o núcleo com BB, GitHub e Linear. | `__init__.py`, `_bb.py`, `_github.py`, `_github_publication.py`, `_linear.py` |
 | 8 | `router_model/` | Define prompts, ferramentas e chamadas ao modelo do router. | `__init__.py`, `_agent.py` |

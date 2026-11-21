@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..adapters import bb
 from ..common import Config, SuperagentError, connect, redact
-from ..delivery import enqueue, plan_comment
+from ..delivery import effects, enqueue, plan_comment
 from ..watchdog import watchdog
 
 
@@ -432,10 +432,7 @@ def approve_revision(db, task_id, revision, approver, *, only_unrequested=False)
                 "Não apresente plano.\n"
                 "O merge do pull request é decisão humana."
             )
-            db.execute(
-                "UPDATE effects SET payload = ?, tell_plan = 0 WHERE id = ?",
-                (json.dumps({"message": message}, ensure_ascii=False), effect_id),
-            )
+            effects.set_approval_message(db, effect_id, json.dumps({"message": message}, ensure_ascii=False))
             db.execute(
                 "UPDATE plan_revisions SET approval_effect_id = ? WHERE task_id = ? AND revision = ?",
                 (effect_id, task_id, revision),

@@ -194,6 +194,7 @@ Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `
 
 ## Onde está no código
 
+- `superagent/delivery/_effects.py` reúne os comandos de escrita na tabela `effects`.
 - `superagent/delivery/_publication.py`: preparação das entregas, destinos, push, PR, comentário e conferência dos recibos.
 - `superagent/delivery/_worker_summary.py`: chamada de resumo do turno.
 - `superagent/router_model/_agent.py`: pedido e formato do resumo.

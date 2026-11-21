@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ..adapters import PublicationAPI, bb, linear, pr_event
 from ..common import Config, SuperagentError, connect, save_event
-from ..delivery import publication
+from ..delivery import effects, publication
 from ..improvement import investigation, portrait
 from ..memory import notes, worker_memory_index
 from ..readings import read_threads
@@ -67,13 +67,11 @@ def _prepare_spawn(cycle: _DispatchCycle, effect):
     db, config, api, failures = cycle.db, cycle.config, cycle.api, cycle.failures
     if effect["machine"] not in config.machines:
         with db:
-            db.execute(
-                "UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
-                (
-                    f"Máquina {effect['machine']} ausente de machines.",
-                    datetime.now(UTC).isoformat(),
-                    effect["id"],
-                ),
+            effects.set_pending_error_with_timestamp(
+                db,
+                effect["id"],
+                f"Máquina {effect['machine']} ausente de machines.",
+                datetime.now(UTC).isoformat(),
             )
         return None
     permission_mode = config.machines[effect["machine"]]
@@ -95,10 +93,7 @@ def _prepare_spawn(cycle: _DispatchCycle, effect):
         except SuperagentError as failure:
             failures.append({"task_id": effect["task_id"], "error": str(failure)})
             with db:
-                db.execute(
-                    "UPDATE effects SET error = ? WHERE id = ? AND state = 'pending'",
-                    (str(failure), effect["id"]),
-                )
+                effects.set_pending_error(db, effect["id"], str(failure))
             return None
     if not adopted_pr and cycle.base_branch is None and cycle.base_error is None:
         try:
@@ -107,9 +102,11 @@ def _prepare_spawn(cycle: _DispatchCycle, effect):
             cycle.base_error = str(failure)
     if not adopted_pr and cycle.base_error is not None:
         with db:
-            db.execute(
-                "UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
-                (cycle.base_error, datetime.now(UTC).isoformat(), effect["id"]),
+            effects.set_pending_error_with_timestamp(
+                db,
+                effect["id"],
+                cycle.base_error,
+                datetime.now(UTC).isoformat(),
             )
         return None
     return permission_mode, adopted_pr, pr_snapshot
@@ -118,14 +115,7 @@ def _prepare_spawn(cycle: _DispatchCycle, effect):
 def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=None) -> int:
     db, config = cycle.db, cycle.config
     with db:
-        claimed = db.execute(
-            """
-            UPDATE effects SET state = 'inflight', error = NULL, updated_at = ?
-            WHERE id = ? AND state = 'pending' AND payload IS ?
-            AND (task_id IS NULL OR EXISTS (SELECT 1 FROM tasks WHERE tasks.id = effects.task_id AND closed_at IS NULL))
-        """,
-            (datetime.now(UTC).isoformat(), effect["id"], effect["payload"]),
-        ).rowcount
+        claimed = effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"])
         if claimed and effect["kind"] == "spawn":
             db.execute(
                 """UPDATE tasks SET worker_provider = ?, worker_model = ?, worker_reasoning_level = ?
@@ -136,7 +126,7 @@ def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=No
             adopted_pr["start_commit"], pr_context = pr_snapshot
             adopted_pr["context"] = pr_context
             adopted_pr.pop("pr_conflict", None)
-            db.execute("UPDATE effects SET payload = ? WHERE id = ?", (json.dumps(adopted_pr), effect["id"]))
+            effects.set_payload(db, effect["id"], json.dumps(adopted_pr))
             if conflict := pr_context.get("pr_conflict"):
                 record_initial_conflict(db, effect, conflict)
     return claimed
@@ -150,18 +140,10 @@ def _send_publication(cycle: _DispatchCycle, effect):
         payload = json.loads(effect["payload"])
         now = datetime.now(UTC).isoformat()
         with db:
-            rejected = db.execute(
-                """UPDATE effects SET state = 'rejected', error = ?, updated_at = ?
-                   WHERE id = ? AND state IN ('inflight', 'uncertain')""",
-                (str(failure), now, effect["id"]),
-            ).rowcount
+            rejected = effects.reject_inflight_or_uncertain(db, effect["id"], str(failure), now)
             if not rejected:
                 return
-            db.execute(
-                """UPDATE effects SET state = 'rejected', error = ?, updated_at = ?
-                   WHERE depends_on = ? AND state = 'pending'""",
-                (str(failure), now, effect["id"]),
-            )
+            effects.reject_pending_dependents(db, effect["id"], str(failure), now)
             event = pr_event(
                 "pr_branch_advanced",
                 effect["repository"],
@@ -373,21 +355,15 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
                 (task_id,),
             ).fetchone():
                 raise SuperagentError("Recuperação anterior ainda não aceita.")
-            db.execute(
-                """
-                INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, tell_plan, payload, dedupe_key)
-                VALUES (?, ?, 'tell', 'pending', ?, ?, ?, ?, ?, ?)
-            """,
-                (
-                    effect_id,
-                    task_id,
-                    task["machine"],
-                    now,
-                    now,
-                    task["approval"] == "before_code",
-                    json.dumps({"message": message}, ensure_ascii=False),
-                    f"recover:{effect_id}",
-                ),
+            effects.create_recovery_tell(
+                db,
+                effect_id,
+                task_id,
+                task["machine"],
+                now,
+                tell_plan=task["approval"] == "before_code",
+                payload=json.dumps({"message": message}, ensure_ascii=False),
+                dedupe_key=f"recover:{effect_id}",
             )
         return dict(db.execute("SELECT * FROM effects WHERE id = ?", (effect_id,)).fetchone())
     finally:
