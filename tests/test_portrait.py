@@ -1621,6 +1621,7 @@ def test_investigation_uncertain_signal_uses_time_in_state(database, enabled, cl
     task = closed_task(1)
     since = (CYCLE - 30 * MINUTE).isoformat()
     with connect(database) as db:
+        db.execute('UPDATE tasks SET closed_at = NULL, closed_reason = NULL WHERE id = ?', (task,))
         db.execute(
             """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
                VALUES ('spawn-uncertain', ?, 'spawn', 'inflight', 'dev-mac', ?, ?)""",

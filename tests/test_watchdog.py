@@ -379,7 +379,7 @@ def test_closed_task_does_not_send_uncertain_notice(worker, config, database, fa
     cycle(config, database, 61)
     assert not fake_github.comments
     assert all(row['closed_at'] is not None for row in rows(database, 'watchdog_occurrences'))
-    assert all(row['state'] == 'pending' for row in warnings(database))
+    assert all(row['state'] == 'rejected' for row in warnings(database))
 
 
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
@@ -764,7 +764,7 @@ def test_queued_notice_is_not_sent_after_task_closes(worker, config, database, f
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(31).isoformat(),))
     cycle(config, database, 61)
     assert not fake_github.comments
-    assert warnings(database)[0]['state'] == 'pending'
+    assert warnings(database)[0]['state'] == 'rejected'
 
 
 def test_notice_failure_does_not_block_worker_delivery(worker, config, database, fake_bb, fake_github):
