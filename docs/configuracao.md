@@ -47,7 +47,7 @@ Use `config unset watchdog.turn_minutes` para desligar o aviso.
 
 `watchdog.machine_offline_minutes` é opcional e aceita um inteiro maior que zero.
 A chave liga o [aviso de máquina dos workers desconectada](areas/vigia.md#máquina-dos-workers-desconectada).
-Use `config set watchdog.machine_offline_minutes null` ou `config unset watchdog.machine_offline_minutes` para desligar a verificação.
+Use `config unset watchdog.machine_offline_minutes` para desligar a verificação.
 
 Use `config authors` para os autores e `config repositories` para os repositórios adicionais.
 O CLI recusa mudanças em `agent_login` e `repository`. Cada operação deve produzir um TOML válido, inclusive nas tabelas com chaves obrigatórias.

@@ -70,14 +70,15 @@ def test_machine_recovery_allows_a_new_notice(config, database, fake_bb, fake_gi
     assert first['state'] == 'closed'
     (closure,) = (effect for effect in rows(database, 'effects') if effect['kind'] == 'close_issue')
     assert closure['state'] == 'accepted' and json.loads(closure['receipt']) == {'number': first['number']}
-    patches = [call for call in fake_github.calls if call['method'] == 'PATCH']
+    (patch,) = [call for call in fake_github.calls if call['method'] == 'PATCH']
+    assert patch['suffix'] == endpoint and patch['body'] == {'state': 'closed'}
+    assert patch['states'][closure['id']] == 'inflight'
     if closed_by_person:
-        assert not patches and not fake_github.comments
+        assert closure['depends_on'] is None and not fake_github.comments
     else:
-        (patch,) = patches
         (posted,) = fake_github.posts(f'{endpoint}/comments')
         comment_id = closure['depends_on']
-        assert patch['suffix'] == endpoint and patch['states'][comment_id] == 'accepted'
+        assert patch['states'][comment_id] == 'accepted'
         assert posted['states'][comment_id] == 'inflight'
         assert posted['body']['body'] == (
             f'A máquina dev-mac voltou em 02/01/2026 às 00:05 UTC.\n\n<!-- superagent-effect: {comment_id} -->'
@@ -89,8 +90,12 @@ def test_machine_recovery_allows_a_new_notice(config, database, fake_bb, fake_gi
     assert first['state'] == 'closed' and second['state'] == 'open' and first['number'] != second['number']
 
 
-@pytest.mark.parametrize('disable_before_send', [False, True])
-def test_queued_notice_survives_recovery_or_disabling(config, database, fake_bb, fake_github, disable_before_send):
+@pytest.mark.parametrize(
+    'machines',
+    [[CONNECTED], BB_FAILURE, [], [{'name': 'dev-mac', 'status': 'unknown'}], None],
+    ids=['connected', 'bb-failure', 'missing', 'unknown', 'disabled'],
+)
+def test_queued_notice_uses_normal_publication(config, database, fake_bb, fake_github, machines):
     enabled = replace(config, machine_offline_minutes=30)
     unblocked = CYCLE + MINUTE
     with sqlite3.connect(database) as db:
@@ -99,20 +104,18 @@ def test_queued_notice_survives_recovery_or_disabling(config, database, fake_bb,
     dispatch(enabled, database, clock=lambda: CYCLE)
     assert rows(database, 'effects')[0]['state'] == 'pending'
 
-    fake_bb.configure(machines=BB_FAILURE)
-    dispatch(enabled, database, clock=lambda: unblocked)
-    assert not fake_github.posts('/issues')
-
-    fake_bb.configure(machines=[CONNECTED])
+    disable_before_send = machines is None
+    fake_bb.configure(machines=[CONNECTED] if disable_before_send else machines)
     selected = config if disable_before_send else enabled
-    dispatch(selected, database, clock=lambda: unblocked + MINUTE)
+    dispatch(selected, database, clock=lambda: unblocked)
     (notice,) = fake_github.issues['owner/project']
     assert notice['state'] == 'open' and not fake_github.comments
     if disable_before_send:
-        dispatch(config, database, clock=lambda: unblocked + 2 * MINUTE)
+        dispatch(config, database, clock=lambda: unblocked + MINUTE)
         assert notice['state'] == 'open' and not fake_github.comments
-        assert len(fake_bb.calls(['machine', 'list'])) == 2
-    dispatch(enabled, database, clock=lambda: unblocked + 3 * MINUTE)
+        assert len(fake_bb.calls(['machine', 'list'])) == 1
+    fake_bb.configure(machines=[CONNECTED])
+    dispatch(enabled, database, clock=lambda: unblocked + 2 * MINUTE)
     assert notice['state'] == 'closed' and len(fake_github.comments) == 1
 
 

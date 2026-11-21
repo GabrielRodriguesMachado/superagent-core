@@ -86,29 +86,28 @@ def _recover_notices(db, api, name, now, failures):
         _enqueue_recovery(db, notice['dedupe_key'], {'repository': repository, 'number': number}, body, state)
 
 
-def observe(db, api, failures):
+def observe(db, api, failures) -> None:
     config = api.config
     minutes = config.machine_offline_minutes
     if minutes is None or config.repository.casefold() != config.repository_names[0]:
-        return True
+        return
     name = config.bb.machine
     try:
         machine = next((item for item in bb.machines() if item['name'] == name), None)
     except bb.BBError:
-        return False
+        return
     if machine is None:
-        return False
+        return
     now = api.clock()
     if machine['status'] == 'connected':
         _recover_notices(db, api, name, now, failures)
-        return True
+        return
     if machine['status'] != 'disconnected':
-        return False
+        return
     last_seen = machine.get('lastSeenAt')
     since = _offline_since(last_seen, now)
     if since is None:
         failures.append({'error': f'Máquina {name}: lastSeenAt sem um instante válido para medir a desconexão.'})
-        return False
+        return
     if (now - since).total_seconds() / 60 > minutes:
         _enqueue_notice(db, config.repository, name, last_seen, since)
-    return True

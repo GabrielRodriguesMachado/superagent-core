@@ -22,11 +22,12 @@ Se a máquina estiver desconectada há mais que o prazo contado de `lastSeenAt`,
 Cada queda gera uma issue. Quando o BB informar `connected`, o núcleo comenta o horário da observação e fecha a issue.
 Se uma pessoa já tiver fechado a issue, o núcleo registra o fechamento sem publicar o comentário.
 
-Se a consulta falhar ou a máquina não constar na lista, o núcleo adia a abertura e o fechamento no ciclo.
+Se a consulta falhar, a máquina estiver ausente ou o estado for desconhecido, a verificação termina sem enfileirar efeitos.
 Se a máquina estiver desconectada e `lastSeenAt` for inutilizável, o despacho também registra a falha na batida do ciclo.
 O comando `status` mostra a contagem de falhas do despacho.
 
-Ao remover a chave, o núcleo suspende a verificação. Os efeitos já enfileirados seguem o fluxo de publicação.
+Os efeitos já enfileirados seguem o fluxo comum de publicação em todos esses casos.
+Ao remover a chave, o núcleo suspende a verificação.
 Uma issue aberta sem fechamento enfileirado aguarda a reativação da chave ou o fechamento manual.
 
 ### Avisos de bloqueio
@@ -162,6 +163,8 @@ stale_minutes = 30
 # pr_stale_minutes = 1440
 # Opcional; sem esta chave, o aviso de turno longo fica desligado.
 # turn_minutes = 60
+# Opcional. Sem esta chave, a verificação da máquina dos workers fica desligada.
+# machine_offline_minutes = 30
 ```
 
 `stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.
@@ -178,5 +181,7 @@ Não há e-mail, Slack, resumo diário ou recuperação automática.
 ## Onde está no código
 
 - `superagent/watchdog/_rules.py`: observações, ocorrências, prazos e textos dos avisos.
+- `superagent/watchdog/_machine.py`: verificação da máquina dos workers e reserva dos efeitos de abertura e fechamento.
 - `superagent/plans/_sync.py` e `superagent/dispatch/_cycle.py`: chamadas do vigia em `sync` e `dispatch`.
 - `tests/test_watchdog.py`, `tests/test_watchdog_pr_head.py`, `tests/test_watchdog_reminders.py` e `tests/test_summary_watchdog.py`: testes da área.
+- `tests/test_watchdog_machine.py`: testes do aviso de máquina dos workers desconectada.

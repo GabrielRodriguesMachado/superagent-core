@@ -99,7 +99,7 @@ def edit_scalar(data, key, text=None):
     machine = re.fullmatch(r"machines\.(.+)\.(network|permission_mode)", key, re.DOTALL)
     path = ("machines", *machine.groups()) if machine else key.split(".")
     scalar = "machines.*." + path[-1] if machine else key
-    unsetting = text is None or (scalar == "watchdog.machine_offline_minutes" and text == "null")
+    unsetting = text is None
     if scalar not in SCALAR_TYPES and not (unsetting and scalar in OPTIONAL):
         raise SuperagentError(f"Chave desconhecida ou não editável: {key}.")
     if unsetting and scalar not in OPTIONAL:

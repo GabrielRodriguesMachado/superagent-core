@@ -94,8 +94,9 @@ def test_set_and_remove_machine_offline_minutes(config_file, capsys):
     assert tomllib.loads(config_file.read_text()) == original
     assert main([*args, '15']) == 0
     assert Config.load(config_file).machine_offline_minutes == 15
-    assert main([*args, 'null']) == 0
-    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {key: {'antes': 15, 'depois': None}}
+    assert main([*args, 'null']) == 1
+    assert main(['config', 'unset', '--config', str(config_file), key]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {'antes': 15, 'depois': None}
     assert tomllib.loads(config_file.read_text()) == original
     assert Config.load(config_file).machine_offline_minutes is None
 
