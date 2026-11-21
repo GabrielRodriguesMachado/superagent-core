@@ -19,7 +19,7 @@ from superagent.common._config import Config, ReviewConfig, SuperagentError
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.plans._sync import sync
-from superagent.readings._review import REVIEW_RULES
+from superagent.readings._review import REVIEW_RULES, prompt
 
 HEAD = 'a' * 40
 BASE = 'b' * 40
@@ -87,6 +87,20 @@ def reading(ready, config, database):
     return rows(database, 'read_threads')[0]
 
 
+@pytest.fixture
+def save_review_plans(ready, database):
+    def save(*revisions):
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tasks SET approval = 'before_code' WHERE id = ?", (ready['id'],))
+            db.executemany(
+                """INSERT INTO plan_revisions (task_id, revision, interaction_id, plan, approval_state)
+                   VALUES (?, ?, ?, ?, ?)""",
+                [(ready['id'], revision, f'plan-{revision}', plan, state) for revision, plan, state in revisions],
+            )
+
+    return save
+
+
 def settle(config, database, *, at=CYCLE):
     cycle = dispatch(config, database, clock=lambda: at)
     dispatch(config, database, clock=lambda: at)
@@ -152,9 +166,10 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert sent['stdin'].startswith(REVIEW_RULES)
     assert (
         hashlib.sha256(REVIEW_RULES.encode()).hexdigest()
-        == 'be38463cff3bc5e4b7c7c2e70c7dd68b3c33e44cad2650c20af75ae5b5c45e7e'
+        == '009e984d7392351ab2a2b5a0573f8e6aa04d14a99ce7169a599dedfcf7803951'
     )
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert 'approved_plans' not in data
     assert 'focus' not in data
     assert data['head'] == HEAD and data['base'] == 'origin/main' and data['pr_number'] == 12
     assert data['base'] != BASE
@@ -934,6 +949,51 @@ def test_prompt_bounds_and_authors(ready, config, database, fake_bb, run_cycle):
     assert data['issue']['events'][-1]['body'].startswith('111')
 
 
+def test_review_includes_only_approved_plan_revisions(ready, config, database, run_cycle, save_review_plans):
+    revisions = [(1, 'Plano superado', None), (2, 'Plano inicial', 'accepted'), (3, 'Complemento', 'accepted')]
+    save_review_plans(*revisions)
+    bodies = [f'Plano — revisão {revision}\n\n{plan}' for revision, plan, _ in revisions]
+    run_cycle(comments=[comment(id=i, body=body, user={'login': config.agent_login}) for i, body in enumerate(bodies)])
+    reading = {'task_id': ready['id'], 'pr_number': 12, 'commit_sha': HEAD, 'previous_id': None, 'focus': None}
+    with store.connect(database) as db:
+        db.execute('PRAGMA reverse_unordered_selects = ON')
+        message = prompt(db, reading, config, 'origin/main')
+    data = json.loads(message.split('Dados (JSON):\n')[1])
+    assert data['approved_plans'] == [
+        {'revision': 2, 'plan': 'Plano inicial'},
+        {'revision': 3, 'plan': 'Complemento'},
+    ]
+    assert [event['body'] for event in data['issue']['events'] if event['kind'] == 'comment'] == bodies
+
+
+def test_review_omits_old_events_but_preserves_approved_plan(config, database, fake_bb, run_cycle, save_review_plans):
+    plan = 'Plano integral\n' + 'P' * 11000
+    save_review_plans((1, plan, 'accepted'))
+    comments = [comment(id=i, body=f'{i}\n' + 'C' * 9000, user={'login': config.agent_login}) for i in range(100, 108)]
+    run_cycle(comments=comments, selected_config=config)
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert len(message) <= 64000
+    data = json.loads(message.split('Dados (JSON):\n')[1])
+    assert data['approved_plans'] == [{'revision': 1, 'plan': plan}]
+    assert data['issue']['omitted_events'] == 3
+    assert [event['body'] for event in data['issue']['events'] if event['kind'] == 'comment'] == [
+        event['body'] for event in comments[3:]
+    ]
+
+
+def test_review_fails_if_approved_plans_exceed_limit(config, database, fake_bb, save_review_plans):
+    save_review_plans((1, 'P' * 32001, 'accepted'), (2, 'Q' * 32001, 'accepted'))
+
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['reviews_failed'] == 1
+    (reading,) = rows(database, 'read_threads')
+    assert reading['state'] == 'failed'
+    assert reading['error'] == 'Pedido da revisão excede o limite de tamanho.'
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+
+
 def test_uncertain_review_never_generates_watchdog_event(ready, config, database, fake_bb, fake_github):
     fake_bb.configure(spawn={'create': False, 'raw': 'lost'})
     dispatch(config, database, clock=lambda: CYCLE)
@@ -1222,6 +1282,7 @@ def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, st
     }
     rules, data = sent['stdin'].split('Dados (JSON):\n')
     assert 'O título e a descrição do PR são o contrato.' in rules
+    assert 'approved_plans' not in rules
     assert json.loads(data) == {
         'pr': {'number': 7, 'author': 'outsider', 'title': 'Tradução', 'body': 'Traduzir os nomes'},
         'head': HEAD,

@@ -10,10 +10,18 @@ from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
 
-REVIEW_RULES = '''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
+APPROVED_PLANS_RULE = (
+    'Se os dados tiverem `approved_plans`, eles são os planos que uma pessoa aprovou, em ordem; '
+    'um plano posterior complementa ou substitui o anterior. Um plano que aparece só nos eventos da issue não foi aprovado. '
+    'O pedido da issue continua sendo o contrato.'
+)
+REQUEST_TOO_LARGE = 'Pedido da revisão excede o limite de tamanho.'
+
+REVIEW_RULES = f'''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.
 Não execute testes nem outros comandos além de consultas do git. O CI já roda a suíte, o lint e a formatação.
 O pedido da issue é o contrato. Revise somente o que o diff muda, contra esse pedido, incluindo as restrições do pedido.
+{APPROVED_PLANS_RULE}
 Leia o AGENTS.md do repositório, se existir, e o diff com `git diff BASE...HEAD`, em que BASE é a referência `base` dos dados e HEAD é o commit `head` dos dados. Leia os arquivos, os chamadores e os testes necessários para entender cada mudança.
 Responda em português.
 
@@ -110,14 +118,24 @@ def prompt(db, reading, config, base, marker='', pr=None):
         rules = rules.replace('Dados (JSON):\n', MEMORY_READ_RULE + '\nDados (JSON):\n')
     data = {'base': base, 'head': reading['commit_sha']}
     if pr is None:
-        events = worker_request(db, reading['task_id'], config, through_latest=True)
+        task_id = reading['task_id']
+        events = worker_request(db, task_id, config, through_latest=True)
         issue = next((event for event in events if event['kind'] == 'issue'), next(e for e in events if e['origin']))
         data['pr_number'] = reading['pr_number']
         data['issue'] = {'title': issue['title'], 'body': issue['body'], 'events': events, 'omitted_events': 0}
+        plans = db.execute(
+            """SELECT revision, plan FROM plan_revisions
+               WHERE task_id = ? AND approval_state = 'accepted' ORDER BY revision""",
+            (task_id,),
+        ).fetchall()
+        if plans:
+            data['approved_plans'] = [dict(plan) for plan in plans]
     else:
-        rules = rules.replace(
-            'O pedido da issue é o contrato.', 'O título e a descrição do PR são o contrato.'
-        ).replace('o pedido da issue não cobre', 'o contrato do PR não cobre')
+        rules = (
+            rules.replace(f'{APPROVED_PLANS_RULE}\n', '')
+            .replace('O pedido da issue é o contrato.', 'O título e a descrição do PR são o contrato.')
+            .replace('o pedido da issue não cobre', 'o contrato do PR não cobre')
+        )
         data['pr'] = {'number': reading['pr_number'], **pr}
     if reading['previous_id']:
         data['previous'] = {'head': reading['previous_commit']}
@@ -133,11 +151,13 @@ def prompt(db, reading, config, base, marker='', pr=None):
         if pr is not None:
             body = data['pr']['body'].removesuffix(CUT_MARKER)
             if not body:
-                raise SuperagentError('Pedido da revisão excede o limite de tamanho.')
+                raise SuperagentError(REQUEST_TOO_LARGE)
             # Cada caractere pode ocupar até seis posições no JSON.
             data['pr']['body'] = body[: max(0, len(body) - (excess + 5) // 6)] + CUT_MARKER
             continue
-        oldest = next(e for e in data['issue']['events'] if not e['origin'] and e is not issue)
+        oldest = next((e for e in data['issue']['events'] if not e['origin'] and e is not issue), None)
+        if oldest is None:
+            raise SuperagentError(REQUEST_TOO_LARGE)
         data['issue']['events'].remove(oldest)
         data['issue']['omitted_events'] += 1
     return rules + json.dumps(data, ensure_ascii=False)
