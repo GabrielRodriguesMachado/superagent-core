@@ -15,7 +15,11 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    O provedor, o modelo e o esforço vêm de `[review]`. A permissão é a de `machines` para a máquina do disparo.
 3. **Pedido.** O revisor recebe as regras fixas e um JSON com a issue, os eventos de autores permitidos,
    o número do PR, a referência base (`origin/<base.ref>`, por exemplo `origin/main`) e o commit entregue.
-   Ele compara com `git diff BASE...HEAD`. O pedido respeita o limite de tamanho dos pedidos ao worker.
+   Ele compara com `git diff BASE...HEAD`. O pedido da issue continua sendo o contrato.
+   Quando há planos aprovados na tarefa, `approved_plans` contém os pares `revision` e `plan` em ordem crescente
+   de revisão. Cada texto vai inteiro. Uma revisão posterior pode complementar ou substituir a anterior.
+   O campo existe apenas em revisões de tarefas com pelo menos um plano aprovado. Os comentários de plano seguem
+   as mesmas regras dos outros eventos de `issue.events`.
    Com a API da memória ligada (variável `SUPERAGENT_MEMORY_READ_TOKEN`), o pedido leva a orientação de consulta.
    Ele leva também o campo `memory_index`, quando a memória tem páginas e o pedido cabe no limite de tamanho
    (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
@@ -162,6 +166,10 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
   O modo de permissão não é uma proteção de arquivos somente para leitura: mesmo que o revisor faça um commit,
   o núcleo não gera push, PR nem comentário de entrega dessa thread.
 - **O núcleo nunca aprova interações do revisor.**
+- **Tamanho do pedido de revisão de tarefa.** Se o pedido exceder 64.000 caracteres, o núcleo remove
+  `memory_index` primeiro. Depois, remove os eventos mais antigos, preserva a issue e o evento de origem
+  e conta as remoções em `issue.omitted_events`. Os planos aprovados ficam inteiros. Se o pedido ainda
+  exceder o limite, o núcleo registra a falha da revisão e continua o despacho.
 - **Causas de falha.** Erro da thread, interação pendente, término sem resultado válido ou nenhum turno concluído
   até `watchdog.stale_minutes` depois do disparo encerram a revisão com falha, sem nova tentativa.
   O núcleo registra a causa, pede a parada da thread quando preciso e comenta no PR que a revisão não foi concluída
