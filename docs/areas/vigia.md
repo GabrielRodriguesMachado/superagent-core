@@ -4,7 +4,9 @@
 
 O vigia avisa na issue de origem quando uma tarefa aberta precisa de intervenção humana.
 O vigia avalia bloqueios e lembretes em todas as políticas, inclusive `ignore`.
-O aviso de turno longo vale somente na política `router`. O vigia usa dados registrados no SQLite.
+O vigia funciona sem usar modelo.
+O aviso de turno longo vale somente na política `router`. Para decidir esse aviso, o vigia usa apenas dados do SQLite.
+O `sync` consulta o BB para registrar `thread_error` e `pending_command`.
 
 ## Como funciona hoje
 
@@ -98,6 +100,9 @@ Se `thread_error` ou `pending_command` estiver aberto, o vigia impede a abertura
 O vigia também fecha a ocorrência no despacho que encontra uma resposta registrada ou a tarefa encerrada.
 Se o prazo mudar, a ocorrência aberta conserva o prazo original e as novas aberturas usam o valor vigente.
 Se a chave for removida, o próximo despacho fecha a ocorrência. Um aviso já enfileirado segue o fluxo comum de publicação.
+
+Se uma parada manual ou mensagem direta na thread do BB deixar o envio original sem resposta registrada, `long_turn` permanece aberta até a tarefa encerrar.
+Enquanto essa ocorrência estiver aberta, o vigia deixa de avisar sobre outro turno longo da mesma tarefa.
 
 ### Onde o vigia roda
 
