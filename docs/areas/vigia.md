@@ -79,7 +79,8 @@ O vigia também acompanha três motivos de espera por uma pessoa:
   O estado do PR usa o encerramento registrado pela ingestão, sem consulta adicional do vigia ao GitHub.
 
 Os lembretes usam ocorrências persistidas e efeitos `comment` com recibo.
-Um lembrete já enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar; tarefas encerradas continuam sem envio.
+Enquanto a tarefa estiver aberta, um lembrete enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar.
+Se a tarefa encerrar antes do envio, o despacho marca o lembrete pendente como `rejected`.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
 ### Onde o vigia roda

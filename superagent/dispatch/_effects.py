@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..adapters import PublicationAPI, bb
+from ..adapters import PublicationAPI, RateLimited, bb
 from ..common import Config, SuperagentError, connect
 from ..delivery import effects as effect_writes
 from ..delivery import publication
@@ -27,10 +27,42 @@ EFFECT_REACTIONS = {
 }
 
 
+def _finish_closed_summary(db, effect_id, effect_state):
+    db.execute(
+        """UPDATE worker_summaries SET state = 'done', summary = NULL, error = 'Tarefa encerrada antes do resumo.'
+           WHERE effect_id = ? AND EXISTS (
+               SELECT 1 FROM effects WHERE effects.id = worker_summaries.effect_id AND effects.state = ?
+           )""",
+        (effect_id, effect_state),
+    )
+
+
+def reject_closed_pending(db, repository, now):
+    pending = db.execute(
+        """SELECT effects.id, effects.kind FROM effects JOIN tasks ON tasks.id = effects.task_id
+           JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE tasks.closed_at IS NOT NULL AND lower(conversations.repository) = ? AND effects.state = 'pending'""",
+        (repository.casefold(),),
+    ).fetchall()
+    error = "Tarefa encerrada antes do envio."
+    with db:
+        for effect in pending:
+            effect_id = effect["id"]
+            if not effect_writes.reject_pending(db, effect_id, error, now):
+                continue
+            if effect["kind"] == "comment":
+                _finish_closed_summary(db, effect_id, "rejected")
+            elif effect["kind"] == "read_spawn":
+                db.execute(
+                    "UPDATE read_threads SET state = 'failed', error = ? WHERE effect_id = ? AND state = 'pending'",
+                    (error, effect_id),
+                )
+
+
 def reconcile(db, project: str, api, *, readings=False):
     effects = db.execute(
         """
-        SELECT effects.*, tasks.thread_id FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
+        SELECT effects.*, tasks.thread_id, tasks.closed_at FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
         LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url, json_extract(effects.payload, '$.refused_conversation'))
         LEFT JOIN read_threads ON read_threads.effect_id = effects.id
         WHERE effects.state IN ('inflight', 'uncertain')
@@ -43,6 +75,8 @@ def reconcile(db, project: str, api, *, readings=False):
         (api.config.repository.casefold(), api.config.portrait is not None, readings),
     ).fetchall()
     for effect in effects:
+        closed_uncertain = effect["closed_at"] is not None and effect["state"] == "uncertain"
+        receipt = None
         try:
             receipt = find_receipt(project, effect, api)
             if receipt:
@@ -50,8 +84,19 @@ def reconcile(db, project: str, api, *, readings=False):
                 continue
             error = "Nenhum recibo encontrado para o efeito."
         except SuperagentError as failure:
+            if closed_uncertain and isinstance(failure, RateLimited):
+                continue
             error = str(failure)
-        effect_writes.record_failure(db, effect, "uncertain", error, EFFECT_REACTIONS)
+        if closed_uncertain and not receipt:
+            with db:
+                if effect["kind"] == "comment":
+                    # record_failure confirma a transação do efeito e do resumo.
+                    _finish_closed_summary(db, effect["id"], "uncertain")
+                effect_writes.record_failure(
+                    db, effect, "rejected", "Tarefa encerrada; recibo não encontrado.", EFFECT_REACTIONS
+                )
+        else:
+            effect_writes.record_failure(db, effect, "uncertain", error, EFFECT_REACTIONS)
 
 
 def find_receipt(project: str, effect, api):

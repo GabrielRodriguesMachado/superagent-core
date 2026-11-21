@@ -14,7 +14,7 @@ from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
 from ..watchdog import watchdog
-from ._effects import EFFECT_REACTIONS, reconcile
+from ._effects import EFFECT_REACTIONS, reconcile, reject_closed_pending
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
@@ -35,6 +35,7 @@ class _DispatchCycle:
 def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     db, config, api, clock, failures = cycle.db, cycle.config, cycle.api, cycle.clock, cycle.failures
     reconcile(db, config.bb.project, api)
+    reject_closed_pending(db, config.repository, clock().isoformat())
     portrait.process_approvals(db, api, failures)
     created = create_tasks(db, config, api, failures=failures)
     create_tells(db, config.ci_fix_attempts, config.repository)

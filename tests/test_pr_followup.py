@@ -615,7 +615,7 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
         ['thread', 'stop', task['thread_id'], '--json'],
     ]
     assert sync(database)['threads_archived'] == 1
-    assert effects(database, 'tell')[0]['state'] == 'pending'
+    assert effects(database, 'tell')[0]['state'] == 'rejected'
     assert rows(database, 'tasks')[0]['closed_at'] == task['closed_at']
     assert cli.main(['tasks', '--database', str(database)]) == 0
     (listed,) = json.loads(capsys.readouterr().out)

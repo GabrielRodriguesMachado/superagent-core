@@ -4,10 +4,12 @@ import sqlite3
 import subprocess
 from contextlib import closing
 from dataclasses import replace
+from datetime import timedelta
 
+import httpx
 import pytest
 from conftest import comment, dispatch_effects, rows
-from helpers import issue
+from helpers import CYCLE, issue
 
 from superagent import cli
 from superagent.adapters import _bb as bb
@@ -16,8 +18,11 @@ from superagent.common._config import Config, SuperagentError
 from superagent.common._schema import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION
 from superagent.common._store import connect, list_triggers
 from superagent.delivery import _effects as effect_writes
+from superagent.delivery._publication import enqueue
 from superagent.dispatch._cycle import dispatch, recover
 from superagent.dispatch._effects import retry_effect
+from superagent.dispatch._tasks import create_tasks
+from superagent.watchdog._status import status
 
 
 def summary_totals(result):
@@ -661,6 +666,114 @@ def test_dispatch_isolates_repository_effects(repository_issues, multi_config, d
     saved = [row for row in rows(database, 'effects') if row['task_id'] == tasks[1]['id']]
     assert [row['state'] for row in saved if row['id'] != inflight] == ['accepted', 'accepted']
     assert next(row for row in saved if row['id'] == inflight)['state'] == 'uncertain'
+
+
+@pytest.mark.parametrize(
+    ('initial', 'http_status'), [('uncertain', 404), ('uncertain', 500), ('uncertain', 429), ('inflight', 404)]
+)
+def test_dispatch_checks_closed_uncertain_effect_once(pending_task, config, fake_github, initial, http_status):
+    (task,) = rows(pending_task, 'tasks')
+    with closing(connect(pending_task)) as db, db:
+        if http_status == 500:
+            endpoint = ('GET', '/issues/7/comments')
+            effect_id = enqueue(db, task['id'], 'comment', 'turn:4', {'number': 7, 'body': 'Resposta'})
+            db.execute(
+                "INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary) VALUES (?, 4, ?, 'done', ?)",
+                (task['id'], effect_id, 'Resumo'),
+            )
+        else:
+            endpoint = ('GET', '/branches/worker')
+            effect_id = enqueue(db, task['id'], 'push', 'push:4', {'branch': 'worker', 'commit': 'a' * 40})
+        db.execute('UPDATE effects SET state = ? WHERE id = ?', (initial, effect_id))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
+
+    fake_github.calls.clear()
+    fake_github.failures[endpoint] = httpx.Response(http_status)
+    now = CYCLE
+    if initial == 'inflight' or http_status == 429:
+        dispatch(config, pending_task, clock=lambda: CYCLE)
+        assert status(config, pending_task, None, CYCLE)['counts']['uncertain_effects'] == 1
+        assert next(row['state'] for row in dispatch_effects(pending_task) if row['id'] == effect_id) == 'uncertain'
+        if http_status == 429:
+            dispatch(config, pending_task, clock=lambda: CYCLE + timedelta(seconds=30))
+            del fake_github.failures[endpoint]
+            now += timedelta(seconds=61)
+        assert [(call['method'], call['suffix']) for call in fake_github.calls] == [endpoint]
+        fake_github.calls.clear()
+
+    dispatch(config, pending_task, clock=lambda: now)
+    effect = next(row for row in dispatch_effects(pending_task) if row['id'] == effect_id)
+    assert (effect['state'], effect['error']) == ('rejected', 'Tarefa encerrada; recibo não encontrado.')
+    if http_status == 500:
+        (summary,) = rows(pending_task, 'worker_summaries')
+        assert (summary['state'], summary['summary'], summary['error']) == (
+            'done',
+            None,
+            'Tarefa encerrada antes do resumo.',
+        )
+    assert status(config, pending_task, None, now)['counts']['uncertain_effects'] == 0
+    assert [(call['method'], call['suffix']) for call in fake_github.calls] == [endpoint]
+    dispatch(config, pending_task, clock=lambda: now)
+    assert [(call['method'], call['suffix']) for call in fake_github.calls] == [endpoint]
+
+
+def test_dispatch_accepts_closed_uncertain_effect_with_receipt(pending_task, config, fake_bb, fake_github):
+    (task,) = rows(pending_task, 'tasks')
+    commit = 'a' * 40
+    with closing(connect(pending_task)) as db, db:
+        effect_id = enqueue(
+            db, task['id'], 'push', 'push:4', {'branch': 'worker', 'commit': commit, 'pr_number': 12, 'review': {}}
+        )
+        db.execute("UPDATE effects SET state = 'uncertain' WHERE id = ?", (effect_id,))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
+    fake_bb.configure(remote_commit=commit)
+    fake_github.calls.clear()
+    dispatch(config, pending_task)
+    saved = {item['kind']: item for item in dispatch_effects(pending_task)}
+    assert (saved['push']['state'], saved['push']['error']) == ('accepted', None)
+    assert json.loads(saved['push']['receipt']) == {'commit': commit}
+    assert saved['read_spawn']['state'] == 'rejected'
+    (review,) = rows(pending_task, 'read_threads')
+    assert review['effect_id'] == saved['read_spawn']['id'] and review['state'] == 'failed'
+    assert [(call['method'], call['suffix']) for call in fake_github.calls] == [('GET', '/branches/worker')]
+
+
+def test_dispatch_preserves_open_and_taskless_effects(repository_issues, multi_config, database, fake_bb, fake_github):
+    config = multi_config.for_repository('owner/project')
+    other_config = multi_config.for_repository('acme/other')
+    with closing(connect(database)) as db, db:
+        for repository_config in (config, other_config):
+            assert create_tasks(db, repository_config, PublicationAPI(db, repository_config), failures=[]) == 1
+        task_id, other_id = (row['id'] for row in db.execute('SELECT id FROM tasks ORDER BY rowid'))
+        open_effect = enqueue(db, task_id, 'comment', 'lost-comment', {'number': 7, 'body': 'Resposta'})
+        taskless_effect = enqueue(
+            db, None, 'comment', 'lost-comment', {'repository': config.repository, 'number': 8, 'body': 'Resposta'}
+        )
+        taskless_pending = enqueue(
+            db, None, 'comment', 'pending-comment', {'repository': config.repository, 'number': 9, 'body': 'Resposta'}
+        )
+        db.execute("UPDATE effects SET state = 'uncertain' WHERE id IN (?, ?)", (open_effect, taskless_effect))
+        db.execute(
+            "UPDATE tasks SET closed_at = ?, closed_reason = 'merged' WHERE id = ?", (CYCLE.isoformat(), other_id)
+        )
+    fake_bb.configure(machines=[])
+    fake_github.calls.clear()
+    dispatch(config, database)
+    effects = dispatch_effects(database)
+    assert {row['task_id']: row['state'] for row in effects if row['kind'] == 'spawn'} == {
+        task_id: 'pending',
+        other_id: 'pending',
+    }
+    assert {row['id']: (row['state'], row['error']) for row in effects if row['kind'] == 'comment'} == {
+        open_effect: ('uncertain', 'Nenhum recibo encontrado para o efeito.'),
+        taskless_effect: ('uncertain', 'Nenhum recibo encontrado para o efeito.'),
+        taskless_pending: ('accepted', None),
+    }
+    assert {(call['method'], call['suffix']) for call in fake_github.calls} == {
+        ('GET', '/issues/7/comments'),
+        ('GET', '/issues/8/comments'),
+        ('POST', '/issues/9/comments'),
+    }
 
 
 def test_retry_selects_effect_repository(

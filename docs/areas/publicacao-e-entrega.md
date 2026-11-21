@@ -212,6 +212,21 @@ Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `
 - O núcleo nunca faz o merge do PR.
 - O comentário pode sair sem resumo. O núcleo faz no máximo uma tentativa de resumo por turno.
 
+No despacho de cada repositório, o núcleo recusa os efeitos `pending` das tarefas encerradas.
+O erro é `Tarefa encerrada antes do envio.`
+A recusa inclui os dependentes pendentes da tarefa e vale para efeitos já gravados.
+
+Para cada efeito `uncertain` de tarefa encerrada, o núcleo confere o recibo uma última vez.
+Se encontrar o recibo, aceita o efeito pelo fluxo comum.
+Se a consulta falhar ou não encontrar recibo, recusa o efeito com o erro `Tarefa encerrada; recibo não encontrado.`
+Se o limite de taxa impedir a consulta ao GitHub, o efeito fica `uncertain` até o acesso voltar.
+O fluxo comum continua a tratar os efeitos `inflight` e os efeitos sem tarefa.
+
+Ao recusar um comentário, o núcleo encerra a linha de resumo vinculada e limpa o campo de resumo.
+A linha recebe o erro `Tarefa encerrada antes do resumo.`
+Se recusar um `read_spawn` pendente, o núcleo marca a leitura pendente como `failed`.
+O comando `status` deixa de contar os efeitos recusados como pendentes ou incertos.
+
 ## Onde está no código
 
 - `superagent/delivery/_effects.py` reúne os comandos de escrita na tabela `effects`.

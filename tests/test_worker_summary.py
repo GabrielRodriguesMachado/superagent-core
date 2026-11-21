@@ -2,6 +2,7 @@ import asyncio
 import builtins
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 
@@ -16,7 +17,9 @@ from test_router_agent import ScriptedModel
 import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
+from superagent.delivery._publication import enqueue
 from superagent.dispatch._cycle import dispatch
+from superagent.readings._cycle import reserve
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import route
 
@@ -283,6 +286,47 @@ def test_closed_task_has_no_summary_or_new_comment(router_worker, database, fake
     dispatch(router_worker, database)
     assert bodies(fake_github) == []
     assert all(row['model'] is None for row in rows(database, 'worker_summaries'))
+
+
+@pytest.mark.parametrize('during_summary', [False, True])
+def test_dispatch_rejects_closed_pending_effects_and_finishes_summary(
+    router_worker, database, fake_bb, fake_github, during_summary
+):
+    (task,) = rows(database, 'tasks')
+    task_id = task['id']
+    with closing(store.connect(database)) as db, db:
+        push = enqueue(db, task_id, 'push', 'push:4', {'branch': 'bb/worker', 'commit': SHA})
+        reply = enqueue(db, task_id, 'comment', 'turn:4', {'number': 7, 'body': 'Resposta'}, depends_on=push)
+        reading = reserve(db, task_id, 'review', {'commit': SHA, 'review': {}}, 12)
+        db.execute(
+            "INSERT INTO worker_summaries (task_id, turn_seq, effect_id, final_text, state) VALUES (?, 4, ?, ?, 'pending')",
+            (task_id, reply, 'Resultado'),
+        )
+
+    def close_and_dispatch():
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
+        assert dispatch(router_worker, database)['effects_pending'] == 0
+
+    def summarize(*_):
+        close_and_dispatch()
+        return {'summary': 'Resultado do modelo'}
+
+    before_bb, before_github = fake_bb.calls(), list(fake_github.calls)
+    if during_summary:
+        assert route_summary(router_worker, database, summarize)['summaries_written'] == 0
+    else:
+        close_and_dispatch()
+    assert {
+        row['id']: (row['state'], row['error']) for row in effects(database) if row['id'] in {push, reply, reading}
+    } == dict.fromkeys((push, reply, reading), ('rejected', 'Tarefa encerrada antes do envio.'))
+    (saved,) = rows(database, 'worker_summaries')
+    assert (saved['state'], saved['summary'], saved['error']) == ('done', None, 'Tarefa encerrada antes do resumo.')
+    assert (saved['attempted_at'] is not None) == during_summary
+    (saved_reading,) = rows(database, 'read_threads')
+    assert (saved_reading['state'], saved_reading['error']) == ('failed', 'Tarefa encerrada antes do envio.')
+    assert fake_bb.calls() == before_bb
+    assert fake_github.calls == before_github
 
 
 def test_input_and_output_truncated_before_use(router_worker, database, fake_bb, fake_github):

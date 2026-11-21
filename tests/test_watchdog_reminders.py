@@ -169,7 +169,7 @@ def test_queued_plan_notice_is_not_sent_after_task_closes(published_plan, config
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(40).isoformat(),))
     advance(61)
     dispatch(config, database)
-    assert warnings(database)[0]['state'] == 'pending'
+    assert warnings(database)[0]['state'] == 'rejected'
     assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(61).isoformat()
 
 

@@ -91,11 +91,14 @@ def route_summaries(db, config, result, calls, summarize, clock):
                 except Exception as failure:
                     error = f'Falha na execução do resumo: {type(failure).__name__}.'
         with db:
-            db.execute(
-                """UPDATE worker_summaries SET state = 'done', summary = ?, error = ?, input_tokens = ?, output_tokens = ?
-                          WHERE task_id = ? AND turn_seq = ?""",
+            summary, error = db.execute(
+                """UPDATE worker_summaries SET
+                       summary = CASE WHEN state = 'done' THEN summary ELSE ? END,
+                       error = CASE WHEN state = 'done' THEN error ELSE ? END,
+                       state = 'done', input_tokens = ?, output_tokens = ?
+                   WHERE task_id = ? AND turn_seq = ? RETURNING summary, error""",
                 (summary, error, input_tokens, output_tokens, item['task_id'], item['turn_seq']),
-            )
+            ).fetchone()
         if error:
             result['summaries_failed'].append(
                 {'task_id': item['task_id'], 'turn_seq': item['turn_seq'], 'error': error}
