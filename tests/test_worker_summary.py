@@ -20,6 +20,10 @@ from superagent.dispatch._cycle import dispatch
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import route
 
+UNSUMMARIZED_BODY = (
+    'A execução terminou sem alteração.\n\nO resumo automático não foi gerado. Resposta final do worker:\n\n'
+)
+
 
 def route_summary(config, database, summarize, **kwargs):
     return route(
@@ -153,7 +157,7 @@ def test_summary_failure_is_audited_and_never_retried(router_worker, database, f
     assert bodies(fake_github) == (
         [f'Entrega: https://github.com/owner/project/pull/12\n\nCommit: {SHA}']
         if new_commit
-        else ['A execução terminou sem alteração.']
+        else [UNSUMMARIZED_BODY + 'Resultado']
     )
 
 
@@ -176,7 +180,7 @@ def test_invalid_output_has_specific_cause(router_worker, database, fake_bb, fak
         dispatch(router_worker, database)
     assert calls == [1]
     assert error in rows(database, 'worker_summaries')[0]['error']
-    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+    assert bodies(fake_github) == [UNSUMMARIZED_BODY + 'Resultado']
 
 
 def test_no_agent_message_does_not_call_model_or_reuse_previous_turn(router_worker, database, fake_bb, fake_github):
@@ -205,7 +209,7 @@ def test_triage_has_cycle_priority_and_summary_does_not_wait(router_worker, data
     assert result['conversations_decided']['ignore'] == 1 and result['limit_reached'] == 'cycle'
     dispatch(config, database)
     route_summary(config, database, lambda *_: pytest.fail('Não deve adiar resumo'))
-    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+    assert bodies(fake_github) == [UNSUMMARIZED_BODY + 'Resultado']
     assert rows(database, 'worker_summaries')[0]['model'] is None
 
 
@@ -233,7 +237,7 @@ def test_daily_budget_adds_triage_and_summary_calls(router_worker, database, run
     assert len(rows(database, 'router_decisions')) == 1
     dispatch(config, database)
     assert len(bodies(fake_github)) == 2
-    assert bodies(fake_github)[-1] == 'A execução terminou sem alteração.'
+    assert bodies(fake_github)[-1] == UNSUMMARIZED_BODY + 'Outro resultado'
     result = route_summary(
         config, database, lambda *_: pytest.fail('Não deve adiar resumo'), clock=lambda: CYCLE + timedelta(days=1)
     )
@@ -378,6 +382,23 @@ def test_secret_absent_from_results_logs_and_database(
     assert secret not in database.read_bytes().decode('utf-8', errors='ignore')
 
 
+def test_unsummarized_final_response_redacts_token(router_worker, database, fake_bb, fake_github, monkeypatch):
+    token = 'worker-publication-test-token-value'
+    monkeypatch.setenv('PUBLICATION_TEST_TOKEN', token)
+    fake_bb.configure(commit_count=0)
+    turns(fake_bb, 'Resultado com ' + token)
+    dispatch(router_worker, database)
+
+    def fail(*args):
+        raise TimeoutError()
+
+    route_summary(router_worker, database, fail)
+    dispatch(router_worker, database)
+
+    assert bodies(fake_github) == [UNSUMMARIZED_BODY + 'Resultado com [credencial omitida]']
+    assert token not in json.dumps(fake_github.calls)
+
+
 def test_comment_reconciles_after_lost_receipt(router_worker, database, fake_bb, fake_github):
     fake_bb.configure(commit_count=0)
     turns(fake_bb, 'Resultado')
@@ -408,7 +429,7 @@ def test_interrupted_model_call_is_not_retried(router_worker, database, fake_bb,
     result = route_summary(router_worker, database, lambda *_: pytest.fail('Chamada interrompida não se repete'))
     dispatch(router_worker, database)
     assert 'interrompida' in result['summaries_failed'][0]['error']
-    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+    assert bodies(fake_github) == [UNSUMMARIZED_BODY + 'Resultado']
 
 
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
@@ -504,7 +525,7 @@ def test_sdk_invalid_summary_is_reported_by_route(
     dispatch(router_worker, database)
     route(router_worker, database)
     assert len(model.offered) == 1
-    assert bodies(fake_github) == ['A execução terminou sem alteração.']
+    assert bodies(fake_github) == [UNSUMMARIZED_BODY + 'Resultado']
 
 
 def test_before_code_delivers_new_commits_and_summaries_per_turn(
