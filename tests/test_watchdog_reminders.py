@@ -20,7 +20,7 @@ from superagent.adapters._github import Event
 from superagent.common._config import Config, SuperagentError
 from superagent.delivery._effects import claim, mark_accepted
 from superagent.delivery._publication import enqueue
-from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._cycle import dispatch, recover
 from superagent.plans._sync import approve, sync
 from superagent.triage._route import route
 
@@ -527,6 +527,47 @@ def test_turn_response_closes_before_publication(router_worker, database, fake_b
     assert response['state'] == 'pending'
     (notice,) = warnings(database)
     assert notice['id'] == occurrence['effect_id']
+
+
+def test_accepted_recovery_replaces_spawn_for_long_turn(router_worker, database, fake_bb, advance):
+    config = replace(router_worker, turn_minutes=10)
+    (task,) = rows(database, 'tasks')
+    advance(11)
+    dispatch(config, database)
+    (original,) = rows(database, 'watchdog_occurrences')
+    assert original['reason'] == 'long_turn' and original['closed_at'] is None
+
+    failed(fake_bb)
+    sync(database)
+    recovery = recover(config, database, task['id'], 'alice')
+    dispatch(config, database)
+    assert next(effect for effect in rows(database, 'effects') if effect['id'] == recovery['id'])['state'] == 'accepted'
+
+    advance(12)
+    fake_bb.configure(thread_status='idle', commit_count=0)
+    sync(database)
+    dispatch(config, database)
+    original = {**original, 'closed_at': at(11).isoformat()}
+    assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn'] == [original]
+
+    advance(22)
+    dispatch(config, database)
+    (recovered,) = [row for row in rows(database, 'watchdog_occurrences') if row['closed_at'] is None]
+    assert recovered['reason'] == 'long_turn' and recovered['first_seen_at'] == at(11).isoformat()
+    assert json.loads(recovered['details'])['send_id'] == recovery['id']
+
+    advance(23)
+    seq = finish(fake_bb)
+    dispatch(config, database)
+    (response,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == f'turn:{seq}']
+    assert json.loads(response['payload'])['request_effect_ids'] == [recovery['id']]
+    advance(24)
+    dispatch(config, database)
+    assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn'] == [
+        original,
+        {**recovered, 'closed_at': at(23).isoformat()},
+    ]
+    assert [effect['id'] for effect in warnings(database)] == [original['effect_id'], recovered['effect_id']]
 
 
 @pytest.mark.parametrize('reason', [None, 'thread_error', 'pending_command'])

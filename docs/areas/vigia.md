@@ -87,6 +87,7 @@ Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três
 
 Com `watchdog.turn_minutes` configurado na política `router`, o vigia acompanha o envio aceito mais antigo que ainda aguarda resposta.
 O prazo começa na confirmação do envio `spawn` ou `tell`. Vários envios podem receber a mesma resposta.
+Se o BB aceitar um `recover` antes do primeiro turno, o envio da recuperação substitui o `spawn` na contagem do prazo.
 Os comentários `turn:` e `plan:` registram os IDs dos envios respondidos. Um comentário `plan:` sem essa lista responde a todos os envios aceitos antes dele.
 
 Após registrar as entregas, o despacho avalia o prazo. Quando a idade do envio supera `turn_minutes`, o vigia abre `long_turn` e enfileira um aviso na mesma transação.

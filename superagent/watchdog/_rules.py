@@ -318,6 +318,10 @@ def _oldest_unanswered_send(db, task_id):
         """
         SELECT send.id, send.updated_at FROM effects AS send
         WHERE send.task_id = ? AND send.kind IN ('spawn', 'tell') AND send.state = 'accepted'
+        AND (send.kind != 'spawn' OR NOT EXISTS (
+            SELECT 1 FROM effects AS recovery WHERE recovery.task_id = send.task_id
+            AND recovery.kind = 'tell' AND recovery.state = 'accepted' AND recovery.dedupe_key GLOB 'recover:*'
+        ))
         AND NOT EXISTS (
             SELECT 1 FROM watchdog_occurrences AS blocker WHERE blocker.task_id = send.task_id
             AND blocker.reason IN ('thread_error', 'pending_command') AND blocker.closed_at IS NULL
