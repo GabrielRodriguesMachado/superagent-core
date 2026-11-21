@@ -204,9 +204,12 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         db = cycle.db
         with db:
             db.execute("BEGIN IMMEDIATE")
-            effect = inactivity.ready_effect(db, cycle.config, cycle.clock(), effect)
-            if effect is None or not _publication_ready(cycle, effect):
+            prepared = inactivity.ready_effect(db, cycle.config, cycle.clock(), effect)
+            if prepared is None or not _publication_ready(cycle, prepared):
                 return
+            if prepared["payload"] != effect["payload"]:
+                effects.set_payload(db, effect["id"], prepared["payload"])
+            effect = prepared
             claimed = effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"])
     else:
         claimed = _publication_ready(cycle, effect) and _claim_effect(cycle, effect)

@@ -154,31 +154,30 @@ def ready_effect(db, config, now, effect):
     else:
         occurrence_id = effect['dedupe_key'].split(':')[2]
         row = db.execute(_CONTEXT + 'WHERE occurrence.id = ?', (_PREFIX, _PREFIX, occurrence_id)).fetchone()
-    if reason := _cancellation(db, row):
+    reason = _cancellation(db, row)
+    if reason is None:
+        if effect['kind'] == 'close_issue' and row['final_state'] in ('inflight', 'uncertain', 'accepted'):
+            # A dependência aguarda a reconciliação se o comentário puder ter sido publicado.
+            return effect
+        deadline = _deadline(config, row)
+        if deadline is None:
+            reason = 'o prazo foi removido'
+    if reason is not None:
         effects.reject_pending(db, effect['id'], f'Encerramento cancelado: {reason}.', now.isoformat())
-        return None
-    deadline = _deadline(config, row)
-    if deadline is None:
         return None
     if effect['id'] != row['notice_id']:
         return effect if now >= deadline else None
-    if row['notice_state'] != 'pending' or now < deadline - timedelta(minutes=config.close_notice_minutes):
+    lead = timedelta(minutes=config.close_notice_minutes)
+    if row['notice_state'] != 'pending' or now < deadline - lead:
         return None
     payload = json.loads(row['notice_payload'])
-    if payload['deadline'] != deadline.isoformat():
-        payload.update(_notice(row, deadline))
-        encoded = json.dumps(payload, ensure_ascii=False)
-        effects.set_payload(db, effect['id'], encoded)
-        return {**effect, 'payload': encoded}
-    return effect
+    payload.update(_notice(row, max(deadline, now + lead)))
+    return {**effect, 'payload': json.dumps(payload, ensure_ascii=False)}
 
 
 def finish_page_tasks(db, config, now):
-    if not _enabled(config):
-        return
     with db:
         db.execute('BEGIN IMMEDIATE')
         for row in _open(db, config, page_only=True):
-            deadline = _deadline(config, row)
-            if deadline is not None and now >= deadline and not _cancellation(db, row):
+            if not _cancellation(db, row):
                 close_page_task(db, row['task_id'], now)

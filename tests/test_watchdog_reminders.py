@@ -8,6 +8,7 @@ from datetime import datetime
 import httpx
 import pytest
 from conftest import comment, rows
+from fake_github import Crash
 from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interaction, issue
 from test_message_plans import finish
 from test_page_channel import page_event
@@ -15,6 +16,7 @@ from test_watchdog import at, failed, warnings
 
 import superagent.common._schema as schema
 import superagent.common._store as store
+import superagent.dispatch._cycle as dispatch_cycle
 import superagent.watchdog._rules as watchdog
 from superagent.adapters._github import Event
 from superagent.common._config import Config, SuperagentError
@@ -494,6 +496,132 @@ def test_closes_github_issue_after_notice(
     assert len([call for call in fake_github.calls if call['method'] == 'PATCH']) == 1
 
 
+@pytest.mark.parametrize('queued', [False, True], ids=['enabled_late', 'blocked_notice'])
+def test_late_notice_gives_full_lead_time(github_waiting_for_reply, database, fake_github, advance, queued):
+    config = replace(github_waiting_for_reply, close_awaiting_reply_minutes=60, close_notice_minutes=20)
+    if queued:
+        advance(40)
+        with sqlite3.connect(database) as db:
+            db.execute('UPDATE source_state SET next_poll_at = ?', (at(90).isoformat(),))
+        dispatch(config, database)
+        (pending,) = closure_effects(database)
+        assert pending['state'] == 'pending'
+
+    advance(90)
+    dispatch(config, database)
+    (notice,) = closure_effects(database)
+    assert notice['state'] == 'accepted'
+    assert json.loads(notice['payload'])['deadline'] == at(110).isoformat()
+    assert 'fecha esta issue em 02/01/2026 às 01:50 UTC.' in fake_github.comments[-1]['body']
+    assert len(fake_github.comments) == 2
+
+    advance(109.999)
+    dispatch(config, database)
+    assert closure_effects(database) == [notice]
+    assert fake_github.issues[config.repository][0]['state'] == 'open'
+    advance(110)
+    dispatch(config, database)
+    _, final, close_issue = closure_effects(database)
+    assert (final['kind'], final['state']) == ('comment', 'accepted')
+    assert close_issue['state'] == 'accepted'
+
+
+@pytest.mark.parametrize('pending_at', [40, 60], ids=['notice', 'final_comment'])
+def test_removing_deadline_rejects_pending_closure(
+    github_waiting_for_reply, database, fake_github, advance, pending_at
+):
+    config = replace(github_waiting_for_reply, close_awaiting_reply_minutes=60, close_notice_minutes=20)
+    if pending_at == 60:
+        advance(40)
+        dispatch(config, database)
+
+    advance(pending_at)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+    dispatch(config, database)
+    before = closure_effects(database)
+    pending = [row['kind'] for row in before if row['state'] == 'pending']
+    assert pending == (['comment'] if pending_at == 40 else ['comment', 'close_issue'])
+
+    dispatch(github_waiting_for_reply, database)
+    after = closure_effects(database)
+    assert [row['id'] for row in after] == [row['id'] for row in before]
+    for previous, current in zip(before, after, strict=True):
+        if previous['state'] == 'pending':
+            assert current['state'] == 'rejected'
+            assert current['error'] == 'Encerramento cancelado: o prazo foi removido.'
+        else:
+            assert current == previous
+
+    advance(90)
+    dispatch(config, database)
+    assert closure_effects(database) == after
+    assert fake_github.issues[config.repository][0]['state'] == 'open'
+    assert rows(database, 'tasks')[0]['closed_at'] is None
+
+
+@pytest.mark.parametrize('new_minutes', [None, 90], ids=['removed', 'increased'])
+def test_close_issue_continues_after_final_receipt(
+    github_waiting_for_reply, database, fake_github, advance, monkeypatch, new_minutes
+):
+    config = replace(github_waiting_for_reply, close_awaiting_reply_minutes=60, close_notice_minutes=20)
+    advance(40)
+    dispatch(config, database)
+
+    advance(60)
+    publication_ready = dispatch_cycle._publication_ready
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            dispatch_cycle,
+            '_publication_ready',
+            lambda cycle, effect: effect['kind'] != 'close_issue' and publication_ready(cycle, effect),
+        )
+        dispatch(config, database)
+    notice, final, close_issue = closure_effects(database)
+    assert final['state'] == 'accepted' and final['receipt']
+    assert close_issue['state'] == 'pending'
+    assert fake_github.issues[config.repository][0]['state'] == 'open'
+
+    advance(61)
+    dispatch(replace(config, close_awaiting_reply_minutes=new_minutes), database)
+    same_notice, same_final, accepted_close = closure_effects(database)
+    assert same_notice == notice and same_final == final
+    assert accepted_close['id'] == close_issue['id'] and accepted_close['state'] == 'accepted'
+    assert fake_github.issues[config.repository][0]['state'] == 'closed'
+    assert len(fake_github.comments) == 3
+
+
+def test_removed_deadline_waits_for_uncertain_final_receipt(github_waiting_for_reply, database, fake_github, advance):
+    config = replace(github_waiting_for_reply, close_awaiting_reply_minutes=60, close_notice_minutes=20)
+    advance(40)
+    dispatch(config, database)
+
+    advance(60)
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    fake_github.crash_after = None
+    _, final, close_issue = closure_effects(database)
+    assert final['state'] == 'inflight' and final['receipt'] is None
+    assert close_issue['state'] == 'pending'
+    assert len(fake_github.comments) == 3
+
+    advance(61)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+    dispatch(github_waiting_for_reply, database)
+    _, uncertain_final, pending_close = closure_effects(database)
+    assert uncertain_final['state'] == 'uncertain' and pending_close == close_issue
+    assert fake_github.issues[config.repository][0]['state'] == 'open'
+
+    advance(65)
+    dispatch(github_waiting_for_reply, database)
+    _, accepted_final, accepted_close = closure_effects(database)
+    assert accepted_final['state'] == accepted_close['state'] == 'accepted'
+    assert fake_github.issues[config.repository][0]['state'] == 'closed'
+    assert len(fake_github.comments) == 3
+
+
 def test_response_rejects_queued_github_closure_and_starts_a_new_wait(
     github_waiting_for_reply, database, fake_bb, fake_github, run_cycle, advance
 ):
@@ -548,7 +676,10 @@ def test_response_rejects_queued_github_closure_and_starts_a_new_wait(
     assert rows(database, 'tasks')[0]['closed_at'] is None
 
 
-def test_closes_page_waiting_for_plan_after_local_comment(config, database, fake_bb, fake_github, advance):
+@pytest.mark.parametrize('interrupted', [False, True], ids=['same_cycle', 'deadline_removed_after_receipt'])
+def test_closes_page_waiting_for_plan_after_local_comment(
+    config, database, fake_bb, fake_github, advance, monkeypatch, interrupted
+):
     config = replace(config, stale_minutes=180, close_pending_plan_minutes=60, close_notice_minutes=20)
     page_event(database, created_at=at().isoformat())
     dispatch(config, database)
@@ -575,6 +706,13 @@ def test_closes_page_waiting_for_plan_after_local_comment(config, database, fake
     assert closure_effects(database) == [notice]
     assert rows(database, 'tasks')[0]['closed_at'] is None
     advance(60)
+    if interrupted:
+        with monkeypatch.context() as patch:
+            patch.setattr(dispatch_cycle.inactivity, 'finish_page_tasks', lambda *_: None)
+            dispatch(config, database)
+        assert closure_effects(database)[-1]['state'] == 'accepted'
+        assert rows(database, 'tasks')[0]['closed_at'] is None
+        config = replace(config, close_pending_plan_minutes=None)
     dispatch(config, database)
     dispatch(config, database)
     _, final = closure_effects(database)

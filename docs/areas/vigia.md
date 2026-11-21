@@ -105,22 +105,29 @@ Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três
 
 O despacho pode encerrar tarefas abertas sem PR quando uma ocorrência de `awaiting_reply` ou `pending_plan` permanece aberta até o prazo.
 Os prazos começam em `first_seen_at` e usam, respectivamente, `close_awaiting_reply_minutes` e `close_pending_plan_minutes`.
-Se faltar uma dessas chaves, o despacho desativa o encerramento pelo motivo correspondente.
+Cada chave ativa o encerramento pelo motivo correspondente.
 
 O despacho publica um aviso por ocorrência com o início da espera, a data de encerramento em UTC e a ação para continuar.
 `close_notice_minutes` define a antecedência do aviso.
-Após publicar, o despacho usa a data mais tardia entre o prazo vigente e a data anunciada.
-Se o prazo for removido, o encerramento fica suspenso. Se voltar durante a mesma ocorrência, o despacho reutiliza o aviso publicado.
+Na preparação do envio, o despacho usa o relógio do núcleo para somar a antecedência ao horário atual.
+O aviso anuncia a data mais tardia entre esse resultado e o prazo contado de `first_seen_at`.
+Antes do comentário final, o despacho respeita a data anunciada e qualquer prazo vigente mais tardio.
 Uma nova ocorrência tem prazo e aviso próprios.
 
 Se a tarefa receber uma resposta, tiver uma aprovação pedida, ganhar PR ou deixar de atender à condição de espera, o despacho cancela o encerramento.
 Os efeitos cancelados que estiverem na fila ficam em `rejected` com o motivo, mesmo durante um bloqueio de publicação.
+Se o prazo for removido enquanto o aviso ou o comentário final estiver na fila, o despacho rejeita os efeitos pendentes.
+O despacho grava o motivo “Encerramento cancelado: o prazo foi removido.”
+A ocorrência recebe no máximo um aviso, mesmo se o prazo voltar.
 O aviso e o comentário final ficam fora da atividade e dos efeitos pendentes que determinam a espera.
 
 No prazo, o despacho exige o recibo do aviso para publicar o comentário final.
+Se o envio do comentário final ficar incerto, o despacho aguarda a reconciliação.
 No canal `github`, o despacho fecha a issue após o recibo do comentário final. A ingestão registra o encerramento da tarefa.
 Se o fechamento ficar incerto, o despacho consulta o estado da issue pelo fluxo normal de reconciliação.
 No canal `page`, o despacho encerra a tarefa após o recibo do comentário no fio, com o mesmo resultado do botão Encerrar tarefa.
+Após o recibo do comentário final, o despacho conclui o fechamento mesmo se o prazo aumentar ou for removido.
+Os demais motivos de cancelamento continuam valendo até o fechamento.
 Nos dois canais, o `sync` cuida da parada, limpeza e arquivamento da thread encerrada.
 
 ### Turno longo
