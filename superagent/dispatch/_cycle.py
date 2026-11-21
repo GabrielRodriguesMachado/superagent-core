@@ -37,8 +37,8 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     reconcile(db, config.bb.project, api)
     portrait.process_approvals(db, api, failures)
     created = create_tasks(db, config, api, failures=failures)
-    watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     create_tells(db, config.ci_fix_attempts, config.repository)
+    watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     failures.extend(publication.create_deliveries(db, api))
     return created
 
