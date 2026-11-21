@@ -185,6 +185,20 @@ def test_refused_set(config_file, capsys, key, value, message):
     assert set(config_file.parent.iterdir()) == files
 
 
+@pytest.mark.parametrize("key", ["portrait.summary_failures", "portrait.triage_failures", "portrait.pending_minutes"])
+def test_set_portrait_signal_limit(config_file, key):
+    config_file.write_text(
+        config_file.read_text() + '\n[portrait]\nprovider = "codex"\nmodel = "portrait-model"\n'
+        'every_closed_tasks = 2\nmax_interval_days = 7\n'
+    )
+    args = ["config", "set", "--config", str(config_file), key]
+    original = config_file.read_bytes()
+    assert main([*args, "0"]) == 1
+    assert config_file.read_bytes() == original
+    assert main([*args, "8"]) == 0
+    assert tomllib.loads(config_file.read_text())["portrait"][key.split(".")[1]] == 8
+
+
 @pytest.mark.parametrize(
     "action,name,extra",
     [

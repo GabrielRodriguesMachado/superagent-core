@@ -100,6 +100,9 @@ def signals(db, repository, settings, now):
             yield f'watchdog:{reason}', evidence, (item['published_at'] for item in evidence)
 
     yield from _ci_signals(db, repository, settings, now)
+    yield from _summary_signal(db, repository, settings.summary_failures)
+    yield from _triage_signal(db, repository, settings.triage_failures)
+    yield from _pending_signals(db, repository, settings.pending_minutes, now)
 
 
 def _ci_signals(db, repository, settings, now):
@@ -126,6 +129,59 @@ def _ci_signals(db, repository, settings, now):
         if len(tasks) >= settings.ci_failed_tasks:
             evidence = list(tasks.values())[: settings.ci_failed_tasks]
             yield f'ci:{name}', evidence, (item['created_at'] for item in evidence)
+
+
+def _summary_signal(db, repository, limit):
+    attempts = db.execute(
+        """SELECT worker_summaries.task_id, tasks.conversation_url, turn_seq, model, attempted_at, error
+           FROM worker_summaries JOIN tasks ON tasks.id = worker_summaries.task_id
+           JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE lower(conversations.repository) = ? AND attempted_at IS NOT NULL
+           ORDER BY attempted_at DESC, worker_summaries.rowid DESC LIMIT ?""",
+        (repository, limit),
+    ).fetchall()
+    if len(attempts) == limit and all(row['error'] is not None for row in attempts):
+        yield 'summary', [dict(row) for row in attempts], (row['attempted_at'] for row in attempts)
+
+
+def _triage_signal(db, repository, limit):
+    attempts = db.execute(
+        """WITH attempts AS (
+               SELECT id, conversation_url, model, created_at, action, error, 0 AS source, rowid AS position
+               FROM router_decisions
+               UNION ALL
+               SELECT id, conversation_url, model, created_at, NULL, error, 1, rowid
+               FROM router_failures
+           )
+           SELECT attempts.id, conversation_url, model, attempts.created_at, action, error
+           FROM attempts JOIN conversations ON conversations.url = attempts.conversation_url
+           WHERE lower(conversations.repository) = ?
+           ORDER BY attempts.created_at DESC, source, position DESC LIMIT ?""",
+        (repository, limit),
+    ).fetchall()
+    if len(attempts) == limit and all(row['action'] in (None, 'invalid') for row in attempts):
+        yield 'triage', [dict(row) for row in attempts], (row['created_at'] for row in attempts)
+
+
+def _pending_signals(db, repository, minutes, now):
+    pending = defaultdict(list)
+    for row in db.execute(
+        """SELECT effects.id, effects.kind, effects.task_id, effects.machine, effects.error,
+                  COALESCE(effects.retry_requested_at, effects.created_at) AS pending_since
+           FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
+           LEFT JOIN conversations ON conversations.url = COALESCE(tasks.conversation_url,
+                                                    json_extract(effects.payload, '$.refused_conversation'))
+           LEFT JOIN read_threads ON read_threads.effect_id = effects.id
+           WHERE effects.state = 'pending' AND tasks.closed_at IS NULL
+             AND lower(COALESCE(conversations.repository, read_threads.repository,
+                                json_extract(effects.payload, '$.repository'))) = ?
+           ORDER BY pending_since, effects.rowid""",
+        (repository,),
+    ):
+        if (now - utc_datetime(row['pending_since'])).total_seconds() > minutes * 60:
+            pending[row['kind']].append(dict(row))
+    for kind, evidence in pending.items():
+        yield f'pending:{kind}', evidence, (item['pending_since'] for item in evidence)
 
 
 def with_pr(row, repository):

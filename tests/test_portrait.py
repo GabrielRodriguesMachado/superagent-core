@@ -17,6 +17,7 @@ from helpers import CYCLE, UNRECORDED_TOKENS, drop_investigation_schema, issue
 
 import superagent.common._schema as schema
 import superagent.improvement._changes as changes
+import superagent.improvement._investigation as investigation
 import superagent.improvement._portrait as portrait
 import superagent.improvement._portrait_query as portrait_query
 import superagent.memory._notes as notes
@@ -26,6 +27,7 @@ from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._schema import SCHEMA_VERSION
 from superagent.common._store import connect, save_event
+from superagent.delivery import effects
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.improvement._metrics import metrics
@@ -1780,6 +1782,126 @@ def test_investigation_ci_signal_counts_distinct_tasks_in_seven_days(database, e
     assert evidence[tasks[1]]['check_url'] == check_url
     assert evidence[tasks[2]]['check_url'] is None
     assert evidence[tasks[3]]['error'] == 'e' * 295 + ' erro'
+
+
+def test_investigation_summary_signal_counts_attempts_across_clean_cycles(database, enabled, closed_task):
+    task = closed_task(1)
+
+    def summary(turn, *, attempted=True, error='Falha no resumo', text=None):
+        at = (CYCLE + (turn - 5) * MINUTE).isoformat()
+        with connect(database) as db:
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+                   VALUES (?, ?, 'comment', 'accepted', '', ?, ?)""",
+                (f'summary-{turn}', task, at, at),
+            )
+            db.execute(
+                """INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, model, attempted_at, summary, error)
+                   VALUES (?, ?, ?, 'done', ?, ?, ?, ?)""",
+                (
+                    task,
+                    turn,
+                    f'summary-{turn}',
+                    'router-model' if attempted else None,
+                    at if attempted else None,
+                    text,
+                    error,
+                ),
+            )
+        return at
+
+    first = summary(1)
+    second = summary(2)
+    for at in (first, second):
+        record_heartbeat(
+            database, ('owner/project',), 'route', at, {'result': {'summaries_failed': ['Falha no resumo']}}
+        )
+        clean = datetime.fromisoformat(at) + MINUTE / 2
+        record_heartbeat(database, ('owner/project',), 'route', clean.isoformat(), {'result': {}})
+    summary(3, attempted=False, error='Tarefa encerrada antes do resumo.')
+    with connect(database) as db:
+        assert list(investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)) == []
+
+    third = summary(4)
+    with connect(database) as db:
+        ((signal, evidence, times),) = investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)
+    assert signal == 'summary'
+    assert [row['turn_seq'] for row in evidence] == [4, 2, 1]
+    assert {row['error'] for row in evidence} == {'Falha no resumo'}
+    assert tuple(times) == (third, second, first)
+
+    summary(5, error=None, text='Resumo concluído')
+    with connect(database) as db:
+        assert list(investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)) == []
+
+
+def test_investigation_triage_signal_combines_failures_and_decisions(database, enabled, closed_task):
+    task = closed_task(1)
+    first, second, third = [(CYCLE - minutes * MINUTE).isoformat() for minutes in (3, 2, 1)]
+    with connect(database) as db:
+        db.executemany(
+            """INSERT INTO router_failures (id, conversation_url, model, created_at, error)
+               VALUES (?, ?, 'router-model', ?, 'Falha no router')""",
+            [('latest-failure', task, third), ('first-failure', task, first)],
+        )
+        assert list(investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)) == []
+        db.execute(
+            """INSERT INTO router_decisions (id, conversation_url, action, model, created_at, error)
+               VALUES ('invalid', ?, 'invalid', 'router-model', ?, 'Decisão inválida')""",
+            (task, second),
+        )
+        ((signal, evidence, times),) = investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)
+        assert signal == 'triage'
+        assert [row['id'] for row in evidence] == ['latest-failure', 'invalid', 'first-failure']
+        assert tuple(times) == (third, second, first)
+
+        db.execute(
+            """INSERT INTO router_decisions (id, conversation_url, action, reason, model, created_at)
+               VALUES ('success', ?, 'ignore', 'Sem pedido', 'router-model', ?)""",
+            (task, CYCLE.isoformat()),
+        )
+        assert list(investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)) == []
+
+
+def test_investigation_pending_signal_uses_creation_or_retry(database, enabled, closed_task):
+    opened, closed = closed_task(1), closed_task(2)
+    old = (CYCLE - DAY).isoformat()
+    recent = (CYCLE - 30 * MINUTE).isoformat()
+    retried = (CYCLE - 5 * MINUTE).isoformat()
+    with connect(database) as db:
+        db.execute('UPDATE tasks SET closed_at = NULL, closed_reason = NULL WHERE id = ?', (opened,))
+        db.executemany(
+            """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'dev-mac', ?, ?)""",
+            [
+                ('old-spawn', opened, 'spawn', 'pending', old, old),
+                ('closed-spawn', closed, 'spawn', 'pending', old, old),
+                ('recent-tell', opened, 'tell', 'pending', recent, recent),
+                ('retried-tell', opened, 'tell', 'uncertain', old, old),
+                ('old-reading', None, 'read_spawn', 'pending', old, old),
+            ],
+        )
+        db.execute(
+            """INSERT INTO read_threads (effect_id, type, state, repository, request_data)
+               VALUES ('old-reading', 'investigation', 'pending', 'owner/project', '{}')"""
+        )
+        effects.retry(db, 'retried-tell', 'alice', retried)
+        effects.set_pending_error_with_timestamp(db, 'old-spawn', 'Máquina ausente', CYCLE.isoformat())
+        found = {
+            signal: ([row['id'] for row in evidence], tuple(times))
+            for signal, evidence, times in investigation.signals(db, 'owner/project', enabled.portrait, CYCLE)
+        }
+        assert found == {'pending:spawn': (['old-spawn'], (old,)), 'pending:read_spawn': (['old-reading'], (old,))}
+
+        later = CYCLE + 26 * MINUTE
+        effects.set_pending_error_with_timestamp(db, 'retried-tell', 'Máquina ausente', later.isoformat())
+        tells = [
+            (row['id'], at)
+            for signal, evidence, times in investigation.signals(db, 'owner/project', enabled.portrait, later)
+            if signal == 'pending:tell'
+            for row, at in zip(evidence, times, strict=True)
+        ]
+        assert tells == [('recent-tell', recent), ('retried-tell', retried)]
 
 
 @pytest.mark.parametrize(
