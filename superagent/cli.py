@@ -71,6 +71,7 @@ def format_tasks(tasks, now):
         "awaiting_reply": "worker aguardando resposta",
         "pr_head_diverged": "cabeça do PR divergente",
         "stale_pr": "PR sem atividade",
+        "long_turn": "turno longo",
     }
 
     def elapsed(since):

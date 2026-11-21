@@ -10,6 +10,7 @@ import pytest
 from conftest import comment, rows
 from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interaction, issue
 from test_message_plans import finish
+from test_page_channel import page_event
 from test_watchdog import at, failed, warnings
 
 import superagent.common._schema as schema
@@ -420,6 +421,158 @@ def test_awaiting_reply_skips_pr_even_with_no_change_receipt(router_worker, data
     assert rows(database, 'watchdog_occurrences') == []
 
 
+@pytest.mark.parametrize('channel', ['github', 'page'])
+def test_long_turn_warns_once_at_deadline(channel, router_config, database, run_cycle, fake_github, advance):
+    config = replace(router_config, turn_minutes=10)
+    if channel == 'github':
+        run_cycle([issue()])
+    else:
+        page_event(database)
+    dispatch(config, database)
+    advance(10)
+    dispatch(config, database)
+    assert rows(database, 'watchdog_occurrences') == []
+    assert warnings(database) == []
+
+    advance(10.5)
+    dispatch(config, database)
+    (occurrence,) = rows(database, 'watchdog_occurrences')
+    (notice,) = warnings(database)
+    (task,) = rows(database, 'tasks')
+    expected = (
+        'O turno do worker está em andamento desde 02/01/2026 às 00:00 UTC, há mais de 10 minutos.\n\n'
+        f"Confira a thread {task['thread_id']} no BB. Se o worker estiver travado, "
+        'envie uma mensagem à thread ou pare o turno.'
+    )
+    assert occurrence['reason'] == 'long_turn' and occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['effect_id'] == notice['id'] and notice['state'] == 'accepted'
+    if channel == 'github':
+        (published,) = fake_github.comments
+        assert published['body'] == f"{expected}\n\n<!-- superagent-effect: {notice['id']} -->"
+    else:
+        (published,) = rows(database, 'page_comments')
+        assert published['body'] == expected
+
+    advance(11)
+    dispatch(replace(config, turn_minutes=60), database)
+    dispatch(config, database)
+    assert rows(database, 'watchdog_occurrences') == [occurrence]
+    assert warnings(database) == [notice]
+    advance(12)
+    dispatch(replace(config, turn_minutes=None), database)
+    assert rows(database, 'watchdog_occurrences') == [{**occurrence, 'closed_at': at(12).isoformat()}]
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_plan_response_tracks_each_queued_tell(worker, router_config, database, fake_bb, run_cycle, advance, legacy):
+    config = replace(router_config, turn_minutes=10)
+    fake_bb.configure(commit_count=0, tell={'delivery': 'queued'})
+    finish(fake_bb)
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    for minute in (1, 2):
+        advance(minute)
+        run_cycle(comments=[comment(id=456 + minute, updated_at=at(minute).isoformat())], now=at(minute))
+        dispatch(config, database)
+    first_send, second_send = [effect for effect in rows(database, 'effects') if effect['kind'] == 'tell']
+    assert [json.loads(effect['receipt'])['delivery'] for effect in (first_send, second_send)] == ['queued', 'queued']
+
+    advance(11.5)
+    dispatch(config, database)
+    (first,) = [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn']
+    assert first['first_seen_at'] == at(1).isoformat()
+    assert json.loads(first['details'])['send_id'] == first_send['id']
+
+    advance(12)
+    finish(fake_bb, request_effect=first_send['id'])
+    assert sync(database)['revisions_created'] == 1
+    (response,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == 'plan:2']
+    assert json.loads(response['payload'])['request_effect_ids'] == [first_send['id']]
+    if legacy:
+        with closing(store.connect(database)) as db, db:
+            db.execute(
+                "UPDATE effects SET payload = json_remove(payload, '$.request_effect_ids') WHERE id = ?",
+                (response['id'],),
+            )
+    dispatch(config, database)
+    first = {**first, 'closed_at': at(12).isoformat()}
+    assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn'] == [first]
+
+    advance(12.5)
+    dispatch(config, database)
+    occurrences = [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn']
+    if legacy:
+        assert occurrences == [first]
+    else:
+        previous, second = occurrences
+        assert previous == first and second['closed_at'] is None
+        assert second['first_seen_at'] == at(2).isoformat()
+        assert json.loads(second['details'])['send_id'] == second_send['id']
+        assert [warning['id'] for warning in warnings(database)] == [first['effect_id'], second['effect_id']]
+
+
+def test_turn_response_closes_before_publication(router_worker, database, fake_bb, advance):
+    config = replace(router_worker, turn_minutes=10)
+    advance(11)
+    dispatch(config, database)
+    (occurrence,) = rows(database, 'watchdog_occurrences')
+    assert occurrence['reason'] == 'long_turn' and occurrence['closed_at'] is None
+
+    advance(12)
+    fake_bb.configure(commit_count=0)
+    seq = finish(fake_bb)
+    dispatch(config, database)
+    assert rows(database, 'watchdog_occurrences') == [{**occurrence, 'closed_at': at(12).isoformat()}]
+    (response,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == f'turn:{seq}']
+    assert response['state'] == 'pending'
+    (notice,) = warnings(database)
+    assert notice['id'] == occurrence['effect_id']
+
+
+@pytest.mark.parametrize('reason', [None, 'thread_error', 'pending_command'])
+def test_long_turn_does_not_open_when_disabled_or_blocked(router_worker, database, fake_bb, advance, reason):
+    advance(11)
+    config = replace(router_worker, turn_minutes=10) if reason else router_worker
+    if reason == 'thread_error':
+        failed(fake_bb)
+    elif reason == 'pending_command':
+        fake_bb.configure(interactions=[interaction('cmd', kind='command', text='ls')])
+    sync(database)
+    dispatch(config, database)
+    assert [row['reason'] for row in rows(database, 'watchdog_occurrences')] == ([reason] if reason else [])
+    assert warnings(database) == []
+
+
+def test_v59_preserves_watchdog_occurrences_and_index(worker, database):
+    with closing(store.connect(database)) as db:
+        db.executescript(schema.MIGRATION_V58)
+        with db:
+            effect_id = enqueue(db, worker['id'], 'comment', 'watchdog:7', {'number': 7, 'body': 'Aviso'})
+            db.executemany(
+                "INSERT INTO watchdog_occurrences VALUES (?, ?, 'awaiting_reply', ?, ?, ?, ?)",
+                [
+                    (7, worker['id'], at().isoformat(), at(10).isoformat(), '{"effect_id": "old"}', effect_id),
+                    (12, worker['id'], at(15).isoformat(), None, '{"effect_id": "current"}', None),
+                ],
+            )
+        before = db.execute('SELECT * FROM watchdog_occurrences ORDER BY id').fetchall()
+        index_sql = "SELECT sql FROM sqlite_master WHERE name = 'one_open_watchdog_reason'"
+        index = db.execute(index_sql).fetchone()[0]
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 58
+
+    with closing(store.connect(database)) as db, db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 59
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert db.execute('SELECT * FROM watchdog_occurrences ORDER BY id').fetchall() == before
+        assert db.execute(index_sql).fetchone()[0] == index
+        insert = """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, closed_at)
+                    VALUES (?, 'long_turn', ?, '{}', ?)"""
+        db.execute(insert, (worker['id'], at().isoformat(), at(10).isoformat()))
+        db.execute(insert, (worker['id'], at(15).isoformat(), None))
+        with pytest.raises(sqlite3.IntegrityError, match='UNIQUE constraint failed'):
+            db.execute(insert, (worker['id'], at(20).isoformat(), None))
+
+
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v19_migration_preserves_occurrences_and_constraints(worker, config, database, fake_bb, advance):
     failed(fake_bb)
@@ -507,7 +660,7 @@ def test_v58_migration_preserves_occurrences_and_index(worker, database):
         )
     before = rows(database, 'watchdog_occurrences')
     with closing(store.connect(database)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 58
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert rows(database, 'watchdog_occurrences') == before
         insert = 'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)'

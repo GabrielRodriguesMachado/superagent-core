@@ -3,7 +3,8 @@
 ## Para que serve
 
 O vigia avisa na issue de origem quando uma tarefa aberta precisa de intervenção humana.
-Ele vale para todas as políticas, inclusive `ignore`, e não usa modelo.
+O vigia avalia bloqueios e lembretes em todas as políticas, inclusive `ignore`.
+O aviso de turno longo vale somente na política `router`. O vigia usa dados registrados no SQLite.
 
 ## Como funciona hoje
 
@@ -82,6 +83,21 @@ Os lembretes usam ocorrências persistidas e efeitos `comment` com recibo.
 Um lembrete já enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar; tarefas encerradas continuam sem envio.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
+### Turno longo
+
+Com `watchdog.turn_minutes` configurado na política `router`, o vigia acompanha o envio aceito mais antigo que ainda aguarda resposta.
+O prazo começa na confirmação do envio `spawn` ou `tell`. Vários envios podem receber a mesma resposta.
+Os comentários `turn:` e `plan:` registram os IDs dos envios respondidos. Um comentário `plan:` sem essa lista responde a todos os envios aceitos antes dele.
+
+Após registrar as entregas, o despacho avalia o prazo. Quando a idade do envio supera `turn_minutes`, o vigia abre `long_turn` e enfileira um aviso na mesma transação.
+O aviso informa a data do envio em UTC, o prazo vigente e o ID da thread. O texto é o mesmo na issue e no fio da página.
+O comando `tasks --format text` mostra `turno longo` em “Paradas ou aguardando”.
+
+Se `thread_error` ou `pending_command` estiver aberto, o vigia impede a abertura ou fecha a ocorrência de turno longo.
+O vigia também fecha a ocorrência no despacho que encontra uma resposta registrada ou a tarefa encerrada.
+Se o prazo mudar, a ocorrência aberta conserva o prazo original e as novas aberturas usam o valor vigente.
+Se a chave for removida, o próximo despacho fecha a ocorrência. Um aviso já enfileirado segue o fluxo comum de publicação.
+
 ### Onde o vigia roda
 
 O `sync` aproveita o estado, o log de erro e os comandos que já consulta no BB.
@@ -123,6 +139,8 @@ A tabela `[watchdog]` é obrigatória, sem valor padrão:
 stale_minutes = 30
 # Opcional; sem esta chave, o lembrete de PR fica desligado.
 # pr_stale_minutes = 1440
+# Opcional; sem esta chave, o aviso de turno longo fica desligado.
+# turn_minutes = 60
 ```
 
 `stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.
