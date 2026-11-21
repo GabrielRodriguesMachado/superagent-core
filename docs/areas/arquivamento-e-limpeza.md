@@ -34,6 +34,8 @@ Se o ID for inválido ou a pasta atual estiver fora de `<base>/plugins/`, o coma
 Se o alvo ou `thread-storage` for um link simbólico, o comando informa a falha e preserva o link.
 O comando apaga apenas `<base>/thread-storage/<id>` quando o alvo é um diretório real. Se a pasta estiver ausente, o comando retorna sucesso.
 
+Os workers guardam os temporários da tarefa em `$BB_THREAD_STORAGE`, a pasta que o núcleo apaga ao arquivar a thread.
+
 Links na conversa para os arquivos removidos deixam de abrir. O histórico da conversa continua legível no servidor do BB.
 O BB guarda nessa pasta os anexos enviados à thread. Se as threads do núcleo passarem a receber anexos, a equipe precisa rever a regra de limpeza.
 

@@ -32,6 +32,16 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Front (Node 24, na pasta `web/`): `npm ci`, `npm run typecheck`, `npm test` e `npm run build`.
 - Se alterar o front, os checks de tipos, testes e construção também têm de passar antes do commit.
 
+## Caches e temporários da tarefa
+
+Guarde em `$BB_THREAD_STORAGE` os caches, ambientes e temporários da tarefa criados fora da pasta de trabalho, exceto os temporários do pytest. O núcleo apaga esse armazenamento ao arquivar a thread, e `/tmp` fica na memória e acumula pastas próprias de tarefas.
+
+Exporte `UV_CACHE_DIR` para o cache do `uv`, `UV_PYTHON_INSTALL_DIR` para o Python gerenciado pelo `uv` e `npm_config_cache` para o cache do npm. Se usar um ambiente do projeto fora da pasta de trabalho, exporte `UV_PROJECT_ENVIRONMENT` com o caminho desse ambiente sob `$BB_THREAD_STORAGE`.
+
+Não exporte `TMPDIR` para a sessão. Ao criar logs, cópias ou scripts, use caminhos explícitos sob `$BB_THREAD_STORAGE`. Se um comando que não seja o pytest precisar de um diretório temporário grande, crie-o sob `$BB_THREAD_STORAGE` e defina `TMPDIR` só nessa chamada. Rode o pytest com a pasta temporária padrão do sistema, sem `--basetemp`. O pytest mantém as três últimas execuções em `pytest-of-<usuário>`. Nunca crie uma pasta própria em `/tmp`.
+
+Se `BB_THREAD_STORAGE` estiver ausente ou vazia, confirme o ID da thread no BB. Use como `<base>` a parte do resultado de `pwd -P` anterior a `/plugins/`. Exporte `BB_THREAD_STORAGE` com o caminho `<base>/thread-storage/<id da thread>`. Se não conseguir confirmar o caminho ou gravar nele, informe o bloqueio e pare.
+
 ## Imports
 
 - Os módulos de `superagent/` não podem formar ciclos de imports.
