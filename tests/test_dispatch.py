@@ -706,11 +706,7 @@ def test_dispatch_checks_closed_uncertain_effect_once(pending_task, config, fake
     assert (effect['state'], effect['error']) == ('rejected', 'Tarefa encerrada; recibo não encontrado.')
     if http_status == 500:
         (summary,) = rows(pending_task, 'worker_summaries')
-        assert (summary['state'], summary['summary'], summary['error']) == (
-            'done',
-            None,
-            'Tarefa encerrada antes do resumo.',
-        )
+        assert (summary['state'], summary['summary'], summary['error']) == ('done', 'Resumo', None)
     assert status(config, pending_task, None, now)['counts']['uncertain_effects'] == 0
     assert [(call['method'], call['suffix']) for call in fake_github.calls] == [endpoint]
     dispatch(config, pending_task, clock=lambda: now)

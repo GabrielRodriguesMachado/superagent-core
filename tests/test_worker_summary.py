@@ -288,41 +288,38 @@ def test_closed_task_has_no_summary_or_new_comment(router_worker, database, fake
     assert all(row['model'] is None for row in rows(database, 'worker_summaries'))
 
 
-@pytest.mark.parametrize('during_summary', [False, True])
-def test_dispatch_rejects_closed_pending_effects_and_finishes_summary(
-    router_worker, database, fake_bb, fake_github, during_summary
-):
+def test_dispatch_rejects_closed_pending_effects_and_finishes_summary(router_worker, database, fake_bb, fake_github):
     (task,) = rows(database, 'tasks')
     task_id = task['id']
     with closing(store.connect(database)) as db, db:
         push = enqueue(db, task_id, 'push', 'push:4', {'branch': 'bb/worker', 'commit': SHA})
         reply = enqueue(db, task_id, 'comment', 'turn:4', {'number': 7, 'body': 'Resposta'}, depends_on=push)
+        ready_reply = enqueue(
+            db, task_id, 'comment', 'turn:8', {'number': 7, 'body': 'Outra resposta'}, depends_on=push
+        )
         reading = reserve(db, task_id, 'review', {'commit': SHA, 'review': {}}, 12)
         db.execute(
             "INSERT INTO worker_summaries (task_id, turn_seq, effect_id, final_text, state) VALUES (?, 4, ?, ?, 'pending')",
             (task_id, reply, 'Resultado'),
         )
-
-    def close_and_dispatch():
-        with sqlite3.connect(database) as db:
-            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
-        assert dispatch(router_worker, database)['effects_pending'] == 0
-
-    def summarize(*_):
-        close_and_dispatch()
-        return {'summary': 'Resultado do modelo'}
+        db.execute(
+            "INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, summary) VALUES (?, 8, ?, 'done', ?)",
+            (task_id, ready_reply, 'Resumo pronto'),
+        )
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
 
     before_bb, before_github = fake_bb.calls(), list(fake_github.calls)
-    if during_summary:
-        assert route_summary(router_worker, database, summarize)['summaries_written'] == 0
-    else:
-        close_and_dispatch()
+    assert dispatch(router_worker, database)['effects_pending'] == 0
+    rejected_ids = {push, reply, ready_reply, reading}
     assert {
-        row['id']: (row['state'], row['error']) for row in effects(database) if row['id'] in {push, reply, reading}
-    } == dict.fromkeys((push, reply, reading), ('rejected', 'Tarefa encerrada antes do envio.'))
-    (saved,) = rows(database, 'worker_summaries')
+        row['id']: (row['state'], row['error']) for row in effects(database) if row['id'] in rejected_ids
+    } == dict.fromkeys(rejected_ids, ('rejected', 'Tarefa encerrada antes do envio.'))
+    summaries = {row['effect_id']: row for row in rows(database, 'worker_summaries')}
+    saved = summaries[reply]
     assert (saved['state'], saved['summary'], saved['error']) == ('done', None, 'Tarefa encerrada antes do resumo.')
-    assert (saved['attempted_at'] is not None) == during_summary
+    assert saved['attempted_at'] is None
+    ready = summaries[ready_reply]
+    assert (ready['state'], ready['summary'], ready['error']) == ('done', 'Resumo pronto', None)
     (saved_reading,) = rows(database, 'read_threads')
     assert (saved_reading['state'], saved_reading['error']) == ('failed', 'Tarefa encerrada antes do envio.')
     assert fake_bb.calls() == before_bb

@@ -222,8 +222,9 @@ Se a consulta falhar ou não encontrar recibo, recusa o efeito com o erro `Taref
 Se o limite de taxa impedir a consulta ao GitHub, o efeito fica `uncertain` até o acesso voltar.
 O fluxo comum continua a tratar os efeitos `inflight` e os efeitos sem tarefa.
 
-Ao recusar um comentário, o núcleo encerra a linha de resumo vinculada e limpa o campo de resumo.
-A linha recebe o erro `Tarefa encerrada antes do resumo.`
+Ao recusar um comentário pendente, o núcleo marca o resumo vinculado como `done` se o resumo ainda estiver incompleto.
+Nesse caso, grava o erro `Tarefa encerrada antes do resumo.` e deixa o campo de resumo vazio.
+Um resumo já concluído conserva o resultado e o erro gravados.
 Se recusar um `read_spawn` pendente, o núcleo marca a leitura pendente como `failed`.
 O comando `status` deixa de contar os efeitos recusados como pendentes ou incertos.
 

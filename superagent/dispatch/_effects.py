@@ -27,13 +27,11 @@ EFFECT_REACTIONS = {
 }
 
 
-def _finish_closed_summary(db, effect_id, effect_state):
+def _finish_closed_summary(db, effect_id):
     db.execute(
         """UPDATE worker_summaries SET state = 'done', summary = NULL, error = 'Tarefa encerrada antes do resumo.'
-           WHERE effect_id = ? AND EXISTS (
-               SELECT 1 FROM effects WHERE effects.id = worker_summaries.effect_id AND effects.state = ?
-           )""",
-        (effect_id, effect_state),
+           WHERE effect_id = ? AND state != 'done'""",
+        (effect_id,),
     )
 
 
@@ -51,7 +49,7 @@ def reject_closed_pending(db, repository, now):
             if not effect_writes.reject_pending(db, effect_id, error, now):
                 continue
             if effect["kind"] == "comment":
-                _finish_closed_summary(db, effect_id, "rejected")
+                _finish_closed_summary(db, effect_id)
             elif effect["kind"] == "read_spawn":
                 db.execute(
                     "UPDATE read_threads SET state = 'failed', error = ? WHERE effect_id = ? AND state = 'pending'",
@@ -88,13 +86,9 @@ def reconcile(db, project: str, api, *, readings=False):
                 continue
             error = str(failure)
         if closed_uncertain and not receipt:
-            with db:
-                if effect["kind"] == "comment":
-                    # record_failure confirma a transação do efeito e do resumo.
-                    _finish_closed_summary(db, effect["id"], "uncertain")
-                effect_writes.record_failure(
-                    db, effect, "rejected", "Tarefa encerrada; recibo não encontrado.", EFFECT_REACTIONS
-                )
+            effect_writes.record_failure(
+                db, effect, "rejected", "Tarefa encerrada; recibo não encontrado.", EFFECT_REACTIONS
+            )
         else:
             effect_writes.record_failure(db, effect, "uncertain", error, EFFECT_REACTIONS)
 
