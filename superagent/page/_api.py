@@ -11,7 +11,7 @@ from ..adapters import BBError, Event, linear
 from ..common import SuperagentError, connect, save_event
 from ..memory import SUBJECT_LIMITS, index_item, issue_record, memory_index, subject_detail, subject_parts
 from ..plans import approve_revision
-from ..tasks import search_tasks, task_documents, task_items
+from ..tasks import close_page_task, search_tasks, task_documents, task_items
 from ..triage import read_conversation
 from ._auth import session_login
 
@@ -397,11 +397,7 @@ def write_task(handler, task_action):
                     return
                 approve_revision(db, task['id'], int(task_action[3]), login)
             elif action == 'close':
-                db.execute(
-                    """UPDATE tasks SET closed_at = ?, closed_reason = 'closed', pr_read_pending = 0
-                       WHERE id = ? AND closed_at IS NULL""",
-                    (datetime.now(UTC).isoformat(), task['id']),
-                )
+                close_page_task(db, task['id'], datetime.now(UTC))
             else:
                 body = data.get('body')
                 if not isinstance(body, str) or not body.strip() or len(body) > 10_000:

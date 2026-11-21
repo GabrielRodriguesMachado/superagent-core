@@ -181,14 +181,20 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
                 WHERE triggers.reason = 'self'
                 AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
                     = '<!-- superagent-effect: ' || effects.id || ' -->'
+                UNION ALL
+                SELECT 1 FROM effects WHERE effects.task_id = ? AND effects.dedupe_key GLOB 'watchdog:close:*'
+                AND triggers.reason = 'self'
+                AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
+                    = '<!-- superagent-effect: ' || effects.id || ' -->'
             )
         """,
-            (task["conversation_url"], task_id),
+            (task["conversation_url"], task_id, task_id),
         ).fetchall()
         effects = db.execute(
             """
             SELECT rowid AS position, updated_at AS at FROM effects WHERE task_id = ?
             AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'read:%')
+            AND (dedupe_key IS NULL OR dedupe_key NOT GLOB 'watchdog:close:*')
             AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
         """,
             (task_id,),
@@ -235,6 +241,7 @@ def observe_awaiting_reply(db, task_id, now):
         AND NOT EXISTS (
             SELECT 1 FROM effects AS outstanding WHERE outstanding.task_id = task.id
             AND outstanding.state IN ('pending', 'inflight', 'uncertain')
+            AND (outstanding.dedupe_key IS NULL OR outstanding.dedupe_key NOT GLOB 'watchdog:close:*')
             AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = outstanding.id)
         )
         ORDER BY comment.rowid DESC LIMIT 1

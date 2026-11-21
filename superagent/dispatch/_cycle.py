@@ -13,7 +13,7 @@ from ..improvement import investigation, portrait
 from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
-from ..watchdog import machine_offline, watchdog
+from ..watchdog import inactivity, machine_offline, watchdog
 from ._effects import EFFECT_REACTIONS, reconcile, reject_closed_pending
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
@@ -41,6 +41,7 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     create_tells(db, config.ci_fix_attempts, config.repository)
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     failures.extend(publication.create_deliveries(db, api))
+    inactivity.reserve(db, config, clock())
     watchdog.evaluate_long_turn(
         db, config.turn_minutes if config.policy == "router" else None, clock(), repository=config.repository
     )
@@ -198,6 +199,24 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
         effects.accept(db, effect, thread_id, EFFECT_REACTIONS)
 
 
+def _dispatch_publication(cycle: _DispatchCycle, effect):
+    if inactivity.is_effect(effect):
+        db = cycle.db
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            prepared = inactivity.ready_effect(db, cycle.config, cycle.clock(), effect)
+            if prepared is None or not _publication_ready(cycle, prepared):
+                return
+            if prepared["payload"] != effect["payload"]:
+                effects.set_payload(db, effect["id"], prepared["payload"])
+            effect = prepared
+            claimed = effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"])
+    else:
+        claimed = _publication_ready(cycle, effect) and _claim_effect(cycle, effect)
+    if claimed:
+        _send_publication(cycle, effect)
+
+
 def _dispatch_pending(cycle: _DispatchCycle):
     db, config = cycle.db, cycle.config
     pending = db.execute(
@@ -215,8 +234,8 @@ def _dispatch_pending(cycle: _DispatchCycle):
         (config.repository.casefold(),),
     ).fetchall()
     for effect in pending:
-        is_publication = effect["kind"] in publication.KINDS
-        if is_publication and not _publication_ready(cycle, effect):
+        if effect["kind"] in publication.KINDS:
+            _dispatch_publication(cycle, effect)
             continue
         if effect["kind"] == "spawn":
             prepared = _prepare_spawn(cycle, effect)
@@ -235,9 +254,7 @@ def _dispatch_pending(cycle: _DispatchCycle):
                 linear.read_cards(db, trigger['body'], trigger_id=trigger['identity'])
         if not _claim_effect(cycle, effect):
             continue
-        if is_publication:
-            _send_publication(cycle, effect)
-        elif effect["kind"] == "tell" and (failure := send_tell(db, effect)):
+        if effect["kind"] == "tell" and (failure := send_tell(db, effect)):
             cycle.failures.append({"task_id": effect["task_id"], "thread_id": effect["thread_id"], "error": failure})
 
 
@@ -302,6 +319,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         created = _prepare_dispatch(cycle)
         machine_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)
+        inactivity.finish_page_tasks(db, config, clock())
         readings = _dispatch_readings(cycle)
         return _dispatch_summary(cycle, created, readings)
     finally:

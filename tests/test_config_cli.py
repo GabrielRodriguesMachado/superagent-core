@@ -101,6 +101,34 @@ def test_set_and_remove_machine_offline_minutes(config_file, capsys):
     assert Config.load(config_file).machine_offline_minutes is None
 
 
+def test_set_and_remove_inactivity_settings(config_file):
+    path = ['--config', str(config_file)]
+    awaiting = 'watchdog.close_awaiting_reply_minutes'
+    pending = 'watchdog.close_pending_plan_minutes'
+    notice = 'watchdog.close_notice_minutes'
+    original = config_file.read_bytes()
+
+    assert Config.load(config_file).close_notice_minutes == 1440
+    assert main(['config', 'set', *path, awaiting, '1440']) == 1
+    assert main(['config', 'set', *path, awaiting, '1800', pending, '1900', notice, '1850']) == 1
+    assert main(['config', 'set', *path, notice, '0']) == 1
+    assert main(['config', 'set', *path, pending, '0']) == 1
+    assert config_file.read_bytes() == original
+
+    assert main(['config', 'set', *path, awaiting, '1800', pending, '1900', notice, '1200']) == 0
+    settings = Config.load(config_file)
+    assert settings.close_awaiting_reply_minutes == 1800
+    assert settings.close_pending_plan_minutes == 1900
+    assert settings.close_notice_minutes == 1200
+    for key in (notice, awaiting, pending):
+        assert main(['config', 'unset', *path, key]) == 0
+    assert tomllib.loads(config_file.read_text()) == tomllib.loads(original.decode())
+    settings = Config.load(config_file)
+    assert settings.close_awaiting_reply_minutes is None
+    assert settings.close_pending_plan_minutes is None
+    assert settings.close_notice_minutes == 1440
+
+
 def test_set_creates_review_section(config_file, capsys):
     original = config_file.read_bytes()
     expected = tomllib.loads(original.decode())
