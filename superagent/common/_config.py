@@ -15,8 +15,20 @@ INVALID_CONFIG = (
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
+    "Confira também watchdog.close_awaiting_reply_minutes, watchdog.close_pending_plan_minutes e watchdog.close_notice_minutes "
+    "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento). "
     "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes e watchdog.machine_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
+
+DEFAULT_CLOSE_NOTICE_MINUTES = 1440
+WATCHDOG_CLOSE_KEYS = {"close_awaiting_reply_minutes", "close_pending_plan_minutes", "close_notice_minutes"}
+
+
+def _valid_close_settings(settings):
+    notice = settings.get("close_notice_minutes", DEFAULT_CLOSE_NOTICE_MINUTES)
+    return all(type(value) is int and value > 0 for value in settings.values()) and all(
+        notice < settings[key] for key in settings.keys() - {"close_notice_minutes"}
+    )
 
 
 def read_toml(path: Path):
@@ -114,6 +126,9 @@ class Config:
     path: Path | None = field(default=None, compare=False, repr=False)
     turn_minutes: int | None = None
     machine_offline_minutes: int | None = None
+    close_awaiting_reply_minutes: int | None = None
+    close_pending_plan_minutes: int | None = None
+    close_notice_minutes: int = DEFAULT_CLOSE_NOTICE_MINUTES
 
     @property
     def repository_projects(self):
@@ -153,6 +168,7 @@ class Config:
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             turn_minutes = watchdog.get("turn_minutes")
             machine_offline_minutes = watchdog.get("machine_offline_minutes")
+            close_settings = {key: watchdog[key] for key in WATCHDOG_CLOSE_KEYS if key in watchdog}
             router = data.get("router")
             review = data.get("review")
             notes = data.get("notes")
@@ -259,7 +275,11 @@ class Config:
                     and isinstance(review.get("deliver_findings", False), bool)
                     and ("reasoning_level" not in review or re.fullmatch(r"\S+", review["reasoning_level"]))
                 )
-                and set(watchdog) - {"pr_stale_minutes", "turn_minutes", "machine_offline_minutes"} == {"stale_minutes"}
+                and set(watchdog)
+                - {"pr_stale_minutes", "turn_minutes", "machine_offline_minutes"}
+                - WATCHDOG_CLOSE_KEYS
+                == {"stale_minutes"}
+                and _valid_close_settings(close_settings)
                 and type(stale_minutes) is int
                 and stale_minutes > 0
                 and (pr_stale_minutes is None or type(pr_stale_minutes) is int and pr_stale_minutes > 0)
@@ -314,6 +334,7 @@ class Config:
                     PortraitConfig(**portrait) if portrait is not None else None,
                     turn_minutes=turn_minutes,
                     machine_offline_minutes=machine_offline_minutes,
+                    **close_settings,
                 )
         except (ValueError, KeyError, TypeError, OverflowError):
             pass

@@ -101,6 +101,28 @@ Enquanto a tarefa estiver aberta, um lembrete enfileirado segue o envio dos dema
 Se a tarefa encerrar antes do envio, o despacho marca o lembrete pendente como `rejected`.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
+### Encerramento por falta de resposta
+
+O despacho pode encerrar tarefas abertas sem PR quando uma ocorrência de `awaiting_reply` ou `pending_plan` permanece aberta até o prazo.
+Os prazos começam em `first_seen_at` e usam, respectivamente, `close_awaiting_reply_minutes` e `close_pending_plan_minutes`.
+Se faltar uma dessas chaves, o despacho desativa o encerramento pelo motivo correspondente.
+
+O despacho publica um aviso por ocorrência com o início da espera, a data de encerramento em UTC e a ação para continuar.
+`close_notice_minutes` define a antecedência do aviso.
+Após publicar, o despacho usa a data mais tardia entre o prazo vigente e a data anunciada.
+Se o prazo for removido, o encerramento fica suspenso. Se voltar durante a mesma ocorrência, o despacho reutiliza o aviso publicado.
+Uma nova ocorrência tem prazo e aviso próprios.
+
+Se a tarefa receber uma resposta, tiver uma aprovação pedida, ganhar PR ou deixar de atender à condição de espera, o despacho cancela o encerramento.
+Os efeitos cancelados que estiverem na fila ficam em `rejected` com o motivo, mesmo durante um bloqueio de publicação.
+O aviso e o comentário final ficam fora da atividade e dos efeitos pendentes que determinam a espera.
+
+No prazo, o despacho exige o recibo do aviso para publicar o comentário final.
+No canal `github`, o despacho fecha a issue após o recibo do comentário final. A ingestão registra o encerramento da tarefa.
+Se o fechamento ficar incerto, o despacho consulta o estado da issue pelo fluxo normal de reconciliação.
+No canal `page`, o despacho encerra a tarefa após o recibo do comentário no fio, com o mesmo resultado do botão Encerrar tarefa.
+Nos dois canais, o `sync` cuida da parada, limpeza e arquivamento da thread encerrada.
+
 ### Turno longo
 
 Com `watchdog.turn_minutes` configurado na política `router`, o vigia acompanha o envio aceito mais antigo que ainda aguarda resposta.
@@ -165,6 +187,11 @@ stale_minutes = 30
 # turn_minutes = 60
 # Opcional. Sem esta chave, a verificação da máquina dos workers fica desligada.
 # machine_offline_minutes = 30
+# Opcionais. Cada prazo ativa o encerramento pelo motivo correspondente.
+# close_awaiting_reply_minutes = 10080
+# close_pending_plan_minutes = 10080
+# Antecedência opcional. O padrão é 1440 minutos.
+# close_notice_minutes = 1440
 ```
 
 `stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.

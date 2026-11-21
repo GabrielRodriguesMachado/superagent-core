@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 
 import tomli_w
 
-from ._config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, Config, SuperagentError, read_toml
+from ._config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, WATCHDOG_CLOSE_KEYS, Config, SuperagentError, read_toml
 
 BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
 
@@ -44,6 +44,7 @@ SCALAR_TYPES = {
     "watchdog.pr_stale_minutes": int,
     "watchdog.turn_minutes": int,
     "watchdog.machine_offline_minutes": int,
+    **{f"watchdog.{key}": int for key in sorted(WATCHDOG_CLOSE_KEYS)},
     "machines.*.permission_mode": str,
     "machines.*.network": bool,
 }
@@ -58,6 +59,7 @@ OPTIONAL = {
     "watchdog.pr_stale_minutes",
     "watchdog.turn_minutes",
     "watchdog.machine_offline_minutes",
+    *(f"watchdog.{key}" for key in WATCHDOG_CLOSE_KEYS),
     "machines.*.network",
     "review",
     "notes",
