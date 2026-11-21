@@ -161,8 +161,8 @@ O router não escolhe máquina, não muda aprovação, não dispensa plano e nã
 ### O agente e as ferramentas de leitura
 
 A triagem usa um laço de raciocínio e consultas antes de decidir, com resposta estruturada nativa (`ProviderStrategy`) no `create_deep_agent`.
-Nenhuma chamada da triagem força a escolha de ferramenta. Isso permite raciocínio nos modelos compatíveis e consultas quando necessárias.
-O resumo e a memória continuam com `ToolStrategy`, que força a resposta por ferramenta.
+O resumo do turno e a extração de notas soltas também usam `ProviderStrategy`.
+As chamadas do router deixam a escolha de ferramenta a cargo do modelo. Isso permite raciocínio e consultas quando necessárias.
 O modelo recebe seis ferramentas próprias de leitura:
 
 - `conversation_events`: ID da conversa em análise (`conversation:<número>`), eventos ordenados e decisões anteriores. Cada evento informa tipo, autor, decisão, motivo, título e corpo.

@@ -459,14 +459,7 @@ def test_notes_readonly_and_forget_cli(router_worker, database, router_file, cap
 
 
 def test_memory_agent_three_sync_calls(monkeypatch):
-    model = ScriptedModel(
-        responses=[
-            AIMessage(
-                content='', tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': ['Nota']}, 'id': str(i)}]
-            )
-            for i in range(3)
-        ]
-    )
+    model = ScriptedModel(responses=[output({'new_notes': ['Nota']}) for _ in range(3)])
     construction = []
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda name, **kw: construction.append((name, kw)) or model)
 
@@ -480,11 +473,10 @@ def test_memory_agent_three_sync_calls(monkeypatch):
     context = {'closed_reason': 'closed', 'events': [], 'existing_notes': []}
     assert [router_agent.remember(MODEL, context).value for _ in range(3)] == [['Nota']] * 3
     assert construction == [(MODEL, {'max_retries': 0, 'timeout': 120})] * 3 and model.responses == []
-    for offered in model.offered:
-        names = {t['name'] for t in offered}
-        assert names == {'read_file', 'RepositoryMemory'}
-        assert not names & {'execute', 'task', 'delete', 'write_file', 'edit_file'}
-        schema = next(t['parameters'] for t in offered if t['name'] == 'RepositoryMemory')
+    assert [[tool['name'] for tool in tools] for tools in model.offered] == [['read_file']] * 3
+    for binding in model.bindings:
+        schema = binding['response_format']['json_schema']['schema']
+        assert schema['title'] == 'RepositoryMemory'
         assert schema['properties'] == {'new_notes': {'type': 'array', 'items': {'type': 'string'}}}
         assert schema['required'] == ['new_notes'] and schema['additionalProperties'] is False
     system = model.received[0][0].content
@@ -619,32 +611,21 @@ def test_memory_context_includes_decisions_current_notes_and_only_published_summ
 
 
 @pytest.mark.parametrize(
-    'kind,cause',
+    'content,cause',
     [
-        ('missing', 'Agente de memória terminou sem resposta estruturada.'),
-        ('invalid', 'Lista de memória contém nota não textual.'),
-        ('multiple', 'Saída estruturada da memória recusada pelo SDK:'),
+        ('null', 'Agente de memória terminou sem resposta estruturada.'),
+        ('{"new_notes": [42]}', 'Lista de memória contém nota não textual.'),
+        ('JSON inválido', 'Saída estruturada da memória recusada pelo SDK: Failed to parse structured output'),
     ],
 )
-def test_memory_sdk_invalid_output_is_processed(router_worker, database, monkeypatch, kind, cause):
+def test_memory_sdk_invalid_output_is_processed(router_worker, database, monkeypatch, content, cause):
     close(database)
-    message = (
-        AIMessage(content='sem estrutura')
-        if kind == 'missing'
-        else AIMessage(
-            content='', tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': [42]}, 'id': 'invalid'}]
-        )
-    )
-    if kind == 'multiple':
-        message = AIMessage(
-            content='',
-            tool_calls=[{'name': 'RepositoryMemory', 'args': {'new_notes': []}, 'id': str(i)} for i in range(2)],
-        )
-    model = ScriptedModel(responses=[message])
+    model = ScriptedModel(responses=[AIMessage(content=content)])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
-    for _ in range(2):
-        route(router_worker, database)
+    result = route(router_worker, database)
+    assert not route(router_worker, database)['memory_failed']
     (call,) = rows(database, 'memory_calls')
+    assert result['memory_failed'][0]['error'] == call['error']
     assert call['state'] == 'done' and call['error'].startswith(cause) and list_notes(database) == []
     assert len(model.offered) == 1
 
