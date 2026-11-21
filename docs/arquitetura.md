@@ -88,6 +88,10 @@ As camadas seguem de cima para baixo. Pacotes com o mesmo número pertencem à m
 | 8 | `router_model/` | Define prompts, ferramentas e chamadas ao modelo do router. | `__init__.py`, `_agent.py` |
 | 9 | `common/` | Fornece acesso ao banco, cópias, configuração, utilitários de texto e contagem de uso. Define a interface dos tipos de leitura em `_reading.py`. | `__init__.py`, `_backup.py`, `_config.py`, `_config_cli.py`, `_reading.py`, `_schema.py`, `_store.py`, `_text.py`, `_usage.py` |
 
+As funções `accept` e `record_failure`, em `delivery/_effects.py`, executam a transição e as reações na mesma transação.
+`dispatch/_effects.py` mantém o registro completo e `readings/_cycle.py` mantém o registro para o envio de `read_spawn`.
+As reações ficam em `plans`, `dispatch`, `readings`, `delivery` e `improvement`, conforme a operação que executam.
+
 ## Documentos por área
 
 Cada arquivo de [areas/](areas/) descreve uma área com o mesmo modelo: para que serve, como funciona hoje, configuração, falhas e limites, e onde está no código.

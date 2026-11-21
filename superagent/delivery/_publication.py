@@ -405,6 +405,16 @@ def marker(effect):
     return f"<!-- superagent-effect: {effect['id']} -->"
 
 
+def set_pr_number(db, effect, receipt):
+    db.execute("UPDATE tasks SET pr_number = ? WHERE id = ?", (receipt["number"], effect["task_id"]))
+
+
+def set_delivered_commit(db, effect, _receipt):
+    payload = json.loads(effect["payload"])
+    if "commit" in payload:
+        db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = ?", (payload["commit"], effect["task_id"]))
+
+
 def find_receipt(api, effect):
     if effect["kind"] == "issue":
         receipt = api.find_issue_receipt(marker(effect))

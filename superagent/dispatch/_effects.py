@@ -7,56 +7,24 @@ from ..common import Config, SuperagentError, connect
 from ..delivery import effects as effect_writes
 from ..delivery import publication
 from ..improvement import portrait
+from ..plans import accept_plan_approval, mark_plan_approval_uncertain
 from ..readings import read_threads
 
 
-def accept(db, effect, receipt):
-    with db:
-        changed = effect_writes.mark_accepted(
-            db,
-            effect["id"],
-            receipt if effect["kind"] in ("spawn", "read_spawn") else json.dumps(receipt),
-            datetime.now(UTC).isoformat(),
-        )
-        if changed and effect["kind"] == "tell":
-            db.execute(
-                """UPDATE plan_revisions SET approval_state = 'accepted', receipt = ?, error = NULL
-                          WHERE approval_effect_id = ?""",
-                (json.dumps(receipt), effect["id"]),
-            )
-        if changed and effect["kind"] == "spawn":
-            db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
-        if changed and effect["kind"] == "read_spawn":
-            db.execute(
-                "UPDATE read_threads SET thread_id = ?, stop_pending = (state = 'failed') WHERE effect_id = ?",
-                (receipt, effect["id"]),
-            )
-        if changed and effect["kind"] == "pr":
-            db.execute("UPDATE tasks SET pr_number = ? WHERE id = ?", (receipt["number"], effect["task_id"]))
-        if changed and effect["kind"] == "issue":
-            portrait.admit_issue(db, effect, receipt)
-        if changed and effect["kind"] in ("push", "pr"):
-            payload = json.loads(effect["payload"])
-            if "review" in payload:
-                number = receipt["number"] if effect["kind"] == "pr" else payload["pr_number"]
-                read_threads.reserve(db, effect["task_id"], "review", payload, number)
-        if changed and effect["kind"] == "comment":
-            payload = json.loads(effect["payload"])
-            if "commit" in payload:
-                db.execute(
-                    "UPDATE tasks SET last_delivered_commit = ? WHERE id = ?", (payload["commit"], effect["task_id"])
-                )
+def set_task_thread(db, effect, receipt):
+    db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
 
 
-def record_failure(db, effect, state: str, error: str):
-    with db:
-        changed = effect_writes.mark_failed(db, effect["id"], state, error, datetime.now(UTC).isoformat())
-        if changed and effect["kind"] == "tell" and state == "uncertain":
-            db.execute(
-                """UPDATE plan_revisions SET approval_state = 'uncertain', error = ?
-                          WHERE approval_effect_id = ?""",
-                (error, effect["id"]),
-            )
+EFFECT_REACTIONS = {
+    "tell": {"accepted": (accept_plan_approval,), "failed": (mark_plan_approval_uncertain,)},
+    "spawn": {"accepted": (set_task_thread,), "failed": ()},
+    "read_spawn": {"accepted": (read_threads.set_read_thread,), "failed": ()},
+    "pr": {"accepted": (publication.set_pr_number, read_threads.reserve_review), "failed": ()},
+    "issue": {"accepted": (portrait.admit_issue,), "failed": ()},
+    "push": {"accepted": (read_threads.reserve_review,), "failed": ()},
+    "comment": {"accepted": (publication.set_delivered_commit,), "failed": ()},
+    "close_issue": {"accepted": (), "failed": ()},
+}
 
 
 def reconcile(db, project: str, api, *, readings=False):
@@ -78,12 +46,12 @@ def reconcile(db, project: str, api, *, readings=False):
         try:
             receipt = find_receipt(project, effect, api)
             if receipt:
-                accept(db, effect, receipt)
+                effect_writes.accept(db, effect, receipt, EFFECT_REACTIONS)
                 continue
             error = "Nenhum recibo encontrado para o efeito."
         except SuperagentError as failure:
             error = str(failure)
-        record_failure(db, effect, "uncertain", error)
+        effect_writes.record_failure(db, effect, "uncertain", error, EFFECT_REACTIONS)
 
 
 def find_receipt(project: str, effect, api):
@@ -133,7 +101,7 @@ def retry_effect(
                 effect_writes.set_uncertain_error(db, effect_id, str(failure), datetime.now(UTC).isoformat())
             raise
         if receipt:
-            accept(db, effect, receipt)
+            effect_writes.accept(db, effect, receipt, EFFECT_REACTIONS)
         else:
             now = datetime.now(UTC).isoformat()
             with db:

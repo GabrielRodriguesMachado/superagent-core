@@ -1,3 +1,9 @@
+import json
+from datetime import UTC, datetime
+
+from ..common import SuperagentError
+
+
 def create_publication(db, effect_id, task_id, kind, now, payload, *, dedupe_key, depends_on):
     db.execute(
         """
@@ -113,6 +119,37 @@ def mark_failed(db, effect_id, state, error, updated_at):
         """,
         (state, error, updated_at, effect_id),
     ).rowcount
+
+
+def _reactions_for(effect, reactions):
+    kind = effect["kind"]
+    registered = reactions.get(kind)
+    if registered is None:
+        raise SuperagentError(f"Tipo de efeito {kind!r} sem registro de reações.")
+    return registered
+
+
+def accept(db, effect, receipt, reactions):
+    on_accept = _reactions_for(effect, reactions)["accepted"]
+    with db:
+        changed = mark_accepted(
+            db,
+            effect["id"],
+            receipt if effect["kind"] in ("spawn", "read_spawn") else json.dumps(receipt),
+            datetime.now(UTC).isoformat(),
+        )
+        if changed:
+            for react in on_accept:
+                react(db, effect, receipt)
+
+
+def record_failure(db, effect, state: str, error: str, reactions):
+    on_failure = _reactions_for(effect, reactions)["failed"]
+    with db:
+        changed = mark_failed(db, effect["id"], state, error, datetime.now(UTC).isoformat())
+        if changed:
+            for react in on_failure:
+                react(db, effect, state, error)
 
 
 def reject_pending(db, effect_id, error, updated_at):

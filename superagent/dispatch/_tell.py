@@ -1,7 +1,8 @@
 import json
 
 from ..adapters import WORKER_REQUEST_LIMIT, bb, linear
-from ._effects import accept, record_failure
+from ..delivery import effects
+from ._effects import EFFECT_REACTIONS
 from ._prompt import PLAN_RULES, shrink_cards
 
 
@@ -101,7 +102,7 @@ def send_tell(db, effect):
             or plan_turn_active(db, effect)
         )
     except bb.BBError as failure:
-        record_failure(db, effect, "pending", str(failure))
+        effects.record_failure(db, effect, "pending", str(failure), EFFECT_REACTIONS)
         return
     fetch_error = None
     if db.execute(
@@ -122,7 +123,7 @@ def send_tell(db, effect):
             mode="queue" if queued else "auto",
         )
     except bb.BBError as failure:
-        record_failure(db, effect, "uncertain", str(failure))
+        effects.record_failure(db, effect, "uncertain", str(failure), EFFECT_REACTIONS)
     else:
-        accept(db, effect, receipt)
+        effects.accept(db, effect, receipt, EFFECT_REACTIONS)
     return fetch_error
