@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from ..adapters import RateLimited, bb, issue_state
-from ..common import SuperagentError, bounded_text
+from ..common import SuperagentError, bounded_text, redact
 from ._effects import create_publication
 from ._worker_summary import FINAL_TEXT_LIMIT
 
@@ -445,6 +445,28 @@ def find_receipt(api, effect):
     return api.pr_receipt(payload)
 
 
+def _comment_body(db, api, effect, payload):
+    body = payload.get("body")
+    if body is None:
+        pr = db.execute("SELECT pr_number FROM tasks WHERE id = ?", (effect["task_id"],)).fetchone()[0]
+        label = f"Entrega da revisão {payload['revision']}" if payload["revision"] is not None else "Entrega"
+        body = f"{label}: https://github.com/{api.config.repository}/pull/{pr}\n\nCommit: {payload['commit']}"
+    if api.config.policy != "router":
+        return body
+    result = db.execute(
+        "SELECT summary, final_text FROM worker_summaries WHERE effect_id = ?",
+        (payload.get("summary_effect_id", effect["id"]),),
+    ).fetchone()
+    if result is None:
+        return body
+    if result["summary"]:
+        return body + "\n\n" + result["summary"] if "commit" in payload else result["summary"]
+    final_text = result["final_text"]
+    if "commit" not in payload and final_text and final_text.strip():
+        return f"{body}\n\nO resumo automático não foi gerado. Resposta final do worker:\n\n{redact(final_text)}"
+    return body
+
+
 def send(db, api, effect):
     payload = json.loads(effect["payload"])
     if effect["kind"] == "issue":
@@ -490,18 +512,7 @@ def send(db, api, effect):
             },
         )
         return api.receipt(item, "number")
-    body = payload.get("body")
-    if body is None:
-        pr = db.execute("SELECT pr_number FROM tasks WHERE id = ?", (effect["task_id"],)).fetchone()[0]
-        label = f"Entrega da revisão {payload['revision']}" if payload["revision"] is not None else "Entrega"
-        body = f"{label}: https://github.com/{api.config.repository}/pull/{pr}\n\nCommit: {payload['commit']}"
-    if api.config.policy == "router":
-        summary = db.execute(
-            "SELECT summary FROM worker_summaries WHERE effect_id = ?",
-            (payload.get("summary_effect_id", effect["id"]),),
-        ).fetchone()
-        if summary is not None and summary["summary"]:
-            body = body + "\n\n" + summary["summary"] if "commit" in payload else summary["summary"]
+    body = _comment_body(db, api, effect, payload)
     if 'conversation_url' in payload:
         with db:
             db.execute(

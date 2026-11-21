@@ -144,13 +144,19 @@ O valor de `ANTHROPIC_API_KEY`, se aparecer nesses textos, é removido antes da 
 O `dispatch` prepara os efeitos e envia push e PR sem esperar o resumo.
 No próximo `route`, após a triagem, o núcleo chama o modelo configurado em `[router]`, `anthropic:claude-haiku-5-5` no exemplo.
 O comentário aguarda esse passo e depois sai pelo `dispatch`.
-Com commit novo, ele contém link do PR, commit e resumo. Sem commit novo, contém somente o resumo.
+Quando há resumo, o comentário com commit novo contém link do PR, commit e resumo. Sem commit novo, contém somente o resumo.
 Isso inclui o primeiro turno sem alteração e respostas posteriores sem commit, mesmo quando a tarefa já tem uma entrega.
 O commit representa o HEAD disponível na avaliação; o log não fornece um commit histórico para cada turno.
 
 Sem resposta final, não há chamada ao modelo. Se faltar limite no ciclo ou no dia, também não há chamada.
 Nesses casos, o comentário sai sem resumo e não aguarda o próximo dia.
-Falhas de execução e saídas inválidas também liberam o comentário com o texto anterior: entrega ou aviso de ausência de alteração.
+Falhas de execução e saídas inválidas também liberam o comentário sem resumo.
+Sem resumo, o comentário com commit contém o link do PR e o commit.
+Sem resumo nem commit, o comentário começa com a frase que informa que a execução terminou sem alteração.
+Se houver resposta final com conteúdo, o núcleo acrescenta o aviso `O resumo automático não foi gerado. Resposta final do worker:`.
+Em seguida, acrescenta a resposta guardada após remover credenciais com `redact`.
+O núcleo separa a frase, o aviso e a resposta com linhas em branco. A regra vale para todos os destinos no GitHub e na página.
+Se a resposta for nula, vazia ou contiver apenas espaços em branco, o comentário contém somente a frase sobre a execução.
 O resultado de `route` inclui `summaries_written` e `summaries_failed`, com tarefa, turno e causa; falhas resultam em código 1.
 Falhas de execução identificam a classe da exceção, sem mensagem interna. Saídas inválidas identificam a situação encontrada.
 Recusas estruturadas do SDK incluem os primeiros 300 caracteres da mensagem de validação, originada na saída do modelo.
@@ -158,7 +164,7 @@ O núcleo remove credenciais antes de gravar ou devolver esse diagnóstico.
 Não existe nova tentativa de resumo para o mesmo turno.
 
 Antes da chamada, o núcleo grava `running`, modelo e instante UTC. Depois, grava `done`, resumo ou erro.
-Se o processo parar durante a chamada, o próximo `route` registra a interrupção e libera o texto anterior, sem chamar novamente.
+Se o processo parar durante a chamada, o próximo `route` registra a interrupção e libera o comentário sem resumo.
 A trava existente de `route` serializa essas decisões. Nenhuma chamada ao modelo mantém uma transação SQLite aberta.
 Cada chamada iniciada de resumo consome os limites compartilhados de ciclo e dia, inclusive se falhar.
 A política de contagem de falhas da triagem permanece igual.
@@ -204,7 +210,7 @@ Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `
 
 - Se a publicação ficar `uncertain`, o núcleo confere o recibo, sem repetição automática.
 - O núcleo nunca faz o merge do PR.
-- Não existe nova tentativa de resumo para o mesmo turno: sem resumo, o comentário sai com o texto de entrega ou com o aviso de ausência de alteração.
+- O comentário pode sair sem resumo. O núcleo faz no máximo uma tentativa de resumo por turno.
 
 ## Onde está no código
 
