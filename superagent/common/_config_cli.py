@@ -43,6 +43,7 @@ SCALAR_TYPES = {
     "watchdog.stale_minutes": int,
     "watchdog.pr_stale_minutes": int,
     "watchdog.turn_minutes": int,
+    "watchdog.machine_offline_minutes": int,
     "machines.*.permission_mode": str,
     "machines.*.network": bool,
 }
@@ -56,6 +57,7 @@ OPTIONAL = {
     *(f"portrait.{key}" for key in PORTRAIT_SIGNAL_LIMITS),
     "watchdog.pr_stale_minutes",
     "watchdog.turn_minutes",
+    "watchdog.machine_offline_minutes",
     "machines.*.network",
     "review",
     "notes",

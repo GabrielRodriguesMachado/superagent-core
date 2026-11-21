@@ -10,6 +10,7 @@ ci_fix_attempts = 3
 [watchdog]
 stale_minutes = 30
 # turn_minutes = 60
+# machine_offline_minutes = 30
 
 [bb]
 project = "proj_3kn2zgan5c"

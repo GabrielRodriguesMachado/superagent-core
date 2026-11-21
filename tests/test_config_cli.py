@@ -7,6 +7,7 @@ import pytest
 
 import superagent.common._config_cli as config_cli
 from superagent.cli import main
+from superagent.common._config import Config
 
 
 def test_show_and_check(config_file, capsys):
@@ -83,6 +84,21 @@ def test_set_keeps_five_newest_backups(config_file, monkeypatch):
         *(f"config.toml.202601{day:02d}T000000.000000Z.bak" for day in range(3, 8)),
     }
     assert neighbor.read_text() == "arquivo vizinho"
+
+
+def test_set_and_remove_machine_offline_minutes(config_file, capsys):
+    key = 'watchdog.machine_offline_minutes'
+    args = ['config', 'set', '--config', str(config_file), key]
+    original = tomllib.loads(config_file.read_text())
+    assert main([*args, '0']) == 1
+    assert tomllib.loads(config_file.read_text()) == original
+    assert main([*args, '15']) == 0
+    assert Config.load(config_file).machine_offline_minutes == 15
+    assert main([*args, 'null']) == 1
+    assert main(['config', 'unset', '--config', str(config_file), key]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {'antes': 15, 'depois': None}
+    assert tomllib.loads(config_file.read_text()) == original
+    assert Config.load(config_file).machine_offline_minutes is None
 
 
 def test_set_creates_review_section(config_file, capsys):

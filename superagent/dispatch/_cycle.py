@@ -13,7 +13,7 @@ from ..improvement import investigation, portrait
 from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
-from ..watchdog import watchdog
+from ..watchdog import machine_offline, watchdog
 from ._effects import EFFECT_REACTIONS, reconcile, reject_closed_pending
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
@@ -300,6 +300,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         cycle = _DispatchCycle(db, config, api, clock)
         created = _prepare_dispatch(cycle)
+        machine_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)
         readings = _dispatch_readings(cycle)
         return _dispatch_summary(cycle, created, readings)
