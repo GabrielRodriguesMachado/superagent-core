@@ -441,6 +441,214 @@ def closure_effects(database):
     return [row for row in rows(database, 'effects') if (row['dedupe_key'] or '').startswith('watchdog:close:')]
 
 
+@pytest.mark.parametrize('enabled', [True, False])
+def test_closes_inactive_github_pr_and_issue(pr_task, database, fake_github, run_cycle, advance, monkeypatch, enabled):
+    original_issue = issue()
+    fake_github.issues[pr_task.repository] = [original_issue]
+    if not enabled:
+        advance(70)
+        dispatch(pr_task, database)
+        assert not closure_effects(database)
+        assert len(warnings(database)) == 1
+        assert fake_github.prs[0].get('state', 'open') == original_issue['state'] == 'open'
+        return
+
+    config = replace(pr_task, close_stale_pr_minutes=60, close_notice_minutes=20)
+    advance(39.999)
+    dispatch(config, database)
+    assert not closure_effects(database)
+
+    ready = dispatch_cycle._publication_ready
+    blocked = ':notice:destination:12'
+
+    def ready_except_blocked(cycle, effect):
+        return not (blocked and (effect['dedupe_key'] or '').endswith(blocked)) and ready(cycle, effect)
+
+    monkeypatch.setattr(dispatch_cycle, '_publication_ready', ready_except_blocked)
+    advance(40)
+    dispatch(config, database)
+    origin_notice, pr_notice = closure_effects(database)
+    assert (origin_notice['state'], pr_notice['state']) == ('accepted', 'pending')
+
+    blocked = None
+    advance(45)
+    dispatch(config, database)
+    origin_notice, pr_notice = closure_effects(database)
+    notices = fake_github.comments[-2:]
+    for notice, effect, number, time in zip(
+        notices, (origin_notice, pr_notice), (7, 12), ('01:00', '01:05'), strict=True
+    ):
+        assert notice['issue_url'].endswith(f'/{number}')
+        assert notice['body'] == (
+            'A tarefa do PR #12 está sem atividade desde 02/01/2026 às 00:00 UTC. '
+            f'Sem atividade, o Superagent fecha o PR #12 e encerra a tarefa em 02/01/2026 às {time} UTC.\n\n'
+            f"Comente, revise ou faça o merge do PR para manter a tarefa.\n\n<!-- superagent-effect: {effect['id']} -->"
+        )
+    run_cycle(
+        comments=[
+            comment(**notice, created_at=at(minute).isoformat())
+            for notice, minute in zip(notices, (40, 45), strict=True)
+        ],
+        now=at(46),
+        selected_config=config,
+    )
+    advance(64.999)
+    dispatch(config, database)
+    assert closure_effects(database) == [origin_notice, pr_notice]
+
+    blocked = ':final:destination:12'
+    advance(65)
+    dispatch(config, database)
+    _, _, origin_final, pr_final, close_pr, close_issue = closure_effects(database)
+    assert origin_final['state'] == 'accepted' and pr_final['state'] == 'pending'
+    assert not any(call['method'] == 'PATCH' for call in fake_github.calls)
+
+    blocked = ':pr'
+    advance(66)
+    dispatch(config, database)
+    for effect, number, publication in zip((origin_final, pr_final), (7, 12), fake_github.comments[-2:], strict=True):
+        assert publication['issue_url'].endswith(f'/{number}')
+        assert publication['body'] == (
+            'Tarefa encerrada por falta de atividade no PR #12 desde 02/01/2026 às 00:00 UTC. '
+            f"Para retomar, reabra o PR ou abra uma issue nova.\n\n<!-- superagent-effect: {effect['id']} -->"
+        )
+
+    blocked = None
+    config = replace(config, close_stale_pr_minutes=None, pr_stale_minutes=None)
+    fake_github.crash_after = '/issues/12'
+    before = len(fake_github.calls)
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    fake_github.crash_after = None
+    assert [(call['method'], call['suffix']) for call in fake_github.calls[before:]] == [('PATCH', '/issues/12')]
+    assert fake_github.prs[0]['state'] == 'closed' and original_issue['state'] == 'open'
+    assert rows(database, 'tasks')[0]['closed_at'] is None
+
+    advance(67)
+    run_cycle(now=at(67), selected_config=config)
+    assert rows(database, 'tasks')[0]['closed_reason'] == 'closed'
+    fake_github.failures['GET', '/issues/12'] = httpx.Response(503)
+    dispatch(config, database)
+    assert [effect['state'] for effect in closure_effects(database)[-2:]] == ['uncertain', 'pending']
+    assert original_issue['state'] == 'open'
+    del fake_github.failures['GET', '/issues/12']
+    dispatch(config, database)
+    dispatch(config, database)
+
+    assert original_issue['state'] == 'closed'
+    assert all(effect['state'] == 'accepted' and effect['receipt'] for effect in closure_effects(database))
+    pr_patch, issue_patch = [call for call in fake_github.calls if call['method'] == 'PATCH']
+    assert pr_patch['suffix'] == '/issues/12' and issue_patch['suffix'] == '/issues/7'
+    assert pr_patch['states'][origin_final['id']] == pr_patch['states'][pr_final['id']] == 'accepted'
+    assert issue_patch['states'][close_pr['id']] == 'accepted'
+    assert close_issue['depends_on'] == close_pr['id']
+    assert len(fake_github.comments) == 6
+
+
+def test_activity_cancels_inactive_pr_closure_and_restarts_deadline(pr_task, database, fake_github, run_cycle, advance):
+    config = replace(pr_task, close_stale_pr_minutes=60, close_notice_minutes=20)
+    fake_github.issues[config.repository] = [issue()]
+    advance(40)
+    dispatch(config, database)
+    notices = closure_effects(database)
+    assert [notice['state'] for notice in notices] == ['accepted', 'accepted']
+
+    advance(60)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+    dispatch(config, database)
+    queued = closure_effects(database)[2:]
+    assert [effect['state'] for effect in queued] == ['pending'] * 4
+
+    advance(61)
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = NULL')
+    run_cycle(
+        comments=[
+            comment(
+                id=999,
+                user={'login': 'observer'},
+                issue_url='https://api.github.com/repos/owner/project/issues/12',
+                body='Atividade nova',
+                created_at=at(61).isoformat(),
+            )
+        ],
+        now=at(61),
+        selected_config=config,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+    dispatch(config, database)
+    assert closure_effects(database)[:2] == notices
+    for before, after in zip(queued, closure_effects(database)[2:], strict=True):
+        assert after['id'] == before['id'] and after['state'] == 'rejected'
+        assert after['error'] == 'Encerramento cancelado: a ocorrência foi encerrada.'
+    first, second = rows(database, 'watchdog_occurrences')
+    assert first['closed_at'] == second['first_seen_at'] == at(61).isoformat()
+    assert second['closed_at'] is None
+    assert rows(database, 'tasks')[0]['closed_at'] is None
+
+    advance(100.999)
+    dispatch(config, database)
+    assert len(closure_effects(database)) == 6
+    advance(101)
+    dispatch(config, database)
+    assert [row['state'] for row in closure_effects(database)[6:]] == ['accepted', 'accepted']
+    assert 'desde 02/01/2026 às 01:01 UTC.' in fake_github.comments[-1]['body']
+    assert '02/01/2026 às 02:01 UTC.' in fake_github.comments[-1]['body']
+    assert not any(call['method'] == 'PATCH' for call in fake_github.calls)
+
+
+def test_inactive_pr_closure_skips_adopted_pr(config, database, fake_github, run_cycle, existing_pr, advance):
+    config = replace(config, approval='at_pr', pr_stale_minutes=20, close_stale_pr_minutes=60, close_notice_minutes=20)
+    existing_pr(7)
+    run_cycle(comments=[comment(body='@robot atualize a tradução')], selected_config=config)
+    dispatch(config, database)
+    advance(70)
+    dispatch(config, database)
+
+    (task,) = rows(database, 'tasks')
+    assert task['pr_number'] == 7 and task['closed_at'] is None
+    assert not any(effect['kind'] == 'pr' for effect in rows(database, 'effects'))
+    (occurrence,) = rows(database, 'watchdog_occurrences')
+    assert occurrence['reason'] == 'stale_pr' and occurrence['closed_at'] is None
+    assert len(warnings(database)) == 1 and not closure_effects(database)
+    assert not any(call['method'] == 'PATCH' for call in fake_github.calls)
+
+
+def test_closes_inactive_page_pr(config, database, fake_bb, fake_github, run_cycle, advance):
+    config = replace(config, approval='at_pr', pr_stale_minutes=20, close_stale_pr_minutes=60, close_notice_minutes=20)
+    page_event(database, created_at=at().isoformat())
+    dispatch(config, database)
+    completed(fake_bb)
+    dispatch(config, database)
+
+    advance(40)
+    dispatch(config, database)
+    local_notice, pr_notice = closure_effects(database)
+    assert local_notice['state'] == pr_notice['state'] == 'accepted'
+    local = rows(database, 'page_comments')[-1]
+    remote = fake_github.comments[-1]
+    assert local['effect_id'] == local_notice['id'] and remote['issue_url'].endswith('/12')
+    assert remote['body'].split('\n\n<!--')[0] == local['body']
+    assert 'encerra a tarefa em 02/01/2026 às 01:00 UTC.' in local['body']
+
+    advance(60)
+    dispatch(config, database)
+    local_final, pr_final, close_pr = closure_effects(database)[2:]
+    local = rows(database, 'page_comments')[-1]
+    remote = fake_github.comments[-1]
+    assert local['effect_id'] == local_final['id'] and remote['issue_url'].endswith('/12')
+    assert remote['body'].split('\n\n<!--')[0] == local['body']
+    assert local['body'].startswith('Tarefa encerrada por falta de atividade no PR #12')
+    assert close_pr['state'] == local_final['state'] == pr_final['state'] == 'accepted'
+    (patch,) = [call for call in fake_github.calls if call['method'] == 'PATCH']
+    assert patch['suffix'] == '/issues/12'
+    assert rows(database, 'tasks')[0]['closed_at'] is None
+    run_cycle(now=at(61), selected_config=config)
+    assert rows(database, 'tasks')[0]['closed_reason'] == 'closed'
+
+
 @pytest.mark.parametrize('new_minutes, closes_at', [(60, 60), (55, 60), (75, 75), (None, 60)])
 def test_closes_github_issue_after_notice(
     github_waiting_for_reply, database, fake_github, run_cycle, advance, new_minutes, closes_at

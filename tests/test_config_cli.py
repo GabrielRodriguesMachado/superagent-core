@@ -129,6 +129,30 @@ def test_set_and_remove_inactivity_settings(config_file):
     assert settings.close_notice_minutes == 1440
 
 
+def test_set_and_remove_stale_pr_closure(config_file):
+    args = ['--config', str(config_file)]
+    close = 'watchdog.close_stale_pr_minutes'
+    stale = 'watchdog.pr_stale_minutes'
+    notice = 'watchdog.close_notice_minutes'
+    original = config_file.read_bytes()
+
+    assert Config.load(config_file).close_stale_pr_minutes is None
+    assert main(['config', 'set', *args, close, '1800']) == 1
+    for value in ('0', '-1', 'true', '1.5', 'texto'):
+        assert main(['config', 'set', *args, stale, '600', close, value]) == 1
+    for lead in ('1800', '1801'):
+        assert main(['config', 'set', *args, stale, '600', close, '1800', notice, lead]) == 1
+    assert config_file.read_bytes() == original
+
+    assert main(['config', 'set', *args, stale, '600', close, '1800']) == 0
+    assert Config.load(config_file).close_stale_pr_minutes == 1800
+    assert main(['config', 'unset', *args, stale]) == 1
+    assert main(['config', 'unset', *args, close]) == 0
+    assert Config.load(config_file).close_stale_pr_minutes is None
+    assert Config.load(config_file).pr_stale_minutes == 600
+    assert 'close_stale_pr_minutes' not in tomllib.loads(config_file.read_text())['watchdog']
+
+
 def test_set_creates_review_section(config_file, capsys):
     original = config_file.read_bytes()
     expected = tomllib.loads(original.decode())
