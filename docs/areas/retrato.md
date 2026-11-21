@@ -160,7 +160,7 @@ Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo
 
 `InvestigationReading` fica em `superagent/improvement/_candidate_readings.py`. A classe prepara o pedido e compartilha com o retrato a validação do resultado e a gravação de candidatos.
 
-Com `[portrait]`, cada `dispatch` consulta cinco sinais no banco do repositório selecionado.
+Com `[portrait]`, cada `dispatch` consulta os sinais no banco do repositório selecionado.
 Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `config set --config ARQUIVO portrait.<chave> VALOR` para alterá-los.
 
 | Sinal | Chave | Condição com o valor padrão |
@@ -170,6 +170,15 @@ Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `conf
 | `read:<tipo>` | `read_failure_threads` | As 2 últimas leituras do tipo falharam. |
 | `watchdog:<motivo>` | `watchdog_warnings` | O vigia publicou 3 avisos com o motivo em 24 horas. |
 | `ci:<nome do check>` | `ci_failed_tasks` | O check falhou em 3 tarefas distintas em 7 dias. O evento `ci_failure` informa o nome em `name`. |
+| `summary` | `summary_failures` | As 3 últimas tentativas de resumo do turno terminaram com erro. |
+| `triage` | `triage_failures` | As 3 últimas tentativas de triagem falharam. |
+| `pending:<tipo>` | `pending_minutes` | Um efeito do tipo, de tarefa aberta ou sem tarefa, está em `pending` há mais de 30 minutos. |
+
+O sinal `summary` conta apenas linhas com tentativa registrada. O sinal `triage` reúne falhas de execução e decisões, em ordem de tentativa. Decisões `invalid` contam como falha. Se houver menos tentativas que o limiar, o sinal fica inativo.
+
+O sinal `pending:<tipo>` inclui todos os tipos, inclusive `read_spawn`, e também inclui efeitos do vigia e da própria investigação.
+A espera começa na criação do efeito ou na última nova tentativa solicitada por `retry`.
+Atualizar o erro de um efeito que aguarda uma máquina preserva o início da espera.
 
 O núcleo permite uma investigação pendente ou em andamento entre os repositórios configurados na instalação.
 Para o mesmo sinal e repositório, o núcleo espera `investigation_interval_hours` horas desde a última reserva. O padrão é 24 horas.
