@@ -35,7 +35,7 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 | Texto | `review.provider`, `review.model`, `review.reasoning_level`, `notes.provider`, `notes.model`, `notes.reasoning_level` |
 | Texto | `portrait.provider`, `portrait.model`, `portrait.reasoning_level` |
 | Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `watchdog.turn_minutes`, `watchdog.machine_offline_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
-| Inteiro | `watchdog.close_awaiting_reply_minutes`, `watchdog.close_pending_plan_minutes`, `watchdog.close_notice_minutes` |
+| Inteiro | `watchdog.close_awaiting_reply_minutes`, `watchdog.close_pending_plan_minutes`, `watchdog.close_stale_pr_minutes`, `watchdog.close_notice_minutes` |
 | Inteiro | `portrait.loop_failure_cycles`, `portrait.uncertain_minutes`, `portrait.read_failure_threads`, `portrait.watchdog_warnings`, `portrait.ci_failed_tasks` |
 | Inteiro | `portrait.summary_failures`, `portrait.triage_failures`, `portrait.pending_minutes` |
 | Inteiro | `portrait.investigation_interval_hours` |
@@ -55,9 +55,10 @@ A chave liga o [aviso de máquina dos workers desconectada](areas/vigia.md#máqu
 Use `config unset watchdog.machine_offline_minutes` para desligar a verificação.
 
 `watchdog.close_awaiting_reply_minutes` e `watchdog.close_pending_plan_minutes` ativam o [encerramento por falta de resposta](areas/vigia.md#encerramento-por-falta-de-resposta) para os respectivos motivos.
+`watchdog.close_stale_pr_minutes` ativa o [encerramento por inatividade no PR](areas/vigia.md#encerramento-por-inatividade-no-pr) e exige `watchdog.pr_stale_minutes`.
 Cada prazo é opcional. Use `config unset` para desativar o encerramento pelo motivo correspondente.
 `watchdog.close_notice_minutes` é opcional e define a antecedência do aviso, com padrão de 1440 minutos.
-As três chaves aceitam inteiros maiores que zero. A antecedência efetiva deve ser menor que cada prazo de encerramento configurado.
+As quatro chaves aceitam inteiros maiores que zero. A antecedência efetiva deve ser menor que cada prazo de encerramento configurado.
 
 Use `config authors` para os autores e `config repositories` para os repositórios adicionais.
 O CLI recusa mudanças em `agent_login` e `repository`. Cada operação deve produzir um TOML válido, inclusive nas tabelas com chaves obrigatórias.

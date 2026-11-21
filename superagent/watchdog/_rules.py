@@ -173,47 +173,52 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
     observe_awaiting_reply(db, task_id, now)
     details, since = None, now
     if pr_stale_minutes is not None and task["pr_number"] is not None and task["closed_at"] is None:
-        events = db.execute(
-            """
-            SELECT rowid AS position, created_at AS at FROM triggers
-            WHERE (conversation_url = ? OR task_id = ?) AND NOT EXISTS (
-                SELECT 1 FROM watchdog_occurrences JOIN effects ON effects.id = watchdog_occurrences.effect_id
-                WHERE triggers.reason = 'self'
-                AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
-                    = '<!-- superagent-effect: ' || effects.id || ' -->'
-                UNION ALL
-                SELECT 1 FROM effects WHERE effects.task_id = ? AND effects.dedupe_key GLOB 'watchdog:close:*'
-                AND triggers.reason = 'self'
-                AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
-                    = '<!-- superagent-effect: ' || effects.id || ' -->'
-            )
-        """,
-            (task["conversation_url"], task_id, task_id),
-        ).fetchall()
-        effects = db.execute(
-            """
-            SELECT rowid AS position, updated_at AS at FROM effects WHERE task_id = ?
-            AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'read:%')
-            AND (dedupe_key IS NULL OR dedupe_key NOT GLOB 'watchdog:close:*')
-            AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
-        """,
-            (task_id,),
-        ).fetchall()
-        since = max(
-            datetime.fromisoformat(row["at"])
-            for row in [
-                {"at": task["created_at"]},
-                *events,
-                *effects,
-            ]
-        )
-        details = {
-            "pr_number": task["pr_number"],
-            "last_activity_at": since.isoformat(),
-            "event": max((row["position"] for row in events), default=0),
-            "effect": max((row["position"] for row in effects), default=0),
-        }
+        details, since = stale_pr_activity(db, task_id, task)
     observe_reminder(db, task_id, "stale_pr", details, since, now)
+
+
+def stale_pr_activity(db, task_id, task):
+    events = db.execute(
+        """
+        SELECT rowid AS position, created_at AS at FROM triggers
+        WHERE (conversation_url = ? OR task_id = ?) AND NOT EXISTS (
+            SELECT 1 FROM watchdog_occurrences JOIN effects ON effects.id = watchdog_occurrences.effect_id
+            WHERE triggers.reason = 'self'
+            AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
+                = '<!-- superagent-effect: ' || effects.id || ' -->'
+            UNION ALL
+            SELECT 1 FROM effects WHERE effects.task_id = ? AND effects.dedupe_key GLOB 'watchdog:close:*'
+            AND triggers.reason = 'self'
+            AND substr(triggers.body, -length('<!-- superagent-effect: ' || effects.id || ' -->'))
+                = '<!-- superagent-effect: ' || effects.id || ' -->'
+        )
+    """,
+        (task["conversation_url"], task_id, task_id),
+    ).fetchall()
+    effects = db.execute(
+        """
+        SELECT rowid AS position, updated_at AS at FROM effects WHERE task_id = ?
+        AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'read:%')
+        AND (dedupe_key IS NULL OR dedupe_key NOT GLOB 'watchdog:close:*')
+        AND NOT EXISTS (SELECT 1 FROM watchdog_occurrences WHERE effect_id = effects.id)
+    """,
+        (task_id,),
+    ).fetchall()
+    since = max(
+        datetime.fromisoformat(row["at"])
+        for row in [
+            {"at": task["created_at"]},
+            *events,
+            *effects,
+        ]
+    )
+    details = {
+        "pr_number": task["pr_number"],
+        "last_activity_at": since.isoformat(),
+        "event": max((row["position"] for row in events), default=0),
+        "effect": max((row["position"] for row in effects), default=0),
+    }
+    return details, since
 
 
 def observe_awaiting_reply(db, task_id, now):

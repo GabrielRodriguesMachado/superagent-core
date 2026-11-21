@@ -130,6 +130,24 @@ Após o recibo do comentário final, o despacho conclui o fechamento mesmo se o 
 Os demais motivos de cancelamento continuam valendo até o fechamento.
 Nos dois canais, o `sync` cuida da parada, limpeza e arquivamento da thread encerrada.
 
+### Encerramento por inatividade no PR
+
+Se `close_stale_pr_minutes` estiver definido, o despacho pode encerrar tarefas abertas com PR criado pelo núcleo e ocorrência `stale_pr` aberta.
+O prazo começa em `first_seen_at`, na última atividade registrada. A chave exige `pr_stale_minutes`, que também define o prazo do lembrete.
+
+O despacho publica um aviso por ocorrência no PR e na issue de origem ou no fio da página.
+Cada aviso anuncia a data mais tardia entre o prazo e o envio acrescido de `close_notice_minutes`.
+Após os dois recibos e o último prazo anunciado ou vigente, o despacho publica o comentário final nos dois destinos.
+Se houver comentário, revisão ou commit entregue, o vigia cancela o encerramento pendente e a próxima ocorrência tem prazo próprio.
+Se a ingestão registrar merge ou fechamento antes de o núcleo enviar o fechamento do PR, o despacho rejeita o que estiver pendente.
+
+Se o prazo for removido enquanto houver aviso ou comentário final na fila, o despacho rejeita os envios pendentes.
+Se os comentários finais já puderem ter sido publicados, o despacho aguarda a reconciliação dos recibos.
+Com os dois recibos, o despacho fecha o PR mesmo se o prazo mudar ou for removido.
+A ingestão registra o encerramento da tarefa pelo PR. No canal `github`, o despacho também fecha a issue de origem após o recibo do PR.
+No canal `page`, o fechamento do PR completa a sequência.
+Se o fechamento do PR ficar incerto, o despacho usa a reconciliação de efeitos.
+
 ### Turno longo
 
 Com `watchdog.turn_minutes` configurado na política `router`, o vigia acompanha o envio aceito mais antigo que ainda aguarda resposta.
@@ -197,6 +215,7 @@ stale_minutes = 30
 # Opcionais. Cada prazo ativa o encerramento pelo motivo correspondente.
 # close_awaiting_reply_minutes = 10080
 # close_pending_plan_minutes = 10080
+# close_stale_pr_minutes = 10080
 # Antecedência opcional. O padrão é 1440 minutos.
 # close_notice_minutes = 1440
 ```
