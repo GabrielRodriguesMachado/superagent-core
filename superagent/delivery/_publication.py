@@ -109,13 +109,13 @@ def enqueue_comments(db, task_id, key, payload, numbers, depends_on=None, *, sha
     return first
 
 
-def plan_comment(db, plan, *, request_effect_id=None, changed_before_approval=False):
+def plan_comment(db, plan, *, request_effect_ids=(None,), changed_before_approval=False):
     warning = (
         "Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.\n"
         if changed_before_approval
         else ""
     )
-    for index, number in enumerate(comment_numbers(db, plan["task_id"], request_effect_id)):
+    for index, number in enumerate(comment_numbers(db, plan["task_id"], request_effect_ids[0])):
         footer = (
             "A execução aguarda aprovação. Um autor permitido aprova pelo botão Aprovar, na página do time. "
             "Qualquer mensagem no fio é tratada como pedido de revisão do plano."
@@ -129,7 +129,11 @@ def plan_comment(db, plan, *, request_effect_id=None, changed_before_approval=Fa
             plan["task_id"],
             "comment",
             f"plan:{plan['revision']}" + (f":destination:{number}" if index else ""),
-            {"number": number, "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}{footer}"},
+            {
+                "number": number,
+                "body": f"Plano — revisão {plan['revision']}\n\n{plan['plan']}\n\n{warning}{footer}",
+                "request_effect_ids": request_effect_ids,
+            },
         )
 
 

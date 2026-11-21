@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 58
+SCHEMA_VERSION = 59
 
 
 SCHEMA_V1 = """
@@ -1473,5 +1473,29 @@ ALTER TABLE watchdog_occurrences_v58 RENAME TO watchdog_occurrences;
 CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
     WHERE closed_at IS NULL AND reason != 'uncertain_effect';
 PRAGMA user_version = 58;
+COMMIT;
+"""
+
+
+MIGRATION_V59 = """
+BEGIN IMMEDIATE;
+CREATE TABLE watchdog_occurrences_v59 (
+    id INTEGER PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    reason TEXT NOT NULL CHECK (reason IN (
+        'thread_error', 'pending_command', 'uncertain_effect',
+        'pending_plan', 'stale_pr', 'pr_head_diverged', 'awaiting_reply', 'long_turn'
+    )),
+    first_seen_at TEXT NOT NULL,
+    closed_at TEXT,
+    details TEXT NOT NULL,
+    effect_id TEXT REFERENCES effects(id)
+);
+INSERT INTO watchdog_occurrences_v59 SELECT * FROM watchdog_occurrences;
+DROP TABLE watchdog_occurrences;
+ALTER TABLE watchdog_occurrences_v59 RENAME TO watchdog_occurrences;
+CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
+    WHERE closed_at IS NULL AND reason != 'uncertain_effect';
+PRAGMA user_version = 59;
 COMMIT;
 """

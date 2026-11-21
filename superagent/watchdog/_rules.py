@@ -66,6 +66,11 @@ def observe_pr_head(db, task, pr, updated_head, now):
 def warning(occurrence, thread_id, *, channel="github"):
     details = json.loads(occurrence["details"])
     since = datetime.fromisoformat(occurrence["first_seen_at"]).astimezone(UTC).strftime("%d/%m/%Y às %H:%M UTC")
+    if occurrence["reason"] == "long_turn":
+        return (
+            f"O turno do worker está em andamento desde {since}, há mais de {details['turn_minutes']} minutos.\n\n"
+            f"Confira a thread {thread_id} no BB. Se o worker estiver travado, envie uma mensagem à thread ou pare o turno."
+        )
     if occurrence["reason"] == "pr_head_diverged":
         cause = (
             "Atualização do GitHub à espera de adoção."
@@ -285,6 +290,95 @@ def observe_uncertain(db, task_id, now):
         )
 
 
+def _open_tasks(db, repository):
+    return db.execute(
+        """SELECT tasks.id, tasks.thread_id, conversations.number, conversations.channel FROM tasks
+                          JOIN conversations ON conversation_url = url
+                          WHERE closed_at IS NULL AND lower(repository) = ?""",
+        (repository.casefold(),),
+    ).fetchall()
+
+
+def _enqueue_warning(db, task, occurrence, key):
+    effect_id = enqueue(
+        db,
+        task["id"],
+        "comment",
+        key,
+        {
+            "number": task["number"],
+            "body": warning(occurrence, task["thread_id"], channel=task["channel"]),
+        },
+    )
+    db.execute("UPDATE watchdog_occurrences SET effect_id = ? WHERE id = ?", (effect_id, occurrence["id"]))
+
+
+def _oldest_unanswered_send(db, task_id):
+    return db.execute(
+        """
+        SELECT send.id, send.updated_at FROM effects AS send
+        WHERE send.task_id = ? AND send.kind IN ('spawn', 'tell') AND send.state = 'accepted'
+        AND (send.kind != 'spawn' OR NOT EXISTS (
+            SELECT 1 FROM effects AS recovery WHERE recovery.task_id = send.task_id
+            AND recovery.kind = 'tell' AND recovery.state = 'accepted' AND recovery.dedupe_key GLOB 'recover:*'
+        ))
+        AND NOT EXISTS (
+            SELECT 1 FROM watchdog_occurrences AS blocker WHERE blocker.task_id = send.task_id
+            AND blocker.reason IN ('thread_error', 'pending_command') AND blocker.closed_at IS NULL
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM effects AS response WHERE response.task_id = send.task_id AND response.kind = 'comment'
+            AND (response.dedupe_key GLOB 'turn:*' OR response.dedupe_key GLOB 'plan:*')
+            AND (
+                send.id IN (SELECT value FROM json_each(response.payload, '$.request_effect_ids'))
+                OR (json_type(response.payload, '$.request_effect_ids') IS NULL AND CASE
+                    WHEN response.dedupe_key GLOB 'plan:*' THEN send.updated_at < response.created_at
+                    ELSE send.id = json_extract(response.payload, '$.request_effect_id')
+                END)
+            )
+        )
+        ORDER BY send.updated_at, send.rowid LIMIT 1
+        """,
+        (task_id,),
+    ).fetchone()
+
+
+def _observe_long_turn(db, task, turn_minutes, now):
+    send = _oldest_unanswered_send(db, task["id"])
+    current = db.execute(
+        """SELECT id, json_extract(details, '$.send_id') AS send_id FROM watchdog_occurrences
+           WHERE task_id = ? AND reason = 'long_turn' AND closed_at IS NULL""",
+        (task["id"],),
+    ).fetchone()
+    if current:
+        if send and send["id"] == current["send_id"]:
+            return
+        db.execute("UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), current["id"]))
+    if send is None or (now - datetime.fromisoformat(send["updated_at"])).total_seconds() <= turn_minutes * 60:
+        return
+    occurrence = db.execute(
+        """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+           VALUES (?, 'long_turn', ?, ?) RETURNING *""",
+        (task["id"], send["updated_at"], json.dumps({"send_id": send["id"], "turn_minutes": turn_minutes})),
+    ).fetchone()
+    _enqueue_warning(db, task, occurrence, f"watchdog:{occurrence['id']}")
+
+
+def evaluate_long_turn(db, turn_minutes, now, *, repository):
+    with db:
+        if turn_minutes is None:
+            db.execute(
+                """UPDATE watchdog_occurrences SET closed_at = ? WHERE reason = 'long_turn' AND closed_at IS NULL
+                   AND task_id IN (SELECT tasks.id FROM tasks JOIN conversations ON conversation_url = url
+                                   WHERE lower(repository) = ?)""",
+                (now.isoformat(), repository.casefold()),
+            )
+            return
+        db.execute("BEGIN IMMEDIATE")
+        for task in _open_tasks(db, repository):
+            _observe_long_turn(db, task, turn_minutes, now)
+
+
 def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -294,13 +388,7 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
                                       WHERE closed_at IS NOT NULL AND lower(repository) = ?)""",
             (now.isoformat(), repository.casefold()),
         )
-        tasks = db.execute(
-            """SELECT tasks.id, tasks.thread_id, conversations.number, conversations.channel FROM tasks
-                              JOIN conversations ON conversation_url = url
-                              WHERE closed_at IS NULL AND lower(repository) = ?""",
-            (repository.casefold(),),
-        ).fetchall()
-        for task in tasks:
+        for task in _open_tasks(db, repository):
             observe_uncertain(db, task["id"], now)
             observe_reminders(db, task["id"], now, pr_stale_minutes)
             for occurrence in db.execute(
@@ -323,14 +411,4 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
                             (previous["id"], occurrence["id"]),
                         )
                         continue
-                effect_id = enqueue(
-                    db,
-                    task["id"],
-                    "comment",
-                    key,
-                    {
-                        "number": task["number"],
-                        "body": warning(occurrence, task["thread_id"], channel=task["channel"]),
-                    },
-                )
-                db.execute("UPDATE watchdog_occurrences SET effect_id = ? WHERE id = ?", (effect_id, occurrence["id"]))
+                _enqueue_warning(db, task, occurrence, key)
