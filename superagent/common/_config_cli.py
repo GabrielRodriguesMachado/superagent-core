@@ -42,6 +42,7 @@ SCALAR_TYPES = {
     **{f"portrait.{key}": int for key in sorted(PORTRAIT_SIGNAL_LIMITS)},
     "watchdog.stale_minutes": int,
     "watchdog.pr_stale_minutes": int,
+    "watchdog.turn_minutes": int,
     "machines.*.permission_mode": str,
     "machines.*.network": bool,
 }
@@ -54,6 +55,7 @@ OPTIONAL = {
     "portrait.reasoning_level",
     *(f"portrait.{key}" for key in PORTRAIT_SIGNAL_LIMITS),
     "watchdog.pr_stale_minutes",
+    "watchdog.turn_minutes",
     "machines.*.network",
     "review",
     "notes",

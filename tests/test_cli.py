@@ -402,6 +402,7 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
         ('pending_plan', 'plano aguardando aprovação'),
         ('awaiting_reply', 'worker aguardando resposta'),
         ('pr_head_diverged', 'cabeça do PR divergente'),
+        ('long_turn', 'turno longo'),
     ],
 )
 def test_tasks_text_stops_for_each_reason(reason, label):

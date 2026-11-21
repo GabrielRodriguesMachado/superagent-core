@@ -47,6 +47,7 @@ def test_config_show_path_from_environment(config_file, monkeypatch, capsys, tmp
         ("bb.model", "novo-modelo", "novo-modelo"),
         ("github.ci_fix_attempts", "7", 7),
         ("machines.dev-mac.network", "true", True),
+        ("watchdog.turn_minutes", "60", 60),
     ],
 )
 def test_set(config_file, capsys, key, text, value):
@@ -139,11 +140,21 @@ def test_unset(config_file, capsys):
     assert config_file.read_bytes() == before
 
 
+def test_unset_turn_minutes(config_file, capsys):
+    config_file.write_text(
+        config_file.read_text().replace("stale_minutes = 30", "stale_minutes = 30\nturn_minutes = 60")
+    )
+    assert main(["config", "unset", "--config", str(config_file), "watchdog.turn_minutes"]) == 0
+    assert tomllib.loads(config_file.read_text())["watchdog"] == {"stale_minutes": 30}
+    assert json.loads(capsys.readouterr().out) == {"antes": 60, "depois": None}
+
+
 @pytest.mark.parametrize(
     "key,value,message",
     [
         ("approval", "x", "Configuração TOML inválida"),
         ("github.ci_fix_attempts", "-1", "Configuração TOML inválida"),
+        ("watchdog.turn_minutes", "0", "watchdog.turn_minutes"),
         ("agent_login", "outro", "agent_login"),
         ("repository", "outro/repo", "repository"),
         ("bb.desconhecida", "x", "Chave desconhecida"),

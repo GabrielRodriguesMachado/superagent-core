@@ -173,7 +173,7 @@ def capture_message_plans(db, task):
                 plan_comment(
                     db,
                     plan,
-                    request_effect_id=request_effect_id,
+                    request_effect_ids=request_effect_ids,
                     changed_before_approval=bool(dirty) or count > 0,
                 )
                 db.execute(
@@ -256,7 +256,7 @@ def archive_closed_threads(db, failures, clock):
     return archived
 
 
-def _capture_pending_interactions(db, task, interactions, plan_request_id):
+def _capture_pending_interactions(db, task, interactions, plan_request_ids):
     created = 0
     db.execute("UPDATE file_change_approvals SET pending = 0 WHERE task_id = ?", (task["id"],))
     for interaction in interactions:
@@ -286,7 +286,7 @@ def _capture_pending_interactions(db, task, interactions, plan_request_id):
                     "SELECT * FROM plan_revisions WHERE task_id = ? AND interaction_id = ?",
                     (task["id"], interaction["id"]),
                 ).fetchone()
-                plan_comment(db, plan, request_effect_id=plan_request_id)
+                plan_comment(db, plan, request_effect_ids=plan_request_ids)
     return created
 
 
@@ -311,7 +311,7 @@ def _sync_task(db, task, failures, clock):
             db.execute("BEGIN IMMEDIATE")
             watchdog.observe(db, task["id"], "thread_error", thread_error, clock())
         interactions = bb.pending_interactions(task["thread_id"])
-        plan_request_id = None
+        plan_request_ids = [None]
         if (
             not thread_error
             and task["approval"] == "before_code"
@@ -323,11 +323,20 @@ def _sync_task(db, task, failures, clock):
                 ).fetchone()
                 for item in interactions
             )
-            and db.execute("SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell'", (task["id"],)).fetchone()
         ):
-            for seq, _, _, effect_ids in bb.turn_results(task["thread_id"], None, include_active=True):
-                if seq is None:
-                    plan_request_id = effect_ids[0]
+            spawn = db.execute(
+                """SELECT id, EXISTS (SELECT 1 FROM effects WHERE task_id = ? AND kind = 'tell') AS has_tells
+                   FROM effects WHERE task_id = ? AND kind = 'spawn'""",
+                (task["id"], task["id"]),
+            ).fetchone()
+            if spawn and spawn["has_tells"]:
+                for seq, _, _, effect_ids in bb.turn_results(
+                    task["thread_id"], None, initial_effect_id=spawn["id"], include_active=True
+                ):
+                    if seq is None:
+                        plan_request_ids = effect_ids
+            elif spawn:
+                plan_request_ids = [spawn["id"]]
     except bb.BBError as failure:
         if thread_error is not None:
             with db:
@@ -353,7 +362,7 @@ def _sync_task(db, task, failures, clock):
         db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?", (command, task["id"]))
         if thread_error:
             return 0, 0
-        created = _capture_pending_interactions(db, task, interactions, plan_request_id)
+        created = _capture_pending_interactions(db, task, interactions, plan_request_ids)
     if task["approval"] == "before_code" and not any(
         item["payload"].get("kind") == "approval" and item["payload"]["subject"].get("kind") == "plan"
         for item in interactions

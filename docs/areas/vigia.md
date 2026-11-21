@@ -3,7 +3,10 @@
 ## Para que serve
 
 O vigia avisa na issue de origem quando uma tarefa aberta precisa de intervenção humana.
-Ele vale para todas as políticas, inclusive `ignore`, e não usa modelo.
+O vigia avalia bloqueios e lembretes em todas as políticas, inclusive `ignore`.
+O vigia funciona sem usar modelo.
+O aviso de turno longo vale somente na política `router`. Para decidir esse aviso, o vigia usa apenas dados do SQLite.
+O `sync` consulta o BB para registrar `thread_error` e `pending_command`.
 
 ## Como funciona hoje
 
@@ -83,6 +86,25 @@ Enquanto a tarefa estiver aberta, um lembrete enfileirado segue o envio dos dema
 Se a tarefa encerrar antes do envio, o despacho marca o lembrete pendente como `rejected`.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
+### Turno longo
+
+Com `watchdog.turn_minutes` configurado na política `router`, o vigia acompanha o envio aceito mais antigo que ainda aguarda resposta.
+O prazo começa na confirmação do envio `spawn` ou `tell`. Vários envios podem receber a mesma resposta.
+Se o BB aceitar um `recover` antes do primeiro turno, o envio da recuperação substitui o `spawn` na contagem do prazo.
+Os comentários `turn:` e `plan:` registram os IDs dos envios respondidos. Um comentário `plan:` sem essa lista responde a todos os envios aceitos antes dele.
+
+Após registrar as entregas, o despacho avalia o prazo. Quando a idade do envio supera `turn_minutes`, o vigia abre `long_turn` e enfileira um aviso na mesma transação.
+O aviso informa a data do envio em UTC, o prazo vigente e o ID da thread. O texto é o mesmo na issue e no fio da página.
+O comando `tasks --format text` mostra `turno longo` em “Paradas ou aguardando”.
+
+Se `thread_error` ou `pending_command` estiver aberto, o vigia impede a abertura ou fecha a ocorrência de turno longo.
+O vigia também fecha a ocorrência no despacho que encontra uma resposta registrada ou a tarefa encerrada.
+Se o prazo mudar, a ocorrência aberta conserva o prazo original e as novas aberturas usam o valor vigente.
+Se a chave for removida, o próximo despacho fecha a ocorrência. Um aviso já enfileirado segue o fluxo comum de publicação.
+
+Se uma parada manual ou mensagem direta na thread do BB deixar o envio original sem resposta registrada, `long_turn` permanece aberta até a tarefa encerrar.
+Enquanto essa ocorrência estiver aberta, o vigia deixa de avisar sobre outro turno longo da mesma tarefa.
+
 ### Onde o vigia roda
 
 O `sync` aproveita o estado, o log de erro e os comandos que já consulta no BB.
@@ -124,6 +146,8 @@ A tabela `[watchdog]` é obrigatória, sem valor padrão:
 stale_minutes = 30
 # Opcional; sem esta chave, o lembrete de PR fica desligado.
 # pr_stale_minutes = 1440
+# Opcional; sem esta chave, o aviso de turno longo fica desligado.
+# turn_minutes = 60
 ```
 
 `stale_minutes` exige um inteiro maior que zero. Configurações sem essa tabela são recusadas com uma mensagem que cita `watchdog`.

@@ -41,6 +41,9 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     create_tells(db, config.ci_fix_attempts, config.repository)
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     failures.extend(publication.create_deliveries(db, api))
+    watchdog.evaluate_long_turn(
+        db, config.turn_minutes if config.policy == "router" else None, clock(), repository=config.repository
+    )
     return created
 
 
