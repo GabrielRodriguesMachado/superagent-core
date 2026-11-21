@@ -14,7 +14,7 @@ from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
 from ..watchdog import watchdog
-from ._effects import accept, reconcile, record_failure
+from ._effects import EFFECT_REACTIONS, reconcile
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
@@ -155,9 +155,9 @@ def _send_publication(cycle: _DispatchCycle, effect):
             )
             save_event(db, event, "candidate", None, effect["task_id"])
     except SuperagentError as failure:
-        record_failure(db, effect, "uncertain", str(failure))
+        effects.record_failure(db, effect, "uncertain", str(failure), EFFECT_REACTIONS)
     else:
-        accept(db, effect, receipt)
+        effects.accept(db, effect, receipt, EFFECT_REACTIONS)
 
 
 def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr):
@@ -189,9 +189,9 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
         )
     except bb.BBError as failure:
         state = "pending" if isinstance(failure, bb.HostDisconnected) else "uncertain"
-        record_failure(db, effect, state, str(failure))
+        effects.record_failure(db, effect, state, str(failure), EFFECT_REACTIONS)
     else:
-        accept(db, effect, thread_id)
+        effects.accept(db, effect, thread_id, EFFECT_REACTIONS)
 
 
 def _dispatch_pending(cycle: _DispatchCycle):
@@ -245,7 +245,7 @@ def _dispatch_readings(cycle: _DispatchCycle):
     if config.portrait is not None:
         portrait.reserve(db, config, clock())
         investigation.reserve(db, api, clock(), failures)
-    readings = read_threads.dispatch(db, config, api, clock, failures, accept=accept, record_failure=record_failure)
+    readings = read_threads.dispatch(db, config, api, clock, failures)
     # O envio pode ter acabado de tornar um efeito incerto.
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     return readings

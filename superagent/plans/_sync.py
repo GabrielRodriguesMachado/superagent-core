@@ -8,6 +8,23 @@ from ..delivery import effects, enqueue, plan_comment
 from ..watchdog import watchdog
 
 
+def accept_plan_approval(db, effect, receipt):
+    db.execute(
+        """UPDATE plan_revisions SET approval_state = 'accepted', receipt = ?, error = NULL
+                          WHERE approval_effect_id = ?""",
+        (json.dumps(receipt), effect["id"]),
+    )
+
+
+def mark_plan_approval_uncertain(db, effect, state, error):
+    if state == "uncertain":
+        db.execute(
+            """UPDATE plan_revisions SET approval_state = 'uncertain', error = ?
+                          WHERE approval_effect_id = ?""",
+            (error, effect["id"]),
+        )
+
+
 def record_approval(db, plan, state: str, *, receipt=None, error=None):
     if receipt is not None:
         resolution = receipt.get("resolution")

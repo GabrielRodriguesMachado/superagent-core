@@ -177,6 +177,20 @@ A conferência usa estes recibos:
 - `push`: a API retorna o commit esperado na branch.
 - `pr`: a API retorna um PR da branch.
 
+### Transição do efeito e reações
+
+`delivery/_effects.py` grava o aceite ou a falha e recebe o registro de reações de quem o chama.
+Se a linha mudar, as reações do tipo do efeito rodam na ordem do registro, na mesma transação.
+Se o tipo faltar no registro, a função lança `SuperagentError` antes da transação.
+
+`dispatch/_effects.py` define o registro completo, usado no despacho e na conferência.
+`readings/_cycle.py` fornece um registro com apenas `read_spawn` para o envio de leituras.
+As reações de aprovação ficam em `plans/_sync.py`, e a gravação da thread da tarefa fica em `dispatch/_effects.py`.
+`readings/_cycle.py` grava a thread da leitura e reserva a revisão.
+`delivery/_publication.py` grava o número do PR e o commit entregue.
+`improvement/_portrait_recording.py` admite a issue do retrato.
+Para `pr`, o efeito grava o número antes de reservar a revisão.
+
 ## Configuração
 
 As escritas no GitHub usam a variável de ambiente `SUPERAGENT_GITHUB_TOKEN`.

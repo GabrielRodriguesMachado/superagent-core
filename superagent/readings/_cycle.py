@@ -95,6 +95,23 @@ def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester
     return effect_id
 
 
+def reserve_review(db, effect, receipt):
+    payload = json.loads(effect["payload"])
+    if "review" in payload:
+        number = receipt["number"] if effect["kind"] == "pr" else payload["pr_number"]
+        reserve(db, effect["task_id"], "review", payload, number)
+
+
+def set_read_thread(db, effect, receipt):
+    db.execute(
+        "UPDATE read_threads SET thread_id = ?, stop_pending = (state = 'failed') WHERE effect_id = ?",
+        (receipt, effect["id"]),
+    )
+
+
+_READ_EFFECT_REACTIONS = {"read_spawn": {"accepted": (set_read_thread,), "failed": ()}}
+
+
 def finish(db, reading, config, *, result=None, error=None):
     with db:
         changed = db.execute(
@@ -172,7 +189,7 @@ def stop(db, reading):
         db.execute('UPDATE read_threads SET stop_pending = 0 WHERE effect_id = ?', (reading['effect_id'],))
 
 
-def dispatch(db, config, api, clock, failures, *, accept, record_failure):
+def dispatch(db, config, api, clock, failures):
     options = {kind: handler().dispatch_options(config) for kind, handler in _READ_TYPES.items()}
     counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in options}
     filters = dict(sql_filter for _, sql_filter in options.values() if sql_filter is not None)
@@ -217,8 +234,6 @@ def dispatch(db, config, api, clock, failures, *, accept, record_failure):
                 totals,
                 options[kind][0],
                 read_type=read_type,
-                accept=accept,
-                record_failure=record_failure,
             )
         except SuperagentError as failure:
             failures.append(
@@ -232,7 +247,7 @@ def dispatch(db, config, api, clock, failures, *, accept, record_failure):
     return counts
 
 
-def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_type, accept, record_failure):
+def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_type):
     if api.blocked_until():
         return
     proceed, pr = read_type.preflight(db, reading, api, clock, section)
@@ -249,17 +264,7 @@ def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_
             totals['failed'] += 1
         return
     if _claim_read(db, reading, clock, payload, prepared, read_type):
-        _send_read(
-            db,
-            reading,
-            config,
-            totals,
-            settings,
-            prepared,
-            read_type=read_type,
-            accept=accept,
-            record_failure=record_failure,
-        )
+        _send_read(db, reading, config, totals, settings, prepared, read_type=read_type)
 
 
 def _claim_read(db, reading, clock, payload, prepared, read_type):
@@ -281,7 +286,7 @@ def _claim_read(db, reading, clock, payload, prepared, read_type):
     return True
 
 
-def _send_read(db, reading, config, totals, settings, prepared, *, read_type, accept, record_failure):
+def _send_read(db, reading, config, totals, settings, prepared, *, read_type):
     totals['dispatched'] += 1
     effect = db.execute('SELECT * FROM effects WHERE id = ?', (reading['effect_id'],)).fetchone()
     try:
@@ -311,7 +316,9 @@ def _send_read(db, reading, config, totals, settings, prepared, *, read_type, ac
     except bb.BBError as failure:
         read_type.redact_send_error(failure, prepared)
         disconnected = isinstance(failure, bb.HostDisconnected)
-        record_failure(db, effect, 'pending' if disconnected else 'uncertain', str(failure))
+        effects.record_failure(
+            db, effect, 'pending' if disconnected else 'uncertain', str(failure), _READ_EFFECT_REACTIONS
+        )
         if disconnected:
             with db:
                 db.execute(
@@ -324,4 +331,4 @@ def _send_read(db, reading, config, totals, settings, prepared, *, read_type, ac
                 )
             totals['dispatched'] -= 1
     else:
-        accept(db, effect, thread_id)
+        effects.accept(db, effect, thread_id, _READ_EFFECT_REACTIONS)

@@ -2,6 +2,7 @@ import json
 import signal
 import sqlite3
 import subprocess
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
@@ -14,6 +15,7 @@ from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._config import Config, SuperagentError
 from superagent.common._schema import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION
 from superagent.common._store import connect, list_triggers
+from superagent.delivery import _effects as effect_writes
 from superagent.dispatch._cycle import dispatch, recover
 from superagent.dispatch._effects import retry_effect
 
@@ -365,6 +367,27 @@ def test_receipt_and_task_update_roll_back_together(pending_task, config, fake_b
         db.execute("DROP TRIGGER fail_receipt")
     assert dispatch(config, pending_task)["effects_accepted"] == 1
     assert len(fake_bb.calls(["thread", "spawn"])) == 1
+
+
+def test_effect_transitions_reject_unregistered_kind_before_writing(pending_task):
+    (effect,) = dispatch_effects(pending_task)
+    tables = ("effects", "plan_revisions", "tasks", "read_threads", "portrait_items", "conversations", "triggers")
+    reactions = {"close_issue": {"accepted": (), "failed": ()}}
+    with closing(connect(pending_task)) as db:
+        with db:
+            assert effect_writes.claim(db, effect["id"], effect["updated_at"], effect["payload"]) == 1
+        before = {table: rows(pending_task, table) for table in tables}
+        (inflight,) = dispatch_effects(pending_task)
+        assert inflight["state"] == "inflight"
+        changes = db.total_changes
+        for transition, args in (
+            (effect_writes.accept, ("thr_test",)),
+            (effect_writes.record_failure, ("uncertain", "Falha de envio")),
+        ):
+            with pytest.raises(SuperagentError, match=r"^Tipo de efeito 'spawn' sem registro de reações\.$"):
+                transition(db, inflight, *args, reactions)
+            assert db.total_changes == changes
+            assert {table: rows(pending_task, table) for table in tables} == before
 
 
 def test_machine_is_saved_and_queue_uses_creation_order(database, run_cycle, config, fake_bb, monkeypatch):
