@@ -14,8 +14,10 @@ from test_watchdog import at, failed, warnings
 
 import superagent.common._schema as schema
 import superagent.common._store as store
+import superagent.watchdog._rules as watchdog
 from superagent.adapters._github import Event
 from superagent.common._config import Config, SuperagentError
+from superagent.delivery._effects import claim, mark_accepted
 from superagent.delivery._publication import enqueue
 from superagent.dispatch._cycle import dispatch
 from superagent.plans._sync import approve, sync
@@ -383,6 +385,22 @@ def test_awaiting_reply_worker_message_and_next_turn(router_worker, database, ru
     assert second['reason'] == 'awaiting_reply' and second['closed_at'] is None
     assert second['first_seen_at'] == at(31).isoformat() and second['details'] != first['details']
     assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == completed_seq
+
+
+def test_awaiting_reply_uses_receipt_time_when_first_observed_later(router_worker, database):
+    (task,) = rows(database, 'tasks')
+    receipt_at = at(10).isoformat()
+    payload = {'number': 7, 'body': 'A execução terminou sem alteração.'}
+    with closing(store.connect(database)) as db:
+        with db:
+            db.execute('UPDATE tasks SET last_evaluated_turn_seq = 1 WHERE id = ?', (task['id'],))
+            effect_id = enqueue(db, task['id'], 'comment', 'turn:1', payload)
+            assert claim(db, effect_id, receipt_at, json.dumps(payload, ensure_ascii=False)) == 1
+            assert mark_accepted(db, effect_id, '{"id": 1}', receipt_at) == 1
+        watchdog.evaluate(db, router_worker.stale_minutes, at(20), repository=router_worker.repository)
+    (occurrence,) = rows(database, 'watchdog_occurrences')
+    assert occurrence['reason'] == 'awaiting_reply'
+    assert occurrence['first_seen_at'] == receipt_at
 
 
 def test_awaiting_reply_skips_pr_even_with_no_change_receipt(router_worker, database, fake_bb, advance):

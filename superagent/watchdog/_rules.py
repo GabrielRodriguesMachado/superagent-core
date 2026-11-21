@@ -225,7 +225,7 @@ def observe_awaiting_reply(db, task_id, now):
         ))
         AND NOT EXISTS (
             SELECT 1 FROM effects AS tell WHERE tell.task_id = task.id AND tell.kind = 'tell'
-            AND (tell.rowid > comment.rowid OR (tell.state = 'accepted' AND tell.updated_at > comment.updated_at))
+            AND tell.rowid > comment.rowid
         )
         AND NOT EXISTS (
             SELECT 1 FROM effects AS outstanding WHERE outstanding.task_id = task.id
