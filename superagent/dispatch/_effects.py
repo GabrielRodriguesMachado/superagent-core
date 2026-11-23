@@ -9,7 +9,7 @@ from ..delivery import publication
 from ..improvement import portrait
 from ..plans import accept_plan_approval, mark_plan_approval_uncertain
 from ..readings import read_threads
-from ..watchdog import machine_offline
+from ..watchdog import bb_offline, machine_offline
 
 
 def set_task_thread(db, effect, receipt):
@@ -17,7 +17,7 @@ def set_task_thread(db, effect, receipt):
 
 
 def _admit_portrait_issue(db, effect, receipt):
-    if not machine_offline.is_notice(effect):
+    if not (machine_offline.is_notice(effect) or bb_offline.is_notice(effect)):
         portrait.admit_issue(db, effect, receipt)
 
 

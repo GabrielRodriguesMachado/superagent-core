@@ -15,10 +15,28 @@ Com `[portrait]`, o despacho usa os avisos publicados nas últimas 24 horas para
 Um aviso entra nessa contagem quando o efeito tem recibo.
 Se a data da publicação estiver indisponível, o despacho usa a data da confirmação.
 
+### Servidor do BB sem resposta
+
+Com `watchdog.bb_offline_minutes` configurado, o despacho do repositório principal consulta o BB uma vez por ciclo para avaliar sua resposta.
+Os dois avisos do vigia usam a mesma consulta à lista de máquinas. Uma lista válida conta como sucesso, mesmo sem a máquina configurada.
+Se todas as consultas falharem por mais que o prazo, o núcleo abre uma issue no repositório principal do GitHub.
+O aviso informa a primeira falha da queda e o último erro sem credenciais, com até 300 caracteres.
+O núcleo guarda o estado da consulta no SQLite e mantém uma issue por queda para toda a instalação.
+
+Após o primeiro sucesso, o núcleo espera uma consulta bem-sucedida no fim de uma janela de pelo menos o mesmo prazo.
+Uma falha nessa janela mantém a queda e reinicia a espera pelo primeiro sucesso.
+Se o laço estiver parado, a confirmação aguarda a próxima consulta.
+Quando o BB voltar de forma estável, o núcleo comenta o horário do primeiro sucesso em UTC e fecha a issue.
+Se uma pessoa já tiver fechado a issue, o núcleo registra o fechamento sem comentar.
+
+Ao remover a chave, o núcleo suspende novas aberturas e fechamentos do aviso. Os efeitos já enfileirados seguem o fluxo comum de publicação.
+
 ### Máquina dos workers desconectada
 
 Com `watchdog.machine_offline_minutes` configurado, o despacho do repositório principal consulta o BB uma vez por ciclo para verificar a máquina de `[bb] machine`.
 Se a máquina estiver desconectada há mais que o prazo contado de `lastSeenAt`, o núcleo abre uma issue no repositório principal.
+Se a consulta ao BB tiver falhado, um novo aviso exige também `machine_offline_minutes` desde o primeiro sucesso da sequência atual.
+Sem falha registrada, essa condição já está atendida. A condição vale mesmo sem `watchdog.bb_offline_minutes`.
 Cada queda gera uma issue. Quando o BB informar `connected`, o núcleo comenta o horário da observação e fecha a issue.
 Se uma pessoa já tiver fechado a issue, o núcleo registra o fechamento sem publicar o comentário.
 
@@ -212,6 +230,8 @@ stale_minutes = 30
 # turn_minutes = 60
 # Opcional. Sem esta chave, a verificação da máquina dos workers fica desligada.
 # machine_offline_minutes = 30
+# Opcional. Prazo de abertura e recuperação do aviso de servidor do BB.
+# bb_offline_minutes = 5
 # Opcionais. Cada prazo ativa o encerramento pelo motivo correspondente.
 # close_awaiting_reply_minutes = 10080
 # close_pending_plan_minutes = 10080
