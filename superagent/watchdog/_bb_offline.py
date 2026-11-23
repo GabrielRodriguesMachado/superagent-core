@@ -31,8 +31,7 @@ def _record_failure(db, config, now, error):
         if minutes is None:
             return
         first_failure = datetime.fromisoformat(state['first_failure_at'])
-        # O vigia de máquina pode ter observado falhas antes de o aviso de servidor ser ativado.
-        streak = max(first_failure, datetime.fromisoformat(state['failure_streak_at']))
+        streak = datetime.fromisoformat(state['failure_streak_at'])
         if (now - streak).total_seconds() / 60 <= minutes:
             return
         key = f"{_PREFIX}{state['first_failure_at']}"
