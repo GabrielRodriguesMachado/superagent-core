@@ -19,7 +19,7 @@ INVALID_CONFIG = (
     "watchdog.close_stale_pr_minutes e watchdog.close_notice_minutes "
     "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento; "
     "close_stale_pr_minutes exige pr_stale_minutes). "
-    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes e watchdog.machine_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
+    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes, watchdog.machine_offline_minutes e watchdog.bb_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
 
 DEFAULT_CLOSE_NOTICE_MINUTES = 1440
@@ -137,6 +137,7 @@ class Config:
     close_pending_plan_minutes: int | None = None
     close_notice_minutes: int = DEFAULT_CLOSE_NOTICE_MINUTES
     close_stale_pr_minutes: int | None = None
+    bb_offline_minutes: int | None = None
 
     @property
     def repository_projects(self):
@@ -176,6 +177,7 @@ class Config:
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             turn_minutes = watchdog.get("turn_minutes")
             machine_offline_minutes = watchdog.get("machine_offline_minutes")
+            bb_offline_minutes = watchdog.get("bb_offline_minutes")
             close_settings = {key: watchdog[key] for key in WATCHDOG_CLOSE_KEYS if key in watchdog}
             router = data.get("router")
             review = data.get("review")
@@ -284,7 +286,7 @@ class Config:
                     and ("reasoning_level" not in review or re.fullmatch(r"\S+", review["reasoning_level"]))
                 )
                 and set(watchdog)
-                - {"pr_stale_minutes", "turn_minutes", "machine_offline_minutes"}
+                - {"pr_stale_minutes", "turn_minutes", "machine_offline_minutes", "bb_offline_minutes"}
                 - WATCHDOG_CLOSE_KEYS
                 == {"stale_minutes"}
                 and _valid_close_settings(close_settings)
@@ -298,6 +300,7 @@ class Config:
                     or type(machine_offline_minutes) is int
                     and machine_offline_minutes > 0
                 )
+                and (bb_offline_minutes is None or type(bb_offline_minutes) is int and bb_offline_minutes > 0)
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int
                 and ci_fix_attempts > 0
@@ -343,6 +346,7 @@ class Config:
                     PortraitConfig(**portrait) if portrait is not None else None,
                     turn_minutes=turn_minutes,
                     machine_offline_minutes=machine_offline_minutes,
+                    bb_offline_minutes=bb_offline_minutes,
                     **close_settings,
                 )
         except (ValueError, KeyError, TypeError, OverflowError):

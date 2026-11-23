@@ -1176,7 +1176,7 @@ def test_v59_preserves_watchdog_occurrences_and_index(worker, database):
         assert db.execute('PRAGMA user_version').fetchone()[0] == 58
 
     with closing(store.connect(database)) as db, db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 59
+        assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences ORDER BY id').fetchall() == before
         assert db.execute(index_sql).fetchone()[0] == index

@@ -1,11 +1,9 @@
 from datetime import UTC, datetime
 
-from ..adapters import bb, issue_state
-from ..common import SuperagentError, redact
 from ..delivery import publication
+from ._notice import UTC_FORMAT, effect_exists, recover
 
 _PREFIX = 'machine-offline:'
-_UTC_FORMAT = '%d/%m/%Y às %H:%M UTC'
 
 
 def is_notice(effect):
@@ -22,15 +20,11 @@ def _offline_since(value, now):
     return since if since <= now else None
 
 
-def _effect_exists(db, kind, key):
-    return db.execute('SELECT 1 FROM effects WHERE kind = ? AND dedupe_key = ?', (kind, key)).fetchone() is not None
-
-
 def _enqueue_notice(db, repository, name, last_seen, since):
     key = f'{_PREFIX}{name}:{last_seen}'
     with db:
         db.execute('BEGIN IMMEDIATE')
-        if not _effect_exists(db, 'issue', key):
+        if not effect_exists(db, 'issue', key):
             publication.enqueue(
                 db,
                 None,
@@ -41,23 +35,12 @@ def _enqueue_notice(db, repository, name, last_seen, since):
                     'machine': name,
                     'title': f'Máquina {name} fora do ar',
                     'body': (
-                        f'A máquina dos workers {name} está desconectada do BB desde {since:{_UTC_FORMAT}}.\n\n'
+                        f'A máquina dos workers {name} está desconectada do BB desde {since:{UTC_FORMAT}}.\n\n'
                         'Enquanto ela estiver fora, o núcleo não envia tarefas, revisões nem rodadas de notas. '
                         'Esta issue fecha sozinha quando a máquina voltar.'
                     ),
                 },
             )
-
-
-def _enqueue_recovery(db, key, destination, body, state):
-    with db:
-        db.execute('BEGIN IMMEDIATE')
-        if _effect_exists(db, 'close_issue', f'{key}:close'):
-            return
-        comment = None
-        if state == 'open':
-            comment = publication.enqueue(db, None, 'comment', f'{key}:recovered', destination | {'body': body})
-        publication.enqueue(db, None, 'close_issue', f'{key}:close', destination, comment)
 
 
 def _recover_notices(db, api, name, now, failures):
@@ -72,33 +55,22 @@ def _recover_notices(db, api, name, now, failures):
                              WHERE closure.kind = 'close_issue' AND closure.dedupe_key = notice.dedupe_key || ':close')""",
         (f'{_PREFIX}%', name, repository.casefold()),
     ).fetchall()
-    body = f'A máquina {name} voltou em {now.astimezone(UTC):{_UTC_FORMAT}}.'
+    body = f'A máquina {name} voltou em {now.astimezone(UTC):{UTC_FORMAT}}.'
     for notice in notices:
         if api.blocked_until():
             break
-        number = notice['number']
-        try:
-            item, _ = api.request('GET', f'/issues/{number}')
-            state = issue_state(item)
-        except SuperagentError as error:
-            failures.append({'issue_number': number, 'error': redact(str(error))})
-            continue
-        _enqueue_recovery(db, notice['dedupe_key'], {'repository': repository, 'number': number}, body, state)
+        recover(api, notice, body, failures)
 
 
-def observe(db, api, failures) -> None:
+def observe(db, api, failures, machines, now, stable_since) -> None:
     config = api.config
     minutes = config.machine_offline_minutes
-    if minutes is None or config.repository.casefold() != config.repository_names[0]:
+    if minutes is None:
         return
     name = config.bb.machine
-    try:
-        machine = next((item for item in bb.machines() if item['name'] == name), None)
-    except bb.BBError:
-        return
+    machine = next((item for item in machines if item['name'] == name), None)
     if machine is None:
         return
-    now = api.clock()
     if machine['status'] == 'connected':
         _recover_notices(db, api, name, now, failures)
         return
@@ -109,5 +81,7 @@ def observe(db, api, failures) -> None:
     if since is None:
         failures.append({'error': f'Máquina {name}: lastSeenAt sem um instante válido para medir a desconexão.'})
         return
-    if (now - since).total_seconds() / 60 > minutes:
+    if (now - since).total_seconds() / 60 > minutes and (
+        stable_since is None or (now - stable_since).total_seconds() / 60 >= minutes
+    ):
         _enqueue_notice(db, config.repository, name, last_seen, since)

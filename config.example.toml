@@ -11,6 +11,7 @@ ci_fix_attempts = 3
 stale_minutes = 30
 # turn_minutes = 60
 # machine_offline_minutes = 30
+# bb_offline_minutes = 5
 # close_awaiting_reply_minutes = 10080
 # close_pending_plan_minutes = 10080
 # close_stale_pr_minutes = 10080

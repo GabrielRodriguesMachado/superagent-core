@@ -101,6 +101,21 @@ def test_set_and_remove_machine_offline_minutes(config_file, capsys):
     assert Config.load(config_file).machine_offline_minutes is None
 
 
+def test_set_and_remove_bb_offline_minutes(config_file):
+    path = ['--config', str(config_file)]
+    key = 'watchdog.bb_offline_minutes'
+    args = ['config', 'set', *path, key]
+    original = tomllib.loads(config_file.read_text())
+    for invalid in ('0', '-1', 'true'):
+        assert main([*args, invalid]) == 1
+        assert tomllib.loads(config_file.read_text()) == original
+    assert main([*args, '5']) == 0
+    assert Config.load(config_file).bb_offline_minutes == 5
+    assert main(['config', 'unset', *path, key]) == 0
+    assert tomllib.loads(config_file.read_text()) == original
+    assert Config.load(config_file).bb_offline_minutes is None
+
+
 def test_set_and_remove_inactivity_settings(config_file):
     path = ['--config', str(config_file)]
     awaiting = 'watchdog.close_awaiting_reply_minutes'

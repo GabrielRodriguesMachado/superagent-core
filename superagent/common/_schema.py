@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 59
+SCHEMA_VERSION = 60
 
 
 SCHEMA_V1 = """
@@ -1497,5 +1497,18 @@ ALTER TABLE watchdog_occurrences_v59 RENAME TO watchdog_occurrences;
 CREATE UNIQUE INDEX one_open_watchdog_reason ON watchdog_occurrences(task_id, reason)
     WHERE closed_at IS NULL AND reason != 'uncertain_effect';
 PRAGMA user_version = 59;
+COMMIT;
+"""
+
+
+MIGRATION_V60 = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS bb_health (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    first_failure_at TEXT,
+    failure_streak_at TEXT,
+    first_success_at TEXT
+);
+PRAGMA user_version = 60;
 COMMIT;
 """
