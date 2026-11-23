@@ -98,8 +98,6 @@ def _recover_notices(db, api, failures):
     for notice in notices:
         if api.blocked_until():
             break
-        if notice['number'] is None:
-            continue
         since = datetime.fromisoformat(notice['recovered_at'])
         body = f'O servidor do BB voltou a responder em {since:{UTC_FORMAT}}.'
         recover(api, notice, body, failures)
