@@ -111,6 +111,54 @@ test("Lista: conta as abas, traduz os cinco estados e prioriza o plano pendente"
   expect(table.getAllByRole("row")).toHaveLength(3);
 });
 
+test("Lista: mostra a espera por resposta com a prioridade do plano pendente", async () => {
+  window.history.replaceState(null, "", "/app/#/tarefas");
+  const openTask = { ...task, pr_number: null };
+  mockApi([
+    {
+      ...openTask,
+      id: "working",
+      title: "Em andamento",
+      created_at: "2026-11-23T12:00:00Z",
+    },
+    {
+      ...openTask,
+      id: "older",
+      title: "Pergunta antiga",
+      stage: "awaiting_reply",
+      created_at: "2026-11-20T12:00:00Z",
+    },
+    {
+      ...openTask,
+      id: "plan",
+      title: "Plano pendente",
+      stage: "plan_pending",
+      created_at: "2026-11-21T12:00:00Z",
+    },
+    {
+      ...openTask,
+      id: "newer",
+      title: "Pergunta recente",
+      stage: "awaiting_reply",
+      created_at: "2026-11-22T12:00:00Z",
+    },
+  ]);
+  render(<App />);
+
+  const table = within(await screen.findByRole("table"));
+  const rows = table.getAllByRole("row").slice(1);
+  const titles = rows.map((row) =>
+    within(row).getByRole("link").textContent?.trim(),
+  );
+  expect(titles).toEqual([
+    "Pergunta recente",
+    "Plano pendente",
+    "Pergunta antiga",
+    "Em andamento",
+  ]);
+  expect(table.getAllByText("aguardando resposta")).toHaveLength(2);
+});
+
 test("Fio: alinha autores, substitui planos, resume aprovação e mantém HTML como texto", async () => {
   window.history.replaceState(null, "", "/app/#/t/t1");
   const event = {

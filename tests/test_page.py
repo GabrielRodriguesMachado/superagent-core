@@ -1244,6 +1244,40 @@ def test_thread_unseen(page_task, page_api, database, monkeypatch, fake_github, 
     wake.set.assert_not_called()
 
 
+@pytest.fixture
+def task_awaiting_reply(page_api, database):
+    task_id = 't3'
+    with closing(connect(database)) as db, db:
+        db.execute(
+            '''INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
+               VALUES (?, 'awaiting_reply', '2026-01-03T13:00:00+00:00', '{}')''',
+            (task_id,),
+        )
+    return task_id
+
+
+def test_task_awaiting_reply_on_page(page_api, database, task_awaiting_reply):
+    _, request = page_api
+
+    def read_task(path):
+        status, items = request(path)
+        assert status == 200
+        return next(item for item in items if item['id'] == task_awaiting_reply)
+
+    assert read_task('/api/tasks')['stage'] == 'awaiting_reply'
+    assert read_task('/api/me/threads')['needs_you'] is True
+
+    with closing(connect(database)) as db, db:
+        db.execute(
+            """UPDATE watchdog_occurrences SET closed_at = '2026-01-03T14:00:00+00:00'
+               WHERE task_id = ? AND reason = 'awaiting_reply'""",
+            (task_awaiting_reply,),
+        )
+
+    assert read_task('/api/tasks')['stage'] == 'working'
+    assert read_task('/api/me/threads')['needs_you'] is False
+
+
 def test_my_threads(page_task, page_api, database):
     _, request = page_api
     with closing(connect(database)) as db, db:
@@ -1593,6 +1627,20 @@ def test_conversation_limits(page_api, message_route, database):
     message_route(decide, clock=lambda: tomorrow)
     assert calls == ['Primeira', 'Segunda', 'Terceira']
     assert all(item['state'] == 'decided' for item in request('/api/conversation')[1]['items'])
+
+
+def test_conversation_router_sees_awaiting_reply_task_as_working(page_api, task_awaiting_reply, message_route):
+    _, request = page_api
+    assert request('/api/conversation/messages', method='POST', data={'body': 'Qual é o estado da tarefa?'})[0] == 201
+
+    def decide(model, context):
+        task = next(item for item in context['open_tasks'] if item['id'] == f'task:{task_awaiting_reply}')
+        assert task['stage'] == task['state'] == 'working'
+        return {'action': 'none', 'reason': 'Sem novo pedido.'}
+
+    result = message_route(decide)
+    assert result['messages_failed'] == []
+    assert request('/api/conversation')[1]['items'][0]['state'] == 'decided'
 
 
 def test_conversation_context(page_api, person_session, message_route, database):

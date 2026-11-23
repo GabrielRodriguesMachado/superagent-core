@@ -498,12 +498,13 @@ function Tasks({ onUnauthorized }: { onUnauthorized: () => void }) {
   if (reading.status === "error") return <ReadError retry={retry} />;
   const isClosed = (task: Task) =>
     task.stage === "merged" || task.stage === "closed";
+  const hasPriority = (task: Task) =>
+    task.stage === "plan_pending" || task.stage === "awaiting_reply";
   const completed = reading.data.filter(isClosed).length;
   const tasks = reading.data
     .filter((task) => isClosed(task) === closed)
     .sort((a, b) => {
-      const priority =
-        Number(b.stage === "plan_pending") - Number(a.stage === "plan_pending");
+      const priority = Number(hasPriority(b)) - Number(hasPriority(a));
       const value = (task: Task) =>
         sort.key === "stage"
           ? labels[task.stage]

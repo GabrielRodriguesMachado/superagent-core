@@ -285,7 +285,8 @@ small {
   vertical-align: 2px;
   background: var(--faint);
 }
-.status.plan_pending::before {
+.status.plan_pending::before,
+.status.awaiting_reply::before {
   background: var(--amber);
 }
 .status.merged::before {
