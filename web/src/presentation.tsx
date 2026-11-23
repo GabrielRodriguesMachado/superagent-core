@@ -45,6 +45,7 @@ export const labels: Record<Stage, string> = {
   queued: "na fila",
   plan_pending: "plano à espera de aprovação",
   pr_open: "PR aberto",
+  awaiting_reply: "aguardando resposta",
   working: "em andamento",
   merged: "entrou no código",
   closed: "encerrada sem merge",

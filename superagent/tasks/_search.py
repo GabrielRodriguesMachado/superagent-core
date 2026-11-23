@@ -26,6 +26,12 @@ def task_items(db, repositories, task_id=None):
                            WHEN tasks.approval = 'before_code' AND plan.revision IS NOT NULL
                                AND plan.approval_state IS NOT 'accepted' THEN 'plan_pending'
                            WHEN tasks.pr_number IS NOT NULL THEN 'pr_open'
+                           WHEN EXISTS (
+                               SELECT 1 FROM watchdog_occurrences
+                               WHERE task_id = tasks.id AND reason = 'awaiting_reply'
+                                   -- Reproduz o predicado do índice parcial de ocorrências abertas.
+                                   AND closed_at IS NULL AND reason != 'uncertain_effect'
+                           ) THEN 'awaiting_reply'
                            ELSE 'working' END AS stage, tasks.rowid AS position
                FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                JOIN triggers AS origin ON origin.identity = tasks.trigger_id

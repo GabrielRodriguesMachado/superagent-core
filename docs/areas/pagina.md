@@ -137,9 +137,11 @@ O estágio segue esta precedência:
 - `closed`: tarefa encerrada por outro motivo.
 - `plan_pending`: tarefa aberta com `approval = before_code` cuja revisão mais recente existe e não tem `approval_state = accepted`.
 - `pr_open`: outra tarefa aberta com PR.
+- `awaiting_reply`: outra tarefa aberta com ocorrência `awaiting_reply` aberta no vigia.
 - `working`: outra tarefa aberta.
 
-Uma tarefa sem revisão de plano segue as regras de PR e trabalho.
+Uma tarefa sem revisão de plano segue as regras de PR, espera por resposta e trabalho.
+Se a ocorrência fechar e a tarefa continuar aberta, sem PR e sem plano pendente, a próxima leitura mostra `working`.
 Enquanto o `dispatch` não cria a tarefa, o pedido aparece com `stage = queued` e `id = null`.
 O item contém título, repositório, solicitante, data do pedido e `channel = page`; os campos de issue, PR e encerramento são nulos.
 Quando a tarefa existe, ela substitui o item `queued`.
@@ -166,7 +168,7 @@ Cada evento contém `kind`, `author`, `title`, `body`, `created_at` e `plan_appr
 
 Devolve as tarefas abertas que a pessoa acompanha e as encerradas que ela acompanha e ainda têm novidade não vista.
 Cada item contém os campos de `/api/tasks`, mais `needs_you` e `last_activity_at`.
-`needs_you` é verdadeiro somente quando `stage` é `plan_pending`.
+`needs_you` é verdadeiro quando `stage` é `plan_pending` ou `awaiting_reply`.
 A ordem coloca primeiro os itens com `needs_you`; dentro de cada grupo, usa `last_activity_at` do mais novo para o mais antigo.
 
 ### Acompanhamento e novidade
@@ -450,10 +452,12 @@ Falhas de leitura mantêm os dados e interrompem a releitura até a repetição 
 ### Tarefas e fio
 
 A lista consulta `/api/tasks` e separa “Abertas” e “Concluídas”, com contagens.
-Os estados são “na fila”, “plano à espera de aprovação”, “PR aberto”, “em andamento”, “entrou no código” e “encerrada sem merge”.
+Os estados são “na fila”, “plano à espera de aprovação”, “PR aberto”, “aguardando resposta”, “em andamento”,
+“entrou no código” e “encerrada sem merge”.
 Pedidos “na fila” ainda não têm tarefa e não oferecem link para um fio.
-Planos pendentes vêm primeiro nas abertas. A ordem inicial dos demais itens segue a criação mais recente.
-No desktop, os cabeçalhos ordenam Tarefa, Estado, Repositório, Pedida por e Criada, preservando a prioridade dos planos pendentes.
+Planos pendentes e tarefas que aguardam resposta têm a mesma prioridade e aparecem primeiro nas abertas, com ponto âmbar.
+A ordem inicial dentro de cada grupo segue a criação mais recente.
+No desktop, os cabeçalhos ordenam Tarefa, Estado, Repositório, Pedida por e Criada, preservando essa prioridade.
 Abaixo de 900 px, as tarefas aparecem em lista.
 Na tabela e na lista, tarefas com `unseen` verdadeiro mostram o mesmo ponto de novidade do painel.
 Na lista, tabela e fio, o repositório mostra somente o nome, em fonte mono; o atributo `title` contém o nome completo.

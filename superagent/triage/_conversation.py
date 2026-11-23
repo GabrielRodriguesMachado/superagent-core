@@ -176,6 +176,8 @@ def route_messages(db, config, result, calls, decide, clock):
                     (task['id'],),
                 ).fetchone()[0]
                 task['id'] = 'task:' + task['id']
+                if task['stage'] == 'awaiting_reply':
+                    task['stage'] = 'working'
                 task['state'] = task['stage']
             context = {
                 'message': message['text'],

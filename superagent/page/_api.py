@@ -204,7 +204,7 @@ def _task_list(db, repositories, login, agent_login, path):
         if path == '/api/me/threads':
             if not status['following'] or (item['closed_at'] is not None and not status['unseen']):
                 continue
-            item['needs_you'] = item['stage'] == 'plan_pending'
+            item['needs_you'] = item['stage'] in ('plan_pending', 'awaiting_reply')
             item['last_activity_at'] = status['last_activity_at']
         data.append(item)
     if path == '/api/me/threads':

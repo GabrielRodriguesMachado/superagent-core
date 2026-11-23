@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 
 export type Stage =
-  "queued" | "plan_pending" | "pr_open" | "working" | "merged" | "closed";
+  | "queued"
+  | "plan_pending"
+  | "pr_open"
+  | "awaiting_reply"
+  | "working"
+  | "merged"
+  | "closed";
 export type Task = {
   id: string | null;
   title: string;
