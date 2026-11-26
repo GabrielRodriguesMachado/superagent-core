@@ -128,14 +128,13 @@ def finish(db, reading, config, *, result=None, error=None):
     with db:
         changed = db.execute(
             '''UPDATE read_threads SET state = ?, result = ?, error = ?, stop_pending = (thread_id IS NOT NULL AND ? IS NOT NULL)
-               WHERE effect_id = ? AND state IN ('pending', 'running') AND requester IS ?''',
+               WHERE effect_id = ? AND state IN ('pending', 'running')''',
             (
                 'failed' if error else 'completed',
                 json.dumps(result, ensure_ascii=False) if result is not None else None,
                 error,
                 error,
                 reading['effect_id'],
-                reading['requester'],
             ),
         ).rowcount
         if changed:
@@ -318,7 +317,7 @@ def _claim_read(db, reading, clock, payload, prepared, read_type, *, expected_co
             reading['effect_id'],
             clock().isoformat(),
             json.dumps(payload),
-            reading['requester'],
+            reading['task_id'],
             expected_commit=expected_commit,
         )
         if not claimed:
