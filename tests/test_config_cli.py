@@ -185,6 +185,18 @@ def test_set_creates_review_section(config_file, capsys):
     assert backup.read_bytes() == original
 
 
+def test_review_wait_for_ci_config(config_file):
+    config_file.write_text(config_file.read_text() + '\n[review]\nprovider = "codex"\nmodel = "meu-modelo"\n')
+    args = ["--config", str(config_file)]
+    assert Config.load(config_file).review.wait_for_ci is False
+    for value in ("true", "false"):
+        assert main(["config", "set", *args, "review.wait_for_ci", value]) == 0
+        assert tomllib.loads(config_file.read_text())["review"]["wait_for_ci"] is (value == "true")
+        assert Config.load(config_file).review.wait_for_ci is (value == "true")
+    config_file.write_text(config_file.read_text().replace("wait_for_ci = false", 'wait_for_ci = "false"'))
+    assert main(["config", "check", *args]) == 1
+
+
 def test_set_batch_refuses_invalid_pair(config_file, capsys):
     original = config_file.read_bytes()
     files = set(config_file.parent.iterdir())

@@ -176,7 +176,9 @@ Os limiares e o intervalo são opcionais e aceitam inteiros positivos. Use `conf
 
 O sinal `summary` conta apenas linhas com tentativa registrada. O sinal `triage` reúne falhas de execução e decisões, em ordem de tentativa. Decisões `invalid` contam como falha. Se houver menos tentativas que o limiar, o sinal fica inativo.
 
-O sinal `pending:<tipo>` inclui todos os tipos, inclusive `read_spawn`, e também inclui efeitos do vigia e da própria investigação.
+O sinal `pending:<tipo>` inclui efeitos de todos os tipos, inclusive efeitos do vigia e da própria investigação.
+A consulta ao GitHub pode indicar que uma revisão automática aguarda o CI naquele ciclo. Nesse caso, o efeito fica fora de `pending:read_spawn`.
+Se o despacho estiver pendente por máquina desconectada ou falha de consulta, o efeito continua elegível para o sinal.
 A espera começa na criação do efeito ou na última nova tentativa solicitada por `retry`.
 Atualizar o erro de um efeito que aguarda uma máquina preserva o início da espera.
 

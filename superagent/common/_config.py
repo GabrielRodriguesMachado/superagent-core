@@ -14,7 +14,7 @@ INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
-    "Confira também review (provider, model, reasoning_level opcional e deliver_findings booleano opcional). "
+    "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais). "
     "Confira também watchdog.close_awaiting_reply_minutes, watchdog.close_pending_plan_minutes, "
     "watchdog.close_stale_pr_minutes e watchdog.close_notice_minutes "
     "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento; "
@@ -61,6 +61,7 @@ class ReviewConfig:
     model: str
     reasoning_level: str | None = None
     deliver_findings: bool = False
+    wait_for_ci: bool = False
 
 
 @dataclass(frozen=True)
@@ -276,13 +277,14 @@ class Config:
                 and (
                     review is None
                     or isinstance(review, dict)
-                    and set(review) - {"reasoning_level", "deliver_findings"} == {"provider", "model"}
+                    and set(review) - {"reasoning_level", "deliver_findings", "wait_for_ci"} == {"provider", "model"}
                     and all(
                         isinstance(value, str) and value.strip()
                         for key, value in review.items()
-                        if key != "deliver_findings"
+                        if key not in {"deliver_findings", "wait_for_ci"}
                     )
                     and isinstance(review.get("deliver_findings", False), bool)
+                    and isinstance(review.get("wait_for_ci", False), bool)
                     and ("reasoning_level" not in review or re.fullmatch(r"\S+", review["reasoning_level"]))
                 )
                 and set(watchdog)

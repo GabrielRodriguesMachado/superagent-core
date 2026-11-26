@@ -377,9 +377,13 @@ def fetch_task_pr(client, repository, task, clock):
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
-def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, require_all_completed=True):
+def fetch_check_runs(client, repository, commit, clock):
     endpoint = f"https://api.github.com/repos/{repository}"
-    checks = fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs")
+    return fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs")
+
+
+def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, require_all_completed=True):
+    checks = fetch_check_runs(client, repository, commit, clock)
     failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
     if failed and (not require_all_completed or all(check["status"] == "completed" for check in checks)):
         failures = [

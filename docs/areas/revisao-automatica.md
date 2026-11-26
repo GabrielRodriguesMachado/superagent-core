@@ -8,8 +8,10 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
 ## Como funciona hoje
 
-1. **Disparo.** Com a seção `[review]` configurada, o núcleo dispara uma revisão quando abre o PR da tarefa.
-   As entregas seguintes não repetem a revisão sozinhas.
+1. **Disparo.** Com a seção `[review]` configurada, o núcleo reserva uma revisão quando abre o PR da tarefa.
+   Se a tarefa assumiu um PR existente, o primeiro push da tarefa reserva a revisão.
+   As entregas seguintes não repetem a reserva.
+   Com `wait_for_ci = true`, o núcleo aguarda o CI antes de disparar essa revisão.
 2. **Thread de leitura.** A revisão roda em uma thread própria do BB, no projeto do repositório da tarefa e na máquina de `[bb]`,
    com pasta de trabalho própria (worktree) no commit entregue, sem modo de plano.
    O provedor, o modelo e o esforço vêm de `[review]`. A permissão é a de `machines` para a máquina do disparo.
@@ -77,9 +79,12 @@ Exemplo: `/revisar confere se o F1 foi corrigido e olha o teste novo`.
 - O comentário começa dizendo que é uma nova revisão, quem pediu e qual foi o commit da revisão anterior, ou que não houve.
   Com resultado válido, ele diz que um achado anterior ausente da lista foi considerado corrigido.
 
-O núcleo recusa o comando, com um comentário no PR e sem criar thread, em três casos:
-uma revisão da tarefa está pendente ou em execução; a seção `[review]` não existe;
-ou ainda não há commit entregue registrado.
+Com `wait_for_ci = true`, se a revisão automática da tarefa ainda está pendente, o comando reaproveita essa revisão.
+Ela recebe o autor, o foco e o commit entregue mais recente. O despacho pula a consulta de CI e o comentário identifica quem pediu a revisão.
+
+O núcleo recusa o comando se a seção `[review]` estiver ausente ou se a tarefa ainda não tiver um commit entregue registrado.
+Também recusa se uma revisão estiver em execução ou se uma revisão pendente não puder ser reaproveitada.
+O núcleo publica a recusa no PR.
 
 ### Revisão de PR sem tarefa
 
@@ -136,6 +141,23 @@ O núcleo não lê nem valida a resposta do worker. Na política `router`, a res
 publicado no PR da tarefa. Nas outras políticas, ela não é publicada.
 O commit de resposta não recebe outra revisão sozinho: um autor permitido pode pedi-la com `/revisar`.
 
+## Espera pelo CI
+
+Com `wait_for_ci = true`, a revisão automática usa o commit entregue mais recente da tarefa.
+Até o comentário de entrega confirmar um commit, vale o commit da reserva.
+Se outro comentário confirmar um novo commit antes do disparo, a mesma revisão passa a aguardar o CI desse commit.
+
+Com a máquina conectada e a API disponível, o despacho consulta os check runs desse SHA a cada ciclo, com ou sem webhook.
+A revisão exige pelo menos um check run. Todos precisam estar em `completed`, com conclusão `success`, `neutral` ou `skipped`.
+Se faltar pelo menos uma condição ou se a consulta falhar, a revisão continua pendente.
+O aviso de falha de CI ao worker continua usando apenas `failure` e `timed_out`.
+O prazo da revisão começa no disparo.
+
+Enquanto a revisão aguarda o CI, `status` inclui a revisão em **Revisões em andamento** e o disparo em **Efeitos pendentes**.
+Ao esgotar as tentativas automáticas do worker, a revisão continua sujeita à mesma condição de disparo.
+Quando a tarefa encerra, o núcleo recusa o disparo pendente.
+O comando `/revisar` e a revisão de PR sem tarefa seguem sem esperar pelo CI.
+
 ## Configuração
 
 Para criar `[review]` pelo CLI, passe `review.provider` e `review.model` no [mesmo comando](../configuracao.md#edição-pelo-cli).
@@ -146,6 +168,7 @@ provider = "codex"
 model = "gpt-6.1"
 # reasoning_level = "high"
 deliver_findings = false
+wait_for_ci = false
 ```
 
 | Chave | Obrigatória | Efeito |
@@ -154,6 +177,7 @@ deliver_findings = false
 | `model` | sim | Modelo do revisor. Texto não vazio. |
 | `reasoning_level` | não | Esforço do modelo. Texto não vazio, sem espaços. |
 | `deliver_findings` | não | Booleano, padrão `false`. Com `false`, os achados ficam só no comentário do PR (modo sombra). |
+| `wait_for_ci` | não | Booleano, padrão `false`. Com `true`, a revisão reservada pela entrega aguarda o CI do commit. |
 
 Campos desconhecidos são recusados. Sem a seção, o núcleo não dispara revisões
 e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
