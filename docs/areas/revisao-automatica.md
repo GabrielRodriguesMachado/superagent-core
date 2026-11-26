@@ -10,7 +10,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
 1. **Disparo.** Com a seção `[review]` configurada, o núcleo reserva uma revisão quando abre o PR da tarefa.
    Se a tarefa assumiu um PR existente, o primeiro push da tarefa reserva a revisão.
-   As entregas seguintes não repetem a reserva.
+   As entregas seguintes podem [reservar uma revisão de acompanhamento](#revisão-de-acompanhamento).
    Com `wait_for_ci = true`, o núcleo aguarda o CI antes de disparar essa revisão.
 2. **Thread de leitura.** A revisão roda em uma thread própria do BB, no projeto do repositório da tarefa e na máquina de `[bb]`,
    com pasta de trabalho própria (worktree) no commit entregue, sem modo de plano.
@@ -56,6 +56,25 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    - `deliver_findings` falso ou ausente: "Revisão automática em modo sombra. O worker não recebeu os achados."
    - Mensagem registrada: "Revisão automática. O worker recebeu os achados que exigem resposta."
    - Opção ativa e nenhum achado das três classes: "Revisão automática. Nenhum achado exige resposta do worker."
+
+### Revisão de acompanhamento
+
+Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao confirmar o comentário de entrega no PR.
+O turno do worker precisa responder aos achados de uma revisão da tarefa e entregar um commit diferente do commit que gerou os achados.
+Isso vale para achados de revisões automáticas e de revisões pedidas com `/revisar`.
+Se já houver uma revisão pendente ou em execução, o núcleo não faz outra reserva.
+
+O revisor recebe os achados anteriores em `previous` e reutiliza a thread anterior sob os mesmos critérios de `/revisar`.
+O comentário identifica a revisão de acompanhamento e o commit da revisão anterior.
+Ao atingir o limite vigente, o comentário orienta a usar `/revisar` para outra revisão.
+Os achados seguem a regra de entrega ao worker em todas as voltas.
+
+Cada reserva conta para o limite da tarefa, inclusive se falhar ou se `/revisar` assumir a reserva durante a espera pelo CI.
+Se o limite diminuir, as reservas existentes continuam no fluxo comum e o núcleo aplica o novo limite às próximas entregas.
+Com a chave ausente ou `0`, o núcleo deixa de reservar acompanhamentos.
+Sem `[review]`, o núcleo também suspende os disparos pendentes. Ele ainda coleta revisões em execução.
+Se `deliver_findings` for desligado, uma resposta a achados já enviados ainda pode reservar acompanhamento.
+Enquanto essa opção estiver desligada, os novos achados ficam no PR.
 
 ### Nova revisão por comando
 
@@ -169,6 +188,7 @@ model = "gpt-6.1"
 # reasoning_level = "high"
 deliver_findings = false
 wait_for_ci = false
+follow_up_limit = 0
 ```
 
 | Chave | Obrigatória | Efeito |
@@ -178,6 +198,7 @@ wait_for_ci = false
 | `reasoning_level` | não | Esforço do modelo. Texto não vazio, sem espaços. |
 | `deliver_findings` | não | Booleano, padrão `false`. Com `false`, os achados ficam só no comentário do PR (modo sombra). |
 | `wait_for_ci` | não | Booleano, padrão `false`. Com `true`, a revisão reservada pela entrega aguarda o CI do commit. |
+| `follow_up_limit` | não | Inteiro maior ou igual a zero, padrão `0`. Limita as reservas de acompanhamento por tarefa. |
 
 Campos desconhecidos são recusados. Sem a seção, o núcleo não dispara revisões
 e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.

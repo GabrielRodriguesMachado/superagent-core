@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+FOLLOW_UP_REVIEW_PREFIX = 'read:review:follow-up:spawn:'
+
 
 @dataclass(kw_only=True)
 class ReadRequest:
