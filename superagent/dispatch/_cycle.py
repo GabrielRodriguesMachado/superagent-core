@@ -9,7 +9,7 @@ from uuid import uuid4
 from ..adapters import PublicationAPI, bb, linear, pr_event
 from ..common import Config, SuperagentError, connect, save_event
 from ..delivery import effects, publication
-from ..improvement import investigation, portrait
+from ..improvement import portrait
 from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
@@ -265,7 +265,6 @@ def _dispatch_readings(cycle: _DispatchCycle):
     portrait.collect_refusals(db, api, failures)
     if config.portrait is not None:
         portrait.reserve(db, config, clock())
-        investigation.reserve(db, api, clock(), failures)
     readings = read_threads.dispatch(db, config, api, clock, failures)
     # O envio pode ter acabado de tornar um efeito incerto.
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)

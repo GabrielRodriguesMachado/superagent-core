@@ -9,9 +9,11 @@ import httpx
 
 from ..common import SuperagentError
 from ._github import (
+    CI_FAILURE_CONCLUSIONS,
     RateLimited,
     check_response,
     conflict_commits,
+    fetch_check_runs,
     fetch_failed_checks,
     fetch_list,
     fetch_review_threads,
@@ -85,6 +87,16 @@ class PublicationAPI:
         if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:
             raise SuperagentError("Branch padrão do GitHub inválida.")
         return item["default_branch"]
+
+    def ci_completed_without_failure(self, commit):
+        with self.client() as client:
+            checks = fetch_check_runs(client, self.config.repository, commit, self.clock)
+        return bool(checks) and all(
+            isinstance(check, dict)
+            and check.get("status") == "completed"
+            and check.get("conclusion") not in CI_FAILURE_CONCLUSIONS
+            for check in checks
+        )
 
     def pr_context(self, number, target, cutoff):
         with self.client() as client:

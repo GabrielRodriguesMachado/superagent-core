@@ -3,7 +3,7 @@ import json
 import secrets
 import sqlite3
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -15,14 +15,16 @@ from test_worker_summary import route_summary
 import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
-from superagent.common._config import Config, ReviewConfig, SuperagentError
+from superagent.common._config import Config, PortraitConfig, ReviewConfig, SuperagentError
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
+from superagent.intake._reactions import send_pending
 from superagent.plans._sync import sync
 from superagent.readings._review import REVIEW_RULES, prompt
 
 HEAD = 'a' * 40
 BASE = 'b' * 40
+HEAD_CHECKS = f'/commits/{HEAD}/check-runs'
 
 
 @pytest.fixture
@@ -105,6 +107,10 @@ def settle(config, database, *, at=CYCLE):
     cycle = dispatch(config, database, clock=lambda: at)
     dispatch(config, database, clock=lambda: at)
     return cycle
+
+
+def check_requests(fake_github, after=0):
+    return [call['suffix'] for call in fake_github.calls[after:] if call['suffix'].endswith('/check-runs')]
 
 
 @pytest.mark.parametrize('enabled', [True, False])
@@ -193,6 +199,112 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert len(fake_github.posts('/pulls')) == 1
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'c' * 40
     assert fake_bb.calls(['thread', 'tell']) == []
+
+
+@pytest.mark.parametrize('wait_for_ci', [False, True])
+def test_automatic_review_waits_for_ci(ready, config, database, fake_bb, fake_github, wait_for_ci):
+    if wait_for_ci:
+        config = replace(config, review=replace(config.review, wait_for_ci=True))
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['reviews_dispatched'] == int(not wait_for_ci)
+    assert len(fake_bb.calls(['thread', 'spawn'])) == (1 if wait_for_ci else 2)
+    assert check_requests(fake_github) == ([HEAD_CHECKS] if wait_for_ci else [])
+    if not wait_for_ci:
+        return
+
+    success = {'status': 'completed', 'conclusion': 'success'}
+    for checks, completed in (([success, {'status': 'in_progress', 'conclusion': None}], False), ([success], True)):
+        previous = len(fake_github.calls)
+        fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(200, json={'check_runs': checks})
+        cycle = dispatch(config, database, clock=lambda: CYCLE)
+        assert check_requests(fake_github, previous) == [HEAD_CHECKS]
+        assert cycle['reviews_dispatched'] == int(completed)
+        (saved,) = rows(database, 'read_threads')
+        assert saved['state'] == ('running' if completed else 'pending')
+        assert saved['dispatched_at'] == (CYCLE.isoformat() if completed else None)
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+
+
+def test_automatic_review_waits_for_corrected_commit(ready, config, database, fake_bb, fake_github, run_cycle):
+    config = replace(config, review=replace(config.review, wait_for_ci=True))
+    failure = {
+        'name': 'pytest',
+        'status': 'completed',
+        'conclusion': 'failure',
+        'html_url': 'https://github.com/owner/project/actions/runs/1',
+    }
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(200, json={'check_runs': [failure]})
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (reserved,) = rows(database, 'read_threads')
+    assert reserved['state'] == 'pending' and reserved['commit_sha'] == HEAD
+
+    run_cycle(selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (notice,) = fake_bb.calls(['thread', 'tell'])
+    assert notice['args'][2] == ready['thread_id']
+
+    updated = 'c' * 40
+    updated_checks = f'/commits/{updated}/check-runs'
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, ready['thread_id'])
+    previous = len(fake_github.calls)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == updated
+    assert check_requests(fake_github, previous) == [updated_checks]
+
+    fake_github.failures['GET', updated_checks] = httpx.Response(
+        200, json={'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (saved,) = rows(database, 'read_threads')
+    assert (saved['effect_id'], saved['commit_sha'], saved['state']) == (reserved['effect_id'], updated, 'running')
+    _, sent = fake_bb.calls(['thread', 'spawn'])
+    assert sent['args'][sent['args'].index('--base-branch') + 1] == updated
+    assert json.loads(sent['stdin'].split('Dados (JSON):\n')[1])['head'] == updated
+
+
+def test_requested_review_ignores_ci_wait(reading, config, database, fake_bb, fake_github, run_cycle):
+    config = replace(config, review=replace(config.review, wait_for_ci=True))
+    response(fake_bb, reading)
+    settle(config, database)
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(
+        200, json={'check_runs': [{'status': 'in_progress', 'conclusion': None}]}
+    )
+    run_cycle(
+        comments=[comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')],
+        selected_config=config,
+    )
+    previous = len(fake_github.calls)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    assert check_requests(fake_github, previous) == []
+    requested = next(row for row in rows(database, 'read_threads') if row['effect_id'] != reading['effect_id'])
+    assert (requested['requester'], requested['state']) == ('Alice', 'running')
+
+
+def test_ci_wait_excludes_only_reviews_blocked_by_ci_from_investigation(ready, config, database, fake_bb, fake_github):
+    config = replace(
+        config,
+        review=replace(config.review, wait_for_ci=True),
+        portrait=PortraitConfig('codex', 'portrait-model', 2, 7),
+    )
+    send_pending(config, database)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (review,) = rows(database, 'read_threads')
+    spawn = next(effect for effect in rows(database, 'effects') if effect['id'] == review['effect_id'])
+    overdue = datetime.fromisoformat(spawn['created_at']) + timedelta(minutes=config.portrait.pending_minutes + 1)
+    previous = len(fake_github.calls)
+    dispatch(config, database, clock=lambda: overdue)
+    assert check_requests(fake_github, previous) == [HEAD_CHECKS]
+    assert rows(database, 'read_threads') == [review]
+
+    fake_bb.configure(machines=[])
+    previous = len(fake_github.calls)
+    dispatch(config, database, clock=lambda: overdue)
+    assert check_requests(fake_github, previous) == []
+    investigation = next(reading for reading in rows(database, 'read_threads') if reading['type'] == 'investigation')
+    request = json.loads(investigation['request_data'])
+    assert request['signal'] == 'pending:read_spawn'
+    assert [item['id'] for item in request['evidence']] == [review['effect_id']]
 
 
 @pytest.mark.parametrize('level', [None, 'custom-level'])

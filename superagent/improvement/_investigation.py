@@ -27,7 +27,7 @@ Dados (JSON):
 '''
 
 
-def signals(db, repository, settings, now):
+def signals(db, repository, settings, now, *, ci_waiting=()):
     for row in db.execute(
         """SELECT step, finished_at, failures, consecutive_failures, error FROM loop_heartbeats
            WHERE repository = ? AND consecutive_failures >= ? ORDER BY step""",
@@ -102,7 +102,7 @@ def signals(db, repository, settings, now):
     yield from _ci_signals(db, repository, settings, now)
     yield from _summary_signal(db, repository, settings.summary_failures)
     yield from _triage_signal(db, repository, settings.triage_failures)
-    yield from _pending_signals(db, repository, settings.pending_minutes, now)
+    yield from _pending_signals(db, repository, settings.pending_minutes, now, ci_waiting)
 
 
 def _ci_signals(db, repository, settings, now):
@@ -163,7 +163,7 @@ def _triage_signal(db, repository, limit):
         yield 'triage', [dict(row) for row in attempts], (row['created_at'] for row in attempts)
 
 
-def _pending_signals(db, repository, minutes, now):
+def _pending_signals(db, repository, minutes, now, ci_waiting):
     pending = defaultdict(list)
     for row in db.execute(
         """SELECT effects.id, effects.kind, effects.task_id, effects.machine, effects.error,
@@ -178,7 +178,7 @@ def _pending_signals(db, repository, minutes, now):
            ORDER BY pending_since, effects.rowid""",
         (repository,),
     ):
-        if (now - utc_datetime(row['pending_since'])).total_seconds() > minutes * 60:
+        if row['id'] not in ci_waiting and (now - utc_datetime(row['pending_since'])).total_seconds() > minutes * 60:
             pending[row['kind']].append(dict(row))
     for kind, evidence in pending.items():
         yield f'pending:{kind}', evidence, (item['pending_since'] for item in evidence)
@@ -253,7 +253,7 @@ def closed_history(rows, api, failures):
     return previous
 
 
-def reserve(db, api, now, failures):
+def reserve(db, api, now, failures, *, ci_waiting):
     config = api.config
     repositories = config.repository_names
     if active(db, repositories):
@@ -261,7 +261,7 @@ def reserve(db, api, now, failures):
     repository = config.repository.casefold()
     settings = config.portrait
     interval = settings.investigation_interval_hours * 3600
-    for signal, evidence, evidence_times in signals(db, repository, settings, now):
+    for signal, evidence, evidence_times in signals(db, repository, settings, now, ci_waiting=ci_waiting):
         rows = history(db, repository, signal)
         if rows:
             reserved_at = utc_datetime(rows[0]['reserved_at'])

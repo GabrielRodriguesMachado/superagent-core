@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from ..adapters import bb
 from ..common import BBConfig, SuperagentError, bounded_text, redact
 from ..delivery import effects, publication
-from ..improvement import InvestigationReading, PortraitReading
+from ..improvement import InvestigationReading, PortraitReading, investigation
 from ..memory import NotesReading
 from ._review import ReviewReading, refuse_pr_review
 
@@ -189,13 +189,22 @@ def stop(db, reading):
         db.execute('UPDATE read_threads SET stop_pending = 0 WHERE effect_id = ?', (reading['effect_id'],))
 
 
-def dispatch(db, config, api, clock, failures):
-    options = {kind: handler().dispatch_options(config) for kind, handler in _READ_TYPES.items()}
-    counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in options}
+def _pending_ci_review(reading, config):
+    return (
+        config.review is not None
+        and config.review.wait_for_ci
+        and reading['type'] == 'review'
+        and reading['task_id'] is not None
+        and reading['requester'] is None
+    )
+
+
+def _readings(db, config, options, *, automatic_pending=False):
     filters = dict(sql_filter for _, sql_filter in options.values() if sql_filter is not None)
     sql_filters = '\n                              '.join(filters)
-    readings = db.execute(
+    return db.execute(
         f'''SELECT read_threads.*, effects.payload, triggers.conversation_url,
+                                   tasks.last_delivered_commit,
                                    previous.commit_sha AS previous_commit, previous.result AS previous_result,
                                    CASE WHEN previous.pr_closed_at IS NULL THEN previous.thread_id END AS previous_thread_id,
                                    previous_effect.payload AS previous_payload
@@ -210,41 +219,54 @@ def dispatch(db, config, api, clock, failures):
                               AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
                               {sql_filters}
                               AND (read_threads.state IN ('pending', 'running') OR read_threads.stop_pending = 1)
+                              AND (NOT ? OR (read_threads.type = 'review' AND read_threads.state = 'pending'
+                                   AND read_threads.task_id IS NOT NULL AND read_threads.requester IS NULL))
                             ORDER BY read_threads.rowid''',
-        (config.repository.casefold(), *filters.values()),
+        (config.repository.casefold(), *filters.values(), automatic_pending),
     ).fetchall()
-    for reading in readings:
-        kind = reading['type']
-        read_type = _read_type(kind)
-        totals = counts[kind]
-        try:
-            if reading['state'] in ('running', 'failed'):
-                outcome = collect(db, reading, config, clock())
-                if outcome:
-                    totals[outcome] += 1
-                if outcome == 'failed' and reading['thread_id'] is not None:
-                    stop(db, reading)
-                continue
-            _dispatch_pending(
-                db,
-                reading,
-                config,
-                api,
-                clock,
-                totals,
-                options[kind][0],
-                read_type=read_type,
-            )
-        except SuperagentError as failure:
-            failures.append(
-                {
-                    'task_id': reading['task_id'],
-                    'thread_id': reading['thread_id'],
-                    'error': redact(str(failure)),
-                }
-            )
 
+
+def dispatch(db, config, api, clock, failures):
+    options = {kind: handler().dispatch_options(config) for kind, handler in _READ_TYPES.items()}
+    counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in options}
+    processed = set()
+    if config.portrait is not None:
+        ci_waiting = set()
+        if config.review is not None and config.review.wait_for_ci:
+            for reading in _readings(db, config, options, automatic_pending=True):
+                effect_id = reading['effect_id']
+                processed.add(effect_id)
+                if _dispatch_reading(
+                    db, reading, config, api, clock, failures, counts['review'], section=config.review
+                ):
+                    ci_waiting.add(effect_id)
+        investigation.reserve(db, api, clock(), failures, ci_waiting=ci_waiting)
+    for reading in _readings(db, config, options):
+        if reading['effect_id'] not in processed:
+            kind = reading['type']
+            _dispatch_reading(db, reading, config, api, clock, failures, counts[kind], section=options[kind][0])
     return counts
+
+
+def _dispatch_reading(db, reading, config, api, clock, failures, totals, *, section):
+    read_type = _read_type(reading['type'])
+    try:
+        if reading['state'] in ('running', 'failed'):
+            outcome = collect(db, reading, config, clock())
+            if outcome:
+                totals[outcome] += 1
+            if outcome == 'failed' and reading['thread_id'] is not None:
+                stop(db, reading)
+            return
+        return _dispatch_pending(db, reading, config, api, clock, totals, section, read_type=read_type)
+    except SuperagentError as failure:
+        failures.append(
+            {
+                'task_id': reading['task_id'],
+                'thread_id': reading['thread_id'],
+                'error': redact(str(failure)),
+            }
+        )
 
 
 def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_type):
@@ -258,16 +280,24 @@ def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_
     settings = BBConfig(**payload)
     if not any(m['name'] == settings.machine and m['status'] == 'connected' for m in bb.machines()):
         return
+    expected_commit = None
+    if _pending_ci_review(reading, config):
+        expected_commit = reading['last_delivered_commit']
+        if expected_commit is None:
+            expected_commit = reading['commit_sha']
+        if not api.ci_completed_without_failure(expected_commit):
+            return True
+        reading = dict(reading, commit_sha=expected_commit)
     prepared = read_type.prepare(db, reading, config, api, settings=settings, payload=payload, target=target, pr=pr)
     if isinstance(prepared, str):
         if finish(db, reading, config, error=prepared):
             totals['failed'] += 1
         return
-    if _claim_read(db, reading, clock, payload, prepared, read_type):
+    if _claim_read(db, reading, clock, payload, prepared, read_type, expected_commit=expected_commit):
         _send_read(db, reading, config, totals, settings, prepared, read_type=read_type)
 
 
-def _claim_read(db, reading, clock, payload, prepared, read_type):
+def _claim_read(db, reading, clock, payload, prepared, read_type, *, expected_commit):
     with db:
         claimed = effects.claim_read(
             db,
@@ -275,6 +305,7 @@ def _claim_read(db, reading, clock, payload, prepared, read_type):
             clock().isoformat(),
             json.dumps(payload),
             reading['task_id'],
+            expected_commit=expected_commit,
         )
         if not claimed:
             return False

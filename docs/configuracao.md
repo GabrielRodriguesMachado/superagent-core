@@ -40,7 +40,7 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 | Inteiro | `portrait.summary_failures`, `portrait.triage_failures`, `portrait.pending_minutes` |
 | Inteiro | `portrait.investigation_interval_hours` |
 | Decimal | `router.input_price_per_mtok`, `router.output_price_per_mtok` |
-| Booleano (`true` ou `false`) | `review.deliver_findings`, `machines.<nome>.network` |
+| Booleano (`true` ou `false`) | `review.deliver_findings`, `review.wait_for_ci`, `machines.<nome>.network` |
 
 Os [limiares e o intervalo de investigação](areas/retrato.md#investigação-por-sinal) de `[portrait]` têm valores padrão. Omitir uma chave usa o padrão.
 `portrait.summary_failures` e `portrait.triage_failures` contam tentativas seguidas com falha, com padrão 3.

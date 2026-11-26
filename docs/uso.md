@@ -39,8 +39,9 @@ Comentários e revisões no PR da tarefa voltam ao worker. Falhas de CI e confli
 
 ## 4. Revisão automática
 
-Com a seção `[review]`, a abertura do PR dispara a revisão automática.
-Se a tarefa assumiu um PR existente, a primeira entrega com commits dispara essa revisão.
+Com a seção `[review]`, a abertura do PR reserva a revisão automática.
+Se a tarefa assumiu um PR existente, a primeira entrega com commits reserva essa revisão.
+Com `review.wait_for_ci = true`, o núcleo aguarda o CI do commit antes de disparar a revisão.
 No PR da tarefa, comente `/revisar` ou `@agente /revisar`. Você pode acrescentar um foco depois do comando.
 Para revisar um PR sem criar tarefa, use o login do agente. Por exemplo, `@agente /revisar confira os nomes traduzidos`.
 O PR deve estar aberto e a branch deve pertencer ao mesmo repositório. O núcleo publica os achados no PR.
