@@ -200,9 +200,15 @@ def test_follow_up_review_requires_findings_new_commit_and_limit(
     if reply == 'disabled':
         config = replace(config, review=ReviewConfig('codex', 'review-model', 'high', deliver_findings=True))
     worker = rows(database, 'tasks')[0]['thread_id']
-    response(fake_bb, reading, result([] if reply == 'ci_only' else [finding()]))
+    response(fake_bb, reading, result([finding()]))
     assert settle(config, database)['reviews_completed'] == 1
+    (sent,) = fake_bb.calls(['thread', 'tell'])
+    assert sent['args'][2] == worker
+    assert 'Achados (JSON)' in sent['stdin']
     if reply == 'ci_only':
+        complete(fake_bb, worker)
+        assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+        assert rows(database, 'tasks')[0]['last_delivered_commit'] == HEAD
         fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(
             200,
             json={
@@ -219,9 +225,9 @@ def test_follow_up_review_requires_findings_new_commit_and_limit(
         run_cycle(selected_config=config)
         assert dispatch(config, database, clock=lambda: CYCLE)['tasks_failed'] == []
         assert any(item['kind'] == 'ci_failure' for item in rows(database, 'triggers'))
-    (sent,) = fake_bb.calls(['thread', 'tell'])
-    assert sent['args'][2] == worker
-    assert ('Achados (JSON)' in sent['stdin']) == (reply != 'ci_only')
+        _, notice = fake_bb.calls(['thread', 'tell'])
+        assert notice['args'][2] == worker
+        assert 'Achados (JSON)' not in notice['stdin']
     commit = HEAD if reply == 'same_commit' else 'c' * 40
     fake_bb.configure(commit=commit)
     complete(fake_bb, worker)
