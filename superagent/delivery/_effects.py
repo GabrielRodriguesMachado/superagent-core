@@ -84,16 +84,16 @@ def claim(db, effect_id, updated_at, expected_payload):
     ).rowcount
 
 
-def claim_read(db, effect_id, updated_at, payload, task_id, *, expected_commit=None):
+def claim_read(db, effect_id, updated_at, payload, requester, *, expected_commit=None):
     return db.execute(
         '''UPDATE effects SET state = 'inflight', updated_at = ?, payload = ?
-           WHERE id = ? AND state = 'pending' AND (task_id IS NULL OR EXISTS (
-               SELECT 1 FROM tasks WHERE id = ? AND closed_at IS NULL
-               AND (? IS NULL OR ? = COALESCE(last_delivered_commit, (
-                   SELECT commit_sha FROM read_threads WHERE effect_id = effects.id
-               )))
-           ))''',
-        (updated_at, payload, effect_id, task_id, expected_commit, expected_commit),
+           WHERE id = ? AND state = 'pending' AND EXISTS (
+               SELECT 1 FROM read_threads LEFT JOIN tasks ON tasks.id = effects.task_id
+               WHERE read_threads.effect_id = effects.id AND read_threads.requester IS ?
+               AND (effects.task_id IS NULL OR (tasks.id IS NOT NULL AND tasks.closed_at IS NULL))
+               AND (? IS NULL OR ? = COALESCE(tasks.last_delivered_commit, read_threads.commit_sha))
+           )''',
+        (updated_at, payload, effect_id, requester, expected_commit, expected_commit),
     ).rowcount
 
 

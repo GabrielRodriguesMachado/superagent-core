@@ -9,7 +9,6 @@ import httpx
 
 from ..common import SuperagentError
 from ._github import (
-    CI_FAILURE_CONCLUSIONS,
     RateLimited,
     check_response,
     conflict_commits,
@@ -94,7 +93,7 @@ class PublicationAPI:
         return bool(checks) and all(
             isinstance(check, dict)
             and check.get("status") == "completed"
-            and check.get("conclusion") not in CI_FAILURE_CONCLUSIONS
+            and check.get("conclusion") in ("success", "neutral", "skipped")
             for check in checks
         )
 

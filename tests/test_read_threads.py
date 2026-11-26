@@ -281,6 +281,77 @@ def test_requested_review_ignores_ci_wait(reading, config, database, fake_bb, fa
     assert (requested['requester'], requested['state']) == ('Alice', 'running')
 
 
+def test_review_command_reuses_pending_automatic_review(ready, config, database, fake_bb, fake_github, run_cycle):
+    config = replace(config, review=replace(config.review, wait_for_ci=True))
+    updated = 'c' * 40
+    for commit in (HEAD, updated):
+        fake_github.failures['GET', f'/commits/{commit}/check-runs'] = httpx.Response(
+            200, json={'check_runs': [{'status': 'in_progress', 'conclusion': None}]}
+        )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (reserved,) = rows(database, 'read_threads')
+    assert (reserved['state'], reserved['commit_sha'], reserved['requester']) == ('pending', HEAD, None)
+
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, ready['thread_id'])
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == updated
+
+    focus = 'confira os testes'
+    pr_url = 'https://api.github.com/repos/owner/project/issues/12'
+    command = comment(id=101, issue_url=pr_url, body=f'/revisar {focus}')
+    config = replace(config, review=replace(config.review, model='manual-review-model'))
+    run_cycle(comments=[command], selected_config=config)
+    (requested,) = rows(database, 'read_threads')
+    assert requested['effect_id'] == reserved['effect_id']
+    assert (requested['state'], requested['requester'], requested['focus'], requested['commit_sha']) == (
+        'pending',
+        'Alice',
+        focus,
+        updated,
+    )
+    trigger = next(row for row in rows(database, 'triggers') if row['external_id'] == 101)
+    links = {row['trigger_id']: row['effect_id'] for row in rows(database, 'effect_triggers')}
+    assert links[trigger['identity']] == reserved['effect_id']
+    previous = len(fake_github.calls)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    assert check_requests(fake_github, previous) == []
+    _, sent = fake_bb.calls(['thread', 'spawn'])
+    assert sent['args'][sent['args'].index('--model') + 1] == 'manual-review-model'
+    data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert (data['head'], data['focus']) == (updated, focus)
+
+    run_cycle(comments=[comment(id=102, issue_url=pr_url, body='/revisar outro foco')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (running,) = rows(database, 'read_threads')
+    assert (running['state'], running['effect_id'], running['focus']) == ('running', reserved['effect_id'], focus)
+    (refusal,) = fake_github.posts('/issues/12/comments')
+    assert refusal['body']['body'].startswith(
+        'Não foi iniciada uma nova revisão: Uma revisão desta tarefa ainda está em andamento.'
+    )
+    response(fake_bb, running)
+    assert settle(config, database)['reviews_completed'] == 1
+    assert fake_github.posts('/issues/12/comments')[-1]['body']['body'].startswith(
+        'Nova revisão automática solicitada por @Alice.'
+    )
+
+
+def test_automatic_review_requires_accepted_ci_conclusions(ready, config, database, fake_github):
+    config = replace(config, review=replace(config.review, wait_for_ci=True))
+    accepted = [{'status': 'completed', 'conclusion': value} for value in ('success', 'neutral', 'skipped')]
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(
+        200, json={'check_runs': [*accepted, {'status': 'completed', 'conclusion': 'cancelled'}]}
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (pending,) = rows(database, 'read_threads')
+    assert (pending['state'], pending['dispatched_at']) == ('pending', None)
+
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(200, json={'check_runs': accepted})
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (running,) = rows(database, 'read_threads')
+    assert (running['state'], running['effect_id']) == ('running', pending['effect_id'])
+
+
 def test_ci_wait_excludes_only_reviews_blocked_by_ci_from_investigation(ready, config, database, fake_bb, fake_github):
     config = replace(
         config,

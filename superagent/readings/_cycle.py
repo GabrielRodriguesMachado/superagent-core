@@ -25,21 +25,26 @@ def review_command(body, login, *, owned=False):
 
 def request_review(db, config, event, task, focus):
     task_id = task['id'] if task is not None else None
+    commit = task['last_delivered_commit'] if task is not None else None
     repository = None if task is not None else event.repository.casefold()
+    active = None
     error = None
     if config.review is None:
         error = 'a seção [review] não está configurada'
-    elif db.execute(
-        """SELECT 1 FROM read_threads WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
-           AND type = 'review' AND state IN ('pending', 'running') AND pr_closed_at IS NULL""",
-        (task_id, repository, event.number),
-    ).fetchone():
+    elif (
+        active := db.execute(
+            """SELECT effect_id, type, state, task_id, requester FROM read_threads
+               WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
+               AND type = 'review' AND state IN ('pending', 'running') AND pr_closed_at IS NULL""",
+            (task_id, repository, event.number),
+        ).fetchone()
+    ) and not _pending_ci_review(active, config):
         error = (
             'uma revisão desta tarefa ainda está em andamento'
             if task
             else 'uma revisão deste PR ainda está em andamento'
         )
-    elif task is not None and task['last_delivered_commit'] is None:
+    elif task is not None and commit is None:
         error = 'a tarefa ainda não tem commit entregue registrado'
     if error:
         if task is None:
@@ -53,20 +58,27 @@ def request_review(db, config, event, task, focus):
                 {'number': event.number, 'body': f'Não foi iniciada uma nova revisão: {error.capitalize()}.'},
             )
     else:
-        effect_id = reserve(
-            db,
-            task_id,
-            'review',
-            {
-                'commit': task['last_delivered_commit'] if task else None,
-                'review': publication.read_payload(config, config.review),
-            },
-            event.number,
-            repository=repository,
-            requester=event.author,
-            focus=bounded_text((focus or '').strip(), 2000) or None,
-            key=f'read:review:spawn:{event.identity}',
-        )
+        focus = bounded_text((focus or '').strip(), 2000) or None
+        settings = publication.read_payload(config, config.review)
+        if active is None:
+            effect_id = reserve(
+                db,
+                task_id,
+                'review',
+                {'commit': commit, 'review': settings},
+                event.number,
+                repository=repository,
+                requester=event.author,
+                focus=focus,
+                key=f'read:review:spawn:{event.identity}',
+            )
+        else:
+            effect_id = active['effect_id']
+            db.execute(
+                'UPDATE read_threads SET requester = ?, focus = ?, commit_sha = ? WHERE effect_id = ?',
+                (event.author, focus, commit, effect_id),
+            )
+            effects.set_payload(db, effect_id, json.dumps(settings, ensure_ascii=False))
     db.execute('INSERT INTO effect_triggers VALUES (?, ?)', (event.identity, effect_id))
 
 
@@ -116,13 +128,14 @@ def finish(db, reading, config, *, result=None, error=None):
     with db:
         changed = db.execute(
             '''UPDATE read_threads SET state = ?, result = ?, error = ?, stop_pending = (thread_id IS NOT NULL AND ? IS NOT NULL)
-               WHERE effect_id = ? AND state IN ('pending', 'running')''',
+               WHERE effect_id = ? AND state IN ('pending', 'running') AND requester IS ?''',
             (
                 'failed' if error else 'completed',
                 json.dumps(result, ensure_ascii=False) if result is not None else None,
                 error,
                 error,
                 reading['effect_id'],
+                reading['requester'],
             ),
         ).rowcount
         if changed:
@@ -194,12 +207,13 @@ def _pending_ci_review(reading, config):
         config.review is not None
         and config.review.wait_for_ci
         and reading['type'] == 'review'
+        and reading['state'] == 'pending'
         and reading['task_id'] is not None
         and reading['requester'] is None
     )
 
 
-def _readings(db, config, options, *, automatic_pending=False):
+def _readings(db, config, options):
     filters = dict(sql_filter for _, sql_filter in options.values() if sql_filter is not None)
     sql_filters = '\n                              '.join(filters)
     return db.execute(
@@ -219,10 +233,8 @@ def _readings(db, config, options, *, automatic_pending=False):
                               AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?
                               {sql_filters}
                               AND (read_threads.state IN ('pending', 'running') OR read_threads.stop_pending = 1)
-                              AND (NOT ? OR (read_threads.type = 'review' AND read_threads.state = 'pending'
-                                   AND read_threads.task_id IS NOT NULL AND read_threads.requester IS NULL))
                             ORDER BY read_threads.rowid''',
-        (config.repository.casefold(), *filters.values(), automatic_pending),
+        (config.repository.casefold(), *filters.values()),
     ).fetchall()
 
 
@@ -233,7 +245,9 @@ def dispatch(db, config, api, clock, failures):
     if config.portrait is not None:
         ci_waiting = set()
         if config.review is not None and config.review.wait_for_ci:
-            for reading in _readings(db, config, options, automatic_pending=True):
+            for reading in _readings(db, config, options):
+                if not _pending_ci_review(reading, config):
+                    continue
                 effect_id = reading['effect_id']
                 processed.add(effect_id)
                 if _dispatch_reading(
@@ -304,7 +318,7 @@ def _claim_read(db, reading, clock, payload, prepared, read_type, *, expected_co
             reading['effect_id'],
             clock().isoformat(),
             json.dumps(payload),
-            reading['task_id'],
+            reading['requester'],
             expected_commit=expected_commit,
         )
         if not claimed:

@@ -79,9 +79,12 @@ Exemplo: `/revisar confere se o F1 foi corrigido e olha o teste novo`.
 - O comentário começa dizendo que é uma nova revisão, quem pediu e qual foi o commit da revisão anterior, ou que não houve.
   Com resultado válido, ele diz que um achado anterior ausente da lista foi considerado corrigido.
 
-O núcleo recusa o comando, com um comentário no PR e sem criar thread, em três casos:
-uma revisão da tarefa está pendente ou em execução; a seção `[review]` não existe;
-ou ainda não há commit entregue registrado.
+Com `wait_for_ci = true`, se a revisão automática da tarefa ainda está pendente, o comando reaproveita essa revisão.
+Ela recebe o autor, o foco e o commit entregue mais recente. O despacho pula a consulta de CI e o comentário identifica quem pediu a revisão.
+
+O núcleo recusa o comando se a seção `[review]` estiver ausente ou se a tarefa ainda não tiver um commit entregue registrado.
+Também recusa se uma revisão estiver em execução ou se uma revisão pendente não puder ser reaproveitada.
+O núcleo publica a recusa no PR.
 
 ### Revisão de PR sem tarefa
 
@@ -145,8 +148,9 @@ Até o comentário de entrega confirmar um commit, vale o commit da reserva.
 Se outro comentário confirmar um novo commit antes do disparo, a mesma revisão passa a aguardar o CI desse commit.
 
 Com a máquina conectada e a API disponível, o despacho consulta os check runs desse SHA a cada ciclo, com ou sem webhook.
-A revisão exige pelo menos um check run, todos em `completed` e nenhum com conclusão `failure` ou `timed_out`.
+A revisão exige pelo menos um check run. Todos precisam estar em `completed`, com conclusão `success`, `neutral` ou `skipped`.
 Se faltar pelo menos uma condição ou se a consulta falhar, a revisão continua pendente.
+O aviso de falha de CI ao worker continua usando apenas `failure` e `timed_out`.
 O prazo da revisão começa no disparo.
 
 Enquanto a revisão aguarda o CI, `status` inclui a revisão em **Revisões em andamento** e o disparo em **Efeitos pendentes**.
