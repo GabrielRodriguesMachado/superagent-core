@@ -14,7 +14,7 @@ from ..memory import notes, worker_memory_index
 from ..readings import read_threads
 from ..tasks import related_query, worker_request
 from ..watchdog import bb_offline, inactivity, watchdog
-from ._effects import EFFECT_REACTIONS, reconcile, reject_closed_pending
+from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
@@ -162,7 +162,7 @@ def _send_publication(cycle: _DispatchCycle, effect):
     except SuperagentError as failure:
         effects.record_failure(db, effect, "uncertain", str(failure), EFFECT_REACTIONS)
     else:
-        effects.accept(db, effect, receipt, EFFECT_REACTIONS)
+        accept_effect(db, effect, receipt, api.config)
 
 
 def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr):

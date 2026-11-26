@@ -1,7 +1,7 @@
 from . import _config_cli as config_cli
 from ._backup import backup
 from ._config import BBConfig, Config, SuperagentError
-from ._reading import ReadRequest, ReadType
+from ._reading import FOLLOW_UP_REVIEW_PREFIX, ReadRequest, ReadType
 from ._store import connect, list_deliveries, list_effects, list_plans, list_tasks, list_triggers, save_event
 from ._text import CUT_MARKER, EVENT_TEXT_LIMIT, bounded_text, json_result, limited, redact, visible_text
 from ._usage import (
@@ -27,6 +27,7 @@ __all__ = [
     "InvalidSummaryOutput",
     "ReadRequest",
     "ReadType",
+    "FOLLOW_UP_REVIEW_PREFIX",
     "SuperagentError",
     "agent_result",
     "backup",

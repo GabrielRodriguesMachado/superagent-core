@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT, bb
-from ..common import CUT_MARKER, ReadRequest, ReadType, SuperagentError, json_result
+from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadRequest, ReadType, SuperagentError, json_result
 from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
@@ -163,7 +163,18 @@ def prompt(db, reading, config, base, marker='', pr=None):
     return rules + json.dumps(data, ensure_ascii=False)
 
 
-def comment(reading, model, result, error, heading):
+def is_follow_up(reading):
+    return (reading['dedupe_key'] or '').startswith(FOLLOW_UP_REVIEW_PREFIX)
+
+
+def follow_up_count(db, task_id):
+    return db.execute(
+        'SELECT COUNT(*) FROM effects WHERE task_id = ? AND kind = ? AND dedupe_key GLOB ?',
+        (task_id, 'read_spawn', FOLLOW_UP_REVIEW_PREFIX + '*'),
+    ).fetchone()[0]
+
+
+def comment(reading, model, result, error, heading, *, limit_reached=0):
     introduction = ''
     if reading['task_id'] is None:
         introduction = (
@@ -174,10 +185,22 @@ def comment(reading, model, result, error, heading):
             f"Nova revisão automática solicitada por @{reading['requester']}.\n"
             f"Commit da revisão anterior: {reading['previous_commit'] or 'nenhuma revisão anterior'}.\n\n"
         )
+    elif is_follow_up(reading):
+        introduction = (
+            'Nova revisão automática depois da resposta do worker aos achados.\n'
+            f"Commit da revisão anterior: {reading['previous_commit']}.\n\n"
+        )
+    footer = ''
+    if limit_reached:
+        footer = (
+            f'\n\nLimite de revisões automáticas de acompanhamento atingido ({limit_reached}). '
+            'Para outra revisão, comente `/revisar`.'
+        )
     if error:
         return (
             introduction
             + f'A revisão automática não foi concluída: {error}\n\nO PR segue para a revisão de uma pessoa.'
+            + footer
         )
     if introduction and (reading['task_id'] is not None or reading['previous_id']):
         introduction += 'Um achado anterior ausente da lista foi considerado corrigido.\n\n'
@@ -204,7 +227,7 @@ def comment(reading, model, result, error, heading):
         parts.append('Sem achados e sem sugestões.')
     if reading['task_id'] is not None:
         parts.insert(0, heading)
-    return introduction + '\n\n'.join(parts)
+    return introduction + '\n\n'.join(parts) + footer
 
 
 def review_environment(thread_id, settings, previous_model):
@@ -272,7 +295,7 @@ class ReviewReading(ReadType):
             base = f'origin/{base}'
         marker = ''
         environment = None
-        if reading['requester'] and reading['previous_thread_id']:
+        if reading['previous_thread_id'] and (reading['requester'] or is_follow_up(reading)):
             candidate = reading['previous_thread_id']
             environment = review_environment(candidate, settings, json.loads(reading['previous_payload'])['model'])
             if environment is not None:
@@ -303,7 +326,8 @@ class ReviewReading(ReadType):
 
     def on_finish(self, db, reading, config, result, error):
         model = json.loads(reading['payload'])['model']
-        suffix = f":{reading['effect_id']}" if reading['requester'] else ''
+        follow_up = is_follow_up(reading)
+        suffix = f":{reading['effect_id']}" if reading['requester'] or follow_up else ''
         heading = 'Revisão automática em modo sombra. O worker não recebeu os achados.'
         if reading['task_id'] is not None and not error and config.review and config.review.deliver_findings:
             findings = [f for f in result['findings'] if f['class'] in ('bug', 'missing_test', 'unnecessary_code')]
@@ -323,6 +347,12 @@ class ReviewReading(ReadType):
                     reading['task_id'],
                 )
                 heading = 'Revisão automática. O worker recebeu os achados que exigem resposta.'
+        limit = config.review.follow_up_limit if config.review else 0
+        limit_reached = (
+            limit
+            if follow_up and not reading['requester'] and limit and follow_up_count(db, reading['task_id']) >= limit
+            else 0
+        )
         publication.enqueue(
             db,
             reading['task_id'],
@@ -330,7 +360,7 @@ class ReviewReading(ReadType):
             f"read:{reading['type']}:comment{suffix}",
             {
                 'number': reading['pr_number'],
-                'body': comment(reading, model, result, error, heading),
+                'body': comment(reading, model, result, error, heading, limit_reached=limit_reached),
                 **({'refused_conversation': reading['conversation_url']} if reading['task_id'] is None else {}),
             },
         )

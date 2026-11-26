@@ -3,11 +3,11 @@ import re
 from datetime import datetime, timedelta
 
 from ..adapters import bb
-from ..common import BBConfig, SuperagentError, bounded_text, redact
+from ..common import FOLLOW_UP_REVIEW_PREFIX, BBConfig, SuperagentError, bounded_text, redact
 from ..delivery import effects, publication
 from ..improvement import InvestigationReading, PortraitReading, investigation
 from ..memory import NotesReading
-from ._review import ReviewReading, refuse_pr_review
+from ._review import ReviewReading, follow_up_count, refuse_pr_review
 
 _READ_TYPES = {
     'review': ReviewReading,
@@ -82,12 +82,16 @@ def request_review(db, config, event, task, focus):
     db.execute('INSERT INTO effect_triggers VALUES (?, ?)', (event.identity, effect_id))
 
 
-def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None):
-    previous = db.execute(
-        """SELECT effect_id FROM read_threads WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
-           AND type = ? AND state = 'completed' ORDER BY rowid DESC LIMIT 1""",
-        (task_id, repository, pr_number, kind),
-    ).fetchone()
+def reserve(
+    db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None, previous_id=None
+):
+    if previous_id is None:
+        previous = db.execute(
+            """SELECT effect_id FROM read_threads WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
+               AND type = ? AND state = 'completed' ORDER BY rowid DESC LIMIT 1""",
+            (task_id, repository, pr_number, kind),
+        ).fetchone()
+        previous_id = previous[0] if previous else None
     effect_id = publication.enqueue(db, task_id, 'read_spawn', key or f'read:{kind}:spawn', payload['review'])
     db.execute(
         """INSERT INTO read_threads (effect_id, type, task_id, commit_sha, pr_number, state, requester, focus, previous_id, repository)
@@ -100,7 +104,7 @@ def reserve(db, task_id, kind, payload, pr_number, *, repository=None, requester
             pr_number,
             requester,
             focus,
-            previous[0] if previous else None,
+            previous_id,
             repository,
         ),
     )
@@ -112,6 +116,42 @@ def reserve_review(db, effect, receipt):
     if "review" in payload:
         number = receipt["number"] if effect["kind"] == "pr" else payload["pr_number"]
         reserve(db, effect["task_id"], "review", payload, number)
+
+
+def reserve_follow_up(db, effect, _receipt, *, config):
+    payload = json.loads(effect['payload'])
+    commit = payload.get('commit')
+    requests = payload.get('request_effect_ids')
+    if not commit or not requests:
+        return
+    task_id = effect['task_id']
+    number = payload.get('number')
+    previous = db.execute(
+        """SELECT review.effect_id FROM read_threads AS review
+           JOIN tasks ON tasks.id = review.task_id
+           JOIN effects AS spawn ON spawn.id = review.effect_id
+           JOIN effects AS tell ON tell.task_id = review.task_id
+             AND (tell.dedupe_key = 'review:tell:' || review.effect_id
+                  OR (tell.dedupe_key = 'review:tell' AND spawn.dedupe_key = 'read:review:spawn'))
+           WHERE tasks.id = ? AND tasks.pr_number = ? AND tasks.closed_at IS NULL
+             AND review.type = 'review' AND review.state = 'completed' AND review.commit_sha != ?
+             AND tell.kind = 'tell' AND tell.state = 'accepted'
+             AND tell.id IN (SELECT value FROM json_each(?))
+             AND NOT EXISTS (SELECT 1 FROM read_threads WHERE task_id = tasks.id
+                             AND type = 'review' AND state IN ('pending', 'running'))
+           ORDER BY review.rowid DESC LIMIT 1""",
+        (task_id, number, commit, json.dumps(requests)),
+    ).fetchone()
+    if previous and follow_up_count(db, task_id) < config.review.follow_up_limit:
+        reserve(
+            db,
+            task_id,
+            'review',
+            {'commit': commit, 'review': publication.read_payload(config, config.review)},
+            number,
+            key=FOLLOW_UP_REVIEW_PREFIX + effect['id'],
+            previous_id=previous[0],
+        )
 
 
 def set_read_thread(db, effect, receipt):
@@ -216,7 +256,7 @@ def _readings(db, config, options):
     filters = dict(sql_filter for _, sql_filter in options.values() if sql_filter is not None)
     sql_filters = '\n                              '.join(filters)
     return db.execute(
-        f'''SELECT read_threads.*, effects.payload, triggers.conversation_url,
+        f'''SELECT read_threads.*, effects.payload, effects.dedupe_key, triggers.conversation_url,
                                    tasks.last_delivered_commit,
                                    previous.commit_sha AS previous_commit, previous.result AS previous_result,
                                    CASE WHEN previous.pr_closed_at IS NULL THEN previous.thread_id END AS previous_thread_id,

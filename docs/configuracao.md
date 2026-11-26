@@ -39,8 +39,12 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 | Inteiro | `portrait.loop_failure_cycles`, `portrait.uncertain_minutes`, `portrait.read_failure_threads`, `portrait.watchdog_warnings`, `portrait.ci_failed_tasks` |
 | Inteiro | `portrait.summary_failures`, `portrait.triage_failures`, `portrait.pending_minutes` |
 | Inteiro | `portrait.investigation_interval_hours` |
+| Inteiro | `review.follow_up_limit` |
 | Decimal | `router.input_price_per_mtok`, `router.output_price_per_mtok` |
 | Booleano (`true` ou `false`) | `review.deliver_findings`, `review.wait_for_ci`, `machines.<nome>.network` |
+
+`review.follow_up_limit` aceita inteiros maiores ou iguais a zero, com padrão `0`.
+Use `config set review.follow_up_limit N` para limitar as [revisões de acompanhamento](areas/revisao-automatica.md#revisão-de-acompanhamento) por tarefa.
 
 Os [limiares e o intervalo de investigação](areas/retrato.md#investigação-por-sinal) de `[portrait]` têm valores padrão. Omitir uma chave usa o padrão.
 `portrait.summary_failures` e `portrait.triage_failures` contam tentativas seguidas com falha, com padrão 3.

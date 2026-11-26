@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from ..adapters import PublicationAPI, RateLimited, bb
@@ -31,6 +32,20 @@ EFFECT_REACTIONS = {
     "comment": {"accepted": (publication.set_delivered_commit,), "failed": ()},
     "close_issue": {"accepted": (), "failed": ()},
 }
+
+
+def accept_effect(db, effect, receipt, config):
+    reactions = EFFECT_REACTIONS
+    if effect['kind'] == 'comment' and config.review and config.review.follow_up_limit:
+        reactions = {
+            'comment': {
+                'accepted': (
+                    *EFFECT_REACTIONS['comment']['accepted'],
+                    partial(read_threads.reserve_follow_up, config=config),
+                ),
+            },
+        }
+    effect_writes.accept(db, effect, receipt, reactions)
 
 
 def _finish_closed_summary(db, effect_id):
@@ -84,7 +99,7 @@ def reconcile(db, project: str, api, *, readings=False):
         try:
             receipt = find_receipt(project, effect, api)
             if receipt:
-                effect_writes.accept(db, effect, receipt, EFFECT_REACTIONS)
+                accept_effect(db, effect, receipt, api.config)
                 continue
             error = "Nenhum recibo encontrado para o efeito."
         except SuperagentError as failure:
@@ -146,7 +161,7 @@ def retry_effect(
                 effect_writes.set_uncertain_error(db, effect_id, str(failure), datetime.now(UTC).isoformat())
             raise
         if receipt:
-            effect_writes.accept(db, effect, receipt, EFFECT_REACTIONS)
+            accept_effect(db, effect, receipt, config)
         else:
             now = datetime.now(UTC).isoformat()
             with db:

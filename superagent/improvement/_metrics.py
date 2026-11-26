@@ -5,7 +5,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from statistics import mean, median
 
-from ..common import SuperagentError, estimated_cost
+from ..common import FOLLOW_UP_REVIEW_PREFIX, SuperagentError, estimated_cost
 
 
 def utc_datetime(value):
@@ -69,11 +69,13 @@ def task_observations(db, task, repository, agent_login):
             comments[event['kind'], event['comment_id']] = event['body']
 
     review = db.execute(
-        """SELECT state, result, thread_total_tokens, thread_input_tokens, thread_output_tokens,
+        """SELECT read_threads.state, result, thread_total_tokens, thread_input_tokens, thread_output_tokens,
                   thread_cache_read_tokens, thread_cache_write_tokens
-           FROM read_threads
-           WHERE task_id = ? AND type = 'review' AND requester IS NULL ORDER BY rowid LIMIT 1""",
-        (task['id'],),
+           FROM read_threads JOIN effects ON effects.id = read_threads.effect_id
+           WHERE read_threads.task_id = ? AND type = 'review' AND requester IS NULL
+             AND COALESCE(effects.dedupe_key, '') NOT GLOB ?
+           ORDER BY read_threads.rowid LIMIT 1""",
+        (task['id'], FOLLOW_UP_REVIEW_PREFIX + '*'),
     ).fetchone()
     created_at = utc_datetime(task['created_at'])
     return {

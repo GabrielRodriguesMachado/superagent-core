@@ -197,6 +197,22 @@ def test_review_wait_for_ci_config(config_file):
     assert main(["config", "check", *args]) == 1
 
 
+def test_review_follow_up_limit_config(config_file):
+    config_file.write_text(config_file.read_text() + '\n[review]\nprovider = "codex"\nmodel = "meu-modelo"\n')
+    args = ["--config", str(config_file)]
+    assert Config.load(config_file).review.follow_up_limit == 0
+    assert main(["config", "set", *args, "review.follow_up_limit", "2"]) == 0
+    assert tomllib.loads(config_file.read_text())["review"]["follow_up_limit"] == 2
+    assert Config.load(config_file).review.follow_up_limit == 2
+    valid = config_file.read_text()
+    for invalid in ("-1", "1.5", "true", '"2"'):
+        config_file.write_text(valid.replace("follow_up_limit = 2", f"follow_up_limit = {invalid}"))
+        assert main(["config", "check", *args]) == 1
+    config_file.write_text(valid)
+    assert main(["config", "unset", *args, "review.follow_up_limit"]) == 0
+    assert Config.load(config_file).review.follow_up_limit == 0
+
+
 def test_set_batch_refuses_invalid_pair(config_file, capsys):
     original = config_file.read_bytes()
     files = set(config_file.parent.iterdir())

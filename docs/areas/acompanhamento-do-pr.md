@@ -28,7 +28,7 @@ O plano e a primeira entrega contam os commits do worker a partir desse mesmo SH
 O acompanhamento consulta o CI somente de `last_delivered_commit` e identifica o conflito inicial pelo par head/base.
 A falha de CI e o conflito incluídos no pedido inicial não consomem tentativas.
 Comentários de revisão em linha com menção continuam exigindo uma tarefa dona.
-Com revisão automática configurada, o primeiro push da tarefa para o PR assumido dispara a revisão.
+Com revisão automática configurada, o primeiro push da tarefa para o PR assumido reserva a revisão.
 A coleta de revisões continua restrita aos PRs das tarefas acompanhadas.
 Revisões `PENDING` ou com corpo vazio não geram Trigger.
 Os tipos são `pr_comment`, `review_comment`, `review`, `ci_failure`, `pr_conflict` e `pr_branch_advanced`.
