@@ -217,7 +217,7 @@ Uma revisão pendente usa a lista vigente no momento do disparo.
 - `new_suppressions` lista as linhas acrescentadas que contêm uma marca de supressão, mesmo em caminhos fora da lista.
   Cada entrada contém `file`, `line` no arquivo novo e `text` com até 200 caracteres.
 - Se uma dessas listas ultrapassar 50 entradas, o núcleo limita a lista e informa o excedente em `omitted_touched` ou `omitted_suppressions`.
-- Se o texto de um arquivo estiver indisponível, o núcleo marca `incomplete: true` e lista o caminho em `incomplete_files`.
+- Se o texto de algum arquivo estiver indisponível, o núcleo marca `incomplete: true` e lista até 50 caminhos em `incomplete_files`.
   Se o GitHub recusar o diff inteiro por tamanho, o núcleo marca `incomplete: true` e envia as três listas vazias.
   Nos dois casos, o núcleo dispara a revisão. O revisor pode conferir o diff com o Git.
 
@@ -228,6 +228,8 @@ Uma revisão pendente usa a lista vigente no momento do disparo.
   O núcleo também busca `pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(` e `pytest.xfail(`.
 - Em `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` e `.cjs`, busca `@ts-ignore`, `@ts-expect-error` e `@ts-nocheck`.
   O núcleo também busca `eslint-disable`, `it.skip`, `test.skip` e `describe.skip`.
+
+As marcas `pytest.mark.skip`, `it.skip`, `test.skip` e `describe.skip` também incluem formas como `pytest.mark.skipif` e `it.skipIf`.
 
 O revisor confere os itens no diff e registra achados nas classes existentes. O núcleo preserva o relatório quando corta o pedido por tamanho.
 

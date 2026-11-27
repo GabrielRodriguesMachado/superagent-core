@@ -7,17 +7,17 @@ from ..common import SuperagentError
 
 PYTHON_SUPPRESSION = re.compile(
     r'#\s*(?:(?:ruff:\s*)?noqa\b|type:\s*ignore\b|pyright:\s*(?:ignore|basic)\b)'
-    r'|\bpytest\.(?:mark\.(?:skip|xfail)\b|(?:skip|xfail)\()'
+    r'|\bpytest\.(?:mark\.(?:skip|xfail\b)|(?:skip|xfail)\()'
 )
 JAVASCRIPT_SUPPRESSION = re.compile(
-    r'@ts-(?:ignore|expect-error|nocheck)\b|\beslint-disable\b|\b(?:it|test|describe)\.skip\b'
+    r'@ts-(?:ignore|expect-error|nocheck)\b|\beslint-disable\b|\b(?:it|test|describe)\.skip'
 )
 SUPPRESSIONS = {
     **dict.fromkeys(('.py', '.pyi'), PYTHON_SUPPRESSION),
     **dict.fromkeys(('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'), JAVASCRIPT_SUPPRESSION),
 }
 FILE_HEADER = 'diff --git '
-PATH_HEADERS = re.compile(r'^(--- |\+\+\+ |rename from |rename to |copy to )(.+)$', re.MULTILINE)
+PATH_HEADERS = re.compile(r'^(--- |\+\+\+ |rename from |rename to )(.+)$', re.MULTILINE)
 HUNK_HEADER = re.compile(r'^-\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 ENTRY_LIMIT = 50
 EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
@@ -38,8 +38,6 @@ def _git_path(value):
 
 def _file_paths(header, metadata):
     paths = {kind: _git_path(path) for kind, path in PATH_HEADERS.findall(metadata)}
-    if 'copy to ' in paths:
-        return None, paths['copy to ']
     if 'rename from ' in paths and 'rename to ' in paths:
         return paths['rename from '], paths['rename to ']
     if '--- ' in paths and '+++ ' in paths:
@@ -56,7 +54,7 @@ def _missing_text(metadata):
     if not metadata:
         return True
     for line in metadata.split('\n'):
-        if line.startswith(('Binary files ', 'GIT binary patch', '--- ', '+++ ')):
+        if line.startswith(('Binary files ', '--- ', '+++ ')):
             return True
         if line.startswith('index '):
             old, _, new = line.removeprefix('index ').split(' ', 1)[0].partition('..')
@@ -128,5 +126,5 @@ def guardrails_report(diff, patterns):
     if omitted:
         report['omitted_suppressions'] = omitted
     if incomplete:
-        report.update(incomplete=True, incomplete_files=sorted(incomplete_files))
+        report.update(incomplete=True, incomplete_files=sorted(incomplete_files)[:ENTRY_LIMIT])
     return report

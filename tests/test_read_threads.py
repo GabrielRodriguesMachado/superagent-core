@@ -1534,11 +1534,12 @@ def test_review_guardrails_reports_protected_paths_and_added_suppressions(
         text="""diff --git a/tests/conftest.py b/tests/conftest.py
 --- a/tests/conftest.py
 +++ b/tests/conftest.py
-@@ -19,3 +19,4 @@
+@@ -19,3 +19,5 @@
  unchanged = True  # noqa
 -old = True  # noqa
 +new = True  #type:ignore
 +extra = True  # pyright:basic  # noqa
++@pytest.mark.skipif(True, reason='x')
  trailing = True
 @@ -40 +41 @@
 -pass
@@ -1569,9 +1570,10 @@ diff --git a/src/View.tsx b/src/View.tsx
 new file mode 100644
 --- /dev/null
 +++ b/src/View.tsx
-@@ -0,0 +1,2 @@
+@@ -0,0 +1,3 @@
 +// @ts-expect-error
 +it.skip('todo')
++it.skipIf(offline)('todo')
 diff --git a/Tests/Conftest.py b/Tests/Conftest.py
 old mode 100644
 new mode 100755
@@ -1597,9 +1599,11 @@ new mode 100755
         'new_suppressions': [
             {'file': 'tests/conftest.py', 'line': 20, 'text': 'new = True  #type:ignore'},
             {'file': 'tests/conftest.py', 'line': 21, 'text': 'extra = True  # pyright:basic  # noqa'},
+            {'file': 'tests/conftest.py', 'line': 22, 'text': "@pytest.mark.skipif(True, reason='x')"},
             {'file': 'tests/conftest.py', 'line': 41, 'text': 'pytest.xfail("known failure")'},
             {'file': 'src/View.tsx', 'line': 1, 'text': '// @ts-expect-error'},
             {'file': 'src/View.tsx', 'line': 2, 'text': "it.skip('todo')"},
+            {'file': 'src/View.tsx', 'line': 3, 'text': "it.skipIf(offline)('todo')"},
         ],
     }
 
@@ -1633,7 +1637,7 @@ def test_review_guardrails_distinguishes_absent_and_empty(ready, config, databas
 def test_review_guardrails_limits_entries_and_survives_prompt_cut(
     ready, config, database, fake_bb, fake_github, run_cycle
 ):
-    config = replace(config, guardrails={'owner/project': ('*',)})
+    config = replace(config, guardrails={'owner/project': ('*.py', '*.txt')})
     comments = [comment(id=i, body=f'{i}\n' + 'C' * 9000, user={'login': config.agent_login}) for i in range(100, 108)]
     run_cycle(comments=comments, selected_config=config)
     long_line = 'x' * 210 + '  # noqa'
@@ -1641,6 +1645,10 @@ def test_review_guardrails_limits_entries_and_survives_prompt_cut(
     patch += f'+{long_line}\n' + ''.join(f'+line_{number}  # noqa\n' for number in range(2, 54))
     for number in reversed(range(51)):
         patch += f'diff --git a/x{number:02}.txt b/x{number:02}.txt\nold mode 100644\nnew mode 100755\n'
+    binary_paths = [f'assets/{number:03}-{"x" * 200}.png' for number in range(330)]
+    patch += ''.join(
+        f'diff --git a/{path} b/{path}\nBinary files a/{path} and b/{path} differ\n' for path in reversed(binary_paths)
+    )
     fake_github.failures['GET', f'/compare/main...{HEAD}'] = httpx.Response(200, text=patch)
 
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
@@ -1656,6 +1664,8 @@ def test_review_guardrails_limits_entries_and_survives_prompt_cut(
             *({'file': 'a.py', 'line': i, 'text': f'line_{i}  # noqa'} for i in range(2, 51)),
         ],
         'omitted_suppressions': 3,
+        'incomplete': True,
+        'incomplete_files': binary_paths[:50],
     }
 
 

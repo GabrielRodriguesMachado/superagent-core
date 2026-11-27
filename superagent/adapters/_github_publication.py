@@ -232,7 +232,6 @@ class PublicationAPI:
             response = client.get(
                 f"{self.endpoint}/compare/{comparison}",
                 headers={"Accept": "application/vnd.github.diff"},
-                params={"per_page": 1},
                 timeout=30,
                 follow_redirects=False,
             )
