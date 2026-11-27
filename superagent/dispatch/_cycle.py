@@ -221,7 +221,7 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         if not _publication_ready(cycle, effect):
             return
         try:
-            comment_suffix, review = merge_policy.review_comment(cycle.db, cycle.api, effect)
+            comment_suffix, review, evaluation = merge_policy.review_comment(cycle.db, cycle.api, effect)
         except SuperagentError as failure:
             error = redact(str(failure))
             cycle.failures.append({'task_id': effect['task_id'], 'thread_id': effect['thread_id'], 'error': error})
@@ -230,11 +230,11 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
                 with cycle.db:
                     effects.set_pending_error(cycle.db, effect['id'], error)
                 return
-            comment_suffix, review = merge_policy.failure_section(error), None
-        if review is not None:
-            prepared = claim_review_comment(cycle.db, effect, comment_suffix, review)
+            comment_suffix, review, evaluation = merge_policy.failure_section(error), None, 'not_evaluated'
+        if evaluation is not None or (effect["kind"] == "comment" and effect["retry_requested_at"]):
+            prepared = claim_review_comment(cycle.db, effect, comment_suffix, review, evaluation)
             if prepared is not None:
-                _send_publication(cycle, prepared, comment_suffix='')
+                _send_publication(cycle, prepared, comment_suffix=comment_suffix if review is None else '')
             return
         claimed = _claim_effect(cycle, effect)
     if claimed:

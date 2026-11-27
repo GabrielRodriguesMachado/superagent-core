@@ -70,7 +70,7 @@ O período inclui `--since` e exclui `--until`. Se faltar `--until`, o comando u
 O JSON tem uma chave por repositório configurado. `--repository NOME` seleciona um repositório sem distinguir maiúsculas.
 O comando abre o banco em modo somente leitura, sem migrações. Ele dispensa acesso ao GitHub, ao BB e ao modelo.
 
-Cada repositório tem quatro blocos.
+Cada repositório tem cinco blocos.
 
 - `volume` conta criações pela data de criação da tarefa. Conta encerramentos pela data registrada pelo núcleo.
   O grupo `merged` inclui tarefas encerradas por merge. `closed` inclui as demais, inclusive as encerradas pelo fechamento da issue.
@@ -86,6 +86,13 @@ Cada repositório tem quatro blocos.
 - `router` conta decisões de triagem por ação, incluindo decisões inválidas. Conta como falha uma decisão com erro ou uma falha de execução registrada.
   Soma tokens conhecidos dessas duas fontes e aplica o mesmo cálculo de custo de `usage` aos totais do período.
   Se houver tokens e a configuração não tiver preços, o custo é `null`.
+- `merge` conta comentários de revisão aceitos com avaliação em `evaluations` e avaliações com cinco condições atendidas em `all_met`.
+  `failed` conta reprovações em `ci`, `review`, `guardrails`, `suppressions` e `base`. Uma avaliação pode reprovar mais de uma condição.
+  `not_evaluated` conta comentários aceitos com a seção de falha da avaliação.
+  O comando usa a data de aceitação do efeito do comentário e conta apenas resultados gravados como metadados.
+  `merged` e `refused` contam efeitos de merge aceitos e rejeitados pela data da transição.
+  Um merge no período pode contar mesmo se o comentário foi aceito antes dele.
+  Sem `merge_policy` ou sem eventos no período, todas as contagens de `merge` são zero.
 
 Cada grupo em `tasks` também informa o número de tarefas.
 

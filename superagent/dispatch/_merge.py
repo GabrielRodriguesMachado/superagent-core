@@ -9,23 +9,29 @@ from ._effects import EFFECT_REACTIONS, TASK_CLOSED_BEFORE_SEND, accept_effect
 _TASK_CLOSED = object()
 
 
-def claim_review_comment(db, effect, suffix, review):
+def claim_review_comment(db, effect, suffix, review, evaluation):
     payload = json.loads(effect["payload"])
-    payload["body"] += suffix
-    rendered = json.dumps(payload, ensure_ascii=False)
+    previous_evaluation = payload.pop("merge_evaluation", None)
+    if evaluation is not None:
+        payload["merge_evaluation"] = evaluation
+    if review is not None:
+        payload["body"] += suffix
     with db:
         if not effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"]):
             return None
-        effects.set_payload(db, effect["id"], rendered)
-        publication.enqueue(
-            db,
-            effect["task_id"],
-            "merge",
-            f"merge:review:{review['effect_id']}",
-            {"number": payload["number"], "sha": review["commit_sha"], "review_id": review["effect_id"]},
-            depends_on=effect["id"],
-        )
-    return {**effect, "payload": rendered}
+        if review is not None or evaluation != previous_evaluation:
+            effect = {**effect, "payload": json.dumps(payload, ensure_ascii=False)}
+            effects.set_payload(db, effect["id"], effect["payload"])
+        if review is not None:
+            publication.enqueue(
+                db,
+                effect["task_id"],
+                "merge",
+                f"merge:review:{review['effect_id']}",
+                {"number": payload["number"], "sha": review["commit_sha"], "review_id": review["effect_id"]},
+                depends_on=effect["id"],
+            )
+    return effect
 
 
 def _review_blocker(db, task_id, review_id):

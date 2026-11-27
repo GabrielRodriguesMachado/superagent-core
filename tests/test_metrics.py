@@ -465,3 +465,102 @@ def test_metrics_reads_without_writing_or_calling_services(
     assert len(connections) == 1
     assert (pending_task.read_bytes(), pending_task.stat().st_mtime_ns) == before
     assert fake_bb.calls() == fake_github.calls == fake_github.oauth_calls == []
+
+
+def test_metrics_counts_merge_events_by_repository_and_state_timestamp(database, config_file, capsys, monkeypatch):
+    config_text = (
+        config_file.read_text() + '\n[repositories."owner/other"]\nproject = "other"\nmerge_policy = "report"\n'
+    )
+    config_file.write_text('merge_policy = "merge"\n' + config_text)
+    created = '2026-11-17T23:00:00+00:00'
+    with closing(connect(database)) as db, db:
+        for task, repository in [('main', 'Owner/Project'), ('other', 'owner/other')]:
+            db.execute('INSERT INTO conversations (url, repository, number) VALUES (?, ?, 1)', (task, repository))
+            db.execute(
+                """INSERT INTO triggers (identity, kind, external_id, conversation_url, author,
+                                         title, body, created_at, decision)
+                   VALUES (?, 'issue', 1, ?, 'Alice', 'Pedido', '', ?, 'candidate')""",
+                (task, task, created),
+            )
+            db.execute(
+                """INSERT INTO tasks (id, conversation_url, trigger_id, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (task, task, task, created),
+            )
+
+        comments = [
+            ('all', 'main', 'accepted', at('00:00'), []),
+            ('mixed', 'main', 'accepted', at('01:00'), ['review', 'base']),
+            ('failed', 'main', 'accepted', at('02:00'), 'not_evaluated'),
+            ('uncertain', 'main', 'uncertain', at('04:00'), ['ci']),
+            ('legacy', 'main', 'accepted', at('04:00'), None),
+            ('later-merge-review', 'main', 'accepted', created, []),
+            ('later-refusal-review', 'main', 'accepted', created, []),
+            ('later-failure', 'main', 'accepted', at('07:00'), 'not_evaluated'),
+            ('other', 'other', 'accepted', at('02:00'), ['ci', 'guardrails', 'suppressions']),
+        ]
+        db.executemany(
+            """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, dedupe_key)
+               VALUES (?, ?, 'comment', ?, '', ?, ?, ?, ?)""",
+            [
+                (
+                    effect,
+                    task,
+                    state,
+                    created,
+                    accepted,
+                    json.dumps(
+                        {'body': '## Condições do merge pelo núcleo\n\nResultado: 5 de 5 condições atendidas.'}
+                        if evaluation is None
+                        else {'merge_evaluation': evaluation}
+                    ),
+                    f'read:review:comment:{effect}',
+                )
+                for effect, task, state, accepted, evaluation in comments
+            ],
+        )
+        db.executemany(
+            """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, depends_on)
+               VALUES (?, 'main', 'merge', ?, '', ?, ?, '{}', ?)""",
+            [
+                ('merge', 'accepted', at('00:00'), at('03:00'), 'all'),
+                ('later-merge', 'accepted', created, at('06:00'), 'later-merge-review'),
+                ('later-refusal', 'rejected', created, at('06:00'), 'later-refusal-review'),
+                ('uncertain-merge', 'uncertain', created, at('02:00'), 'later-merge-review'),
+            ],
+        )
+
+    monkeypatch.delenv('SUPERAGENT_GITHUB_TOKEN', raising=False)
+    args = ['metrics', '--config', str(config_file), '--database', str(database)]
+
+    def measure(since, until, *extra):
+        assert cli.main([*args, '--since', at(since), '--until', at(until), *extra]) == 0
+        return {name: report['merge'] for name, report in json.loads(capsys.readouterr().out).items()}
+
+    zero = {
+        'evaluations': 0,
+        'all_met': 0,
+        'failed': {'ci': 0, 'review': 0, 'guardrails': 0, 'suppressions': 0, 'base': 0},
+        'not_evaluated': 0,
+        'merged': 0,
+        'refused': 0,
+    }
+    assert measure('00:00', '06:00') == {
+        'owner/project': zero
+        | {
+            'evaluations': 2,
+            'all_met': 1,
+            'failed': zero['failed'] | {'review': 1, 'base': 1},
+            'not_evaluated': 1,
+            'merged': 1,
+        },
+        'owner/other': zero
+        | {'evaluations': 1, 'failed': zero['failed'] | {'ci': 1, 'guardrails': 1, 'suppressions': 1}},
+    }
+    assert measure('06:00', '07:00', '--repository', 'OWNER/PROJECT') == {
+        'owner/project': zero | {'merged': 1, 'refused': 1}
+    }
+    assert measure('07:00', '08:00') == {'owner/project': zero | {'not_evaluated': 1}, 'owner/other': zero}
+    assert measure('08:00', '09:00') == {'owner/project': zero, 'owner/other': zero}
+    config_file.write_text(config_text)
+    assert measure('00:00', '08:00', '--repository', 'owner/project') == {'owner/project': zero}
