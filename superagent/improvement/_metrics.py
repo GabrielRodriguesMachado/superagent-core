@@ -111,7 +111,7 @@ def summarize_tasks(tasks):
         values = [task[key] for task in tasks if task[key] is not None]
         return statistic(values) if values else None
 
-    findings = dict.fromkeys(('bug', 'missing_test', 'unnecessary_code', 'preference'), 0)
+    findings = dict.fromkeys(('bug', 'missing_test', 'unnecessary_code', 'weakened_guardrail', 'preference'), 0)
     for task in tasks:
         for finding in task['review_result'].get('findings', []):
             findings[finding['class']] += 1
