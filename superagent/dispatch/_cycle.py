@@ -354,7 +354,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
     try:
         task = db.execute(
             """
-            SELECT tasks.*, effects.machine, effects.payload AS spawn_payload, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
+            SELECT tasks.*, effects.machine, effects.payload AS spawn_payload, conversations.repository, conversations.number, triggers.title, triggers.body
             FROM tasks JOIN effects ON effects.task_id = tasks.id AND effects.kind = 'spawn'
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?

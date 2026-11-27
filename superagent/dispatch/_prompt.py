@@ -202,7 +202,7 @@ def worker_prompt(
 
 
 def task_prompt(db, config, task, task_id, permission_mode, *, adopted_pr):
-    issue_cuts = {} if task['channel'] == 'github' else None
+    issue_cuts = {}
     message = worker_prompt(
         task,
         permission_mode,
@@ -215,4 +215,4 @@ def task_prompt(db, config, task, task_id, permission_mode, *, adopted_pr):
         adopted_pr=adopted_pr,
         issue_cuts=issue_cuts,
     )
-    return message, next(iter(issue_cuts.values()), 0) if issue_cuts else 0
+    return message, next(iter(issue_cuts.values()), 0)
