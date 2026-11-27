@@ -6,6 +6,7 @@ from ._review_guardrails import guardrails_report
 
 REVIEW_COMMENT_KEY = 'read:review:comment'
 REVIEW_LABEL = 'Revisão aprovada, sem achado nem sugestão, na ponta do PR'
+_SECTION_HEADING = '\n\n## Condições do merge pelo núcleo\n\n'
 _LABELS = (
     'CI do commit revisado',
     REVIEW_LABEL,
@@ -160,7 +161,14 @@ def _section(reasons, will_merge):
     elif passed == len(_LABELS):
         decision = 'O núcleo não faz o merge nesta instalação; o merge fica com uma pessoa.'
     return (
-        '\n\n## Condições do merge pelo núcleo\n\n'
+        _SECTION_HEADING
         + '\n'.join(lines)
         + f'\n\nResultado: {passed} de {len(_LABELS)} condições atendidas. {decision}'
+    )
+
+
+def failure_section(error):
+    return (
+        _SECTION_HEADING
+        + f'O núcleo não avaliou as condições: a consulta ao GitHub falhou ({error}). O merge fica com uma pessoa.'
     )
