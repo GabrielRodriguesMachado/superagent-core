@@ -16,7 +16,8 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
 | `[watchdog]` | sim | Prazos dos avisos do vigia. | [Vigia](areas/vigia.md#configuração) |
 | `[bb]` | sim | Projeto do primeiro repositório; máquina, provedor e modelo compartilhados. | Abaixo |
-| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB. | Abaixo |
+| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB e sua lista opcional de `guardrails`. | Abaixo |
+| `guardrails` | não | Lista de caminhos protegidos do repositório principal. | [Repositórios](#repositórios) |
 | `[machines.<nome>]` | sim | Modo de permissão e rede de cada máquina. | Abaixo |
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
 | `[review]` | não | Liga a revisão automática. | [Revisão automática](areas/revisao-automatica.md#configuração) |
@@ -118,7 +119,7 @@ A tabela opcional acrescenta repositórios:
 project = "proj_abc"
 ```
 
-Cada entrada exige somente `project`, com texto não vazio.
+Cada entrada exige `project`, com texto não vazio, e aceita a chave opcional `guardrails`.
 Chaves desconhecidas, projeto ausente ou vazio e repositórios repetidos são recusados.
 A comparação de repositórios ignora maiúsculas e inclui o valor de `repository`.
 A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.
@@ -126,6 +127,15 @@ Autores, aprovação, política, máquinas, vigia, router, revisão, notas e a c
 Cada repositório mantém sua referência inicial, seus limites do router e suas rodadas de notas.
 A memória é compartilhada pelo grupo de todos os repositórios configurados.
 A API, os índices e as consultas de assuntos e tarefas do router usam esse grupo.
+
+Para configurar caminhos protegidos no repositório principal, use `guardrails` na raiz do TOML.
+Para um repositório adicional, use `guardrails` na tabela dele. O valor deve ser uma lista de textos não vazios.
+`config guardrails set DONO/NOME [CAMINHO ...]` substitui a lista. `config guardrails unset DONO/NOME` remove a chave.
+
+Um caminho literal casa com o caminho exato e com os arquivos dentro dele. Por exemplo, `.github` inclui `.github/workflows/ci.yml`.
+Itens com `*`, `?` ou `[` usam `fnmatchcase`. A comparação distingue maiúsculas de minúsculas e `*` inclui `/`.
+Se a chave existir, o núcleo inclui `guardrails` no pedido de revisão. Uma lista vazia ativa o relatório de supressões sem proteger caminhos.
+Consulte as [marcas detectadas e o formato do relatório](areas/revisao-automatica.md#guardrails-por-repositório).
 
 ### approval
 

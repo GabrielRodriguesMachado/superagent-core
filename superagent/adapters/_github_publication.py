@@ -20,6 +20,27 @@ from ._github import (
 )
 
 
+def _diff_too_large(response):
+    if not response.is_error:
+        return False
+    try:
+        detail = response.json()
+    except ValueError:
+        detail = {"message": response.text}
+    if not isinstance(detail, dict):
+        return False
+    message = detail.get("message")
+    if isinstance(message, str) and message.strip().removeprefix("Server Error: ") == (
+        "Sorry, this diff is taking too long to generate."
+    ):
+        return True
+    errors = detail.get("errors")
+    return isinstance(errors, list) and any(
+        isinstance(error, dict) and error.get("field") == "diff" and error.get("code") == "too_large"
+        for error in errors
+    )
+
+
 class PublicationAPI:
     def __init__(self, db, config, *, transport=None, clock=lambda: datetime.now(UTC)):
         self.db = db
@@ -204,6 +225,20 @@ class PublicationAPI:
             return contract, ancestor
         except (KeyError, TypeError, ValueError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
+
+    def comparison_patch(self, base, head):
+        comparison = f"{quote(base, safe='')}...{quote(head, safe='')}"
+        with self.client() as client:
+            response = client.get(
+                f"{self.endpoint}/compare/{comparison}",
+                headers={"Accept": "application/vnd.github.diff"},
+                params={"per_page": 1},
+                timeout=30,
+                follow_redirects=False,
+            )
+            too_large = _diff_too_large(response)
+            check_response(response, self.clock(), accepted=(200, response.status_code) if too_large else (200,))
+            return None if too_large else response.text
 
     def push_receipt(self, payload):
         item, _ = self.request("GET", "/branches/" + quote(payload["branch"], safe=""), missing=True)

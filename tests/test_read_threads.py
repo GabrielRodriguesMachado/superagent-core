@@ -1524,6 +1524,194 @@ def test_review_base_uses_pr_ref(ready, config, database, fake_bb, fake_github, 
     assert len([c for c in fake_github.calls if c['method'] == 'GET' and c['suffix'] == '/pulls/12']) == 1
 
 
+def test_review_guardrails_reports_protected_paths_and_added_suppressions(
+    ready, config, database, fake_bb, fake_github
+):
+    config = replace(config, guardrails={'owner/project': ('pyproject.toml', '.github', '*conftest.py')})
+    comparison = f'/compare/main...{HEAD}'
+    patch = httpx.Response(
+        200,
+        text="""diff --git a/tests/conftest.py b/tests/conftest.py
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -19,3 +19,4 @@
+ unchanged = True  # noqa
+-old = True  # noqa
++new = True  #type:ignore
++extra = True  # pyright:basic  # noqa
+ trailing = True
+@@ -40 +41 @@
+-pass
++pytest.xfail("known failure")
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1 +1 @@
+-enabled = true
++enabled = false  # noqa
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -1 +1 @@
+-name: old
++name: new
+diff --git a/.github/old.yml b/.github/new.yml
+similarity index 100%
+rename from .github/old.yml
+rename to .github/new.yml
+diff --git a/.github/deleted.yml b/.github/deleted.yml
+deleted file mode 100644
+--- a/.github/deleted.yml
++++ /dev/null
+@@ -1 +0,0 @@
+-deleted
+diff --git a/src/View.tsx b/src/View.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/View.tsx
+@@ -0,0 +1,2 @@
++// @ts-expect-error
++it.skip('todo')
+diff --git a/Tests/Conftest.py b/Tests/Conftest.py
+old mode 100644
+new mode 100755
+""",
+    )
+    fake_github.failures['GET', comparison] = patch
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    rules, payload = message.split('Dados (JSON):\n')
+    assert 'Confira cada item no diff.' in rules
+    assert patch.request.headers['accept'] == 'application/vnd.github.diff'
+    assert [c['suffix'] for c in fake_github.calls if c['suffix'].startswith('/compare/')] == [comparison]
+    assert json.loads(payload)['guardrails'] == {
+        'touched': [
+            '.github/deleted.yml',
+            '.github/new.yml',
+            '.github/old.yml',
+            '.github/workflows/ci.yml',
+            'pyproject.toml',
+            'tests/conftest.py',
+        ],
+        'new_suppressions': [
+            {'file': 'tests/conftest.py', 'line': 20, 'text': 'new = True  #type:ignore'},
+            {'file': 'tests/conftest.py', 'line': 21, 'text': 'extra = True  # pyright:basic  # noqa'},
+            {'file': 'tests/conftest.py', 'line': 41, 'text': 'pytest.xfail("known failure")'},
+            {'file': 'src/View.tsx', 'line': 1, 'text': '// @ts-expect-error'},
+            {'file': 'src/View.tsx', 'line': 2, 'text': "it.skip('todo')"},
+        ],
+    }
+
+
+@pytest.mark.parametrize('configured', [False, True])
+def test_review_guardrails_distinguishes_absent_and_empty(ready, config, database, fake_bb, fake_github, configured):
+    paths = {'acme/other': ('x.py',)}
+    if configured:
+        paths['owner/project'] = ()
+    config = replace(config, guardrails=paths)
+    comparison = f'/compare/main...{HEAD}'
+    fake_github.failures['GET', comparison] = httpx.Response(
+        200, text='diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-pass\n+pass  # noqa\n'
+    )
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    rules, payload = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')
+    data = json.loads(payload)
+    comparisons = [c['suffix'] for c in fake_github.calls if c['suffix'].startswith('/compare/')]
+    if configured:
+        assert comparisons == [comparison]
+        assert data['guardrails'] == {
+            'touched': [],
+            'new_suppressions': [{'file': 'x.py', 'line': 1, 'text': 'pass  # noqa'}],
+        }
+    else:
+        assert comparisons == []
+        assert 'guardrails' not in data and 'guardrails' not in rules
+
+
+def test_review_guardrails_limits_entries_and_survives_prompt_cut(
+    ready, config, database, fake_bb, fake_github, run_cycle
+):
+    config = replace(config, guardrails={'owner/project': ('*',)})
+    comments = [comment(id=i, body=f'{i}\n' + 'C' * 9000, user={'login': config.agent_login}) for i in range(100, 108)]
+    run_cycle(comments=comments, selected_config=config)
+    long_line = 'x' * 210 + '  # noqa'
+    patch = 'diff --git a/a.py b/a.py\n--- /dev/null\n+++ b/a.py\n@@ -0,0 +1,53 @@\n'
+    patch += f'+{long_line}\n' + ''.join(f'+line_{number}  # noqa\n' for number in range(2, 54))
+    for number in reversed(range(51)):
+        patch += f'diff --git a/x{number:02}.txt b/x{number:02}.txt\nold mode 100644\nnew mode 100755\n'
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = httpx.Response(200, text=patch)
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert len(message) <= 64000
+    data = json.loads(message.split('Dados (JSON):\n')[1])
+    assert data['issue']['omitted_events'] > 0
+    assert data['guardrails'] == {
+        'touched': ['a.py', *(f'x{i:02}.txt' for i in range(49))],
+        'omitted_touched': 2,
+        'new_suppressions': [
+            {'file': 'a.py', 'line': 1, 'text': 'x' * 200},
+            *({'file': 'a.py', 'line': i, 'text': f'line_{i}  # noqa'} for i in range(2, 51)),
+        ],
+        'omitted_suppressions': 3,
+    }
+
+
+@pytest.mark.parametrize(
+    'response, paths_without_text',
+    [
+        pytest.param(
+            httpx.Response(
+                200,
+                text=(
+                    'diff --git "a/caf\\303\\251.png" "b/caf\\303\\251.png"\n'
+                    'Binary files "a/caf\\303\\251.png" and "b/caf\\303\\251.png" differ\n'
+                    'diff --git a/large.py b/large.py\nindex aabbccd..1234567 100644\n'
+                ),
+            ),
+            ['café.png', 'large.py'],
+            id='files-without-text',
+        ),
+        pytest.param(
+            httpx.Response(422, json={'message': 'Server Error: Sorry, this diff is taking too long to generate.'}),
+            [],
+            id='compare-limit',
+        ),
+        pytest.param(
+            httpx.Response(406, json={'errors': [{'field': 'diff', 'code': 'too_large'}]}),
+            [],
+            id='structured-size-refusal',
+        ),
+        pytest.param(httpx.Response(503), None, id='temporary-failure'),
+        pytest.param(httpx.Response(422, json={'message': 'Validation Failed'}), None, id='unrelated-422'),
+    ],
+)
+def test_review_guardrails_handles_unavailable_diff(
+    ready, config, database, fake_bb, fake_github, response, paths_without_text
+):
+    config = replace(config, guardrails={'owner/project': ('*.py', '*.png')})
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = response
+
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    (reading,) = rows(database, 'read_threads')
+    if paths_without_text is None:
+        assert cycle['reviews_dispatched'] == 0 and cycle['tasks_failed']
+        assert reading['state'] == 'pending'
+        assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    else:
+        assert cycle['reviews_dispatched'] == 1
+        assert reading['state'] == 'running'
+        data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[1])
+        assert data['guardrails'] == {
+            'touched': paths_without_text,
+            'new_suppressions': [],
+            'incomplete': True,
+            'incomplete_files': paths_without_text,
+        }
+
+
 @pytest.mark.parametrize(
     'base',
     [None, [], {'sha': BASE}]
@@ -1767,6 +1955,27 @@ def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, st
     assert finding()['title'] in published['body']
     assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'tell']) == []
     assert {effect['kind'] for effect in rows(database, 'effects')} == {'read_spawn', 'comment', 'reaction'}
+
+
+def test_unowned_review_includes_guardrails(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
+    config = replace(config, guardrails={'owner/project': ('ci.py',)})
+    comparison = f'/compare/{BASE}...{HEAD}'
+    fake_github.failures['GET', comparison] = httpx.Response(
+        200, text='diff --git a/ci.py b/ci.py\n--- a/ci.py\n+++ b/ci.py\n@@ -1 +1 @@\n-pass\n+pass  # noqa\n'
+    )
+    run_cycle(comments=[comment(body='@robot /revisar')], selected_config=config)
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    rules, payload = fake_bb.calls(['thread', 'spawn'])[0]['stdin'].split('Dados (JSON):\n')
+    assert 'quando o contrato do PR não exigir a mudança' in rules
+    assert [c['suffix'] for c in fake_github.calls if c['suffix'].startswith('/compare/')] == [
+        f'/compare/serie/base...{HEAD}',
+        comparison,
+    ]
+    assert json.loads(payload)['guardrails'] == {
+        'touched': ['ci.py'],
+        'new_suppressions': [{'file': 'ci.py', 'line': 1, 'text': 'pass  # noqa'}],
+    }
 
 
 @pytest.mark.parametrize(

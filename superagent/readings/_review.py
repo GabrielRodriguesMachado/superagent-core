@@ -9,6 +9,7 @@ from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadRequest, ReadType,
 from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
+from ._review_guardrails import guardrails_report
 
 APPROVED_PLANS_RULE = (
     'Se os dados tiverem `approved_plans`, eles são os planos que uma pessoa aprovou, em ordem; '
@@ -16,6 +17,14 @@ APPROVED_PLANS_RULE = (
     'O pedido da issue continua sendo o contrato.'
 )
 REQUEST_TOO_LARGE = 'Pedido da revisão excede o limite de tamanho.'
+GUARDRAILS_RULE = (
+    'Se os dados tiverem `guardrails`, eles foram calculados pelo núcleo no diff. '
+    '`touched` lista arquivos que protegem as verificações do repositório. '
+    '`new_suppressions` lista linhas novas que desligam uma verificação ou pulam um teste. '
+    'Confira cada item no diff. Registre um achado quando o pedido da issue não exigir a mudança, '
+    'ou quando ela enfraquecer uma verificação sem o pedido pedir. '
+    'Se `incomplete` for verdadeiro, confira você mesmo os arquivos de `incomplete_files`.'
+)
 
 REVIEW_RULES = f'''Você é o revisor de um pull request. Você só lê o repositório: não altere arquivos versionados, não faça commit e não publique nada.
 Se precisar de um arquivo temporário para comparar textos, grave só dentro da pasta de trabalho atual, e nunca fora dela.
@@ -111,12 +120,15 @@ def refuse_pr_review(db, number, url, key, reason):
     )
 
 
-def prompt(db, reading, config, base, marker='', pr=None):
+def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
     rules = marker + REVIEW_RULES
     if os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         rules = rules.replace('além de consultas do git.', 'além de consultas do git e do comando memoria.')
         rules = rules.replace('Dados (JSON):\n', MEMORY_READ_RULE + '\nDados (JSON):\n')
     data = {'base': base, 'head': reading['commit_sha']}
+    if guardrails is not None:
+        rules = rules.replace('Formato da resposta:', f'{GUARDRAILS_RULE}\n\nFormato da resposta:')
+        data['guardrails'] = guardrails
     if pr is None:
         task_id = reading['task_id']
         events = worker_request(db, task_id, config, through_latest=True)
@@ -135,6 +147,7 @@ def prompt(db, reading, config, base, marker='', pr=None):
             rules.replace(f'{APPROVED_PLANS_RULE}\n', '')
             .replace('O pedido da issue é o contrato.', 'O título e a descrição do PR são o contrato.')
             .replace('o pedido da issue não cobre', 'o contrato do PR não cobre')
+            .replace('o pedido da issue não exigir', 'o contrato do PR não exigir')
         )
         data['pr'] = {'number': reading['pr_number'], **pr}
     if reading['previous_id']:
@@ -293,6 +306,11 @@ class ReviewReading(ReadType):
             if not isinstance(base, str) or not re.fullmatch('[A-Za-z0-9._/-]+', base):
                 return 'Referência base do PR inválida.'
             base = f'origin/{base}'
+        guardrails = None
+        paths = config.guardrails.get(config.repository.casefold())
+        if paths is not None:
+            patch = api.comparison_patch(base if contract is not None else base.removeprefix('origin/'), head)
+            guardrails = guardrails_report(patch, paths)
         marker = ''
         environment = None
         if reading['previous_thread_id'] and (reading['requester'] or is_follow_up(reading)):
@@ -304,7 +322,7 @@ class ReviewReading(ReadType):
                 payload['reuse_thread_id'] = target
                 marker = f"superagent-effect: {reading['effect_id']}\n"
         try:
-            request = prompt(db, reading, config, base, marker, contract)
+            request = prompt(db, reading, config, base, marker, contract, guardrails=guardrails)
         except SuperagentError as failure:
             return str(failure)
         return ReadRequest(

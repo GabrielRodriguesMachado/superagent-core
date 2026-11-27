@@ -12,6 +12,7 @@ class SuperagentError(Exception):
 
 INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
+    "Confira também guardrails (lista opcional de textos não vazios por repositório). "
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais, "
@@ -37,6 +38,11 @@ def _valid_close_settings(settings):
     return all(type(value) is int and value > 0 for value in settings.values()) and all(
         notice < settings[key] for key in settings.keys() - {"close_notice_minutes"}
     )
+
+
+def _valid_guardrails(settings):
+    values = settings.get("guardrails", [])
+    return isinstance(values, list) and all(isinstance(value, str) and value.strip() for value in values)
 
 
 def read_toml(path: Path):
@@ -141,6 +147,7 @@ class Config:
     close_notice_minutes: int = DEFAULT_CLOSE_NOTICE_MINUTES
     close_stale_pr_minutes: int | None = None
     bb_offline_minutes: int | None = None
+    guardrails: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def repository_projects(self):
@@ -224,12 +231,14 @@ class Config:
                     and not urlsplit(page_public_url).fragment
                 )
                 and isinstance(repositories, dict)
+                and _valid_guardrails(data)
                 and all(
                     re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
                     and isinstance(settings, dict)
-                    and set(settings) == {"project"}
+                    and set(settings) - {"guardrails"} == {"project"}
                     and isinstance(settings["project"], str)
                     and settings["project"].strip()
+                    and _valid_guardrails(settings)
                     for name, settings in repositories.items()
                 )
                 and len({name.casefold() for name in (repository, *repositories)}) == len(repositories) + 1
@@ -247,6 +256,7 @@ class Config:
                     | ({"portrait"} if "portrait" in data else set())
                     | ({"page_public_url"} if "page_public_url" in data else set())
                     | ({"repositories"} if "repositories" in data else set())
+                    | ({"guardrails"} if "guardrails" in data else set())
                 )
                 and (
                     notes is None
@@ -354,6 +364,11 @@ class Config:
                     turn_minutes=turn_minutes,
                     machine_offline_minutes=machine_offline_minutes,
                     bb_offline_minutes=bb_offline_minutes,
+                    guardrails={
+                        name.casefold(): tuple(settings["guardrails"])
+                        for name, settings in ((repository, data), *repositories.items())
+                        if "guardrails" in settings
+                    },
                     **close_settings,
                 )
         except (ValueError, KeyError, TypeError, OverflowError):
