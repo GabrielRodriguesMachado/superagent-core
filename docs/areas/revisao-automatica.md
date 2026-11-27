@@ -263,10 +263,11 @@ O resultado conta as condições atendidas de um total de cinco. Com `report` ou
 Com `merge` e as cinco condições atendidas, o comentário informa que o núcleo fará o merge do commit revisado.
 O núcleo registra um efeito `merge` por revisão e espera o comentário da revisão ficar `accepted`.
 Antes do envio, o núcleo consulta o GitHub de novo e confere as cinco condições no mesmo commit.
+Se a tarefa estiver encerrada na última conferência, o núcleo rejeita o efeito com `Tarefa encerrada antes do envio.` e dispensa o comentário de recusa.
 O núcleo exige que essa seja a revisão concluída mais recente da tarefa e que nenhuma revisão esteja `pending` ou `running`.
 Se as verificações passarem, o núcleo pede squash merge com o SHA revisado. O recibo guarda o SHA do merge.
 
-Se a conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
+Se outra conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
 O comentário informa o commit revisado, o motivo da recusa e que o merge fica com uma pessoa.
 Se a tarefa encerrar antes do envio, o despacho rejeita os efeitos pendentes da tarefa.
 Falhas de rede, `5xx` e limite de taxa seguem a política de efeitos incertos.

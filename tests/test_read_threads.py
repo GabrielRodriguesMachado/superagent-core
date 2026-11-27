@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, interaction, issue
+from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, close, interaction, issue
 from test_worker_summary import route_summary
 
 import superagent.common._schema as schema
@@ -2170,6 +2170,29 @@ def test_merge_rechecks_before_sending(queued_merge, merge_enabled, database, fa
     dispatch(config, database, clock=lambda: CYCLE)
     assert_merge_refusal(config, database, fake_github, queued_merge, reason)
     assert merge_requests(fake_github) == []
+
+
+def test_merge_rejects_without_comment_if_task_closes_after_claim(
+    queued_merge, merge_enabled, database, fake_github, monkeypatch
+):
+    merge_id = queued_merge['id']
+
+    def respond(request):
+        reply = fake_github.respond(request)
+        call = fake_github.calls[-1]
+        if (call['method'], call['suffix'], request.headers.get('accept')) == MERGE_DIFF:
+            assert call['states'][merge_id] == 'inflight'
+            close(database, queued_merge['task_id'], reason='closed')
+        return reply
+
+    monkeypatch.setattr(fake_github.transport, 'handler', respond)
+    dispatch(merge_enabled, database, clock=lambda: CYCLE)
+
+    assert merge_requests(fake_github) == []
+    effects = {effect['id']: effect for effect in rows(database, 'effects')}
+    merge = effects[merge_id]
+    assert (merge['state'], merge['error']) == ('rejected', 'Tarefa encerrada antes do envio.')
+    assert all(effect['dedupe_key'] != f'merge:refusal:{merge_id}' for effect in effects.values())
 
 
 @pytest.mark.parametrize('http_status', [405, 409, 422])
