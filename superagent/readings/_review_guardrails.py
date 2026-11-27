@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from ..common import SuperagentError
 
 PYTHON_SUPPRESSION = re.compile(
-    r'#\s*(?:(?:ruff:\s*)?noqa\b|type:\s*ignore\b|pyright:\s*(?:ignore|basic)\b)'
+    r'#\s*(?:(?i:(?:ruff:\s*)?noqa)\b|type:\s*ignore\b|pyright:\s*(?:ignore|basic)\b)'
     r'|\bpytest\.(?:mark\.(?:skip|xfail\b)|(?:skip|xfail)\()'
 )
 JAVASCRIPT_SUPPRESSION = re.compile(

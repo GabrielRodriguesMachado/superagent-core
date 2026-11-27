@@ -219,12 +219,14 @@ Uma revisão pendente usa a lista vigente no momento do disparo.
 - Se uma dessas listas ultrapassar 50 entradas, o núcleo limita a lista e informa o excedente em `omitted_touched` ou `omitted_suppressions`.
 - Se o texto de algum arquivo estiver indisponível, o núcleo marca `incomplete: true` e lista até 50 caminhos em `incomplete_files`.
   Se o GitHub recusar o diff inteiro por tamanho, o núcleo marca `incomplete: true` e envia as três listas vazias.
+  O núcleo trata HTTP `422` na consulta do diff ou o erro estruturado `diff` / `too_large` como recusa por tamanho.
   Nos dois casos, o núcleo dispara a revisão. O revisor pode conferir o diff com o Git.
 
 **Marcas nas linhas acrescentadas**
 
 - Em `.py` e `.pyi`, busca `# noqa`, `# ruff: noqa`, `# type: ignore`, `# pyright: ignore` e `# pyright: basic`.
   As marcas aceitam variações de espaço depois de `#` e dos dois-pontos.
+  O núcleo compara `# noqa` e `# ruff: noqa` sem distinguir maiúsculas de minúsculas.
   O núcleo também busca `pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(` e `pytest.xfail(`.
 - Em `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` e `.cjs`, busca `@ts-ignore`, `@ts-expect-error` e `@ts-nocheck`.
   O núcleo também busca `eslint-disable`, `it.skip`, `test.skip` e `describe.skip`.

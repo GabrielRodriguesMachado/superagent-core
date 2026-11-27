@@ -21,19 +21,16 @@ from ._github import (
 
 
 def _diff_too_large(response):
+    if response.status_code == 422:
+        return True
     if not response.is_error:
         return False
     try:
         detail = response.json()
     except ValueError:
-        detail = {"message": response.text}
+        return False
     if not isinstance(detail, dict):
         return False
-    message = detail.get("message")
-    if isinstance(message, str) and message.strip().removeprefix("Server Error: ") == (
-        "Sorry, this diff is taking too long to generate."
-    ):
-        return True
     errors = detail.get("errors")
     return isinstance(errors, list) and any(
         isinstance(error, dict) and error.get("field") == "diff" and error.get("code") == "too_large"

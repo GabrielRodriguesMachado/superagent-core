@@ -1534,12 +1534,15 @@ def test_review_guardrails_reports_protected_paths_and_added_suppressions(
         text="""diff --git a/tests/conftest.py b/tests/conftest.py
 --- a/tests/conftest.py
 +++ b/tests/conftest.py
-@@ -19,3 +19,5 @@
+@@ -19,3 +19,8 @@
  unchanged = True  # noqa
 -old = True  # noqa
 +new = True  #type:ignore
 +extra = True  # pyright:basic  # noqa
 +@pytest.mark.skipif(True, reason='x')
++x = 1  # NOQA
++# RuFf: NoQA
++y = 2  # TYPE: IGNORE
  trailing = True
 @@ -40 +41 @@
 -pass
@@ -1600,6 +1603,8 @@ new mode 100755
             {'file': 'tests/conftest.py', 'line': 20, 'text': 'new = True  #type:ignore'},
             {'file': 'tests/conftest.py', 'line': 21, 'text': 'extra = True  # pyright:basic  # noqa'},
             {'file': 'tests/conftest.py', 'line': 22, 'text': "@pytest.mark.skipif(True, reason='x')"},
+            {'file': 'tests/conftest.py', 'line': 23, 'text': 'x = 1  # NOQA'},
+            {'file': 'tests/conftest.py', 'line': 24, 'text': '# RuFf: NoQA'},
             {'file': 'tests/conftest.py', 'line': 41, 'text': 'pytest.xfail("known failure")'},
             {'file': 'src/View.tsx', 'line': 1, 'text': '// @ts-expect-error'},
             {'file': 'src/View.tsx', 'line': 2, 'text': "it.skip('todo')"},
@@ -1685,7 +1690,14 @@ def test_review_guardrails_limits_entries_and_survives_prompt_cut(
             id='files-without-text',
         ),
         pytest.param(
-            httpx.Response(422, json={'message': 'Server Error: Sorry, this diff is taking too long to generate.'}),
+            httpx.Response(
+                422,
+                json={
+                    'message': 'The diff is taking too long to generate.',
+                    'documentation_url': 'https://docs.github.com/rest/commits/commits#compare-two-commits',
+                    'status': '422',
+                },
+            ),
             [],
             id='compare-limit',
         ),
@@ -1695,7 +1707,7 @@ def test_review_guardrails_limits_entries_and_survives_prompt_cut(
             id='structured-size-refusal',
         ),
         pytest.param(httpx.Response(503), None, id='temporary-failure'),
-        pytest.param(httpx.Response(422, json={'message': 'Validation Failed'}), None, id='unrelated-422'),
+        pytest.param(httpx.Response(422, json={'message': 'Validation Failed'}), [], id='other-422-message'),
     ],
 )
 def test_review_guardrails_handles_unavailable_diff(
