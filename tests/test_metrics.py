@@ -90,7 +90,8 @@ def expected_group(tasks, plans, medians, review, rework, *, worker_tokens=None,
             'failed': failed,
             'findings_by_class': dict(
                 zip(('bug', 'missing_test', 'unnecessary_code', 'preference'), classes, strict=True)
-            ),
+            )
+            | {'weakened_guardrail': 0},
         },
         'rework': {
             'mean_deliveries': deliveries,
@@ -371,6 +372,33 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
     }
     assert cli.main([*args, '--repository', 'OWNER/OTHER']) == 0
     assert json.loads(capsys.readouterr().out) == {'owner/other': other}
+
+
+def test_metrics_counts_weakened_guardrail(pending_task, config_file, capsys):
+    with closing(connect(pending_task)) as db, db:
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged', pr_number = 71", (at('06:00'),))
+        db.execute(
+            """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+               SELECT 'review', id, 'read_spawn', 'accepted', '', ?, ? FROM tasks""",
+            (at('01:00'), at('02:00')),
+        )
+        result = {'verdict': 'changes', 'findings': [{'class': 'weakened_guardrail'}], 'suggestions': []}
+        db.execute(
+            """INSERT INTO read_threads (effect_id, type, task_id, commit_sha, pr_number, state, result)
+               SELECT 'review', 'review', id, 'reviewed-commit', pr_number, 'completed', ? FROM tasks""",
+            (json.dumps(result),),
+        )
+
+    args = ['metrics', '--config', str(config_file), '--database', str(pending_task), '--since', DAY]
+    assert cli.main([*args, '--until', '2026-11-19']) == 0
+    totals = json.loads(capsys.readouterr().out)['owner/project']['tasks']['total']
+    assert totals['first_automatic_review']['findings_by_class'] == {
+        'bug': 0,
+        'missing_test': 0,
+        'unnecessary_code': 0,
+        'weakened_guardrail': 1,
+        'preference': 0,
+    }
 
 
 def test_metrics_empty_period_has_zero_counts_and_null_measures(pending_task, config_file, capsys):

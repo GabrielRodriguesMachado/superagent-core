@@ -41,14 +41,17 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    - `verdict`: `approve` ou `changes`.
    - `findings`: até seis objetos com `id`, `class`, `title`, `file`, `line`, `evidence` e `request`.
      `line` é um inteiro maior que zero; os outros campos são textos não vazios.
-     `class` aceita `bug`, `missing_test`, `unnecessary_code` ou `preference`.
+     `class` aceita `bug`, `missing_test`, `unnecessary_code`, `weakened_guardrail` ou `preference`.
+     `weakened_guardrail` indica que a mudança enfraquece uma verificação do repositório sem que o pedido a exija.
+     A evidência identifica a verificação afetada e o código para o qual ela perdeu efeito.
    - `suggestions`: lista de textos não vazios.
 
    Campo a mais, ausente ou inválido invalida o resultado inteiro. O mesmo vale para a falta do bloco ou para mais de um bloco.
    O núcleo não confere se o veredito combina com as classes: publica os dois como recebeu.
-5. **Comentário no PR.** O núcleo publica, nesta ordem: o aviso sobre a entrega dos achados; o modelo e o commit;
-   o veredito; os achados `bug`, `missing_test` e `unnecessary_code`; as preferências; e as sugestões,
-   sob o título "Para a pessoa decidir". Cada achado traz título, arquivo e linha, evidência e pedido.
+5. **Comentário no PR.** O núcleo publica o aviso sobre a entrega dos achados, o modelo, o commit e o veredito, nessa ordem.
+   Depois, inclui os achados `bug`, `missing_test`, `unnecessary_code` e `weakened_guardrail` em "Achados que exigem resposta".
+   As preferências vêm a seguir. As sugestões ficam sob o título "Para a pessoa decidir".
+   Cada achado traz título, arquivo e linha, evidência e pedido.
    Partes vazias não aparecem. Sem achados e sem sugestões, uma linha diz isso.
    O comentário é um efeito com deduplicação e recibo, e segue a política comum de efeitos incertos e reconciliação.
 
@@ -56,7 +59,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
    - `deliver_findings` falso ou ausente: "Revisão automática em modo sombra. O worker não recebeu os achados."
    - Mensagem registrada: "Revisão automática. O worker recebeu os achados que exigem resposta."
-   - Opção ativa e nenhum achado das três classes: "Revisão automática. Nenhum achado exige resposta do worker."
+   - Opção ativa e nenhum achado que exige resposta: "Revisão automática. Nenhum achado exige resposta do worker."
 
 ### Revisão de acompanhamento
 
@@ -132,12 +135,12 @@ Quando o PR fecha ou recebe merge, o núcleo arquiva cada thread uma vez, no lim
 
 ### Entrega dos achados ao worker
 
-Com `deliver_findings = true`, uma revisão válida com achados `bug`, `missing_test` ou `unnecessary_code`
+Com `deliver_findings = true`, uma revisão válida com achados `bug`, `missing_test`, `unnecessary_code` ou `weakened_guardrail`
 registra uma mensagem ao worker, junto com o comentário do PR, na mesma transação.
 
 - Vale a configuração em vigor quando a revisão termina.
 - Preferências e sugestões não entram na mensagem.
-- Revisão com falha, ou sem achados dessas três classes, não gera mensagem.
+- Revisão com falha, ou sem achados que exigem resposta, não gera mensagem.
 - Há no máximo uma mensagem por revisão. Ela segue o caminho comum de `tell`: registro antes do envio,
   chave de deduplicação e recibo, sem pedir plano.
 
@@ -233,7 +236,8 @@ Uma revisão pendente usa a lista vigente no momento do disparo.
 
 As marcas `pytest.mark.skip`, `it.skip`, `test.skip` e `describe.skip` também incluem formas como `pytest.mark.skipif` e `it.skipIf`.
 
-O revisor confere os itens no diff e registra achados nas classes existentes. O núcleo preserva o relatório quando corta o pedido por tamanho.
+O revisor confere os itens no diff e usa `weakened_guardrail` para registrar os achados desse relatório.
+O núcleo preserva o relatório quando corta o pedido por tamanho.
 
 ## Falhas e limites
 
