@@ -22,6 +22,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    de revisão. Cada texto vai inteiro. Uma revisão posterior pode complementar ou substituir a anterior.
    O campo existe apenas em revisões de tarefas com pelo menos um plano aprovado. Os comentários de plano seguem
    as mesmas regras dos outros eventos de `issue.events`.
+   Quando o repositório configura `guardrails`, o pedido inclui o [relatório do diff](#guardrails-por-repositório).
    Com a API da memória ligada (variável `SUPERAGENT_MEMORY_READ_TOKEN`), o pedido leva a orientação de consulta.
    Ele leva também o campo `memory_index`, quando a memória tem páginas e o pedido cabe no limite de tamanho
    (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
@@ -203,6 +204,37 @@ follow_up_limit = 0
 Campos desconhecidos são recusados. Sem a seção, o núcleo não dispara revisões
 e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
 
+### Guardrails por repositório
+
+Quando o repositório tem a [lista `guardrails`](../configuracao.md#repositórios), o núcleo consulta o diff entre a base e o commit revisado.
+Sem a chave, o núcleo dispensa essa consulta e omite o campo do pedido. Com a lista vazia, o núcleo ainda busca supressões.
+Uma revisão pendente usa a lista vigente no momento do disparo.
+
+**Campos de `guardrails`**
+
+- `touched` lista, em ordem alfabética, os caminhos protegidos que o diff cria, altera, remove ou renomeia.
+  Em uma renomeação, o núcleo compara o nome antigo e o novo com a lista.
+- `new_suppressions` lista as linhas acrescentadas que contêm uma marca de supressão, mesmo em caminhos fora da lista.
+  Cada entrada contém `file`, `line` no arquivo novo e `text` com até 200 caracteres.
+- Se uma dessas listas ultrapassar 50 entradas, o núcleo limita a lista e informa o excedente em `omitted_touched` ou `omitted_suppressions`.
+- Se o texto de algum arquivo estiver indisponível, o núcleo marca `incomplete: true` e lista até 50 caminhos em `incomplete_files`.
+  Se o GitHub recusar o diff inteiro por tamanho, o núcleo marca `incomplete: true` e envia as três listas vazias.
+  O núcleo trata HTTP `422` na consulta do diff ou o erro estruturado `diff` / `too_large` como recusa por tamanho.
+  Nos dois casos, o núcleo dispara a revisão. O revisor pode conferir o diff com o Git.
+
+**Marcas nas linhas acrescentadas**
+
+- Em `.py` e `.pyi`, busca `# noqa`, `# ruff: noqa`, `# type: ignore`, `# pyright: ignore` e `# pyright: basic`.
+  As marcas aceitam variações de espaço depois de `#` e dos dois-pontos.
+  O núcleo compara `# noqa` e `# ruff: noqa` sem distinguir maiúsculas de minúsculas.
+  O núcleo também busca `pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(` e `pytest.xfail(`.
+- Em `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` e `.cjs`, busca `@ts-ignore`, `@ts-expect-error` e `@ts-nocheck`.
+  O núcleo também busca `eslint-disable`, `it.skip`, `test.skip` e `describe.skip`.
+
+As marcas `pytest.mark.skip`, `it.skip`, `test.skip` e `describe.skip` também incluem formas como `pytest.mark.skipif` e `it.skipIf`.
+
+O revisor confere os itens no diff e registra achados nas classes existentes. O núcleo preserva o relatório quando corta o pedido por tamanho.
+
 ## Falhas e limites
 
 - **O revisor só lê.** As regras do pedido proíbem alterar arquivos versionados, fazer commit, publicar e rodar testes.
@@ -213,7 +245,7 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
 - **O núcleo nunca aprova interações do revisor.**
 - **Tamanho do pedido de revisão de tarefa.** Se o pedido exceder 64.000 caracteres, o núcleo remove
   `memory_index` primeiro. Depois, remove os eventos mais antigos, preserva a issue e o evento de origem
-  e conta as remoções em `issue.omitted_events`. Os planos aprovados ficam inteiros. Se o pedido ainda
+  e conta as remoções em `issue.omitted_events`. Os planos aprovados e `guardrails` ficam inteiros. Se o pedido ainda
   exceder o limite, o núcleo registra a falha da revisão e continua o despacho.
 - **Causas de falha.** Erro da thread, interação pendente, término sem resultado válido ou nenhum turno concluído
   até `watchdog.stale_minutes` depois do disparo encerram a revisão com falha, sem nova tentativa.
@@ -223,6 +255,7 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
   `.`, `_`, `-` e `/` encerra a revisão com falha.
 - **Falha de consulta não encerra a revisão.** Indisponibilidade, erro HTTP ou limite de taxa em uma consulta
   ao BB ou ao GitHub preservam o estado, e o ciclo seguinte consulta de novo.
+  A recusa do diff por tamanho segue a regra de [guardrails](#guardrails-por-repositório).
   Essas falhas aparecem em `tasks_failed` no resultado de `dispatch`, com `task_id`, `thread_id` e `error`,
   sem valores de segredo, e não mudam os contadores. Antes do disparo, `thread_id` é `null` e a revisão continua pendente.
   Máquina desconectada ou bloqueio de taxa já conhecido só adiam o disparo, sem registro em `tasks_failed`.

@@ -76,16 +76,18 @@ OPTIONAL = {
 def add_commands(commands, config_option):
     config = commands.add_parser("config", help="Consulta e altera a configuração TOML")
     actions = config.add_subparsers(dest="action", required=True)
-    for action in ("show", "check", "set", "unset", "authors", "repositories"):
+    for action in ("show", "check", "set", "unset", "authors", "repositories", "guardrails"):
         parser = actions.add_parser(action)
-        if action in ("authors", "repositories"):
+        if action in ("authors", "repositories", "guardrails"):
             operations = parser.add_subparsers(dest="operation", required=True)
-            for operation in ("add", "remove"):
+            for operation in ("set", "unset") if action == "guardrails" else ("add", "remove"):
                 command = operations.add_parser(operation)
                 command.add_argument("--config", **config_option)
                 command.add_argument("name", metavar="LOGIN" if action == "authors" else "DONO/NOME")
                 if action == "repositories" and operation == "add":
                     command.add_argument("--project", required=True)
+                if action == "guardrails" and operation == "set":
+                    command.add_argument("paths", nargs="*", metavar="CAMINHO")
         else:
             parser.add_argument("--config", **config_option)
             if action == "set":
@@ -155,6 +157,21 @@ def edit_list(data, args):
     return before, after
 
 
+def edit_guardrails(data, args):
+    name = args.name.casefold()
+    settings = data
+    if name != data["repository"].casefold():
+        settings = next((entry for key, entry in data.get("repositories", {}).items() if key.casefold() == name), None)
+        if settings is None:
+            raise SuperagentError("Repositório não configurado.")
+    before = settings.get("guardrails")
+    if args.operation == "set":
+        settings["guardrails"] = args.paths
+    else:
+        settings.pop("guardrails", None)
+    return before, settings.get("guardrails")
+
+
 def _prune_backups(path):
     prefix = f"{path.name}."
     copies = []
@@ -221,6 +238,8 @@ def execute(args):
         if len(set(keys)) != len(keys):
             raise SuperagentError("A mesma chave foi informada mais de uma vez.")
         edits, changed = set_values(path, zip(keys, args.pairs[1::2], strict=True))
+    elif args.action == "guardrails":
+        edits, changed = write_changes(path, lambda data: {None: edit_guardrails(data, args)})
     else:
         edits, changed = write_changes(
             path,

@@ -2,6 +2,7 @@ repository = "dsh-superagent-local/tests"
 approval = "at_pr"
 agent_login = "dsh-superagent-local"
 allowed_authors = ["gabrielbren"]
+# guardrails = ["pyproject.toml", ".github", "*conftest.py"]
 
 [github]
 policy = "explicit"
@@ -34,6 +35,7 @@ permission_mode = "accept-edits"
 # Repositórios adicionais, cada um com o seu projeto do BB.
 # [repositories."dono/outro"]
 # project = "proj_abc"
+# guardrails = ["Makefile", ".github"]
 
 # Ative somente com github.policy = "router".
 # [router]

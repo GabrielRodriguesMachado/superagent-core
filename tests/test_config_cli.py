@@ -7,7 +7,7 @@ import pytest
 
 import superagent.common._config_cli as config_cli
 from superagent.cli import main
-from superagent.common._config import Config
+from superagent.common._config import Config, SuperagentError
 
 
 def test_show_and_check(config_file, capsys):
@@ -20,6 +20,37 @@ def test_show_and_check(config_file, capsys):
     config_file.write_text("approval = 3")
     assert main(["config", "check", *args]) == 1
     assert "github.ci_fix_attempts" in capsys.readouterr().err
+
+
+def test_config_guardrails_set_and_unset(multi_config):
+    path = multi_config.path
+    args = ["config", "guardrails"]
+    config_option = ["--config", str(path)]
+    assert main([*args, "set", *config_option, "OWNER/PROJECT", ".github", "*conftest.py"]) == 0
+    assert main([*args, "set", *config_option, "ACME/OTHER"]) == 0
+    assert Config.load(path).guardrails == {"owner/project": (".github", "*conftest.py"), "acme/other": ()}
+    data = tomllib.loads(path.read_text())
+    assert data["guardrails"] == [".github", "*conftest.py"]
+    assert data["repositories"]["acme/other"] == {"project": "proj_other", "guardrails": []}
+    original = path.read_bytes()
+    assert main([*args, "set", *config_option, "acme/other", ""]) == 1
+    assert path.read_bytes() == original
+    assert main([*args, "unset", *config_option, "acme/other"]) == 0
+    assert Config.load(path).guardrails == {"owner/project": (".github", "*conftest.py")}
+    assert main([*args, "unset", *config_option, "owner/project"]) == 0
+    assert Config.load(path).guardrails == {}
+    assert tomllib.loads(path.read_text())["repositories"]["acme/other"] == {"project": "proj_other"}
+
+
+@pytest.mark.parametrize("value", [".github", ["ok", False], [""], ["  "], None])
+def test_config_guardrails_rejects_invalid_list(multi_config, value):
+    data = tomllib.loads(multi_config.path.read_text())
+    additional = data["repositories"]["acme/other"]
+    for settings in (data, additional):
+        settings["guardrails"] = value
+        with pytest.raises(SuperagentError, match="guardrails"):
+            Config.from_toml(data)
+        del settings["guardrails"]
 
 
 def test_config_show_path_from_environment(config_file, monkeypatch, capsys, tmp_path):
