@@ -16,11 +16,13 @@ import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.common._config import Config, PortraitConfig, ReviewConfig, SuperagentError
+from superagent.delivery._publication import read_payload
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.improvement._metrics import metrics
 from superagent.intake._reactions import send_pending
-from superagent.plans._sync import sync
+from superagent.plans._sync import approve, sync
+from superagent.readings._cycle import reserve, reserve_follow_up
 from superagent.readings._review import REVIEW_RULES, prompt
 from superagent.watchdog._status import status
 
@@ -154,7 +156,7 @@ def test_follow_up_review_after_mixed_reply(reading, follow_up_config, database,
     with pytest.raises(Crash):
         dispatch(config, database, clock=lambda: CYCLE)
     fake_github.crash_after = None
-    assert len(rows(database, 'read_threads')) == 1
+    assert len(rows(database, 'read_threads')) == 2
     assert fake_github.posts('/issues/7/comments')[-1]['body']['body'].startswith('Entrega:')
 
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
@@ -173,7 +175,7 @@ def test_follow_up_review_after_mixed_reply(reading, follow_up_config, database,
     assert len(posts) == 3
     body = posts[-1]['body']['body'].split('\n\n<!-- superagent-effect:')[0]
     assert body.startswith(
-        'Nova revisão automática depois da resposta do worker aos achados.\n'
+        'Nova revisão automática depois de um commit novo do worker.\n'
         f'Commit da revisão anterior: {HEAD}.\n\n'
         'Um achado anterior ausente da lista foi considerado corrigido.\n\n'
     )
@@ -193,7 +195,7 @@ def test_follow_up_review_after_mixed_reply(reading, follow_up_config, database,
 
 
 @pytest.mark.parametrize('reply', ['same_commit', 'ci_only', 'disabled'])
-def test_follow_up_review_requires_findings_new_commit_and_limit(
+def test_follow_up_review_requires_new_commit_and_available_limit(
     reading, follow_up_config, database, fake_bb, fake_github, run_cycle, reply
 ):
     config = follow_up_config
@@ -231,9 +233,174 @@ def test_follow_up_review_requires_findings_new_commit_and_limit(
     commit = HEAD if reply == 'same_commit' else 'c' * 40
     fake_bb.configure(commit=commit)
     complete(fake_bb, worker)
-    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    expected_reviews = int(reply == 'ci_only')
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == expected_reviews
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == commit
-    assert len(rows(database, 'read_threads')) == 1
+    assert len(rows(database, 'read_threads')) == 1 + expected_reviews
+
+
+def test_follow_up_review_reserves_once_when_second_receipt_arrives_after_review_failure(
+    reading, follow_up_config, database, fake_bb, fake_github, run_cycle
+):
+    config = replace(
+        follow_up_config, review=replace(follow_up_config.review, deliver_findings=False, follow_up_limit=2)
+    )
+    response(fake_bb, reading)
+    assert settle(config, database)['reviews_completed'] == 1
+    run_cycle(
+        comments=[
+            comment(id=500, body='Confira a documentação.'),
+            comment(id=501, issue_url=PR_URL, body='Confira os testes.'),
+        ],
+        selected_config=config,
+    )
+    dispatch(config, database, clock=lambda: CYCLE)
+    worker = rows(database, 'tasks')[0]['thread_id']
+    updated = 'c' * 40
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, worker)
+
+    destination = '/issues/12/comments'
+    fake_github.crash_after = destination
+    with pytest.raises(Crash):
+        dispatch(config, database, clock=lambda: CYCLE)
+    fake_github.crash_after = None
+    fake_github.failures['GET', destination] = httpx.Response(200, json=[])
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    _, follow_up = rows(database, 'read_threads')
+    response(fake_bb, follow_up, text='```json\n{}\n```')
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_failed'] == 1
+
+    delivery_effects = [
+        e for e in rows(database, 'effects') if (e['dedupe_key'] or '').startswith(f'delivery:{updated}')
+    ]
+    assert {(json.loads(e['payload'])['number'], e['state']) for e in delivery_effects} == {
+        (7, 'accepted'),
+        (12, 'uncertain'),
+    }
+    del fake_github.failures['GET', destination]
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    effects_by_id = {e['id']: e for e in rows(database, 'effects')}
+    assert all(effects_by_id[e['id']]['state'] == 'accepted' for e in delivery_effects)
+    assert {row['effect_id'] for row in rows(database, 'read_threads')} == {
+        reading['effect_id'],
+        follow_up['effect_id'],
+    }
+
+    run_cycle(comments=[comment(id=502, body='Corrija o segundo caso.')], selected_config=config)
+    dispatch(config, database, clock=lambda: CYCLE)
+    fake_bb.configure(commit='d' * 40)
+    complete(fake_bb, worker)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+
+
+def test_follow_up_review_after_new_plan_and_reply_without_commit(follow_up_config, database, fake_bb, run_cycle):
+    config = replace(follow_up_config, approval='before_code')
+    run_cycle([issue()], selected_config=config)
+    dispatch(config, database, clock=lambda: CYCLE)
+    task = rows(database, 'tasks')[0]
+    worker = task['thread_id']
+    fake_bb.configure(commit_count=0)
+    complete(fake_bb, worker, 'Plano inicial')
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database, clock=lambda: CYCLE)
+    approve(config, database, task['id'], 1, 'alice')
+    dispatch(config, database, clock=lambda: CYCLE)
+    fake_bb.configure(commit_count=1)
+    complete(fake_bb, worker, 'Entrega inicial')
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    response(fake_bb, reading, result([finding()], verdict='changes'))
+    assert settle(config, database)['reviews_completed'] == 1
+    assert 'Achados (JSON)' in fake_bb.calls(['thread', 'tell'])[-1]['stdin']
+    complete(fake_bb, worker, 'Conferi os achados.')
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == HEAD
+
+    run_cycle(comments=[comment(id=500, body='Revise o plano.')], selected_config=config)
+    dispatch(config, database, clock=lambda: CYCLE)
+    complete(fake_bb, worker, 'Segundo plano')
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database, clock=lambda: CYCLE)
+    run_cycle(comments=[comment(id=501, body='/aprovar')], selected_config=config)
+    sync(database)
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert rows(database, 'plan_revisions')[-1]['approval_state'] == 'accepted'
+    updated = 'c' * 40
+    fake_bb.configure(commit=updated, commit_count=2)
+    complete(fake_bb, worker, 'Entrega do segundo plano')
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    _, follow_up = rows(database, 'read_threads')
+    assert (follow_up['commit_sha'], follow_up['previous_id']) == (updated, reading['effect_id'])
+    assert follow_up['pr_number'] == reading['pr_number'] == 12
+    assert [
+        json.loads(e['payload'])['number']
+        for e in rows(database, 'effects')
+        if e['kind'] == 'comment' and (e['dedupe_key'] or '').startswith('delivery:2')
+    ] == [7]
+
+
+@pytest.mark.parametrize('review_completed', [True, False])
+def test_follow_up_review_after_human_comment_requires_completed_review(
+    ready, follow_up_config, database, fake_bb, run_cycle, review_completed
+):
+    config = replace(follow_up_config, review=replace(follow_up_config.review, deliver_findings=False))
+    if review_completed:
+        assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+        (reading,) = rows(database, 'read_threads')
+        response(fake_bb, reading, result())
+        assert settle(config, database)['reviews_completed'] == 1
+    else:
+        assert dispatch(replace(config, review=None), database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+
+    run_cycle(comments=[comment(body='Cubra o segundo caso.')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['tasks_failed'] == []
+    (sent,) = fake_bb.calls(['thread', 'tell'])
+    assert 'Cubra o segundo caso.' in sent['stdin']
+    updated = 'c' * 40
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, ready['thread_id'])
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == int(review_completed)
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == updated
+    if review_completed:
+        _, follow_up = rows(database, 'read_threads')
+        assert (follow_up['commit_sha'], follow_up['previous_id']) == (updated, reading['effect_id'])
+    else:
+        assert rows(database, 'read_threads') == []
+
+
+@pytest.mark.parametrize('delivered', ['c' * 40, 'd' * 40])
+def test_follow_up_review_compares_and_links_latest_completed_review(reading, follow_up_config, database, delivered):
+    config = follow_up_config
+    task_id = reading['task_id']
+    latest_commit = 'c' * 40
+    with store.connect(database) as db:
+        latest_id = reserve(
+            db,
+            task_id,
+            'review',
+            {'commit': latest_commit, 'review': read_payload(config, config.review)},
+            12,
+            key='read:review:spawn:manual',
+        )
+        db.execute("UPDATE read_threads SET state = 'completed' WHERE task_id = ?", (task_id,))
+        reserve_follow_up(
+            db,
+            {
+                'id': 'new-delivery',
+                'task_id': task_id,
+                'depends_on': None,
+                'payload': json.dumps({'number': 12, 'commit': delivered}),
+            },
+            None,
+            config=config,
+        )
+    reviews = rows(database, 'read_threads')
+    if delivered == latest_commit:
+        assert len(reviews) == 2
+    else:
+        _, _, follow_up = reviews
+        assert (follow_up['commit_sha'], follow_up['previous_id']) == (delivered, latest_id)
 
 
 @pytest.mark.parametrize('active_state', ['pending', 'running'])
@@ -259,6 +426,11 @@ def test_follow_up_review_requires_no_active_review(
         reading['effect_id'],
         requested['effect_id'],
     }
+    if active_state == 'running':
+        response(fake_bb, requested)
+        assert settle(config, database)['reviews_completed'] == 1
+        _, finished = rows(database, 'read_threads')
+        assert (finished['state'], finished['commit_sha']) == ('completed', HEAD)
 
 
 def test_follow_up_review_skips_reviewed_sha_after_late_delivery_receipt(
@@ -317,11 +489,8 @@ def test_follow_up_review_skips_reviewed_sha_after_late_delivery_receipt(
     (reply,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == f'delivery:{reviewed}']
     assert reply['state'] == 'accepted'
     payload = json.loads(reply['payload'])
-    assert (payload['number'], payload['commit'], payload['request_effect_ids']) == (
-        12,
-        reviewed,
-        [findings_tell['id']],
-    )
+    assert (payload['number'], payload['commit']) == (12, reviewed)
+    assert 'request_effect_ids' not in payload
     assert len(rows(database, 'read_threads')) == 1
 
 

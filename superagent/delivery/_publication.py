@@ -376,7 +376,7 @@ def _enqueue_delivery(db, api, task, router, delivery, comment_key, *, delivered
                 dependency,
             )
         comment_payload = payload
-    if router or (api.config.review and api.config.review.follow_up_limit and 'commit' in comment_payload):
+    if router:
         comment_payload["request_effect_ids"] = delivery.request_effect_ids
     comment_id = enqueue_comments(
         db,

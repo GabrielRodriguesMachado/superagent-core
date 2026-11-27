@@ -18,7 +18,7 @@ import superagent.delivery._publication as publication
 from superagent import cli
 from superagent.adapters._github import Event
 from superagent.adapters._github_publication import PublicationAPI
-from superagent.common._config import Config
+from superagent.common._config import Config, ReviewConfig
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.intake._ingest import ingest
@@ -246,6 +246,46 @@ def test_page_delivery_and_pr_closure(database, config_file, fake_bb, fake_githu
     assert ingest(config, database, transport=httpx.MockTransport(fake_github.respond))['tasks_failed'] == []
     (task,) = rows(database, 'tasks')
     assert task['closed_at'] is not None and task['closed_reason'] == ('merged' if merged else 'closed')
+
+
+def test_follow_up_review_after_page_delivery(database, config, fake_bb, fake_github):
+    config = replace(config, approval='at_pr', review=ReviewConfig('codex', 'review-model', follow_up_limit=1))
+    page_event(database)
+    dispatch(config, database)
+    finish(fake_bb, 'Entrega inicial')
+    assert dispatch(config, database)['reviews_dispatched'] == 1
+    (first,) = rows(database, 'read_threads')
+    text = '```json\n{"verdict": "approve", "findings": [], "suggestions": []}\n```'
+    logs = fake_bb.state()['logs']
+    logs[first['thread_id']] = [
+        {'seq': 1, 'type': 'turn/started', 'data': {}},
+        {'seq': 2, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}},
+        {
+            'seq': 3,
+            'type': 'turn/completed',
+            'createdAt': datetime.now(UTC).timestamp() * 1000,
+            'data': {'status': 'completed'},
+        },
+    ]
+    fake_bb.configure(logs=logs)
+    assert dispatch(config, database)['reviews_completed'] == 1
+
+    page_event(database, kind='page_message', body='Ajuste pela página.')
+    dispatch(config, database)
+    updated = 'c' * 40
+    fake_bb.configure(commit=updated)
+    finish(fake_bb, 'Ajuste concluído')
+    assert dispatch(config, database)['reviews_dispatched'] == 1
+    _, follow_up = rows(database, 'read_threads')
+    assert (follow_up['pr_number'], follow_up['commit_sha'], follow_up['previous_id']) == (
+        12,
+        updated,
+        first['effect_id'],
+    )
+    page_comment = rows(database, 'page_comments')[-1]
+    (effect,) = [effect for effect in rows(database, 'effects') if effect['id'] == page_comment['effect_id']]
+    payload = json.loads(effect['payload'])
+    assert (effect['state'], payload['number'], payload['commit']) == ('accepted', None, updated)
 
 
 def test_page_task_api_includes_thread(page_plan, database, config, monkeypatch):
