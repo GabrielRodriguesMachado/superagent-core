@@ -166,7 +166,7 @@ Uma tarefa encerrada não reabre.
 ## Falhas e limites
 
 - O núcleo só faz o merge do PR com `merge_policy = "merge"` no repositório e as cinco condições atendidas no commit revisado.
-  A adoção de uma atualização de branch usa só fast-forward. A resolução de conflitos fica com o worker.
+  O núcleo não faz rebase nem resolve conflitos. A adoção de uma atualização de branch usa só fast-forward.
 - Uma tarefa encerrada não reabre, mesmo se o GitHub reabrir o PR ou a issue.
 - Não há comando local de encerramento nem encerramento por tempo.
 - Tokens granulares precisam de `Actions: read` para os logs privados; sem acesso, o aviso de CI segue sem o trecho do log.
