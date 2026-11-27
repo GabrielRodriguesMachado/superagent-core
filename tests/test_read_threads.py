@@ -3,7 +3,7 @@ import json
 import secrets
 import sqlite3
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -2157,6 +2157,12 @@ def review_body(post):
     return post['body']['body'].split('\n\n<!-- superagent-effect:')[0]
 
 
+def merge_counts(config, database):
+    since = datetime.min.replace(tzinfo=UTC)
+    until = datetime.max.replace(tzinfo=UTC)
+    return metrics(config, database, since, until, None)[config.repository]['merge']
+
+
 def assert_merge_section(body, reasons):
     assert body.count(MERGE_SECTION) == 1
     section = body.split(MERGE_SECTION)[1]
@@ -2192,6 +2198,8 @@ def test_merge_policy_reports_all_conditions(reading, merge_report, database, fa
         ('GET', MERGE_COMPARE),
         ('POST', '/issues/12/comments'),
     ]
+    counts = merge_counts(merge_report, database)
+    assert (counts['evaluations'], counts['all_met'], counts['merged']) == (1, 1, 0)
 
 
 MERGE_ENDPOINT = '/pulls/12/merge'
@@ -2247,6 +2255,7 @@ def test_merge_waits_for_review_comment_receipt(reading, merge_enabled, database
     (post,) = fake_github.posts('/issues/12/comments')
     assert post['states'][parent['id']] == 'inflight' and post['states'][merge['id']] == 'pending'
     assert review_body(post).endswith('Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.')
+    assert merge_counts(config, database)['evaluations'] == 0
 
     fake_github.failures['GET', '/issues/12/comments'] = httpx.Response(503)
     dispatch(config, database, clock=lambda: CYCLE)
@@ -2266,6 +2275,8 @@ def test_merge_waits_for_review_comment_receipt(reading, merge_enabled, database
     saved = next(effect for effect in rows(database, 'effects') if effect['id'] == merge['id'])
     assert saved['state'] == 'accepted' and json.loads(saved['receipt']) == {'sha': MERGE_COMMIT}
     assert fake_github.posts('/issues/12/comments') == [post]
+    counts = merge_counts(config, database)
+    assert (counts['evaluations'], counts['all_met'], counts['merged'], counts['refused']) == (1, 1, 1, 0)
 
 
 def test_merge_waits_for_retried_review_comment(reading, merge_enabled, database, fake_bb, fake_github):
@@ -2280,6 +2291,7 @@ def test_merge_waits_for_retried_review_comment(reading, merge_enabled, database
     original_merge = effects[f"merge:review:{reading['effect_id']}"]
     assert parent['state'] == 'uncertain' and original_merge['state'] == 'pending'
     assert merge_requests(fake_github) == []
+    assert merge_counts(config, database)['evaluations'] == 0
 
     del fake_github.failures['POST', endpoint]
     retried = retry_effect(
@@ -2297,6 +2309,40 @@ def test_merge_waits_for_retried_review_comment(reading, merge_enabled, database
     assert (merge['id'], merge['state']) == (original_merge['id'], 'accepted')
     (sent,) = merge_requests(fake_github)
     assert sent['states'][parent['id']] == 'accepted'
+    counts = merge_counts(config, database)
+    assert (counts['evaluations'], counts['all_met'], counts['merged']) == (1, 1, 1)
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_report_retry_counts_the_section_actually_sent(reading, merge_report, database, fake_bb, fake_github, enabled):
+    endpoint = '/issues/12/comments'
+    fake_github.failures['POST', endpoint] = httpx.Response(503)
+    response(fake_bb, reading, result(suggestions=['Considere uma função menor.']))
+    settle(merge_report, database)
+    (parent,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == 'read:review:comment']
+    assert parent['state'] == 'uncertain'
+    assert merge_counts(merge_report, database)['evaluations'] == 0
+
+    del fake_github.failures['POST', endpoint]
+    fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(200, json={'behind_by': 2})
+    config = merge_report if enabled else replace(merge_report, merge_policy={})
+    assert retry_effect(config, database, parent['id'], 'alice')['state'] == 'pending'
+    dispatch(config, database, clock=lambda: CYCLE)
+
+    _, resent = fake_github.posts(endpoint)
+    if enabled:
+        assert_merge_section(review_body(resent), {1: '1 sugestão', 4: '2 commits atrás de `release/stable`'})
+    else:
+        assert MERGE_SECTION not in review_body(resent)
+    counts = merge_counts(merge_report, database)
+    assert (counts['evaluations'], counts['all_met'], counts['not_evaluated']) == (int(enabled), 0, 0)
+    assert counts['failed'] == {
+        'ci': 0,
+        'review': int(enabled),
+        'guardrails': 0,
+        'suppressions': 0,
+        'base': int(enabled),
+    }
 
 
 @pytest.mark.parametrize(('mode', 'behind'), [('merge', 1), ('report', 0)])
@@ -2370,6 +2416,8 @@ def test_merge_rejected_by_github(queued_merge, merge_enabled, database, fake_gi
     dispatch(merge_enabled, database, clock=lambda: CYCLE)
     assert_merge_refusal(merge_enabled, database, fake_github, queued_merge, 'o GitHub recusou: Merge recusado')
     assert len(merge_requests(fake_github)) == 1
+    counts = merge_counts(merge_enabled, database)
+    assert (counts['evaluations'], counts['all_met'], counts['merged'], counts['refused']) == (1, 1, 0, 1)
 
 
 def test_already_merged_reviewed_head_uses_existing_receipt(queued_merge, merge_enabled, database, fake_github):
@@ -2495,6 +2543,11 @@ def test_merge_policy_reports_rejected_conditions(
     assert settle(merge_report, database)['reviews_completed'] == 1
     (post,) = fake_github.posts('/issues/12/comments')
     assert_merge_section(review_body(post), reasons)
+    counts = merge_counts(merge_report, database)
+    assert counts['evaluations'] == 1 and counts['all_met'] == 0
+    assert counts['failed'] == dict(
+        zip(('ci', 'review', 'guardrails', 'suppressions', 'base'), (int(i in reasons) for i in range(5)), strict=True)
+    )
     comparisons = [c for c in fake_github.calls[before:] if c['suffix'] == MERGE_COMPARE]
     assert len(comparisons) == (1 if scenario == 'no_list' else 2)
 
@@ -2520,6 +2573,8 @@ def test_merge_policy_reports_ci_in_progress_on_manual_review(
     assert MERGE_SECTION not in review_body(original)
     assert_merge_section(review_body(manual), {0: 'check ainda rodando: `pytest`'})
     assert check_requests(fake_github, before) == [HEAD_CHECKS]
+    counts = merge_counts(merge_report, database)
+    assert counts['evaluations'] == counts['failed']['ci'] == 1
 
 
 def test_review_without_merge_policy_keeps_comment_and_github_calls(
@@ -2599,6 +2654,7 @@ def test_merge_policy_publishes_failure_at_deadline(
     (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
     assert (pending['state'], pending['error']) == ('pending', redacted)
     assert fake_github.posts('/issues/12/comments') == []
+    assert merge_counts(config, database)['not_evaluated'] == 0
 
     cycle = settle(config, database, at=review_comment_deadline)
     assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
@@ -2612,6 +2668,8 @@ def test_merge_policy_publishes_failure_at_deadline(
     effects = {e['id']: e for e in rows(database, 'effects')}
     assert effects[pending['id']]['state'] == 'accepted' and post['states'][pending['id']] == 'inflight'
     assert all(e['kind'] != 'merge' for e in effects.values())
+    counts = merge_counts(config, database)
+    assert (counts['evaluations'], counts['not_evaluated']) == (0, 1)
 
 
 def test_merge_policy_registers_merge_after_deadline(review_comment_deadline, merge_enabled, database, fake_github):

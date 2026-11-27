@@ -7,6 +7,7 @@ from ._review_guardrails import guardrails_report
 REVIEW_COMMENT_KEY = 'read:review:comment'
 REVIEW_LABEL = 'Revisão aprovada, sem achado nem sugestão, na ponta do PR'
 _SECTION_HEADING = '\n\n## Condições do merge pelo núcleo\n\n'
+_CONDITIONS = ('ci', 'review', 'guardrails', 'suppressions', 'base')
 _LABELS = (
     'CI do commit revisado',
     REVIEW_LABEL,
@@ -18,11 +19,11 @@ _LABELS = (
 
 def review_comment(db, api, effect):
     mode = api.config.merge_policy.get(api.config.repository.casefold())
-    if effect['kind'] != 'comment' or mode is None:
-        return '', None
+    if effect['kind'] != 'comment':
+        return '', None, None
     key = effect['dedupe_key'] or ''
     if key != REVIEW_COMMENT_KEY and not key.startswith(REVIEW_COMMENT_KEY + ':'):
-        return '', None
+        return '', None, None
     if (
         effect['retry_requested_at']
         and db.execute(
@@ -30,7 +31,9 @@ def review_comment(db, api, effect):
             (effect['task_id'], effect['id']),
         ).fetchone()
     ):
-        return '', None
+        return '', None, json.loads(effect['payload']).get('merge_evaluation')
+    if mode is None:
+        return '', None, None
     review_id = key.removeprefix(REVIEW_COMMENT_KEY + ':') if key != REVIEW_COMMENT_KEY else None
     review = db.execute(
         """SELECT review.effect_id, review.commit_sha, review.result FROM read_threads AS review
@@ -41,11 +44,12 @@ def review_comment(db, api, effect):
         (effect['task_id'], review_id, review_id),
     ).fetchone()
     if review is None:
-        return '', None
+        return '', None, None
 
     reasons = evaluate(api, json.loads(effect['payload'])['number'], review['commit_sha'], review['result'])
     will_merge = mode == 'merge' and not any(reasons)
-    return _section(reasons, will_merge), review if will_merge else None
+    failed = [condition for condition, reason in zip(_CONDITIONS, reasons, strict=True) if reason is not None]
+    return _section(reasons, will_merge), review if will_merge else None, failed
 
 
 def evaluate(api, number, commit, result, *, pr=None):

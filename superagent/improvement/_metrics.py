@@ -216,6 +216,41 @@ def router_metrics(db, repository, router):
     }
 
 
+def _merge_metrics(db, repository, enabled):
+    counts = {
+        'evaluations': 0,
+        'all_met': 0,
+        'failed': dict.fromkeys(('ci', 'review', 'guardrails', 'suppressions', 'base'), 0),
+        'not_evaluated': 0,
+        'merged': 0,
+        'refused': 0,
+    }
+    if not enabled:
+        return counts
+    for kind, state, evaluation in db.execute(
+        """SELECT effects.kind, effects.state, json_extract(effects.payload, '$.merge_evaluation')
+           FROM effects JOIN tasks ON tasks.id = effects.task_id
+           JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE lower(conversations.repository) = ? AND in_period(effects.updated_at)
+           AND ((effects.kind = 'comment' AND effects.state = 'accepted'
+                 AND json_extract(effects.payload, '$.merge_evaluation') IS NOT NULL)
+                OR (effects.kind = 'merge' AND effects.state IN ('accepted', 'rejected')))""",
+        (repository,),
+    ):
+        if kind == 'merge':
+            counts['merged' if state == 'accepted' else 'refused'] += 1
+        elif evaluation == 'not_evaluated':
+            counts['not_evaluated'] += 1
+        else:
+            failed = json.loads(evaluation)
+            counts['evaluations'] += 1
+            if not failed:
+                counts['all_met'] += 1
+            for condition in failed:
+                counts['failed'][condition] += 1
+    return counts
+
+
 def metrics(config, database, since, until, repository_filter):
     if until < since:
         raise SuperagentError('--until deve ser igual ou posterior a --since.')
@@ -274,4 +309,5 @@ def repository_metrics(db, config, repository, since, until, *, closed_task_ids=
         },
         'health': health(db, repository),
         'router': router_metrics(db, repository, config.router),
+        'merge': _merge_metrics(db, repository, repository in config.merge_policy),
     }, cases
