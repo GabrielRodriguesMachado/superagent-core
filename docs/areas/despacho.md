@@ -100,8 +100,11 @@ Entram somente autores de `allowed_authors` e a própria conta do agente, sem di
 Cada evento contém tipo, autor, título, corpo e `origin`, que identifica o evento de origem.
 Eventos posteriores e outras conversas ficam fora do pedido. Isso vale para todas as políticas, sem depender do router.
 Cada evento serializado em JSON tem até 10000 caracteres; título e corpo recebem corte marcado quando necessário.
-Se o pedido enviado ao worker contém um evento de issue cortado, o núcleo publica um aviso na issue, uma vez por tarefa.
-O aviso informa quantos caracteres do texto original ficaram de fora. O núcleo publica o aviso depois de enviar o pedido ao worker.
+Se o pedido contém um evento de issue cortado, o núcleo registra o aviso junto com o aceite do disparo.
+O despacho comum publica o aviso na issue a partir do ciclo seguinte, uma vez por tarefa.
+Se o disparo ficar incerto ou o processo cair antes de gravar o aceite, a reconciliação pode confirmar o disparo sem registrar o aviso.
+Na recuperação, o núcleo registra o aviso com o `tell` e o publica após o aceite do envio.
+O aviso informa quantos caracteres do texto original ficaram de fora.
 Enquanto o aviso está pendente ou incerto, a entrega do worker pode avançar.
 O corte de comentários e de pedidos da página não gera aviso.
 O pedido completo tem até 64000 caracteres, incluindo regras, JSON e o marcador de `recover`.

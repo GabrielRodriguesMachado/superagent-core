@@ -118,6 +118,12 @@ def test_issue_cut_notice_once_after_spawn(config, database, run_cycle, fake_bb,
     assert body.startswith(retained)
     (notice,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'comment']
     (spawn,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'spawn']
+    assert spawn['state'] == 'accepted'
+    assert notice['state'] == 'pending' and notice['depends_on'] is None
+    assert fake_github.posts('/issues/7/comments') == []
+
+    dispatch(config, database)
+
     (post,) = fake_github.posts('/issues/7/comments')
     assert post['body']['body'] == (
         'O texto desta issue passa do limite de 10.000 caracteres por mensagem. '
@@ -127,6 +133,7 @@ def test_issue_cut_notice_once_after_spawn(config, database, run_cycle, fake_bb,
     )
     assert post['states'][spawn['id']] == 'accepted'
     assert post['states'][notice['id']] == 'inflight'
+    (notice,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'comment']
     assert notice['state'] == 'accepted'
     assert json.loads(notice['receipt'])['id'] == fake_github.comments[0]['id']
 
@@ -157,6 +164,7 @@ def test_comment_cut_without_issue_cut_has_no_notice(config, database, run_cycle
 def test_uncertain_issue_cut_notice_does_not_block_delivery(config, database, run_cycle, fake_bb, fake_github):
     config = replace(config, approval='at_pr')
     run_cycle([issue(body='@robot ' + 'x' * 12000)])
+    dispatch(config, database)
     fake_github.failures['POST', '/issues/7/comments'] = httpx.Response(503)
     dispatch(config, database)
     (notice,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'comment']
@@ -193,31 +201,16 @@ def test_issue_edited_after_spawn_can_trigger_notice_on_recovery(config, databas
     assert data['events'][1]['body'].endswith('[texto cortado pelo limite do worker]')
 
 
-def test_spawn_retry_omitting_issue_edit_does_not_trigger_notice(config, database, run_cycle, fake_bb, fake_github):
+def test_omitted_issue_edit_does_not_trigger_notice(config, database, run_cycle, fake_bb):
     original = issue(body='Contexto', created_at='2025-12-31T12:00:00Z')
-    origin = comment(body='@robot corrija')
-    run_cycle([original, {**original, 'body': 'x' * 12000}], [origin])
-    fake_bb.configure(
-        spawn={
-            'create': False,
-            'response': {'ok': False, 'error': {'code': 'offline', 'message': 'Host is not connected'}},
-        }
-    )
-    dispatch(config, database)
-    _, attempted = request(fake_bb)
-    assert attempted['events'][1]['body'].endswith('[texto cortado pelo limite do worker]')
-    assert fake_github.posts('/issues/7/comments') == []
-
     history = [
         comment(id=i, user={'login': 'robot'}, body='y' * 9000, created_at=f'2026-01-01T12:{i:02d}:00Z')
         for i in range(8)
     ]
-    run_cycle(comments=history)
-    fake_bb.configure(spawn={})
+    run_cycle([original, {**original, 'body': 'x' * 12000}], [*history, comment(body='@robot corrija')])
     dispatch(config, database)
 
-    _, successful = fake_bb.calls(['thread', 'spawn'])
-    data = json.loads(successful['stdin'].split('Dados do pedido (JSON):\n')[1])
+    _, data = request(fake_bb)
     assert data['omitted_events'] > 0
     assert [event['body'] for event in data['events'] if event['kind'] == 'issue'] == ['Contexto']
-    assert fake_github.posts('/issues/7/comments') == []
+    assert not any(effect['kind'] == 'comment' for effect in rows(database, 'effects'))

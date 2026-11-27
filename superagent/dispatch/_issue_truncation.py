@@ -3,7 +3,7 @@ from ..delivery import publication
 ISSUE_TRUNCATION_KEY = "read:issue-truncated"
 
 
-def enqueue_issue_truncation(db, task_id, number, removed, request_effect_id):
+def enqueue_issue_truncation(db, task_id, number, removed, *, depends_on=None):
     if (
         not removed
         or db.execute(
@@ -17,5 +17,5 @@ def enqueue_issue_truncation(db, task_id, number, removed, request_effect_id):
         "Para o pedido chegar inteiro, reduza o texto da issue."
     )
     publication.enqueue(
-        db, task_id, "comment", ISSUE_TRUNCATION_KEY, {"number": number, "body": body}, depends_on=request_effect_id
+        db, task_id, "comment", ISSUE_TRUNCATION_KEY, {"number": number, "body": body}, depends_on=depends_on
     )

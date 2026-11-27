@@ -14,7 +14,7 @@ from ..memory import notes
 from ..readings import merge_policy, read_threads
 from ..watchdog import bb_offline, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
-from ._issue_truncation import ISSUE_TRUNCATION_KEY, enqueue_issue_truncation
+from ._issue_truncation import enqueue_issue_truncation
 from ._merge import claim_review_comment, send_merge
 from ._prompt import task_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
@@ -168,15 +168,7 @@ def _send_publication(cycle: _DispatchCycle, effect, *, comment_suffix):
 
 def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr):
     db, config = cycle.db, cycle.config
-    task_id = effect["task_id"]
-    message, removed = task_prompt(db, config, effect, task_id, permission_mode, adopted_pr=adopted_pr)
-    retrying = effect["error"] or effect["retry_requested_at"]
-    if removed or retrying:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            if retrying:
-                effects.discard_pending_publication(db, task_id, ISSUE_TRUNCATION_KEY, effect["id"])
-            enqueue_issue_truncation(db, task_id, effect["number"], removed, effect["id"])
+    message, removed = task_prompt(db, config, effect, effect["task_id"], permission_mode, adopted_pr=adopted_pr)
     try:
         thread_id = bb.spawn(
             config.bb,
@@ -191,7 +183,13 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
         state = "pending" if isinstance(failure, bb.HostDisconnected) else "uncertain"
         effects.record_failure(db, effect, state, str(failure), EFFECT_REACTIONS)
     else:
-        effects.accept(db, effect, thread_id, EFFECT_REACTIONS)
+
+        def enqueue_notice(db, spawn, _receipt):
+            enqueue_issue_truncation(db, spawn["task_id"], spawn["number"], removed)
+
+        effects.accept(
+            db, effect, thread_id, {"spawn": {"accepted": (*EFFECT_REACTIONS["spawn"]["accepted"], enqueue_notice)}}
+        )
 
 
 def _dispatch_publication(cycle: _DispatchCycle, effect):
@@ -232,9 +230,9 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         _send_publication(cycle, effect, comment_suffix=comment_suffix)
 
 
-def _pending_effects(cycle: _DispatchCycle, *, issue_truncations=False):
+def _dispatch_pending(cycle: _DispatchCycle):
     db, config = cycle.db, cycle.config
-    return db.execute(
+    pending = db.execute(
         """
         SELECT effects.*, tasks.created_at AS task_created_at, tasks.thread_id, tasks.trigger_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
         FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
@@ -244,16 +242,11 @@ def _pending_effects(cycle: _DispatchCycle, *, issue_truncations=False):
                              CASE WHEN effects.kind IN ('issue', 'close_issue', 'comment')
                                  THEN json_extract(effects.payload, '$.repository') END)) = ?
             AND effects.state = 'pending' AND effects.kind != 'read_spawn'
-            AND (effects.dedupe_key IS ?) = ?
         ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
     """,
-        (config.repository.casefold(), ISSUE_TRUNCATION_KEY, issue_truncations),
+        (config.repository.casefold(),),
     ).fetchall()
-
-
-def _dispatch_pending(cycle: _DispatchCycle):
-    db = cycle.db
-    for effect in _pending_effects(cycle):
+    for effect in pending:
         if effect["kind"] in publication.KINDS:
             _dispatch_publication(cycle, effect)
             continue
@@ -338,8 +331,6 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         created = _prepare_dispatch(cycle)
         bb_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)
-        for effect in _pending_effects(cycle, issue_truncations=True):
-            _dispatch_publication(cycle, effect)
         inactivity.finish_page_tasks(db, config, clock())
         readings = _dispatch_readings(cycle)
         return _dispatch_summary(cycle, created, readings)
@@ -406,7 +397,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
                 payload=json.dumps({"message": f"superagent-effect: {effect_id}\n{message}"}, ensure_ascii=False),
                 dedupe_key=f"recover:{effect_id}",
             )
-            enqueue_issue_truncation(db, task_id, task["number"], removed, effect_id)
+            enqueue_issue_truncation(db, task_id, task["number"], removed, depends_on=effect_id)
         return dict(db.execute("SELECT * FROM effects WHERE id = ?", (effect_id,)).fetchone())
     finally:
         db.close()
