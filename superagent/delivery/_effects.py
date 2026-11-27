@@ -14,6 +14,13 @@ def create_publication(db, effect_id, task_id, kind, now, payload, *, dedupe_key
     )
 
 
+def discard_pending_publication(db, task_id, dedupe_key, depends_on):
+    db.execute(
+        "DELETE FROM effects WHERE task_id = ? AND dedupe_key = ? AND depends_on = ? AND state = 'pending'",
+        (task_id, dedupe_key, depends_on),
+    )
+
+
 def create_spawn(db, effect_id, task_id, machine, now, payload):
     db.execute(
         """

@@ -10,13 +10,13 @@ from ..adapters import PublicationAPI, bb, linear, pr_event
 from ..common import Config, SuperagentError, connect, redact, save_event
 from ..delivery import effects, publication
 from ..improvement import portrait
-from ..memory import notes, worker_memory_index
+from ..memory import notes
 from ..readings import merge_policy, read_threads
-from ..tasks import related_query, worker_request
 from ..watchdog import bb_offline, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
+from ._issue_truncation import ISSUE_TRUNCATION_KEY, enqueue_issue_truncation
 from ._merge import claim_review_comment, send_merge
-from ._prompt import related_tasks, worker_memory, worker_prompt
+from ._prompt import task_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
 
@@ -168,27 +168,21 @@ def _send_publication(cycle: _DispatchCycle, effect, *, comment_suffix):
 
 def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr):
     db, config = cycle.db, cycle.config
+    task_id = effect["task_id"]
+    message, removed = task_prompt(db, config, effect, task_id, permission_mode, adopted_pr=adopted_pr)
+    retrying = effect["error"] or effect["retry_requested_at"]
+    if removed or retrying:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if retrying:
+                effects.discard_pending_publication(db, task_id, ISSUE_TRUNCATION_KEY, effect["id"])
+            enqueue_issue_truncation(db, task_id, effect["number"], removed, effect["id"])
     try:
         thread_id = bb.spawn(
             config.bb,
             effect["machine"],
             ("Página" if effect["channel"] == "page" else f"GitHub #{effect['number']}") + f" · {effect['id']}",
-            worker_prompt(
-                effect,
-                permission_mode,
-                worker_request(db, effect["task_id"], config),
-                effect["machine"] in config.network_machines,
-                related_tasks(
-                    db,
-                    effect["task_id"],
-                    effect["repository"],
-                    related_query(effect["title"], effect["body"]),
-                ),
-                worker_memory(db, effect, config.repository_names),
-                worker_memory_index(db, config.repository_names),
-                cards=linear.cards(db, trigger_id=effect['trigger_id']),
-                adopted_pr=adopted_pr,
-            ),
+            message,
             base_branch="origin/" + adopted_pr["branch"] if adopted_pr else cycle.base_branch,
             permission_mode=permission_mode,
             plan=effect["approval"] == "before_code",
@@ -238,9 +232,9 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         _send_publication(cycle, effect, comment_suffix=comment_suffix)
 
 
-def _dispatch_pending(cycle: _DispatchCycle):
+def _pending_effects(cycle: _DispatchCycle, *, issue_truncations=False):
     db, config = cycle.db, cycle.config
-    pending = db.execute(
+    return db.execute(
         """
         SELECT effects.*, tasks.created_at AS task_created_at, tasks.thread_id, tasks.trigger_id, tasks.approval, tasks.memory, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
         FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
@@ -250,11 +244,16 @@ def _dispatch_pending(cycle: _DispatchCycle):
                              CASE WHEN effects.kind IN ('issue', 'close_issue', 'comment')
                                  THEN json_extract(effects.payload, '$.repository') END)) = ?
             AND effects.state = 'pending' AND effects.kind != 'read_spawn'
+            AND (effects.dedupe_key IS ?) = ?
         ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
     """,
-        (config.repository.casefold(),),
+        (config.repository.casefold(), ISSUE_TRUNCATION_KEY, issue_truncations),
     ).fetchall()
-    for effect in pending:
+
+
+def _dispatch_pending(cycle: _DispatchCycle):
+    db = cycle.db
+    for effect in _pending_effects(cycle):
         if effect["kind"] in publication.KINDS:
             _dispatch_publication(cycle, effect)
             continue
@@ -339,6 +338,8 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         created = _prepare_dispatch(cycle)
         bb_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)
+        for effect in _pending_effects(cycle, issue_truncations=True):
+            _dispatch_publication(cycle, effect)
         inactivity.finish_page_tasks(db, config, clock())
         readings = _dispatch_readings(cycle)
         return _dispatch_summary(cycle, created, readings)
@@ -353,7 +354,7 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
     try:
         task = db.execute(
             """
-            SELECT tasks.*, effects.machine, effects.payload AS spawn_payload, conversations.repository, conversations.number, triggers.title, triggers.body
+            SELECT tasks.*, effects.machine, effects.payload AS spawn_payload, conversations.repository, conversations.number, conversations.channel, triggers.title, triggers.body
             FROM tasks JOIN effects ON effects.task_id = tasks.id AND effects.kind = 'spawn'
             JOIN conversations ON conversations.url = tasks.conversation_url
             JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?
@@ -374,15 +375,12 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
         if task["machine"] not in config.machines:
             raise SuperagentError(f"Máquina {task['machine']} ausente de machines.")
         effect_id = str(uuid4())
-        message = f"superagent-effect: {effect_id}\n" + worker_prompt(
+        message, removed = task_prompt(
+            db,
+            config,
             task,
+            task_id,
             config.machines[task["machine"]],
-            worker_request(db, task_id, config),
-            task["machine"] in config.network_machines,
-            related_tasks(db, task_id, task["repository"], related_query(task["title"], task["body"])),
-            worker_memory(db, task, config.repository_names),
-            worker_memory_index(db, config.repository_names),
-            cards=linear.cards(db, trigger_id=task['trigger_id']),
             adopted_pr=json.loads(task['spawn_payload']) if task['spawn_payload'] else None,
         )
         now = datetime.now(UTC).isoformat()
@@ -405,9 +403,10 @@ def recover(config: Config, database: Path, task_id: str, requester: str) -> dic
                 task["machine"],
                 now,
                 tell_plan=task["approval"] == "before_code",
-                payload=json.dumps({"message": message}, ensure_ascii=False),
+                payload=json.dumps({"message": f"superagent-effect: {effect_id}\n{message}"}, ensure_ascii=False),
                 dedupe_key=f"recover:{effect_id}",
             )
+            enqueue_issue_truncation(db, task_id, task["number"], removed, effect_id)
         return dict(db.execute("SELECT * FROM effects WHERE id = ?", (effect_id,)).fetchone())
     finally:
         db.close()

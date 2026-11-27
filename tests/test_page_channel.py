@@ -57,6 +57,17 @@ def page_event(
     return event
 
 
+def test_page_request_cut_has_no_notice(database, config, fake_bb, fake_github):
+    page_event(database, body='x' * 12000)
+    dispatch(config, database)
+
+    (call,) = fake_bb.calls(['thread', 'spawn'])
+    sent = json.loads(call['stdin'].split('Dados do pedido (JSON):\n')[1])
+    assert sent['body'].endswith('[texto cortado pelo limite do worker]')
+    assert not any(effect['kind'] == 'comment' for effect in rows(database, 'effects'))
+    assert not any(call['method'] == 'POST' for call in fake_github.calls)
+
+
 def finish(fake_bb, text):
     logs = fake_bb.state().get('logs', {})
     events = logs.setdefault('thr_test_1', [])
