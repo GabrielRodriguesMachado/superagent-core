@@ -239,6 +239,31 @@ As marcas `pytest.mark.skip`, `it.skip`, `test.skip` e `describe.skip` também i
 O revisor confere os itens no diff e usa `weakened_guardrail` para registrar os achados desse relatório.
 O núcleo preserva o relatório quando corta o pedido por tamanho.
 
+### Condições do merge pelo núcleo
+
+Se o repositório configurar [`merge_policy = "report"`](../configuracao.md#repositórios), o núcleo avalia a revisão válida de uma tarefa antes de enviar o comentário.
+A regra vale para a primeira revisão, a de acompanhamento e a solicitada por `/revisar`.
+Sem a chave, o núcleo mantém o comentário atual e dispensa as consultas desta avaliação.
+Revisões de PR sem tarefa e revisões que terminam com erro seguem seu fluxo normal.
+
+O núcleo avalia as cinco condições abaixo para o commit revisado, na ordem em que aparecem no comentário.
+
+1. **CI.** Há pelo menos um check run. Todos estão concluídos com `success`, `neutral` ou `skipped`.
+2. **Revisão.** O veredito é `approve`, as listas de achados e sugestões estão vazias e o commit ainda é a ponta do PR.
+3. **Guardrails.** Há uma lista `guardrails` configurada. O diff está completo e o relatório tem zero caminhos tocados ou omitidos.
+4. **Supressões.** Há uma lista `guardrails` configurada. O diff está completo e o relatório tem zero supressões novas ou omitidas.
+5. **Base.** A comparação do commit com a branch base do PR informa `behind_by = 0`.
+
+O núcleo recalcula o relatório de guardrails a partir do diff entre a branch base atual do PR e o commit revisado.
+Se a lista estiver ausente ou o diff estiver incompleto, as condições 3 e 4 reprovam.
+
+A seção **Condições do merge pelo núcleo** fica no fim do comentário. Cada linha informa se a condição foi atendida e inclui o motivo da reprovação, quando houver.
+O resultado conta as condições atendidas de um total de cinco. A decisão de merge fica com uma pessoa, inclusive quando as cinco condições forem atendidas.
+
+Se a consulta ao GitHub falhar, o núcleo mantém o resultado da revisão salvo e o comentário pendente.
+O enfileiramento dos achados segue a configuração da revisão. O próximo ciclo elegível volta a avaliar as condições.
+O comentário aguarda enquanto a falha persistir e a tarefa estiver aberta.
+
 ## Falhas e limites
 
 - **O revisor só lê.** As regras do pedido proíbem alterar arquivos versionados, fazer commit, publicar e rodar testes.

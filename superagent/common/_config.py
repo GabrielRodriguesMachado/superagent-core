@@ -13,6 +13,7 @@ class SuperagentError(Exception):
 INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também guardrails (lista opcional de textos não vazios por repositório). "
+    'Confira também merge_policy (opcional por repositório, com valor "report"). '
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais, "
@@ -40,9 +41,13 @@ def _valid_close_settings(settings):
     )
 
 
-def _valid_guardrails(settings):
+def _valid_repository_options(settings):
     values = settings.get("guardrails", [])
-    return isinstance(values, list) and all(isinstance(value, str) and value.strip() for value in values)
+    return (
+        isinstance(values, list)
+        and all(isinstance(value, str) and value.strip() for value in values)
+        and settings.get("merge_policy", "report") == "report"
+    )
 
 
 def read_toml(path: Path):
@@ -148,6 +153,7 @@ class Config:
     close_stale_pr_minutes: int | None = None
     bb_offline_minutes: int | None = None
     guardrails: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    merge_policy: dict[str, str] = field(default_factory=dict)
 
     @property
     def repository_projects(self):
@@ -231,14 +237,14 @@ class Config:
                     and not urlsplit(page_public_url).fragment
                 )
                 and isinstance(repositories, dict)
-                and _valid_guardrails(data)
+                and _valid_repository_options(data)
                 and all(
                     re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
                     and isinstance(settings, dict)
-                    and set(settings) - {"guardrails"} == {"project"}
+                    and set(settings) - {"guardrails", "merge_policy"} == {"project"}
                     and isinstance(settings["project"], str)
                     and settings["project"].strip()
-                    and _valid_guardrails(settings)
+                    and _valid_repository_options(settings)
                     for name, settings in repositories.items()
                 )
                 and len({name.casefold() for name in (repository, *repositories)}) == len(repositories) + 1
@@ -247,7 +253,7 @@ class Config:
                 and isinstance(authors, list)
                 and all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in authors)
                 and policy in ("explicit", "candidate", "ignore", "router")
-                and set(data)
+                and set(data) - {"guardrails", "merge_policy"}
                 == (
                     {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                     | ({"router"} if policy == "router" else set())
@@ -256,7 +262,6 @@ class Config:
                     | ({"portrait"} if "portrait" in data else set())
                     | ({"page_public_url"} if "page_public_url" in data else set())
                     | ({"repositories"} if "repositories" in data else set())
-                    | ({"guardrails"} if "guardrails" in data else set())
                 )
                 and (
                     notes is None
@@ -368,6 +373,11 @@ class Config:
                         name.casefold(): tuple(settings["guardrails"])
                         for name, settings in ((repository, data), *repositories.items())
                         if "guardrails" in settings
+                    },
+                    merge_policy={
+                        name.casefold(): settings["merge_policy"]
+                        for name, settings in ((repository, data), *repositories.items())
+                        if "merge_policy" in settings
                     },
                     **close_settings,
                 )

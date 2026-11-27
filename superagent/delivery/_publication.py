@@ -471,7 +471,7 @@ def _comment_body(db, api, effect, payload):
     return body
 
 
-def send(db, api, effect):
+def send(db, api, effect, *, comment_suffix=''):
     payload = json.loads(effect["payload"])
     if effect["kind"] == "issue":
         if effect["retry_requested_at"] and (receipt := find_receipt(api, effect)):
@@ -516,7 +516,7 @@ def send(db, api, effect):
             },
         )
         return api.receipt(item, "number")
-    body = _comment_body(db, api, effect, payload)
+    body = _comment_body(db, api, effect, payload) + comment_suffix
     if 'conversation_url' in payload:
         with db:
             db.execute(

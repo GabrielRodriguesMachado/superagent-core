@@ -53,6 +53,35 @@ def test_config_guardrails_rejects_invalid_list(multi_config, value):
         del settings["guardrails"]
 
 
+def test_config_merge_policy_set_and_unset(multi_config):
+    path = multi_config.path
+    options = ["--config", str(path)]
+    for repository in ("OWNER/PROJECT", "ACME/OTHER"):
+        assert main(["config", "merge-policy", "set", *options, repository, "report"]) == 0
+    data = tomllib.loads(path.read_text())
+    assert data["merge_policy"] == "report"
+    assert data["repositories"]["acme/other"]["merge_policy"] == "report"
+    assert Config.load(path).merge_policy == {"owner/project": "report", "acme/other": "report"}
+
+    original = path.read_bytes()
+    assert main(["config", "merge-policy", "set", *options, "acme/other", "merge"]) == 1
+    assert path.read_bytes() == original
+    assert main(["config", "merge-policy", "unset", *options, "ACME/OTHER"]) == 0
+    assert Config.load(path).merge_policy == {"owner/project": "report"}
+    assert main(["config", "merge-policy", "unset", *options, "OWNER/PROJECT"]) == 0
+    assert Config.load(path).merge_policy == {}
+
+
+@pytest.mark.parametrize("value", ["merge", "", False, 1, ["report"], None])
+def test_config_rejects_invalid_merge_policy(multi_config, value):
+    data = tomllib.loads(multi_config.path.read_text())
+    for settings in (data, data["repositories"]["acme/other"]):
+        settings["merge_policy"] = value
+        with pytest.raises(SuperagentError, match="merge_policy"):
+            Config.from_toml(data)
+        del settings["merge_policy"]
+
+
 def test_config_show_path_from_environment(config_file, monkeypatch, capsys, tmp_path):
     args = ["config", "show"]
     expected = tomllib.loads(config_file.read_text())

@@ -1957,6 +1957,204 @@ def standalone_pr(existing_pr, fake_github):
     return pr, publish
 
 
+MERGE_SECTION = '## Condições do merge pelo núcleo\n\n'
+MERGE_LABELS = (
+    'CI do commit revisado',
+    'Revisão aprovada, sem achado nem sugestão, na ponta do PR',
+    'Nenhum arquivo de guardrail tocado',
+    'Nenhuma supressão nova',
+    'Branch atualizada com a base',
+)
+MERGE_COMPARE = f'/compare/release/stable...{HEAD}'
+MERGE_DIFF = ('GET', MERGE_COMPARE, 'application/vnd.github.diff')
+
+
+@pytest.fixture
+def merge_report(config, fake_github, existing_pr):
+    existing_pr(12, head=HEAD)
+    pull = fake_github.failures['GET', '/pulls/12'].json()
+    pull['base']['ref'] = 'release/stable'
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pull)
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(
+        200,
+        json={'check_runs': [{'status': 'completed', 'conclusion': end} for end in ('success', 'neutral', 'skipped')]},
+    )
+    fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(200, json={'behind_by': 0})
+    fake_github.failures[MERGE_DIFF] = httpx.Response(200, text='')
+    return replace(config, merge_policy={'owner/project': 'report'}, guardrails={'owner/project': ('*.toml',)})
+
+
+def review_body(post):
+    return post['body']['body'].split('\n\n<!-- superagent-effect:')[0]
+
+
+def assert_merge_section(body, reasons):
+    assert body.count(MERGE_SECTION) == 1
+    section = body.split(MERGE_SECTION)[1]
+    passed = len(MERGE_LABELS) - len(reasons)
+    lines = [
+        f'- {label}: não atendida ({reasons[index]}).' if index in reasons else f'- {label}: atendida.'
+        for index, label in enumerate(MERGE_LABELS)
+    ]
+    decision = (
+        'O merge fica com uma pessoa.'
+        if reasons
+        else ('O núcleo não faz o merge nesta instalação; o merge fica com uma pessoa.')
+    )
+    assert section.splitlines() == [*lines, '', f'Resultado: {passed} de 5 condições atendidas. {decision}']
+
+
+def test_merge_policy_reports_all_conditions(reading, merge_report, database, fake_bb, fake_github):
+    before = len(fake_github.calls)
+    response(fake_bb, reading)
+    assert settle(merge_report, database)['reviews_completed'] == 1
+
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert_merge_section(review_body(post), {})
+    (saved,) = rows(database, 'read_threads')
+    (effect,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    assert json.loads(saved['result']) == result()
+    assert effect['state'] == 'accepted' and post['states'][effect['id']] == 'inflight'
+    assert MERGE_SECTION not in json.loads(effect['payload'])['body']
+    assert [(call['method'], call['suffix']) for call in fake_github.calls[before:]] == [
+        ('GET', HEAD_CHECKS),
+        ('GET', '/pulls/12'),
+        ('GET', MERGE_COMPARE),
+        ('GET', MERGE_COMPARE),
+        ('POST', '/issues/12/comments'),
+    ]
+
+
+@pytest.mark.parametrize(
+    ('scenario', 'reasons'),
+    [
+        ('finding', {1: '1 achado'}),
+        ('suggestion', {1: '1 sugestão'}),
+        ('head', {1: f'a ponta do PR é `{"c" * 40}`'}),
+        ('guardrail', {2: '`00.toml`, `01.toml`, `02.toml`, mais 48 caminhos'}),
+        ('suppression', {3: '51 supressões, `code.py:1`, `code.py:2`, `code.py:3`'}),
+        ('behind', {4: '2 commits atrás de `release/stable`'}),
+        ('no_list', dict.fromkeys((2, 3), 'o repositório não tem lista de guardrails')),
+        ('incomplete', dict.fromkeys((2, 3), 'o núcleo não leu o diff inteiro')),
+    ],
+)
+def test_merge_policy_reports_rejected_conditions(
+    reading, merge_report, database, fake_bb, fake_github, scenario, reasons
+):
+    value = result()
+    if scenario == 'finding':
+        value = result([finding()])
+    elif scenario == 'suggestion':
+        value = result(suggestions=['Considere uma função menor.'])
+    elif scenario == 'head':
+        pr = fake_github.failures['GET', '/pulls/12'].json()
+        pr['head']['sha'] = 'c' * 40
+        fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pr)
+    elif scenario == 'guardrail':
+        patch = ''.join(
+            f'diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+new\n'
+            for name in (f'{number:02d}.toml' for number in range(51))
+        )
+        fake_github.failures[MERGE_DIFF] = httpx.Response(200, text=patch)
+    elif scenario == 'suppression':
+        patch = 'diff --git a/code.py b/code.py\n--- a/code.py\n+++ b/code.py\n@@ -1 +1,51 @@\n-pass\n'
+        fake_github.failures[MERGE_DIFF] = httpx.Response(200, text=patch + '+pass  # noqa\n' * 51)
+    elif scenario == 'behind':
+        fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(200, json={'behind_by': 2})
+    elif scenario == 'no_list':
+        merge_report = replace(merge_report, guardrails={})
+    elif scenario == 'incomplete':
+        fake_github.failures[MERGE_DIFF] = httpx.Response(
+            200, text='diff --git a/image.png b/image.png\nBinary files a/image.png and b/image.png differ\n'
+        )
+
+    before = len(fake_github.calls)
+    response(fake_bb, reading, value)
+    assert settle(merge_report, database)['reviews_completed'] == 1
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert_merge_section(review_body(post), reasons)
+    comparisons = [c for c in fake_github.calls[before:] if c['suffix'] == MERGE_COMPARE]
+    assert len(comparisons) == (1 if scenario == 'no_list' else 2)
+
+
+def test_merge_policy_reports_ci_in_progress_on_manual_review(
+    reading, config, merge_report, database, fake_bb, fake_github, run_cycle
+):
+    response(fake_bb, reading, result([finding()]))
+    settle(config, database)
+    merge_report = replace(merge_report, review=replace(merge_report.review, wait_for_ci=True))
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(
+        200, json={'check_runs': [{'status': 'in_progress', 'conclusion': None, 'name': 'pytest'}]}
+    )
+    run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=merge_report)
+    before = len(fake_github.calls)
+    assert dispatch(merge_report, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    assert check_requests(fake_github, before) == []
+
+    (requested,) = [row for row in rows(database, 'read_threads') if row['state'] == 'running']
+    response(fake_bb, requested)
+    assert settle(merge_report, database)['reviews_completed'] == 1
+    original, manual = fake_github.posts('/issues/12/comments')
+    assert MERGE_SECTION not in review_body(original)
+    assert_merge_section(review_body(manual), {0: 'check ainda rodando: `pytest`'})
+    assert check_requests(fake_github, before) == [HEAD_CHECKS]
+
+
+def test_review_without_merge_policy_keeps_comment_and_github_calls(
+    reading, merge_report, database, fake_bb, fake_github
+):
+    config = replace(merge_report, merge_policy={})
+    before = len(fake_github.calls)
+    response(fake_bb, reading)
+    assert settle(config, database)['reviews_completed'] == 1
+    (post,) = fake_github.calls[before:]
+    assert (post['method'], post['suffix']) == ('POST', '/issues/12/comments')
+    assert review_body(post) == (
+        'Revisão automática em modo sombra. O worker não recebeu os achados.\n\n'
+        f'Modelo: review-model\nCommit revisado: {HEAD}\n\nVeredito: approve\n\nSem achados e sem sugestões.'
+    )
+
+
+def test_merge_policy_skips_unowned_review(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
+    config = replace(config, merge_policy={'owner/project': 'report'})
+    run_cycle(comments=[comment(body='@robot /revisar')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+
+    before = len(fake_github.calls)
+    response(fake_bb, reading)
+    assert settle(config, database)['reviews_completed'] == 1
+    (post,) = fake_github.calls[before:]
+    assert (post['method'], post['suffix']) == ('POST', '/issues/7/comments')
+    assert MERGE_SECTION not in review_body(post)
+
+
+@pytest.mark.parametrize('error_status', [503, 200])
+def test_merge_policy_query_failure_keeps_result_and_comment_pending(
+    reading, merge_report, database, fake_bb, fake_github, error_status
+):
+    config = replace(merge_report, review=replace(merge_report.review, deliver_findings=True))
+    success = fake_github.failures['GET', MERGE_COMPARE]
+    fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(error_status, json={'behind_by': None})
+    value = result([finding()], verdict='changes')
+    response(fake_bb, reading, value)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert len(cycle['tasks_failed']) == 1 and cycle['reviews_failed'] == 0
+    (saved,) = rows(database, 'read_threads')
+    assert saved['state'] == 'completed' and json.loads(saved['result']) == value
+    effects = {e['dedupe_key']: e for e in rows(database, 'effects')}
+    assert effects['review:tell']['state'] == 'accepted'
+    assert effects['read:review:comment']['state'] == 'pending'
+    assert fake_github.posts('/issues/12/comments') == []
+
+    fake_github.failures['GET', MERGE_COMPARE] = success
+    assert settle(config, database, at=CYCLE + timedelta(minutes=31))['tasks_failed'] == []
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert_merge_section(review_body(post), {1: 'veredito `changes`, 1 achado'})
+    assert rows(database, 'read_threads') == [saved]
+
+
 def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
     config = replace(config, review=replace(config.review, deliver_findings=True))
     run_cycle(comments=[comment(id=1, body='/revisar')], selected_config=replace(config, policy='explicit'))

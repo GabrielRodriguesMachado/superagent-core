@@ -38,6 +38,10 @@ def _diff_too_large(response):
     )
 
 
+def _comparison_path(base, head):
+    return f"/compare/{quote(base, safe='')}...{quote(head, safe='')}"
+
+
 class PublicationAPI:
     def __init__(self, db, config, *, transport=None, clock=lambda: datetime.now(UTC)):
         self.db = db
@@ -106,14 +110,23 @@ class PublicationAPI:
         return item["default_branch"]
 
     def ci_completed_without_failure(self, commit):
+        return self.ci_check_blockers(commit) == []
+
+    def ci_check_blockers(self, commit):
+        """Devolve os checks que impedem a aprovação, ou None se não houver checks."""
         with self.client() as client:
             checks = fetch_check_runs(client, self.config.repository, commit, self.clock)
-        return bool(checks) and all(
-            isinstance(check, dict)
-            and check.get("status") == "completed"
-            and check.get("conclusion") in ("success", "neutral", "skipped")
+        if not checks:
+            return None
+        return [
+            check
             for check in checks
-        )
+            if not (
+                isinstance(check, dict)
+                and check.get("status") == "completed"
+                and check.get("conclusion") in ("success", "neutral", "skipped")
+            )
+        ]
 
     def pr_context(self, number, target, cutoff):
         with self.client() as client:
@@ -214,8 +227,9 @@ class PublicationAPI:
                 contract["body"] = ""
             if not all(isinstance(contract[key], str) for key in ("title", "body", "author")):
                 raise ValueError
-            base = quote(pr["base"]["ref"], safe="")
-            comparison, _ = self.request("GET", f"/compare/{base}...{pr['head']['sha']}", params={"per_page": 1})
+            comparison, _ = self.request(
+                "GET", _comparison_path(pr["base"]["ref"], pr["head"]["sha"]), params={"per_page": 1}
+            )
             ancestor = comparison["merge_base_commit"]["sha"]
             if not re.fullmatch(r"[0-9a-f]{40}", ancestor):
                 raise ValueError
@@ -223,11 +237,17 @@ class PublicationAPI:
         except (KeyError, TypeError, ValueError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
+    def commits_behind(self, base, head):
+        comparison, _ = self.request("GET", _comparison_path(base, head), params={"per_page": 1})
+        behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
+        if type(behind) is not int or behind < 0:
+            raise SuperagentError("Resposta inválida do GitHub.")
+        return behind
+
     def comparison_patch(self, base, head):
-        comparison = f"{quote(base, safe='')}...{quote(head, safe='')}"
         with self.client() as client:
             response = client.get(
-                f"{self.endpoint}/compare/{comparison}",
+                self.endpoint + _comparison_path(base, head),
                 headers={"Accept": "application/vnd.github.diff"},
                 timeout=30,
                 follow_redirects=False,

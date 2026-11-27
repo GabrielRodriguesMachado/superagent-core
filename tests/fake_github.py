@@ -84,7 +84,7 @@ class FakeGitHub:
             }
         )
         key = (request.method, suffix)
-        if failure := self.failures.get(key):
+        if failure := self.failures.get((*key, request.headers.get('accept')), self.failures.get(key)):
             if isinstance(failure, Exception):
                 raise failure
             return failure
