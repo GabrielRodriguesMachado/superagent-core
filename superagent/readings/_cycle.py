@@ -124,16 +124,21 @@ def reserve_follow_up(db, effect, _receipt, *, config):
     if not commit:
         return
     task_id = effect['task_id']
-    number = payload.get('number')
     previous = db.execute(
-        """SELECT review.effect_id, review.commit_sha FROM read_threads AS review
+        """SELECT review.effect_id, review.commit_sha, tasks.pr_number FROM read_threads AS review
            JOIN tasks ON tasks.id = review.task_id
-           WHERE tasks.id = ? AND tasks.pr_number = ? AND tasks.closed_at IS NULL
+           WHERE tasks.id = ? AND tasks.pr_number IS NOT NULL AND tasks.closed_at IS NULL
              AND review.type = 'review' AND review.state = 'completed'
              AND NOT EXISTS (SELECT 1 FROM read_threads WHERE task_id = tasks.id
                              AND type = 'review' AND state IN ('pending', 'running'))
+             AND NOT EXISTS (
+                 SELECT 1 FROM effects AS delivery
+                 JOIN effects AS reservation ON reservation.task_id = delivery.task_id
+                   AND reservation.dedupe_key = ? || delivery.id
+                 WHERE delivery.task_id = tasks.id AND delivery.kind = 'comment' AND delivery.depends_on = ?
+             )
            ORDER BY review.rowid DESC LIMIT 1""",
-        (task_id, number),
+        (task_id, FOLLOW_UP_REVIEW_PREFIX, effect['depends_on']),
     ).fetchone()
     if previous and previous['commit_sha'] != commit and follow_up_count(db, task_id) < config.review.follow_up_limit:
         reserve(
@@ -141,7 +146,7 @@ def reserve_follow_up(db, effect, _receipt, *, config):
             task_id,
             'review',
             {'commit': commit, 'review': publication.read_payload(config, config.review)},
-            number,
+            previous['pr_number'],
             key=FOLLOW_UP_REVIEW_PREFIX + effect['id'],
             previous_id=previous['effect_id'],
         )

@@ -63,7 +63,9 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
 ### Revisão de acompanhamento
 
-Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao aceitar o comentário de entrega no PR de uma tarefa aberta.
+Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao aceitar um comentário de entrega de uma tarefa aberta com PR.
+O núcleo usa o PR da tarefa. O comentário de entrega pode estar na issue, no PR ou na página do time.
+Cada entrega pode gerar uma reserva, mesmo quando o núcleo aceita comentários em mais de um destino.
 A tarefa precisa ter uma revisão concluída, automática ou pedida com `/revisar`. O commit entregue precisa diferir do commit da revisão concluída mais recente.
 O motivo do turno do worker e a opção `deliver_findings` não afetam a reserva.
 Se já houver uma revisão pendente ou em execução, o núcleo não faz outra reserva.
