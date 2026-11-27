@@ -44,6 +44,7 @@ Em `before_code`, a primeira entrega de cada revisão mantém a chave por revis�
 Após essa entrega, as chaves usam o commit, como em `at_pr`.
 O último commit entregue também bloqueia uma entrega repetida.
 Uma entrega nova espera o término da entrega anterior.
+Um aviso de recusa de merge em `pending`, `inflight` ou `uncertain` não bloqueia a criação da próxima entrega.
 
 O push executa `bb terminal run --environment <env> --timeout 120s --json -- git push -u origin HEAD`.
 O BB fornece a autenticação dedicada; o núcleo não coloca o token no comando.
