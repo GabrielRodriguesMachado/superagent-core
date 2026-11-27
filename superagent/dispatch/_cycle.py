@@ -7,11 +7,11 @@ from sqlite3 import Connection
 from uuid import uuid4
 
 from ..adapters import PublicationAPI, bb, linear, pr_event
-from ..common import Config, SuperagentError, connect, save_event
+from ..common import Config, SuperagentError, connect, redact, save_event
 from ..delivery import effects, publication
 from ..improvement import portrait
 from ..memory import notes, worker_memory_index
-from ..readings import read_threads
+from ..readings import merge_policy, read_threads
 from ..tasks import related_query, worker_request
 from ..watchdog import bb_offline, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
@@ -137,10 +137,10 @@ def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=No
     return claimed
 
 
-def _send_publication(cycle: _DispatchCycle, effect):
+def _send_publication(cycle: _DispatchCycle, effect, *, comment_suffix):
     db, api = cycle.db, cycle.api
     try:
-        receipt = publication.send(db, api, effect)
+        receipt = publication.send(db, api, effect, comment_suffix=comment_suffix)
     except bb.BranchAdvanced as failure:
         payload = json.loads(effect["payload"])
         now = datetime.now(UTC).isoformat()
@@ -200,6 +200,7 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
 
 
 def _dispatch_publication(cycle: _DispatchCycle, effect):
+    comment_suffix = ''
     if inactivity.is_effect(effect):
         db = cycle.db
         with db:
@@ -212,9 +213,19 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
             effect = prepared
             claimed = effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"])
     else:
-        claimed = _publication_ready(cycle, effect) and _claim_effect(cycle, effect)
+        if not _publication_ready(cycle, effect):
+            return
+        try:
+            comment_suffix = merge_policy.comment_suffix(cycle.db, cycle.api, effect)
+        except SuperagentError as failure:
+            error = redact(str(failure))
+            cycle.failures.append({'task_id': effect['task_id'], 'thread_id': effect['thread_id'], 'error': error})
+            with cycle.db:
+                effects.set_pending_error(cycle.db, effect['id'], error)
+            return
+        claimed = _claim_effect(cycle, effect)
     if claimed:
-        _send_publication(cycle, effect)
+        _send_publication(cycle, effect, comment_suffix=comment_suffix)
 
 
 def _dispatch_pending(cycle: _DispatchCycle):

@@ -9,6 +9,7 @@ from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadRequest, ReadType,
 from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
+from ._merge_policy import REVIEW_COMMENT_KEY
 from ._review_guardrails import guardrails_report
 
 APPROVED_PLANS_RULE = (
@@ -382,7 +383,7 @@ class ReviewReading(ReadType):
             db,
             reading['task_id'],
             'comment',
-            f"read:{reading['type']}:comment{suffix}",
+            REVIEW_COMMENT_KEY + suffix,
             {
                 'number': reading['pr_number'],
                 'body': comment(reading, model, result, error, heading, limit_reached=limit_reached),

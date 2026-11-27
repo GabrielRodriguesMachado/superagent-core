@@ -3,6 +3,7 @@ approval = "at_pr"
 agent_login = "dsh-superagent-local"
 allowed_authors = ["gabrielbren"]
 # guardrails = ["pyproject.toml", ".github", "*conftest.py"]
+# merge_policy = "report"
 
 [github]
 policy = "explicit"
@@ -36,6 +37,7 @@ permission_mode = "accept-edits"
 # [repositories."dono/outro"]
 # project = "proj_abc"
 # guardrails = ["Makefile", ".github"]
+# merge_policy = "report"
 
 # Ative somente com github.policy = "router".
 # [router]

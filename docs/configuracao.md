@@ -16,8 +16,9 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
 | `[watchdog]` | sim | Prazos dos avisos do vigia. | [Vigia](areas/vigia.md#configuração) |
 | `[bb]` | sim | Projeto do primeiro repositório; máquina, provedor e modelo compartilhados. | Abaixo |
-| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB e sua lista opcional de `guardrails`. | Abaixo |
+| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB e as chaves opcionais `guardrails` e `merge_policy`. | Abaixo |
 | `guardrails` | não | Lista de caminhos protegidos do repositório principal. | [Repositórios](#repositórios) |
+| `merge_policy` | não | Aceita `"report"` para publicar as condições do merge no comentário da revisão. | [Repositórios](#repositórios) |
 | `[machines.<nome>]` | sim | Modo de permissão e rede de cada máquina. | Abaixo |
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
 | `[review]` | não | Liga a revisão automática. | [Revisão automática](areas/revisao-automatica.md#configuração) |
@@ -119,7 +120,7 @@ A tabela opcional acrescenta repositórios:
 project = "proj_abc"
 ```
 
-Cada entrada exige `project`, com texto não vazio, e aceita a chave opcional `guardrails`.
+Cada entrada exige `project`, com texto não vazio, e aceita as chaves opcionais `guardrails` e `merge_policy`.
 Chaves desconhecidas, projeto ausente ou vazio e repositórios repetidos são recusados.
 A comparação de repositórios ignora maiúsculas e inclui o valor de `repository`.
 A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.
@@ -136,6 +137,14 @@ Um caminho literal casa com o caminho exato e com os arquivos dentro dele. Por e
 Itens com `*`, `?` ou `[` usam `fnmatchcase`. A comparação distingue maiúsculas de minúsculas e `*` inclui `/`.
 Se a chave existir, o núcleo inclui `guardrails` no pedido de revisão. Uma lista vazia ativa o relatório de supressões sem proteger caminhos.
 Consulte as [marcas detectadas e o formato do relatório](areas/revisao-automatica.md#guardrails-por-repositório).
+
+Use `merge_policy = "report"` na raiz para o repositório principal ou na tabela do repositório adicional.
+Esse é o único valor aceito. Use `config merge-policy set DONO/NOME report` para gravar a chave e `config merge-policy unset DONO/NOME` para remover.
+
+Com a chave, o comentário de uma revisão de tarefa concluída inclui a seção **Condições do merge pelo núcleo**.
+A seção informa o CI, a revisão na ponta do PR, os guardrails, as supressões e a atualização em relação à base.
+Ela lista os motivos das reprovações e o total de condições atendidas. A decisão de merge fica com uma pessoa.
+Consulte as [regras das cinco condições](areas/revisao-automatica.md#condições-do-merge-pelo-núcleo).
 
 ### approval
 

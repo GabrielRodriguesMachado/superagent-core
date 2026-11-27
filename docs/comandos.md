@@ -81,6 +81,8 @@ config repositories add DONO/NOME --project ID --config ARQUIVO
 config repositories remove DONO/NOME --config ARQUIVO
 config guardrails set --config ARQUIVO DONO/NOME [CAMINHO ...]
 config guardrails unset --config ARQUIVO DONO/NOME
+config merge-policy set --config ARQUIVO DONO/NOME report
+config merge-policy unset --config ARQUIVO DONO/NOME
 ```
 
 `show` confere o arquivo e imprime suas chaves e valores em JSON. `check` retorna 0 se o arquivo for válido.
@@ -98,12 +100,14 @@ Se algum valor mudar, `set` imprime um objeto JSON com uma entrada por chave, ca
 Se todos os valores forem iguais aos atuais, `set` imprime apenas `Nada mudou.` na saída padrão, retorna 0 e dispensa a gravação.
 Se faltar um valor ou uma chave se repetir, o comando retorna 1 e preserva o arquivo.
 Se o comando recusar um par ou o TOML final, também retorna 1 e preserva o arquivo.
-`unset`, `authors`, `repositories` e `guardrails` imprimem `antes` e `depois` em JSON quando gravam uma alteração.
+`unset`, `authors`, `repositories`, `guardrails` e `merge-policy` imprimem `antes` e `depois` em JSON quando gravam uma alteração.
 O CLI compara nomes de autores e repositórios sem diferenciar maiúsculas.
 Acrescentar uma entrada existente ou remover uma ausente informa `Nada mudou.` e retorna 0.
 O repositório principal não pode ser removido.
 `config guardrails set` substitui a lista do repositório indicado. Sem caminhos, grava uma lista vazia.
 `config guardrails unset` remove a lista do repositório indicado.
+`config merge-policy set` ativa o relatório das condições do merge para o repositório indicado.
+`config merge-policy unset` remove a chave `merge_policy` desse repositório.
 Consulte as [chaves editáveis e as regras de gravação](configuracao.md#edição-pelo-cli).
 
 ## Seleção do repositório
