@@ -3,7 +3,7 @@ import json
 from ..adapters import WORKER_CUT, WORKER_EVENT_LIMIT
 
 
-def worker_request(db, task_id, config, *, through_latest=False):
+def worker_request(db, task_id, config, *, through_latest=False, issue_cuts=None):
     origin = db.execute(
         """SELECT triggers.*, triggers.rowid AS position FROM tasks
                            JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?""",
@@ -27,5 +27,13 @@ def worker_request(db, task_id, config, *, through_latest=False):
             # Um caractere pode ocupar seis posições quando escapado no JSON.
             cut = (excess + 5) // 6 + (0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT))
             event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
+        if issue_cuts is not None and event["kind"] == "issue":
+            removed = sum(
+                len(row[field]) - len(event[field].removesuffix(WORKER_CUT))
+                for field in ("title", "body")
+                if event[field] != row[field]
+            )
+            if removed:
+                issue_cuts[id(event)] = removed
         events.append(event)
     return events

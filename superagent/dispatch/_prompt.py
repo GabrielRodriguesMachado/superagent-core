@@ -3,8 +3,8 @@ import os
 
 from ..adapters import WORKER_CUT, WORKER_REQUEST_LIMIT, linear
 from ..common import bounded_text
-from ..memory import MEMORY_READ_RULE, memory_document
-from ..tasks import search_tasks, task_documents
+from ..memory import MEMORY_READ_RULE, memory_document, worker_memory_index
+from ..tasks import related_query, search_tasks, task_documents, worker_request
 
 PLAN_RULES = (
     "O Superagent publica o plano no GitHub. "
@@ -142,6 +142,7 @@ def worker_prompt(
     *,
     cards=(),
     adopted_pr=None,
+    issue_cuts=None,
 ) -> str:
     rules = _worker_rules(effect, permission_mode, network, cards=cards, adopted_pr=adopted_pr)
     related_rule = (
@@ -191,8 +192,27 @@ def worker_prompt(
             )
             if oldest is None:
                 break
-            request["events"].remove(oldest)
+            removed = request["events"].pop(request["events"].index(oldest))
+            if issue_cuts:
+                issue_cuts.pop(id(removed), None)
             request["omitted_events"] += 1
     while cards and len(rules + json.dumps(request, ensure_ascii=False)) > prompt_limit:
         shrink_cards(cards)
     return rules + json.dumps(request, ensure_ascii=False)
+
+
+def task_prompt(db, config, task, task_id, permission_mode, *, adopted_pr):
+    issue_cuts = {}
+    message = worker_prompt(
+        task,
+        permission_mode,
+        worker_request(db, task_id, config, issue_cuts=issue_cuts),
+        task['machine'] in config.network_machines,
+        related_tasks(db, task_id, task['repository'], related_query(task['title'], task['body'])),
+        worker_memory(db, task, config.repository_names),
+        worker_memory_index(db, config.repository_names),
+        cards=linear.cards(db, trigger_id=task['trigger_id']),
+        adopted_pr=adopted_pr,
+        issue_cuts=issue_cuts,
+    )
+    return message, next(iter(issue_cuts.values()), 0)
