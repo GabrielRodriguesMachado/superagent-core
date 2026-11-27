@@ -2408,6 +2408,77 @@ def test_merge_policy_query_failure_keeps_result_and_comment_pending(
     assert rows(database, 'read_threads') == [saved]
 
 
+@pytest.fixture
+def review_comment_deadline(reading, merge_report, database, fake_bb):
+    response(fake_bb, reading)
+    assert dispatch(merge_report, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+    (effect,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    return datetime.fromisoformat(effect['created_at']) + timedelta(minutes=merge_report.stale_minutes)
+
+
+@pytest.mark.parametrize('mode', ['report', 'merge'])
+def test_merge_policy_publishes_failure_at_deadline(
+    review_comment_deadline, merge_enabled, database, fake_github, mode
+):
+    config = replace(merge_enabled, merge_policy={'owner/project': mode})
+    fake_github.failures['GET', MERGE_COMPARE] = SuperagentError(f'Falha na comparação com {TOKEN}.')
+    redacted = 'Falha na comparação com [credencial omitida].'
+    before_deadline = review_comment_deadline - timedelta(microseconds=1)
+
+    cycle = dispatch(config, database, clock=lambda: before_deadline)
+    assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
+    (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    assert (pending['state'], pending['error']) == ('pending', redacted)
+    assert fake_github.posts('/issues/12/comments') == []
+
+    cycle = settle(config, database, at=review_comment_deadline)
+    assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
+    (post,) = fake_github.posts('/issues/12/comments')
+    review_text, section = review_body(post).split(MERGE_SECTION)
+    assert 'Veredito: approve' in review_text
+    assert (
+        section
+        == f'O núcleo não avaliou as condições: a consulta ao GitHub falhou ({redacted}). O merge fica com uma pessoa.'
+    )
+    effects = {e['id']: e for e in rows(database, 'effects')}
+    assert effects[pending['id']]['state'] == 'accepted' and post['states'][pending['id']] == 'inflight'
+    assert all(e['kind'] != 'merge' for e in effects.values())
+
+
+def test_merge_policy_registers_merge_after_deadline(review_comment_deadline, merge_enabled, database, fake_github):
+    after_deadline = review_comment_deadline + timedelta(minutes=1)
+    assert dispatch(merge_enabled, database, clock=lambda: after_deadline)['tasks_failed'] == []
+
+    (post,) = fake_github.posts('/issues/12/comments')
+    _, section = review_body(post).split(MERGE_SECTION)
+    assert section.splitlines() == [
+        *(f'- {label}: atendida.' for label in MERGE_LABELS),
+        '',
+        'Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.',
+    ]
+    (merge,) = [e for e in rows(database, 'effects') if e['kind'] == 'merge']
+    assert merge['state'] == 'pending' and post['states'][merge['depends_on']] == 'inflight'
+
+
+def test_merge_policy_waits_for_rate_limit_after_deadline(review_comment_deadline, merge_report, database, fake_github):
+    after_deadline = review_comment_deadline + timedelta(minutes=1)
+    success = fake_github.failures['GET', MERGE_COMPARE]
+    fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(429, headers={'retry-after': '120'})
+    before = len(fake_github.calls)
+
+    dispatch(merge_report, database, clock=lambda: after_deadline)
+    fake_github.failures['GET', MERGE_COMPARE] = success
+    dispatch(merge_report, database, clock=lambda: after_deadline + timedelta(seconds=119))
+    assert [c['suffix'] for c in fake_github.calls[before:] if c['suffix'] == MERGE_COMPARE] == [MERGE_COMPARE]
+    (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    assert pending['state'] == 'pending'
+    assert fake_github.posts('/issues/12/comments') == []
+
+    dispatch(merge_report, database, clock=lambda: after_deadline + timedelta(seconds=120))
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert_merge_section(review_body(post), {})
+
+
 def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, standalone_pr):
     config = replace(config, review=replace(config.review, deliver_findings=True))
     run_cycle(comments=[comment(id=1, body='/revisar')], selected_config=replace(config, policy='explicit'))
