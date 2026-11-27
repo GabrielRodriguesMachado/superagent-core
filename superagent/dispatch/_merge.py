@@ -4,7 +4,9 @@ from datetime import UTC, datetime
 from ..common import SuperagentError, redact
 from ..delivery import effects, publication
 from ..readings import merge_policy
-from ._effects import EFFECT_REACTIONS, accept_effect
+from ._effects import EFFECT_REACTIONS, TASK_CLOSED_BEFORE_SEND, accept_effect
+
+_TASK_CLOSED = object()
 
 
 def claim_review_comment(db, effect, suffix, review):
@@ -37,7 +39,7 @@ def _review_blocker(db, task_id, review_id):
         (task_id,),
     ).fetchone()
     if task["closed_at"] is not None:
-        return "tarefa encerrada antes do envio"
+        return _TASK_CLOSED
     if task["latest_review"] != review_id:
         return "a revisão avaliada não é a última revisão concluída da tarefa"
     if task["active_review"]:
@@ -63,6 +65,8 @@ def _attempt_merge(db, api, task_id, payload):
     if reason := merge_policy.first_failure(reasons):
         return None, reason
     if reason := _review_blocker(db, task_id, review_id):
+        if reason is _TASK_CLOSED:
+            return None, reason
         return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, reason)
     return api.merge_pr(number, sha)
 
@@ -77,9 +81,11 @@ def send_merge(db, api, effect):
     if refusal is None:
         accept_effect(db, effect, receipt, api.config)
         return
-    reason = redact(refusal)
+    closed = refusal is _TASK_CLOSED
+    reason = TASK_CLOSED_BEFORE_SEND if closed else redact(refusal)
     with db:
-        if effects.reject_inflight_or_uncertain(db, effect["id"], reason, datetime.now(UTC).isoformat()):
+        rejected = effects.reject_inflight_or_uncertain(db, effect["id"], reason, datetime.now(UTC).isoformat())
+        if rejected and not closed:
             publication.enqueue(
                 db,
                 effect["task_id"],

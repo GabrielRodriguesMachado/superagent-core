@@ -17,7 +17,7 @@ _LABELS = (
 
 def review_comment(db, api, effect):
     mode = api.config.merge_policy.get(api.config.repository.casefold())
-    if effect['kind'] != 'comment' or effect['task_id'] is None or mode is None:
+    if effect['kind'] != 'comment' or mode is None:
         return '', None
     key = effect['dedupe_key'] or ''
     if key != REVIEW_COMMENT_KEY and not key.startswith(REVIEW_COMMENT_KEY + ':'):
