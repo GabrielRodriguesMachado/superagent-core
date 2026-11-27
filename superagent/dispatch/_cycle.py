@@ -15,6 +15,7 @@ from ..readings import merge_policy, read_threads
 from ..tasks import related_query, worker_request
 from ..watchdog import bb_offline, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
+from ._merge import claim_review_comment, send_merge
 from ._prompt import related_tasks, worker_memory, worker_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
@@ -200,6 +201,10 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
 
 
 def _dispatch_publication(cycle: _DispatchCycle, effect):
+    if effect["kind"] == "merge":
+        if _publication_ready(cycle, effect) and _claim_effect(cycle, effect):
+            send_merge(cycle.db, cycle.api, effect)
+        return
     comment_suffix = ''
     if inactivity.is_effect(effect):
         db = cycle.db
@@ -216,12 +221,17 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         if not _publication_ready(cycle, effect):
             return
         try:
-            comment_suffix = merge_policy.comment_suffix(cycle.db, cycle.api, effect)
+            comment_suffix, review = merge_policy.review_comment(cycle.db, cycle.api, effect)
         except SuperagentError as failure:
             error = redact(str(failure))
             cycle.failures.append({'task_id': effect['task_id'], 'thread_id': effect['thread_id'], 'error': error})
             with cycle.db:
                 effects.set_pending_error(cycle.db, effect['id'], error)
+            return
+        if review is not None:
+            prepared = claim_review_comment(cycle.db, effect, comment_suffix, review)
+            if prepared is not None:
+                _send_publication(cycle, prepared, comment_suffix='')
             return
         claimed = _claim_effect(cycle, effect)
     if claimed:

@@ -51,7 +51,8 @@ O [vigia](areas/vigia.md) comenta na issue de origem quando uma tarefa precisa d
 | Evento ignorado ou com decisão inválida do router | Execute [`requeue`](areas/triagem.md#nova-triagem-com-requeue). |
 | Entrega de webhook com falha | Consulte [`deliveries --state failed`](areas/ingestao-e-webhook.md#comando-deliveries). |
 
-O núcleo não repete escritas incertas sozinho e nunca faz o merge do PR.
+O núcleo não repete escritas incertas sozinho.
+O núcleo só faz o merge do PR com `merge_policy = "merge"` no repositório e as cinco condições atendidas no commit revisado.
 
 ## Limites
 

@@ -21,7 +21,7 @@ A triagem de mensagens pelo router e a ficha e busca dessas tarefas ficam fora d
 - Toda escrita externa (comentário, pull request, push, mensagem ao worker) é um efeito: o núcleo grava no banco antes do envio e grava o recibo depois.
   Cada efeito leva uma chave de deduplicação ou um marcador, para a nova tentativa não repetir a escrita.
 - Texto de issue, comentário, pull request e memória é dado externo. Ele não muda regras de prompt nem decisões do núcleo.
-- O núcleo nunca faz o merge do PR.
+- O núcleo só faz o merge do PR com `merge_policy = "merge"` no repositório e as cinco condições atendidas no commit revisado.
 
 ## Limites por função
 

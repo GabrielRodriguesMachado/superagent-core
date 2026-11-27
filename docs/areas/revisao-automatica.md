@@ -241,7 +241,7 @@ O núcleo preserva o relatório quando corta o pedido por tamanho.
 
 ### Condições do merge pelo núcleo
 
-Se o repositório configurar [`merge_policy = "report"`](../configuracao.md#repositórios), o núcleo avalia a revisão válida de uma tarefa antes de enviar o comentário.
+Se o repositório configurar [`merge_policy`](../configuracao.md#repositórios) como `report` ou `merge`, o núcleo avalia a revisão válida de uma tarefa antes de enviar o comentário.
 A regra vale para a primeira revisão, a de acompanhamento e a solicitada por `/revisar`.
 Sem a chave, o núcleo mantém o comentário atual e dispensa as consultas desta avaliação.
 Revisões de PR sem tarefa e revisões que terminam com erro seguem seu fluxo normal.
@@ -258,7 +258,19 @@ O núcleo recalcula o relatório de guardrails a partir do diff entre a branch b
 Se a lista estiver ausente ou o diff estiver incompleto, as condições 3 e 4 reprovam.
 
 A seção **Condições do merge pelo núcleo** fica no fim do comentário. Cada linha informa se a condição foi atendida e inclui o motivo da reprovação, quando houver.
-O resultado conta as condições atendidas de um total de cinco. A decisão de merge fica com uma pessoa, inclusive quando as cinco condições forem atendidas.
+O resultado conta as condições atendidas de um total de cinco. Com `report` ou uma condição reprovada, a decisão de merge fica com uma pessoa.
+
+Com `merge` e as cinco condições atendidas, o comentário informa que o núcleo fará o merge do commit revisado.
+O núcleo registra um efeito `merge` por revisão e espera o comentário da revisão ficar `accepted`.
+Antes do envio, o núcleo consulta o GitHub de novo e confere as cinco condições no mesmo commit.
+O núcleo exige que essa seja a revisão concluída mais recente da tarefa e que nenhuma revisão esteja `pending` ou `running`.
+Se as verificações passarem, o núcleo pede squash merge com o SHA revisado. O recibo guarda o SHA do merge.
+
+Se a conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
+O comentário informa o commit revisado, o motivo da recusa e que o merge fica com uma pessoa.
+Se a tarefa encerrar antes do envio, o despacho rejeita os efeitos pendentes da tarefa.
+Falhas de rede, `5xx` e limite de taxa seguem a política de efeitos incertos.
+O recibo de um merge incerto exige um PR mesclado com a ponta igual ao commit revisado. O núcleo não repete o envio sozinho.
 
 Se a consulta ao GitHub falhar, o núcleo mantém o resultado da revisão salvo e o comentário pendente.
 O enfileiramento dos achados segue a configuração da revisão. O próximo ciclo elegível volta a avaliar as condições.

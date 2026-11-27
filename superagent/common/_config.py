@@ -13,7 +13,7 @@ class SuperagentError(Exception):
 INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também guardrails (lista opcional de textos não vazios por repositório). "
-    'Confira também merge_policy (opcional por repositório, com valor "report"). '
+    'Confira também merge_policy (opcional por repositório, com valor "report" ou "merge"). '
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais, "
@@ -46,7 +46,7 @@ def _valid_repository_options(settings):
     return (
         isinstance(values, list)
         and all(isinstance(value, str) and value.strip() for value in values)
-        and settings.get("merge_policy", "report") == "report"
+        and settings.get("merge_policy", "report") in ("report", "merge")
     )
 
 

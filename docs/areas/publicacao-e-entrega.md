@@ -60,7 +60,7 @@ Antes de criar o PR, o núcleo consulta os PRs da branch, incluindo fechados, e 
 Se a tarefa já tem PR, um commit novo gera somente push e comentário.
 Em `before_code`, correções do PR podem usar o plano atual aceito; uma revisão nova ainda sem aprovação bloqueia a entrega.
 Em `at_pr`, não exige plano nem revisão nova.
-O comentário informa o link do PR e o commit. O núcleo nunca faz merge.
+O comentário informa o link do PR e o commit.
 
 Cada efeito posterior espera o anterior ficar `accepted`.
 O número do PR é gravado com seu recibo. O último commit entregue é gravado com o recibo do comentário final.
@@ -209,7 +209,8 @@ O prazo `source_state.next_poll_at` também bloqueia chamadas de publicação e 
 Os comentários da conta dedicada continuam ignorados na ingestão, com motivo `self`.
 
 - Se a publicação ficar `uncertain`, o núcleo confere o recibo, sem repetição automática.
-- O núcleo nunca faz o merge do PR.
+- O núcleo só faz o merge do PR com `merge_policy = "merge"` no repositório e as cinco condições atendidas no commit revisado.
+  O efeito `merge` depende do comentário da revisão. Consulte a [conferência antes do envio](revisao-automatica.md#condições-do-merge-pelo-núcleo).
 - O comentário pode sair sem resumo. O núcleo faz no máximo uma tentativa de resumo por turno.
 
 No despacho de cada repositório, o núcleo recusa os efeitos `pending` das tarefas encerradas.

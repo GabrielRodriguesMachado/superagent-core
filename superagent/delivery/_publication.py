@@ -8,7 +8,7 @@ from ..common import SuperagentError, bounded_text, redact
 from ._effects import create_publication
 from ._worker_summary import FINAL_TEXT_LIMIT
 
-KINDS = ("comment", "push", "pr", "issue", "close_issue")
+KINDS = ("comment", "push", "pr", "issue", "close_issue", "merge")
 
 
 def read_payload(config, section):
@@ -432,6 +432,9 @@ def find_receipt(api, effect):
             raise SuperagentError("Issue do efeito já observada, mas seu marcador não consta na consulta.")
         return receipt
     payload = json.loads(effect["payload"])
+    if effect["kind"] == "merge":
+        pr, _ = api.request("GET", f"/pulls/{payload['number']}")
+        return api.merged_pr_receipt(pr, payload["sha"])
     if effect["kind"] == "close_issue":
         item, _ = api.request("GET", f"/issues/{payload['number']}")
         return {"number": payload["number"]} if issue_state(item) == "closed" else None

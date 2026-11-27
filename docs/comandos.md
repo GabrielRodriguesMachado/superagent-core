@@ -82,6 +82,7 @@ config repositories remove DONO/NOME --config ARQUIVO
 config guardrails set --config ARQUIVO DONO/NOME [CAMINHO ...]
 config guardrails unset --config ARQUIVO DONO/NOME
 config merge-policy set --config ARQUIVO DONO/NOME report
+config merge-policy set --config ARQUIVO DONO/NOME merge
 config merge-policy unset --config ARQUIVO DONO/NOME
 ```
 
@@ -107,6 +108,8 @@ O repositório principal não pode ser removido.
 `config guardrails set` substitui a lista do repositório indicado. Sem caminhos, grava uma lista vazia.
 `config guardrails unset` remove a lista do repositório indicado.
 `config merge-policy set` ativa o relatório das condições do merge para o repositório indicado.
+O valor `merge` também habilita o squash merge pelo núcleo após a conferência das cinco condições no commit revisado antes do envio.
+Se a conferência reprovar ou o GitHub recusar o merge, o núcleo reserva um comentário de recusa no PR da tarefa.
 `config merge-policy unset` remove a chave `merge_policy` desse repositório.
 Consulte as [chaves editáveis e as regras de gravação](configuracao.md#edição-pelo-cli).
 
@@ -153,10 +156,11 @@ Para `tell`, `retry` confere a fila e o log antes de liberar o envio.
 Um marcador encontrado grava `accepted`; sem marcador, grava `pending`, solicitante e data.
 Se a consulta falhar, mantém `uncertain` e recusa a nova tentativa.
 
-Para `comment`, `push`, `pr`, `issue` e `close_issue`, `retry` também confere o recibo antes de liberar o envio.
+Para `comment`, `push`, `pr`, `issue`, `close_issue` e `merge`, `retry` também confere o recibo antes de liberar o envio.
 Para `issue`, a consulta procura o marcador do efeito nas issues abertas e fechadas que a conta do agente criou.
 Se o núcleo já observou a issue e a consulta perdeu o marcador, o efeito fica em `uncertain`.
 Para `close_issue`, a consulta confirma se a issue já está fechada.
+Para `merge`, a consulta confirma se o PR já foi mesclado com a ponta igual ao commit revisado.
 Um recibo encontrado grava `accepted`. Sem recibo, grava `pending`, solicitante e data.
 Uma falha na consulta mantém `uncertain`. O comando respeita o prazo de limite da API.
 

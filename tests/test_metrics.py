@@ -430,7 +430,7 @@ def test_metrics_empty_period_has_zero_counts_and_null_measures(pending_task, co
         {'occurrences': 0, 'warnings': 0},
     )
     assert result['health']['effects_by_state_and_kind'] == {
-        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue'), 0)
+        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue', 'merge'), 0)
         for state in ('uncertain', 'rejected')
     }
     assert result['router'] == {

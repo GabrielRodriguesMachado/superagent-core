@@ -2025,6 +2025,188 @@ def test_merge_policy_reports_all_conditions(reading, merge_report, database, fa
     ]
 
 
+MERGE_ENDPOINT = '/pulls/12/merge'
+MERGE_COMMIT = 'd' * 40
+
+
+@pytest.fixture
+def merge_enabled(merge_report, fake_github):
+    fake_github.failures['PUT', MERGE_ENDPOINT] = httpx.Response(200, json={'merged': True, 'sha': MERGE_COMMIT})
+    return replace(merge_report, merge_policy={'owner/project': 'merge'})
+
+
+@pytest.fixture
+def queued_merge(reading, merge_enabled, database, fake_bb):
+    response(fake_bb, reading)
+    assert settle(merge_enabled, database)['reviews_completed'] == 1
+    (merge,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
+    assert merge['state'] == 'pending'
+    return merge
+
+
+def merge_requests(fake_github):
+    return [call for call in fake_github.calls if call['method'] == 'PUT' and call['suffix'] == MERGE_ENDPOINT]
+
+
+def assert_merge_refusal(config, database, fake_github, merge, reason):
+    effects = {effect['id']: effect for effect in rows(database, 'effects')}
+    assert effects[merge['id']]['state'] == 'rejected'
+    assert effects[merge['id']]['error'] == reason
+    (notice,) = [effect for effect in effects.values() if effect['dedupe_key'] == f"merge:refusal:{merge['id']}"]
+    assert notice['kind'] == 'comment' and notice['task_id'] == merge['task_id']
+    dispatch(config, database, clock=lambda: CYCLE)
+    dispatch(config, database, clock=lambda: CYCLE)
+    _, refusal = fake_github.posts('/issues/12/comments')
+    assert (
+        review_body(refusal) == f'O núcleo não fez o merge do commit `{HEAD}`: {reason}. O merge fica com uma pessoa.'
+    )
+
+
+def test_merge_waits_for_review_comment_receipt(reading, merge_enabled, database, fake_bb, fake_github):
+    config = merge_enabled
+    response(fake_bb, reading)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+    fake_github.crash_after = '/issues/12/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database, clock=lambda: CYCLE)
+    fake_github.crash_after = None
+
+    effects = {effect['dedupe_key']: effect for effect in rows(database, 'effects')}
+    parent = effects['read:review:comment']
+    merge = effects[f"merge:review:{reading['effect_id']}"]
+    assert (merge['kind'], merge['state'], merge['depends_on']) == ('merge', 'pending', parent['id'])
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert post['states'][parent['id']] == 'inflight' and post['states'][merge['id']] == 'pending'
+    assert review_body(post).endswith('Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.')
+
+    fake_github.failures['GET', '/issues/12/comments'] = httpx.Response(503)
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert merge_requests(fake_github) == []
+    del fake_github.failures['GET', '/issues/12/comments']
+
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert merge_requests(fake_github) == []
+    before = len(fake_github.calls)
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['effects_by_kind']['merge'] == {'accepted': 1, 'pending': 0, 'uncertain': 0}
+    (sent,) = merge_requests(fake_github)
+    assert sent['states'][parent['id']] == 'accepted' and sent['states'][merge['id']] == 'inflight'
+    assert sent['body'] == {'sha': HEAD, 'merge_method': 'squash'}
+    assert check_requests(fake_github, before) == [HEAD_CHECKS]
+    assert len([call for call in fake_github.calls[before:] if call['suffix'] == MERGE_COMPARE]) == 2
+    saved = next(effect for effect in rows(database, 'effects') if effect['id'] == merge['id'])
+    assert saved['state'] == 'accepted' and json.loads(saved['receipt']) == {'sha': MERGE_COMMIT}
+    assert fake_github.posts('/issues/12/comments') == [post]
+
+
+@pytest.mark.parametrize(('mode', 'behind'), [('merge', 1), ('report', 0)])
+def test_merge_requires_enabling_and_all_conditions(
+    reading, merge_enabled, database, fake_bb, fake_github, mode, behind
+):
+    config = replace(merge_enabled, merge_policy={'owner/project': mode})
+    fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(200, json={'behind_by': behind})
+    response(fake_bb, reading)
+    settle(config, database)
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert_merge_section(review_body(post), {4: '1 commit atrás de `release/stable`'} if behind else {})
+    assert all(effect['kind'] != 'merge' for effect in rows(database, 'effects'))
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert merge_requests(fake_github) == []
+
+
+@pytest.mark.parametrize(
+    ('change', 'reason'),
+    [
+        ('base', 'Branch atualizada com a base: não atendida (2 commits atrás de `release/stable`)'),
+        ('head', f'{MERGE_LABELS[1]}: não atendida (a ponta do PR é `{"c" * 40}`)'),
+        ('review', f'{MERGE_LABELS[1]}: não atendida (a tarefa tem uma revisão pendente ou em andamento)'),
+    ],
+)
+def test_merge_rechecks_before_sending(queued_merge, merge_enabled, database, fake_github, run_cycle, change, reason):
+    config = merge_enabled
+    if change == 'base':
+        fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(200, json={'behind_by': 2})
+    elif change == 'head':
+        pr = fake_github.failures['GET', '/pulls/12'].json()
+        pr['head']['sha'] = 'c' * 40
+        fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pr)
+    else:
+        run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+        assert [row['state'] for row in rows(database, 'read_threads')] == ['completed', 'pending']
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert_merge_refusal(config, database, fake_github, queued_merge, reason)
+    assert merge_requests(fake_github) == []
+
+
+@pytest.mark.parametrize('http_status', [405, 409])
+def test_merge_rejected_by_github(queued_merge, merge_enabled, database, fake_github, http_status):
+    fake_github.failures['PUT', MERGE_ENDPOINT] = httpx.Response(http_status, json={'message': 'Merge recusado'})
+    dispatch(merge_enabled, database, clock=lambda: CYCLE)
+    assert_merge_refusal(merge_enabled, database, fake_github, queued_merge, 'o GitHub recusou: Merge recusado')
+    assert len(merge_requests(fake_github)) == 1
+
+
+def test_uncertain_merge_reconciles_only_the_reviewed_head(queued_merge, merge_enabled, database, fake_github):
+    fake_github.failures['PUT', MERGE_ENDPOINT] = httpx.Response(503)
+    cycle = dispatch(merge_enabled, database, clock=lambda: CYCLE)
+    assert cycle['effects_by_kind']['merge']['uncertain'] == 1
+    assert status(merge_enabled, database, None, CYCLE)['counts']['uncertain_effects'] == 1
+    pr = fake_github.failures['GET', '/pulls/12'].json()
+    pr.update(state='closed', merged=True, merge_commit_sha=MERGE_COMMIT)
+    pr['head']['sha'] = 'c' * 40
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pr)
+    cycle = dispatch(merge_enabled, database, clock=lambda: CYCLE)
+    assert cycle['effects_by_kind']['merge']['uncertain'] == 1
+    pr['head']['sha'] = HEAD
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pr)
+    cycle = dispatch(merge_enabled, database, clock=lambda: CYCLE)
+    (saved,) = [effect for effect in rows(database, 'effects') if effect['id'] == queued_merge['id']]
+    assert cycle['effects_by_kind']['merge']['accepted'] == 1
+    assert saved['state'] == 'accepted' and json.loads(saved['receipt']) == {'sha': MERGE_COMMIT}
+    assert len(merge_requests(fake_github)) == 1
+    assert len(fake_github.posts('/issues/12/comments')) == 1
+
+
+def test_failed_review_does_not_evaluate_merge(reading, merge_enabled, database, fake_bb, fake_github):
+    before = len(fake_github.calls)
+    response(fake_bb, reading, text='```json\n{}\n```')
+    assert settle(merge_enabled, database)['reviews_failed'] == 1
+    (post,) = fake_github.calls[before:]
+    assert (post['method'], post['suffix']) == ('POST', '/issues/12/comments')
+    assert review_body(post) == (
+        'A revisão automática não foi concluída: Resultado da revisão inválido.\n\n'
+        'O PR segue para a revisão de uma pessoa.'
+    )
+    assert all(effect['kind'] != 'merge' for effect in rows(database, 'effects'))
+
+
+def test_merge_comments_use_their_review_and_only_latest_can_merge(
+    reading, merge_enabled, database, fake_bb, fake_github, run_cycle
+):
+    config = merge_enabled
+    response(fake_bb, reading)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+    checks = fake_github.failures['GET', HEAD_CHECKS]
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(503)
+    run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (manual,) = [row for row in rows(database, 'read_threads') if row['state'] == 'running']
+    response(fake_bb, manual, result(suggestions=['Um nome mais claro.']))
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+    fake_github.failures['GET', HEAD_CHECKS] = checks
+
+    dispatch(config, database, clock=lambda: CYCLE)
+    first, second = fake_github.posts('/issues/12/comments')
+    assert review_body(first).endswith(
+        'Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.'
+    )
+    assert_merge_section(review_body(second), {1: '1 sugestão'})
+    dispatch(config, database, clock=lambda: CYCLE)
+    (merge,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
+    assert merge['state'] == 'rejected' and 'última revisão concluída' in merge['error']
+    assert merge_requests(fake_github) == []
+
+
 @pytest.mark.parametrize(
     ('scenario', 'reasons'),
     [

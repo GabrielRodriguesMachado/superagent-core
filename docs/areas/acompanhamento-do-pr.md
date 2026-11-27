@@ -92,7 +92,7 @@ O corpo contém esses commits em `head_sha` e `base_sha`, sem autor humano nem e
 Reler o mesmo par não repete o evento; mudar qualquer commit permite um novo evento se o conflito persistir.
 Enquanto `mergeable` estiver desconhecido, o núcleo não cria evento de conflito e aguarda o próximo ciclo.
 A mensagem pede incorporar a branch padrão atual, resolver os conflitos, rodar os testes do projeto e fazer commit.
-O núcleo não faz merge, rebase nem resolve conflitos.
+O merge pelo núcleo segue as [condições da revisão automática](revisao-automatica.md#condições-do-merge-pelo-núcleo).
 
 Antes de enviar um `tell` com falha de CI ou conflito, o núcleo executa `git fetch origin` na worktree da tarefa.
 O fetch usa o terminal do BB, pelo mesmo caminho do push, uma vez por aviso, inclusive em lotes com ambos os eventos.
@@ -165,7 +165,8 @@ Uma tarefa encerrada não reabre.
 
 ## Falhas e limites
 
-- O núcleo não faz o merge do PR, não faz rebase e não resolve conflitos. A adoção de uma atualização de branch usa só fast-forward.
+- O núcleo só faz o merge do PR com `merge_policy = "merge"` no repositório e as cinco condições atendidas no commit revisado.
+  A adoção de uma atualização de branch usa só fast-forward. A resolução de conflitos fica com o worker.
 - Uma tarefa encerrada não reabre, mesmo se o GitHub reabrir o PR ou a issue.
 - Não há comando local de encerramento nem encerramento por tempo.
 - Tokens granulares precisam de `Actions: read` para os logs privados; sem acesso, o aviso de CI segue sem o trecho do log.
