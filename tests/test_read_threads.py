@@ -9,7 +9,7 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, interaction, issue
+from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, close, interaction, issue
 from test_worker_summary import route_summary
 
 import superagent.common._schema as schema
@@ -2341,6 +2341,29 @@ def test_merge_rechecks_before_sending(queued_merge, merge_enabled, database, fa
     assert merge_requests(fake_github) == []
 
 
+def test_merge_rejects_without_comment_if_task_closes_after_claim(
+    queued_merge, merge_enabled, database, fake_github, monkeypatch
+):
+    merge_id = queued_merge['id']
+
+    def respond(request):
+        reply = fake_github.respond(request)
+        call = fake_github.calls[-1]
+        if (call['method'], call['suffix'], request.headers.get('accept')) == MERGE_DIFF:
+            assert call['states'][merge_id] == 'inflight'
+            close(database, queued_merge['task_id'], reason='closed')
+        return reply
+
+    monkeypatch.setattr(fake_github.transport, 'handler', respond)
+    dispatch(merge_enabled, database, clock=lambda: CYCLE)
+
+    assert merge_requests(fake_github) == []
+    effects = {effect['id']: effect for effect in rows(database, 'effects')}
+    merge = effects[merge_id]
+    assert (merge['state'], merge['error']) == ('rejected', 'Tarefa encerrada antes do envio.')
+    assert all(effect['dedupe_key'] != f'merge:refusal:{merge_id}' for effect in effects.values())
+
+
 @pytest.mark.parametrize('http_status', [405, 409, 422])
 def test_merge_rejected_by_github(queued_merge, merge_enabled, database, fake_github, http_status):
     fake_github.failures['PUT', MERGE_ENDPOINT] = httpx.Response(http_status, json={'message': 'Merge recusado'})
@@ -2552,6 +2575,77 @@ def test_merge_policy_query_failure_keeps_result_and_comment_pending(
     (post,) = fake_github.posts('/issues/12/comments')
     assert_merge_section(review_body(post), {1: 'veredito `changes`, 1 achado'})
     assert rows(database, 'read_threads') == [saved]
+
+
+@pytest.fixture
+def review_comment_deadline(reading, merge_report, database, fake_bb):
+    response(fake_bb, reading)
+    assert dispatch(merge_report, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+    (effect,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    return datetime.fromisoformat(effect['created_at']) + timedelta(minutes=merge_report.stale_minutes)
+
+
+@pytest.mark.parametrize('mode', ['report', 'merge'])
+def test_merge_policy_publishes_failure_at_deadline(
+    review_comment_deadline, merge_enabled, database, fake_github, mode
+):
+    config = replace(merge_enabled, merge_policy={'owner/project': mode})
+    fake_github.failures['GET', MERGE_COMPARE] = SuperagentError(f'Falha na comparação com {TOKEN}.')
+    redacted = 'Falha na comparação com [credencial omitida].'
+    before_deadline = review_comment_deadline - timedelta(microseconds=1)
+
+    cycle = dispatch(config, database, clock=lambda: before_deadline)
+    assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
+    (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    assert (pending['state'], pending['error']) == ('pending', redacted)
+    assert fake_github.posts('/issues/12/comments') == []
+
+    cycle = settle(config, database, at=review_comment_deadline)
+    assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
+    (post,) = fake_github.posts('/issues/12/comments')
+    review_text, section = review_body(post).split(MERGE_SECTION)
+    assert 'Veredito: approve' in review_text
+    assert (
+        section
+        == f'O núcleo não avaliou as condições: a consulta ao GitHub falhou ({redacted}). O merge fica com uma pessoa.'
+    )
+    effects = {e['id']: e for e in rows(database, 'effects')}
+    assert effects[pending['id']]['state'] == 'accepted' and post['states'][pending['id']] == 'inflight'
+    assert all(e['kind'] != 'merge' for e in effects.values())
+
+
+def test_merge_policy_registers_merge_after_deadline(review_comment_deadline, merge_enabled, database, fake_github):
+    after_deadline = review_comment_deadline + timedelta(minutes=1)
+    assert dispatch(merge_enabled, database, clock=lambda: after_deadline)['tasks_failed'] == []
+
+    (post,) = fake_github.posts('/issues/12/comments')
+    _, section = review_body(post).split(MERGE_SECTION)
+    assert section.splitlines() == [
+        *(f'- {label}: atendida.' for label in MERGE_LABELS),
+        '',
+        'Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.',
+    ]
+    (merge,) = [e for e in rows(database, 'effects') if e['kind'] == 'merge']
+    assert merge['state'] == 'pending' and post['states'][merge['depends_on']] == 'inflight'
+
+
+def test_merge_policy_waits_for_rate_limit_after_deadline(review_comment_deadline, merge_report, database, fake_github):
+    after_deadline = review_comment_deadline + timedelta(minutes=1)
+    success = fake_github.failures['GET', MERGE_COMPARE]
+    fake_github.failures['GET', MERGE_COMPARE] = httpx.Response(429, headers={'retry-after': '120'})
+    before = len(fake_github.calls)
+
+    dispatch(merge_report, database, clock=lambda: after_deadline)
+    fake_github.failures['GET', MERGE_COMPARE] = success
+    dispatch(merge_report, database, clock=lambda: after_deadline + timedelta(seconds=119))
+    assert [c['suffix'] for c in fake_github.calls[before:] if c['suffix'] == MERGE_COMPARE] == [MERGE_COMPARE]
+    (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    assert pending['state'] == 'pending'
+    assert fake_github.posts('/issues/12/comments') == []
+
+    dispatch(merge_report, database, clock=lambda: after_deadline + timedelta(seconds=120))
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert_merge_section(review_body(post), {})
 
 
 def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, standalone_pr):

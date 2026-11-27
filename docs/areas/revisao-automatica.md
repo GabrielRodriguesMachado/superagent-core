@@ -265,18 +265,29 @@ O resultado conta as condições atendidas de um total de cinco. Com `report` ou
 Com `merge` e as cinco condições atendidas, o comentário informa que o núcleo fará o merge do commit revisado.
 O núcleo registra um efeito `merge` por revisão e espera o comentário da revisão ficar `accepted`.
 Antes do envio, o núcleo consulta o GitHub de novo e confere as cinco condições no mesmo commit.
+Se a tarefa estiver encerrada na última conferência, o núcleo rejeita o efeito com `Tarefa encerrada antes do envio.` e dispensa o comentário de recusa.
 O núcleo exige que essa seja a revisão concluída mais recente da tarefa e que nenhuma revisão esteja `pending` ou `running`.
 Se as verificações passarem, o núcleo pede squash merge com o SHA revisado. O recibo guarda o SHA do merge.
 
-Se a conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
+Se outra conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
 O comentário informa o commit revisado, o motivo da recusa e que o merge fica com uma pessoa.
 Se a tarefa encerrar antes do envio, o despacho rejeita os efeitos pendentes da tarefa.
 Falhas de rede, `5xx` e limite de taxa seguem a política de efeitos incertos.
 O recibo de um merge incerto exige um PR mesclado com a ponta igual ao commit revisado. O núcleo não repete o envio sozinho.
 
-Se a consulta ao GitHub falhar, o núcleo mantém o resultado da revisão salvo e o comentário pendente.
-O enfileiramento dos achados segue a configuração da revisão. O próximo ciclo elegível volta a avaliar as condições.
-O comentário aguarda enquanto a falha persistir e a tarefa estiver aberta.
+Se a avaliação falhar, o núcleo mantém o resultado da revisão salvo. O enfileiramento dos achados segue a configuração da revisão.
+O núcleo conta `watchdog.stale_minutes` a partir da criação do efeito do comentário.
+Se a consulta falhar antes do prazo, o núcleo mantém o comentário pendente e volta a avaliar as condições no próximo ciclo elegível.
+Se a avaliação tiver sucesso, o comentário recebe a seção normal, mesmo após o prazo.
+Se a consulta falhar ao atingir ou passar o prazo, o núcleo publica o comentário com a seção abaixo.
+Nesse caso, o núcleo não registra efeito `merge`.
+
+> **Condições do merge pelo núcleo**
+>
+> O núcleo não avaliou as condições: a consulta ao GitHub falhou (&lt;erro&gt;). O merge fica com uma pessoa.
+
+O núcleo aplica ao erro a mesma redação de segredos das falhas do ciclo.
+Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de avaliar novamente.
 
 ## Falhas e limites
 

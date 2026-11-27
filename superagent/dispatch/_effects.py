@@ -12,6 +12,8 @@ from ..plans import accept_plan_approval, mark_plan_approval_uncertain
 from ..readings import read_threads
 from ..watchdog import bb_offline, machine_offline
 
+TASK_CLOSED_BEFORE_SEND = "Tarefa encerrada antes do envio."
+
 
 def set_task_thread(db, effect, receipt):
     db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
@@ -64,7 +66,7 @@ def reject_closed_pending(db, repository, now):
            WHERE tasks.closed_at IS NOT NULL AND lower(conversations.repository) = ? AND effects.state = 'pending'""",
         (repository.casefold(),),
     ).fetchall()
-    error = "Tarefa encerrada antes do envio."
+    error = TASK_CLOSED_BEFORE_SEND
     with db:
         for effect in pending:
             effect_id = effect["id"]
