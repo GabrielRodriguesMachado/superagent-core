@@ -31,6 +31,7 @@ EFFECT_REACTIONS = {
     "push": {"accepted": (read_threads.reserve_review,), "failed": ()},
     "comment": {"accepted": (publication.set_delivered_commit,), "failed": ()},
     "close_issue": {"accepted": (), "failed": ()},
+    "merge": {"accepted": (), "failed": ()},
 }
 
 

@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 60
+SCHEMA_VERSION = 61
 
 
 SCHEMA_V1 = """
@@ -1510,5 +1510,61 @@ CREATE TABLE IF NOT EXISTS bb_health (
     first_success_at TEXT
 );
 PRAGMA user_version = 60;
+COMMIT;
+"""
+
+
+MIGRATION_V61 = """
+BEGIN IMMEDIATE;
+CREATE TABLE effects_v61 (
+    id TEXT PRIMARY KEY,
+    task_id TEXT REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK (kind IN ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue', 'close_issue', 'merge')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'inflight', 'accepted', 'uncertain', 'rejected')),
+    machine TEXT NOT NULL,
+    receipt TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    retry_requested_by TEXT,
+    retry_requested_at TEXT,
+    payload TEXT,
+    dedupe_key TEXT,
+    depends_on TEXT REFERENCES effects(id),
+    tell_plan INTEGER CHECK (tell_plan IN (0, 1)),
+    CHECK (kind != 'reaction' OR task_id IS NULL),
+    CHECK (task_id IS NOT NULL OR kind IN ('read_spawn', 'reaction', 'issue', 'close_issue') OR
+           (kind = 'comment' AND (json_type(payload, '$.refused_conversation') IS 'text'
+                                 OR json_type(payload, '$.repository') IS 'text'))),
+    CHECK (kind NOT IN ('issue', 'close_issue') OR (task_id IS NULL AND dedupe_key IS NOT NULL
+           AND json_type(payload, '$.repository') IS 'text')),
+    UNIQUE (task_id, dedupe_key)
+);
+INSERT INTO effects_v61 (rowid, id, task_id, kind, state, machine, receipt, error, created_at, updated_at,
+    retry_requested_by, retry_requested_at, payload, dedupe_key, depends_on, tell_plan)
+    SELECT rowid, * FROM effects ORDER BY rowid;
+DROP TABLE effects;
+ALTER TABLE effects_v61 RENAME TO effects;
+CREATE UNIQUE INDEX one_spawn_per_task ON effects(task_id) WHERE kind = 'spawn';
+CREATE UNIQUE INDEX reaction_target ON effects(json_extract(payload, '$.repository'), dedupe_key) WHERE kind = 'reaction';
+CREATE UNIQUE INDEX portrait_issue_key ON effects(dedupe_key) WHERE kind = 'issue';
+CREATE UNIQUE INDEX portrait_response_key ON effects(dedupe_key)
+    WHERE kind = 'close_issue' OR (kind = 'comment' AND task_id IS NULL
+                                  AND json_type(payload, '$.repository') IS 'text');
+
+CREATE TRIGGER track_inserted_uncertain_effect AFTER INSERT ON effects
+WHEN NEW.state = 'uncertain'
+BEGIN
+    INSERT INTO uncertain_effects VALUES (NEW.id, NEW.updated_at);
+END;
+
+CREATE TRIGGER track_uncertain_effect AFTER UPDATE OF state ON effects
+WHEN OLD.state != NEW.state AND (OLD.state = 'uncertain' OR NEW.state = 'uncertain')
+BEGIN
+    DELETE FROM uncertain_effects WHERE effect_id = OLD.id AND OLD.state = 'uncertain';
+    INSERT INTO uncertain_effects SELECT NEW.id, NEW.updated_at WHERE NEW.state = 'uncertain';
+END;
+
+PRAGMA user_version = 61;
 COMMIT;
 """

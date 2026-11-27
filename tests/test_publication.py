@@ -11,6 +11,7 @@ from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, completed, interaction
 
+import superagent.common._schema as schema
 from superagent import cli
 from superagent.adapters import _bb as bb
 from superagent.adapters._github import RateLimited
@@ -103,6 +104,7 @@ def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, 
         'pr': {'accepted': 1, 'pending': 0, 'uncertain': 0},
         'issue': {'accepted': 0, 'pending': 0, 'uncertain': 0},
         'close_issue': {'accepted': 0, 'pending': 0, 'uncertain': 0},
+        'merge': {'accepted': 0, 'pending': 0, 'uncertain': 0},
         'read_spawn': {'accepted': 0, 'pending': 0, 'uncertain': 0},
     }
     terminal = fake_bb.calls(['terminal', 'run'])
@@ -437,6 +439,61 @@ def test_migration_v4_preserves_all_data(tmp_path):
         assert [{key: row[key] for key in before[table][0]} for row in rows(path, table)] == before[table]
     assert rows(path, 'tasks')[0]['pr_number'] is None
     assert rows(path, 'tasks')[0]['last_delivered_commit'] is None
+
+
+def test_migration_v61_preserves_effects_and_accepts_merge(tmp_path):
+    path = tmp_path / 'v60.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.executescript(SCHEMA_V1)
+        for version in range(2, 61):
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
+        db.execute("INSERT INTO conversations (url, repository, number) VALUES ('url', 'owner/project', 7)")
+        db.execute(
+            """INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
+               VALUES ('trigger', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate')"""
+        )
+        db.execute(
+            "INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('task', 'url', 'trigger', 'now')"
+        )
+        db.execute(
+            """INSERT INTO effects (rowid, id, task_id, kind, state, machine, created_at, updated_at, receipt, dedupe_key)
+               VALUES (42, 'review-comment', 'task', 'comment', 'accepted', '', 'old', 'old', '{"id":3}', 'review')"""
+        )
+        db.execute(
+            """INSERT INTO effects (rowid, id, task_id, kind, state, machine, created_at, updated_at, error, depends_on)
+               VALUES (88, 'later', 'task', 'comment', 'uncertain', '', 'old', 'first', 'erro', 'review-comment')"""
+        )
+        db.execute("UPDATE effects SET updated_at = 'last' WHERE id = 'later'")
+        db.execute("INSERT INTO effect_triggers VALUES ('trigger', 'review-comment')")
+        before = db.execute('SELECT rowid, * FROM effects ORDER BY rowid').fetchall()
+        db.commit()
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 60
+
+    db = connect(path)
+    try:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 61
+        assert [tuple(row) for row in db.execute('SELECT rowid, * FROM effects ORDER BY rowid')] == before
+        assert rows(path, 'uncertain_effects') == [{'effect_id': 'later', 'since': 'first'}]
+        assert rows(path, 'effect_triggers') == [{'trigger_id': 'trigger', 'effect_id': 'review-comment'}]
+        assert {row['name'] for row in db.execute("PRAGMA index_list('effects')") if row['origin'] == 'c'} == {
+            'one_spawn_per_task',
+            'reaction_target',
+            'portrait_issue_key',
+            'portrait_response_key',
+        }
+        with db:
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, dedupe_key, depends_on)
+                   VALUES ('merge', 'task', 'merge', 'uncertain', '', 'now', 'now', 'merge:review:test', 'review-comment')"""
+            )
+        assert rows(path, 'uncertain_effects')[-1] == {'effect_id': 'merge', 'since': 'now'}
+        with db:
+            db.execute("UPDATE effects SET state = 'accepted' WHERE id = 'merge'")
+        assert rows(path, 'uncertain_effects') == [{'effect_id': 'later', 'since': 'first'}]
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+    finally:
+        db.close()
 
 
 def test_changed_head_does_not_publish_another_commit(ready, database, config, fake_bb):

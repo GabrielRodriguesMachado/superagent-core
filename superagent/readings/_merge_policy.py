@@ -5,18 +5,34 @@ from ..common import SuperagentError
 from ._review_guardrails import guardrails_report
 
 REVIEW_COMMENT_KEY = 'read:review:comment'
+REVIEW_LABEL = 'Revisão aprovada, sem achado nem sugestão, na ponta do PR'
+_LABELS = (
+    'CI do commit revisado',
+    REVIEW_LABEL,
+    'Nenhum arquivo de guardrail tocado',
+    'Nenhuma supressão nova',
+    'Branch atualizada com a base',
+)
 
 
-def comment_suffix(db, api, effect):
-    repository = api.config.repository.casefold()
-    if effect['kind'] != 'comment' or effect['task_id'] is None or api.config.merge_policy.get(repository) != 'report':
-        return ''
+def review_comment(db, api, effect):
+    mode = api.config.merge_policy.get(api.config.repository.casefold())
+    if effect['kind'] != 'comment' or effect['task_id'] is None or mode is None:
+        return '', None
     key = effect['dedupe_key'] or ''
     if key != REVIEW_COMMENT_KEY and not key.startswith(REVIEW_COMMENT_KEY + ':'):
-        return ''
+        return '', None
+    if (
+        effect['retry_requested_at']
+        and db.execute(
+            "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'merge' AND depends_on = ?",
+            (effect['task_id'], effect['id']),
+        ).fetchone()
+    ):
+        return '', None
     review_id = key.removeprefix(REVIEW_COMMENT_KEY + ':') if key != REVIEW_COMMENT_KEY else None
     review = db.execute(
-        """SELECT review.commit_sha, review.result FROM read_threads AS review
+        """SELECT review.effect_id, review.commit_sha, review.result FROM read_threads AS review
            JOIN effects AS spawn ON spawn.id = review.effect_id
            WHERE review.task_id = ? AND review.type = 'review' AND review.state = 'completed'
              AND review.result IS NOT NULL
@@ -24,28 +40,32 @@ def comment_suffix(db, api, effect):
         (effect['task_id'], review_id, review_id),
     ).fetchone()
     if review is None:
-        return ''
+        return '', None
 
-    commit = review['commit_sha']
+    reasons = evaluate(api, json.loads(effect['payload'])['number'], review['commit_sha'], review['result'])
+    will_merge = mode == 'merge' and not any(reasons)
+    return _section(reasons, will_merge), review if will_merge else None
+
+
+def evaluate(api, number, commit, result, *, pr=None):
     ci = _ci_reason(api.ci_check_blockers(commit))
-    head, base = _pr_refs(api, json.loads(effect['payload'])['number'])
+    if pr is None:
+        pr, _ = api.request('GET', f'/pulls/{number}')
+    head, base = _pr_refs(pr)
     behind = api.commits_behind(base, commit)
-    paths = api.config.guardrails.get(repository)
+    paths = api.config.guardrails.get(api.config.repository.casefold())
     report = guardrails_report(api.comparison_patch(base, commit), paths) if paths is not None else None
     guardrails, suppressions = _guardrail_reasons(report)
-    return _section(
-        (
-            ci,
-            _review_reason(json.loads(review['result']), commit, head),
-            guardrails,
-            suppressions,
-            f'{_count(behind, "commit")} atrás de {_code(base)}' if behind else None,
-        )
+    return (
+        ci,
+        _review_reason(json.loads(result), commit, head),
+        guardrails,
+        suppressions,
+        f'{_count(behind, "commit")} atrás de {_code(base)}' if behind else None,
     )
 
 
-def _pr_refs(api, number):
-    pr, _ = api.request('GET', f'/pulls/{number}')
+def _pr_refs(pr):
     try:
         head, base = pr['head']['sha'], pr['base']['ref']
         if re.fullmatch(r'[0-9a-f]{40}', head) and isinstance(base, str) and base.strip():
@@ -118,24 +138,29 @@ def _guardrail_reasons(report):
     return ', '.join(paths) or None, suppression_reason
 
 
-def _section(reasons):
-    labels = (
-        'CI do commit revisado',
-        'Revisão aprovada, sem achado nem sugestão, na ponta do PR',
-        'Nenhum arquivo de guardrail tocado',
-        'Nenhuma supressão nova',
-        'Branch atualizada com a base',
+def condition_failure(label, reason):
+    return f'{label}: não atendida ({reason})'
+
+
+def first_failure(reasons):
+    return next(
+        (condition_failure(label, reason) for label, reason in zip(_LABELS, reasons, strict=True) if reason), None
     )
+
+
+def _section(reasons, will_merge):
     lines = [
-        f'- {label}: não atendida ({reason}).' if reason else f'- {label}: atendida.'
-        for label, reason in zip(labels, reasons, strict=True)
+        f'- {condition_failure(label, reason)}.' if reason else f'- {label}: atendida.'
+        for label, reason in zip(_LABELS, reasons, strict=True)
     ]
     passed = reasons.count(None)
     decision = 'O merge fica com uma pessoa.'
-    if passed == len(labels):
+    if will_merge:
+        decision = 'O núcleo vai fazer o merge deste commit.'
+    elif passed == len(_LABELS):
         decision = 'O núcleo não faz o merge nesta instalação; o merge fica com uma pessoa.'
     return (
         '\n\n## Condições do merge pelo núcleo\n\n'
         + '\n'.join(lines)
-        + f'\n\nResultado: {passed} de {len(labels)} condições atendidas. {decision}'
+        + f'\n\nResultado: {passed} de {len(_LABELS)} condições atendidas. {decision}'
     )

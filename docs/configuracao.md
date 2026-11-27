@@ -18,7 +18,7 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `[bb]` | sim | Projeto do primeiro repositório; máquina, provedor e modelo compartilhados. | Abaixo |
 | `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB e as chaves opcionais `guardrails` e `merge_policy`. | Abaixo |
 | `guardrails` | não | Lista de caminhos protegidos do repositório principal. | [Repositórios](#repositórios) |
-| `merge_policy` | não | Aceita `"report"` para publicar as condições do merge no comentário da revisão. | [Repositórios](#repositórios) |
+| `merge_policy` | não | Aceita `"report"` para publicar as condições de merge e `"merge"` para também habilitar o merge pelo núcleo. | [Repositórios](#repositórios) |
 | `[machines.<nome>]` | sim | Modo de permissão e rede de cada máquina. | Abaixo |
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
 | `[review]` | não | Liga a revisão automática. | [Revisão automática](areas/revisao-automatica.md#configuração) |
@@ -138,12 +138,16 @@ Itens com `*`, `?` ou `[` usam `fnmatchcase`. A comparação distingue maiúscul
 Se a chave existir, o núcleo inclui `guardrails` no pedido de revisão. Uma lista vazia ativa o relatório de supressões sem proteger caminhos.
 Consulte as [marcas detectadas e o formato do relatório](areas/revisao-automatica.md#guardrails-por-repositório).
 
-Use `merge_policy = "report"` na raiz para o repositório principal ou na tabela do repositório adicional.
-Esse é o único valor aceito. Use `config merge-policy set DONO/NOME report` para gravar a chave e `config merge-policy unset DONO/NOME` para remover.
+Use `merge_policy = "report"` ou `merge_policy = "merge"` na raiz para o repositório principal ou na tabela do repositório adicional.
+Use `config merge-policy set DONO/NOME report` ou `config merge-policy set DONO/NOME merge` para gravar a chave.
+Use `config merge-policy unset DONO/NOME` para remover a chave.
 
 Com a chave, o comentário de uma revisão de tarefa concluída inclui a seção **Condições do merge pelo núcleo**.
 A seção informa o CI, a revisão na ponta do PR, os guardrails, as supressões e a atualização em relação à base.
-Ela lista os motivos das reprovações e o total de condições atendidas. A decisão de merge fica com uma pessoa.
+Ela lista os motivos das reprovações e o total de condições atendidas.
+Com `report`, a decisão de merge fica com uma pessoa.
+Com `merge`, o núcleo só faz o merge se as cinco condições passarem novamente para o commit revisado no envio.
+Se a conferência reprovar ou o GitHub recusar o merge, o núcleo reserva um comentário de recusa com o motivo no PR da tarefa.
 Consulte as [regras das cinco condições](areas/revisao-automatica.md#condições-do-merge-pelo-núcleo).
 
 ### approval

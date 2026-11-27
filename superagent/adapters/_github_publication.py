@@ -92,6 +92,42 @@ class PublicationAPI:
             check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
             return (None if response.status_code == 404 else response.json()), response.links
 
+    def merge_pr(self, number, sha):
+        with self.client() as client:
+            response = client.put(
+                f"{self.endpoint}/pulls/{number}/merge",
+                json={"sha": sha, "merge_method": "squash"},
+                timeout=30,
+                follow_redirects=False,
+            )
+            check_response(response, self.clock(), accepted=(200, 405, 409, 422))
+            try:
+                result = response.json()
+            except ValueError:
+                result = None
+            if response.status_code != 200:
+                message = result.get("message") if isinstance(result, dict) else None
+                if not isinstance(message, str) or not message.strip():
+                    message = f"HTTP {response.status_code}"
+                return None, f"o GitHub recusou: {message.strip()}"
+            if not isinstance(result, dict) or result.get("merged") is not True:
+                raise SuperagentError("O GitHub não confirmou o merge do PR.")
+            return self._merge_commit_receipt(result.get("sha")), None
+
+    @staticmethod
+    def _merge_commit_receipt(sha):
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise SuperagentError("GitHub retornou um SHA inválido no recibo do merge.")
+        return {"sha": sha}
+
+    def merged_pr_receipt(self, pr, sha):
+        if not isinstance(pr, dict) or pr.get("merged") is not True:
+            return None
+        head = pr.get("head")
+        if not isinstance(head, dict) or head.get("sha") != sha:
+            return None
+        return self._merge_commit_receipt(pr.get("merge_commit_sha"))
+
     def react(self, target):
         with self.client() as client:
             response = client.post(self.endpoint + target + '/reactions', json={'content': 'eyes'}, timeout=30)
