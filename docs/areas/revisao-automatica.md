@@ -63,12 +63,14 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
 ### Revisão de acompanhamento
 
-Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao confirmar o comentário de entrega no PR.
-O turno do worker precisa responder aos achados de uma revisão da tarefa e entregar um commit diferente do commit que gerou os achados.
-Isso vale para achados de revisões automáticas e de revisões pedidas com `/revisar`.
+Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao aceitar o comentário de entrega no PR de uma tarefa aberta.
+A tarefa precisa ter uma revisão concluída, automática ou pedida com `/revisar`. O commit entregue precisa diferir do commit da revisão concluída mais recente.
+O motivo do turno do worker e a opção `deliver_findings` não afetam a reserva.
 Se já houver uma revisão pendente ou em execução, o núcleo não faz outra reserva.
+Uma revisão em execução termina no commit do disparo. Seu término não gera uma reserva para o commit entregue durante a revisão.
 
-O revisor recebe os achados anteriores em `previous` e reutiliza a thread anterior sob os mesmos critérios de `/revisar`.
+O revisor recebe o commit e os achados da revisão concluída mais recente em `previous`.
+O núcleo reutiliza a thread anterior sob os mesmos critérios de `/revisar`.
 O comentário identifica a revisão de acompanhamento e o commit da revisão anterior.
 Ao atingir o limite vigente, o comentário orienta a usar `/revisar` para outra revisão.
 Os achados seguem a regra de entrega ao worker em todas as voltas.
@@ -77,8 +79,6 @@ Cada reserva conta para o limite da tarefa, inclusive se falhar ou se `/revisar`
 Se o limite diminuir, as reservas existentes continuam no fluxo comum e o núcleo aplica o novo limite às próximas entregas.
 Com a chave ausente ou `0`, o núcleo deixa de reservar acompanhamentos.
 Sem `[review]`, o núcleo também suspende os disparos pendentes. Ele ainda coleta revisões em execução.
-Se `deliver_findings` for desligado, uma resposta a achados já enviados ainda pode reservar acompanhamento.
-Enquanto essa opção estiver desligada, os novos achados ficam no PR.
 
 ### Nova revisão por comando
 
@@ -162,7 +162,7 @@ Achados (JSON):
 
 O núcleo não lê nem valida a resposta do worker. Na política `router`, a resposta aparece no resumo do turno,
 publicado no PR da tarefa. Nas outras políticas, ela não é publicada.
-O commit de resposta não recebe outra revisão sozinho: um autor permitido pode pedi-la com `/revisar`.
+Uma resposta com commit segue a regra de [revisão de acompanhamento](#revisão-de-acompanhamento).
 
 ## Espera pelo CI
 

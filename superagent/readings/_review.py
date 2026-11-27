@@ -204,7 +204,7 @@ def comment(reading, model, result, error, heading, *, limit_reached=0):
         )
     elif is_follow_up(reading):
         introduction = (
-            'Nova revisão automática depois da resposta do worker aos achados.\n'
+            'Nova revisão automática depois de um commit novo do worker.\n'
             f"Commit da revisão anterior: {reading['previous_commit']}.\n\n"
         )
     footer = ''
