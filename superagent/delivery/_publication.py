@@ -185,7 +185,10 @@ def create_deliveries(db, api):
         AND (tasks.approval = 'at_pr' OR plan.approval_state = 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id AND kind = 'tell' AND state != 'accepted')
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
-                        AND kind IN ('push', 'pr', 'comment') AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%' AND state NOT IN ('accepted', 'rejected'))
+                        AND kind IN ('push', 'pr', 'comment')
+                        AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%'
+                        AND (kind != 'comment' OR dedupe_key NOT LIKE 'merge:refusal:%')
+                        AND state NOT IN ('accepted', 'rejected'))
         ORDER BY tasks.rowid
     """,
         (api.config.repository.casefold(),),

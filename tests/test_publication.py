@@ -225,6 +225,42 @@ def test_existing_pr_and_new_approved_commit(ready, database, config, fake_bb, f
     assert len(pushes(fake_bb)) == 2
 
 
+@pytest.mark.parametrize(
+    ('key', 'state', 'should_deliver'),
+    [
+        ('merge:refusal:merge-effect', 'pending', True),
+        ('merge:refusal:merge-effect', 'inflight', True),
+        ('merge:refusal:merge-effect', 'uncertain', True),
+        ('ci-limit', 'uncertain', False),
+    ],
+)
+def test_next_delivery_with_outstanding_comment(
+    ready, database, config, fake_bb, fake_github, key, state, should_deliver
+):
+    from superagent.delivery._publication import create_deliveries, enqueue
+
+    dispatch(config, database)
+    (task,) = rows(database, 'tasks')
+    assert (task['pr_number'], task['last_delivered_commit']) == (12, SHA)
+
+    commit = 'b' * 40
+    fake_bb.configure(commit=commit)
+    completed(fake_bb, seq=2)
+    db = connect(database)
+    try:
+        with db:
+            effect_id = enqueue(db, task['id'], 'comment', key, {'number': task['pr_number'], 'body': 'Aviso'})
+            db.execute('UPDATE effects SET state = ? WHERE id = ?', (state, effect_id))
+        assert create_deliveries(db, PublicationAPI(db, config, transport=fake_github.transport)) == []
+    finally:
+        db.close()
+
+    saved = {effect['dedupe_key']: effect for effect in effects(database)}
+    assert saved[key]['state'] == state
+    assert (f'push:{commit}' in saved) is should_deliver
+    assert (f'delivery:{commit}' in saved) is should_deliver
+
+
 def test_existing_remote_pr_is_used_before_create(ready, database, config, fake_github):
     fake_github.prs.append({'number': 99, 'html_url': 'https://github.com/owner/project/pull/99'})
     dispatch(config, database)
