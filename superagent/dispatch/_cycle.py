@@ -1,12 +1,12 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import uuid4
 
-from ..adapters import PublicationAPI, bb, linear, pr_event
+from ..adapters import PublicationAPI, RateLimited, bb, linear, pr_event
 from ..common import Config, SuperagentError, connect, redact, save_event
 from ..delivery import effects, publication
 from ..improvement import portrait
@@ -217,9 +217,12 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         except SuperagentError as failure:
             error = redact(str(failure))
             cycle.failures.append({'task_id': effect['task_id'], 'thread_id': effect['thread_id'], 'error': error})
-            with cycle.db:
-                effects.set_pending_error(cycle.db, effect['id'], error)
-            return
+            deadline = datetime.fromisoformat(effect['created_at']) + timedelta(minutes=cycle.config.stale_minutes)
+            if isinstance(failure, RateLimited) or cycle.clock() < deadline:
+                with cycle.db:
+                    effects.set_pending_error(cycle.db, effect['id'], error)
+                return
+            comment_suffix, review = merge_policy.failure_section(error), None
         if review is not None:
             prepared = claim_review_comment(cycle.db, effect, comment_suffix, review)
             if prepared is not None:

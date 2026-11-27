@@ -63,12 +63,16 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 
 ### Revisão de acompanhamento
 
-Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao confirmar o comentário de entrega no PR.
-O turno do worker precisa responder aos achados de uma revisão da tarefa e entregar um commit diferente do commit que gerou os achados.
-Isso vale para achados de revisões automáticas e de revisões pedidas com `/revisar`.
+Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao aceitar um comentário de entrega de uma tarefa aberta com PR.
+O núcleo usa o PR da tarefa. O comentário de entrega pode estar na issue, no PR ou na página do time.
+Cada entrega pode gerar uma reserva, mesmo quando o núcleo aceita comentários em mais de um destino.
+A tarefa precisa ter uma revisão concluída, automática ou pedida com `/revisar`. O commit entregue precisa diferir do commit da revisão concluída mais recente.
+O motivo do turno do worker e a opção `deliver_findings` não afetam a reserva.
 Se já houver uma revisão pendente ou em execução, o núcleo não faz outra reserva.
+Uma revisão em execução termina no commit do disparo. Seu término não gera uma reserva para o commit entregue durante a revisão.
 
-O revisor recebe os achados anteriores em `previous` e reutiliza a thread anterior sob os mesmos critérios de `/revisar`.
+O revisor recebe o commit e os achados da revisão concluída mais recente em `previous`.
+O núcleo reutiliza a thread anterior sob os mesmos critérios de `/revisar`.
 O comentário identifica a revisão de acompanhamento e o commit da revisão anterior.
 Ao atingir o limite vigente, o comentário orienta a usar `/revisar` para outra revisão.
 Os achados seguem a regra de entrega ao worker em todas as voltas.
@@ -77,8 +81,6 @@ Cada reserva conta para o limite da tarefa, inclusive se falhar ou se `/revisar`
 Se o limite diminuir, as reservas existentes continuam no fluxo comum e o núcleo aplica o novo limite às próximas entregas.
 Com a chave ausente ou `0`, o núcleo deixa de reservar acompanhamentos.
 Sem `[review]`, o núcleo também suspende os disparos pendentes. Ele ainda coleta revisões em execução.
-Se `deliver_findings` for desligado, uma resposta a achados já enviados ainda pode reservar acompanhamento.
-Enquanto essa opção estiver desligada, os novos achados ficam no PR.
 
 ### Nova revisão por comando
 
@@ -162,7 +164,7 @@ Achados (JSON):
 
 O núcleo não lê nem valida a resposta do worker. Na política `router`, a resposta aparece no resumo do turno,
 publicado no PR da tarefa. Nas outras políticas, ela não é publicada.
-O commit de resposta não recebe outra revisão sozinho: um autor permitido pode pedi-la com `/revisar`.
+Uma resposta com commit segue a regra de [revisão de acompanhamento](#revisão-de-acompanhamento).
 
 ## Espera pelo CI
 
@@ -263,18 +265,29 @@ O resultado conta as condições atendidas de um total de cinco. Com `report` ou
 Com `merge` e as cinco condições atendidas, o comentário informa que o núcleo fará o merge do commit revisado.
 O núcleo registra um efeito `merge` por revisão e espera o comentário da revisão ficar `accepted`.
 Antes do envio, o núcleo consulta o GitHub de novo e confere as cinco condições no mesmo commit.
+Se a tarefa estiver encerrada na última conferência, o núcleo rejeita o efeito com `Tarefa encerrada antes do envio.` e dispensa o comentário de recusa.
 O núcleo exige que essa seja a revisão concluída mais recente da tarefa e que nenhuma revisão esteja `pending` ou `running`.
 Se as verificações passarem, o núcleo pede squash merge com o SHA revisado. O recibo guarda o SHA do merge.
 
-Se a conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
+Se outra conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
 O comentário informa o commit revisado, o motivo da recusa e que o merge fica com uma pessoa.
 Se a tarefa encerrar antes do envio, o despacho rejeita os efeitos pendentes da tarefa.
 Falhas de rede, `5xx` e limite de taxa seguem a política de efeitos incertos.
 O recibo de um merge incerto exige um PR mesclado com a ponta igual ao commit revisado. O núcleo não repete o envio sozinho.
 
-Se a consulta ao GitHub falhar, o núcleo mantém o resultado da revisão salvo e o comentário pendente.
-O enfileiramento dos achados segue a configuração da revisão. O próximo ciclo elegível volta a avaliar as condições.
-O comentário aguarda enquanto a falha persistir e a tarefa estiver aberta.
+Se a avaliação falhar, o núcleo mantém o resultado da revisão salvo. O enfileiramento dos achados segue a configuração da revisão.
+O núcleo conta `watchdog.stale_minutes` a partir da criação do efeito do comentário.
+Se a consulta falhar antes do prazo, o núcleo mantém o comentário pendente e volta a avaliar as condições no próximo ciclo elegível.
+Se a avaliação tiver sucesso, o comentário recebe a seção normal, mesmo após o prazo.
+Se a consulta falhar ao atingir ou passar o prazo, o núcleo publica o comentário com a seção abaixo.
+Nesse caso, o núcleo não registra efeito `merge`.
+
+> **Condições do merge pelo núcleo**
+>
+> O núcleo não avaliou as condições: a consulta ao GitHub falhou (&lt;erro&gt;). O merge fica com uma pessoa.
+
+O núcleo aplica ao erro a mesma redação de segredos das falhas do ciclo.
+Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de avaliar novamente.
 
 ## Falhas e limites
 
