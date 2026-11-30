@@ -130,7 +130,7 @@ def test_basedpyright_checks_core_in_standard_mode():
         'typeCheckingMode': 'standard',
         'pythonVersion': '3.12',
         'include': ['superagent'],
-        'strict': ['superagent/common', 'superagent/router_model'],
+        'strict': ['superagent/common', 'superagent/router_model', 'superagent/adapters'],
     }
 
 

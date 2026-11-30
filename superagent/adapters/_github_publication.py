@@ -1,15 +1,19 @@
 import json
 import os
 import re
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import cast
+from sqlite3 import Connection
+from typing import Literal, cast
 from urllib.parse import quote
 
 import httpx
 
-from ..common import SuperagentError
+from ..common import Config, DecodedJSON, JSONList, JSONObject, JSONValue, ReadPR, SuperagentError
 from ._github import (
+    Clock,
+    QueryParams,
     RateLimited,
     check_response,
     conflict_commits,
@@ -21,32 +25,34 @@ from ._github import (
     issue_is_pull_request,
 )
 
+type _Receipt = dict[str, str | int | None]
 
-def _diff_too_large(response):
+
+def _diff_too_large(response: httpx.Response) -> bool:
     if response.status_code == 422:
         return True
     if not response.is_error:
         return False
     try:
-        detail = response.json()
+        detail: JSONValue = response.json()
     except ValueError:
         return False
     if not isinstance(detail, dict):
         return False
-    errors = detail.get("errors")
+    errors: JSONValue = detail.get("errors")
     return isinstance(errors, list) and any(
         isinstance(error, dict) and error.get("field") == "diff" and error.get("code") == "too_large"
         for error in errors
     )
 
 
-def _comparison_path(base, head):
+def _comparison_path(base: str, head: str) -> str:
     return f"/compare/{quote(base, safe='')}...{quote(head, safe='')}"
 
 
-def _refused_by_github(response):
+def _refused_by_github(response: httpx.Response) -> str:
     try:
-        result = response.json()
+        result: JSONValue = response.json()
     except ValueError:
         result = None
     message = result.get("message") if isinstance(result, dict) else None
@@ -56,14 +62,21 @@ def _refused_by_github(response):
 
 
 class PublicationAPI:
-    def __init__(self, db, config, *, transport=None, clock=lambda: datetime.now(UTC)):
+    def __init__(
+        self,
+        db: Connection,
+        config: Config,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        clock: Clock = lambda: datetime.now(UTC),
+    ) -> None:
         self.db = db
         self.config = config
         self.transport = transport
         self.clock = clock
         self.endpoint = f"https://api.github.com/repos/{config.repository}"
 
-    def blocked_until(self):
+    def blocked_until(self) -> datetime | None:
         state = self.db.execute(
             "SELECT next_poll_at FROM source_state WHERE repository = ?", (self.config.repository.casefold(),)
         ).fetchone()
@@ -72,7 +85,7 @@ class PublicationAPI:
         return None
 
     @contextmanager
-    def client(self):
+    def client(self) -> Iterator[httpx.Client]:
         if until := self.blocked_until():
             raise RateLimited(until)
         token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
@@ -94,7 +107,15 @@ class PublicationAPI:
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
-    def request(self, method, suffix, *, body=None, params=None, missing=False):
+    def request(
+        self,
+        method: str,
+        suffix: str,
+        *,
+        body: JSONObject | None = None,
+        params: QueryParams | None = None,
+        missing: bool = False,
+    ) -> tuple[DecodedJSON, dict[str | None, dict[str, str]]]:
         with self.client() as client:
             response = client.request(
                 method, self.endpoint + suffix, json=body, params=params, timeout=30, follow_redirects=False
@@ -102,7 +123,7 @@ class PublicationAPI:
             check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
             return (None if response.status_code == 404 else response.json()), response.links
 
-    def merge_pr(self, number, sha):
+    def merge_pr(self, number: int, sha: str) -> tuple[dict[str, str] | None, str | None]:
         with self.client() as client:
             response = client.put(
                 f"{self.endpoint}/pulls/{number}/merge",
@@ -114,7 +135,7 @@ class PublicationAPI:
             if response.status_code != 200:
                 return None, _refused_by_github(response)
             try:
-                result = response.json()
+                result: JSONValue = response.json()
             except ValueError:
                 result = None
             if not isinstance(result, dict) or result.get("merged") is not True:
@@ -122,20 +143,20 @@ class PublicationAPI:
             return self._merge_commit_receipt(result.get("sha")), None
 
     @staticmethod
-    def _merge_commit_receipt(sha):
+    def _merge_commit_receipt(sha: DecodedJSON) -> dict[str, str]:
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise SuperagentError("GitHub retornou um SHA inválido no recibo do merge.")
         return {"sha": sha}
 
-    def merged_pr_receipt(self, pr, sha):
+    def merged_pr_receipt(self, pr: JSONValue, sha: str) -> dict[str, str] | None:
         if not isinstance(pr, dict) or pr.get("merged") is not True:
             return None
-        head = pr.get("head")
+        head: JSONValue = pr.get("head")
         if not isinstance(head, dict) or head.get("sha") != sha:
             return None
         return self._merge_commit_receipt(pr.get("merge_commit_sha"))
 
-    def update_branch(self, number, sha):
+    def update_branch(self, number: int, sha: str) -> tuple[dict[str, int] | None, str | None]:
         with self.client() as client:
             response = client.put(
                 f"{self.endpoint}/pulls/{number}/update-branch",
@@ -150,13 +171,14 @@ class PublicationAPI:
             check_response(response, self.clock())
             raise SuperagentError("O GitHub não confirmou o pedido de atualização da branch.")
 
-    def updated_branch_receipt(self, pr, sha):
-        head = pr.get("head") if isinstance(pr, dict) else None
+    def updated_branch_receipt(self, pr: JSONValue, sha: str) -> dict[str, str] | None:
+        head: JSONValue = pr.get("head") if isinstance(pr, dict) else None
         current = head.get("sha") if isinstance(head, dict) else None
         if current == sha or not isinstance(current, str) or not re.fullmatch(r"[0-9a-f]{40}", current):
             return None
+        commit: JSONValue
         commit, _ = self.request("GET", f"/commits/{current}", missing=True)
-        parents = commit.get("parents") if isinstance(commit, dict) else None
+        parents: JSONValue = commit.get("parents") if isinstance(commit, dict) else None
         if not isinstance(parents, list) or len(parents) != 2:
             return None
         first, second = (parent.get("sha") if isinstance(parent, dict) else None for parent in parents)
@@ -164,30 +186,31 @@ class PublicationAPI:
             return {"sha": current}
         return None
 
-    def react(self, target):
+    def react(self, target: str) -> str:
         with self.client() as client:
             response = client.post(self.endpoint + target + '/reactions', json={'content': 'eyes'}, timeout=30)
             # O limite de uma reação não adia a ingestão nem a publicação da tarefa.
             if response.status_code not in (200, 201):
                 raise SuperagentError(f'GitHub HTTP {response.status_code} ao enviar reação.')
-            item = response.json()
+            item: JSONValue = response.json()
             if not isinstance(item, dict) or type(item.get('id')) is not int:
                 raise SuperagentError('Recibo da reação inválido.')
             return str(item['id'])
 
-    def default_branch(self):
+    def default_branch(self) -> str:
+        item: JSONValue
         item, _ = self.request("GET", "")
         if not isinstance(item, dict) or not isinstance(item.get("default_branch"), str) or not item["default_branch"]:
             raise SuperagentError("Branch padrão do GitHub inválida.")
         return item["default_branch"]
 
-    def ci_completed_without_failure(self, commit):
+    def ci_completed_without_failure(self, commit: str) -> bool:
         return self.ci_check_blockers(commit) == []
 
-    def ci_check_blockers(self, commit):
+    def ci_check_blockers(self, commit: str) -> JSONList | None:
         """Devolve os checks que impedem a aprovação, ou None se não houver checks."""
         with self.client() as client:
-            checks = fetch_check_runs(client, self.config.repository, commit, self.clock)
+            checks: list[JSONValue] = fetch_check_runs(client, self.config.repository, commit, self.clock)
         if not checks:
             return None
         return [
@@ -200,7 +223,7 @@ class PublicationAPI:
             )
         ]
 
-    def pr_context(self, number, target, cutoff):
+    def pr_context(self, number: int, target: JSONObject, cutoff: datetime) -> tuple[str, JSONObject] | None:
         with self.client() as client:
             response = client.get(f"{self.endpoint}/pulls/{number}", timeout=30, follow_redirects=False)
             check_response(response, self.clock())
@@ -236,7 +259,7 @@ class PublicationAPI:
                                 date,
                                 {
                                     "id": review["id"],
-                                    "author": (review["user"] or {}).get("login"),
+                                    "author": (review["user"] or cast(JSONObject, {})).get("login"),
                                     "state": review["state"].upper(),
                                     "body": review["body"],
                                 },
@@ -255,10 +278,10 @@ class PublicationAPI:
                 context["ci_failure"] = json.loads(failure)
             return start_commit, context
 
-    def local_pr(self, number):
+    def local_pr(self, number: int) -> tuple[ReadPR, None] | tuple[None, str]:
         try:
             data, _ = self.request("GET", f"/pulls/{number}")
-            pr = cast(dict, data)
+            pr: ReadPR = data
             if pr["state"] == "closed":
                 return None, "o PR está fechado"
             if pr["state"] != "open":
@@ -278,7 +301,7 @@ class PublicationAPI:
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
-    def adoption_target(self, number, is_pull_request):
+    def adoption_target(self, number: int, is_pull_request: bool | None) -> tuple[dict[str, str] | None, str | None]:
         try:
             if is_pull_request is None:
                 issue, _ = self.request("GET", f"/issues/{number}")
@@ -287,16 +310,16 @@ class PublicationAPI:
             data, reason = self.local_pr(number)
             if reason:
                 return None, reason
-            pr = cast(dict, data)
+            pr = cast(ReadPR, data)
             if pr["base"]["ref"] != self.default_branch():
                 return None, "a base do PR não é a branch padrão"
             return {"branch": pr["head"]["ref"], "base": pr["base"]["ref"]}, None
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
-    def review_diff(self, pr):
+    def review_diff(self, pr: ReadPR) -> tuple[dict[str, str], str]:
         try:
-            contract = {"title": pr["title"], "body": pr["body"], "author": pr["user"]["login"]}
+            contract: dict[str, str | None] = {"title": pr["title"], "body": pr["body"], "author": pr["user"]["login"]}
             if contract["body"] is None:
                 contract["body"] = ""
             if not all(isinstance(contract[key], str) for key in ("title", "body", "author")):
@@ -304,21 +327,22 @@ class PublicationAPI:
             comparison, _ = self.request(
                 "GET", _comparison_path(pr["base"]["ref"], pr["head"]["sha"]), params={"per_page": 1}
             )
-            ancestor = cast(dict, comparison)["merge_base_commit"]["sha"]
+            ancestor = comparison["merge_base_commit"]["sha"]
             if not re.fullmatch(r"[0-9a-f]{40}", ancestor):
                 raise ValueError
-            return contract, ancestor
+            return cast(dict[str, str], contract), ancestor
         except (KeyError, TypeError, ValueError):
             raise SuperagentError("Resposta inválida do GitHub.") from None
 
-    def commits_behind(self, base, head):
+    def commits_behind(self, base: str, head: str) -> int:
+        comparison: JSONValue
         comparison, _ = self.request("GET", _comparison_path(base, head), params={"per_page": 1})
         behind = comparison.get("behind_by") if isinstance(comparison, dict) else None
         if type(behind) is not int or behind < 0:
             raise SuperagentError("Resposta inválida do GitHub.")
         return behind
 
-    def comparison_patch(self, base, head):
+    def comparison_patch(self, base: str, head: str) -> str | None:
         with self.client() as client:
             response = client.get(
                 self.endpoint + _comparison_path(base, head),
@@ -330,7 +354,8 @@ class PublicationAPI:
             check_response(response, self.clock(), accepted=(200, response.status_code) if too_large else (200,))
             return None if too_large else response.text
 
-    def push_receipt(self, payload):
+    def push_receipt(self, payload: JSONObject) -> dict[str, str] | None:
+        item: JSONValue
         item, _ = self.request("GET", "/branches/" + quote(payload["branch"], safe=""), missing=True)
         if item is None:
             return None
@@ -338,7 +363,8 @@ class PublicationAPI:
             raise SuperagentError("Resposta da branch do GitHub inválida.")
         return {"commit": payload["commit"]} if item["commit"].get("sha") == payload["commit"] else None
 
-    def pr_receipt(self, payload):
+    def pr_receipt(self, payload: JSONObject) -> _Receipt | None:
+        items: JSONValue
         items, _ = self.request(
             "GET",
             "/pulls",
@@ -348,17 +374,17 @@ class PublicationAPI:
             raise SuperagentError("Lista de PRs do GitHub inválida.")
         return self.receipt(items[0], "number") if items else None
 
-    def issue_receipt(self, item):
+    def issue_receipt(self, item: JSONObject) -> _Receipt:
         receipt = self.receipt(item, "number")
         url = item.get("url")
         expected = f"{self.endpoint}/issues/{receipt['number']}"
         if type(receipt["number"]) is not int or not isinstance(url, str) or url.casefold() != expected.casefold():
             raise SuperagentError("Recibo de issue inválido.")
-        user = item.get("user")
+        user: JSONValue = item.get("user")
         author = user.get("login") if isinstance(user, dict) else None
         if isinstance(author, str) and author.casefold() != self.config.agent_login.casefold():
             raise SuperagentError("A issue não pertence à conta configurada do agente.")
-        created_at = item.get("created_at")
+        created_at: DecodedJSON = item.get("created_at")
         try:
             created_at = datetime.fromisoformat(created_at)
             if created_at.tzinfo is None:
@@ -372,8 +398,9 @@ class PublicationAPI:
             "author": self.config.agent_login,
         }
 
-    def find_issue_receipt(self, marker):
+    def find_issue_receipt(self, marker: str) -> _Receipt | None:
         login = self.config.agent_login
+        item: JSONValue
         with self.client() as client:
             for item in fetch_list(
                 client,
@@ -394,7 +421,7 @@ class PublicationAPI:
                     return self.issue_receipt(item)
         return None
 
-    def refusal_comments(self, issue_number, pr_number, closed_at):
+    def refusal_comments(self, issue_number: int, pr_number: int | None, closed_at: str) -> list[str]:
         cutoff = datetime.fromisoformat(closed_at)
         sources = [(f"/issues/{issue_number}/comments", "created_at")]
         if pr_number is not None:
@@ -405,7 +432,8 @@ class PublicationAPI:
                     (f"/pulls/{pr_number}/reviews", "submitted_at"),
                 ]
             )
-        comments = []
+        comments: list[tuple[datetime, str]] = []
+        item: JSONValue
         with self.client() as client:
             for suffix, timestamp in sources:
                 for item in fetch_list(
@@ -435,9 +463,10 @@ class PublicationAPI:
         comments.sort(key=lambda comment: comment[0], reverse=True)
         return [body for _, body in comments[:3]]
 
-    def comment_receipt(self, payload, marker, *, include_created_at=False):
+    def comment_receipt(self, payload: JSONObject, marker: str, *, include_created_at: bool = False) -> _Receipt | None:
         suffix = f"/issues/{payload['number']}/comments"
-        params = {"per_page": 100}
+        params: QueryParams = {"per_page": 100}
+        items: JSONValue
         while True:
             items, links = self.request("GET", suffix, params=params)
             if not isinstance(items, list):
@@ -461,7 +490,7 @@ class PublicationAPI:
             params = parsed.params
 
     @staticmethod
-    def receipt(item, key, *, include_created_at=False):
+    def receipt(item: JSONValue, key: Literal['id', 'number'], *, include_created_at: bool = False) -> _Receipt:
         if (
             not isinstance(item, dict)
             or not isinstance(item.get(key), int)

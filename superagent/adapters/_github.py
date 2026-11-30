@@ -1,18 +1,24 @@
 import json
 import re
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
-from urllib.parse import urlsplit
+from typing import Literal, cast
+from urllib.parse import SplitResult, urlsplit
 
 import httpx
 
-from ..common import SuperagentError
+from ..common import DecodedJSON, JSONList, JSONObject, JSONValue, ReadingRow, ReadPR, SuperagentError
 
 WORKER_EVENT_LIMIT = 10000
 CI_LOG_LIMIT = 3000
 CI_LOG_CUT = "[início do log cortado]\n"
+
+type Clock = Callable[[], datetime]
+type QueryParams = Mapping[str, str | int | bool | float | None] | httpx.QueryParams
+type _Closure = Literal["closed", "merged"] | None
 
 
 @dataclass(frozen=True)
@@ -35,7 +41,7 @@ class Event:
     updated_at: str | None = None
 
 
-def identity(kind: str, item: dict) -> str:
+def identity(kind: str, item: JSONObject) -> str:
     content = [item.get("title", ""), item.get("body") or ""] if kind == "issue" else [item.get("body") or ""]
     if kind == "review":
         content.append(item["state"])
@@ -43,7 +49,8 @@ def identity(kind: str, item: dict) -> str:
     return f"github:{kind}:{item['id']}:{digest}"
 
 
-def normalize(kind: str, item: dict) -> Event:
+def normalize(kind: str, item: JSONObject) -> Event:
+    url: str
     if kind == "review_comment":
         url = item["pull_request_url"].replace("/pulls/", "/issues/")
     else:
@@ -73,7 +80,7 @@ def normalize(kind: str, item: dict) -> Event:
         int(match[2]),
         url,
         "pull_request" in item if kind == "issue" else True if kind in ("review_comment", "review") else None,
-        (item.get("user") or {}).get("login") or "",
+        (item.get("user") or cast(JSONObject, {})).get("login") or "",
         item.get("title", "") if kind == "issue" else "",
         item.get("body") or "",
         created_at.astimezone(UTC).isoformat(),
@@ -86,7 +93,7 @@ def normalize(kind: str, item: dict) -> Event:
     )
 
 
-def normalize_review(review, conversation):
+def normalize_review(review: JSONObject, conversation: str) -> Event | None:
     state = review["state"].upper()
     if state == "PENDING" or not review.get("body"):
         return None
@@ -102,7 +109,7 @@ def normalize_review(review, conversation):
     )
 
 
-def normalize_delivery(event_type, payload):
+def normalize_delivery(event_type: str, payload: JSONObject) -> tuple[Event | None, _Closure]:
     action = (
         payload["action"]
         if event_type in ("issue_comment", "pull_request_review", "pull_request_review_comment", "pull_request")
@@ -130,7 +137,7 @@ def normalize_delivery(event_type, payload):
 
 
 class RateLimited(SuperagentError):
-    def __init__(self, until: datetime):
+    def __init__(self, until: datetime) -> None:
         super().__init__("Limite da API do GitHub; próxima consulta adiada.")
         self.until = until
 
@@ -140,10 +147,10 @@ def github_api_client(token: str, *, transport: httpx.BaseTransport | None) -> h
     return httpx.Client(headers=headers, transport=transport)
 
 
-def check_response(response: httpx.Response, now: datetime, accepted=(200,)):
+def check_response(response: httpx.Response, now: datetime, accepted: tuple[int, ...] = (200,)) -> None:
     headers = response.headers
     if response.status_code == 429 or "retry-after" in headers or headers.get("x-ratelimit-remaining") == "0":
-        deadlines = []
+        deadlines: list[datetime] = []
         if "retry-after" in headers:
             try:
                 deadlines.append(now + timedelta(seconds=float(headers["retry-after"])))
@@ -161,10 +168,18 @@ def check_response(response: httpx.Response, now: datetime, accepted=(200,)):
         raise SuperagentError(f"GitHub HTTP {response.status_code}: consulta não concluída.")
 
 
-def fetch_list(client, endpoint, params, clock, *, key=None, repository_pages=False):
-    items = []
+def fetch_list(
+    client: httpx.Client,
+    endpoint: str,
+    params: QueryParams,
+    clock: Clock,
+    *,
+    key: str | None = None,
+    repository_pages: bool = False,
+) -> JSONList:
+    items: JSONList = []
     expected = httpx.URL(endpoint)
-    url = expected.copy_merge_params(params)
+    url: httpx.URL | str | None = expected.copy_merge_params(params)
     alias = r"/repositories/[0-9]+/" + re.escape(expected.path.split("/", 4)[-1])
     while url:
         # Link é entrada externa e não pode encaminhar a credencial a outro destino.
@@ -175,18 +190,18 @@ def fetch_list(client, endpoint, params, clock, *, key=None, repository_pages=Fa
             raise SuperagentError("GitHub retornou paginação fora do endpoint esperado.")
         response = client.get(parsed, timeout=30, follow_redirects=False)
         check_response(response, clock())
-        page = response.json()
+        page: DecodedJSON = response.json()
         if key:
             page = page[key]
         if not isinstance(page, list):
             raise ValueError("Lista esperada")
-        items.extend(page)
+        items.extend(cast(JSONList, page))
         url = response.links.get("next", {}).get("url")
     return items
 
 
-def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) -> list[Event]:
-    events = []
+def fetch_events(client: httpx.Client, repository: str, since: datetime, clock: Clock) -> list[Event]:
+    events: list[Event] = []
     try:
         for kind, suffix in (("issue", "issues"), ("comment", "issues/comments"), ("review_comment", "pulls/comments")):
             items = fetch_list(
@@ -209,20 +224,20 @@ def fetch_events(client: httpx.Client, repository: str, since: datetime, clock) 
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
 
 
-def issue_is_pull_request(item, repository, number):
+def issue_is_pull_request(item: JSONObject, repository: str, number: int) -> bool | None:
     event = normalize("issue", item)
     if event.repository.casefold() != repository.casefold() or event.number != number:
         raise ValueError("Conversa diferente da solicitada")
     return event.is_pull_request
 
 
-def issue_state(item):
+def issue_state(item: JSONValue) -> Literal['open', 'closed']:
     if not isinstance(item, dict) or item.get("state") not in ("open", "closed"):
         raise SuperagentError("Estado da issue de proposta inválido.")
     return item["state"]
 
 
-def fetch_is_pull_request(client, repository, number, clock):
+def fetch_is_pull_request(client: httpx.Client, repository: str, number: int, clock: Clock) -> bool | None:
     try:
         response = client.get(
             f"https://api.github.com/repos/{repository}/issues/{number}", timeout=30, follow_redirects=False
@@ -235,11 +250,11 @@ def fetch_is_pull_request(client, repository, number, clock):
         raise SuperagentError("Resposta inválida do GitHub; ciclo não gravado.") from None
 
 
-def fetch_job_log_tail(client, repository, check, clock):
+def fetch_job_log_tail(client: httpx.Client, repository: str, check: JSONObject, clock: Clock) -> str | None:
     try:
-        if (check.get("app") or {}).get("slug") != "github-actions":
+        if (check.get("app") or cast(JSONObject, {})).get("slug") != "github-actions":
             return None
-        details = urlsplit(check.get("details_url") or "")
+        details: SplitResult = urlsplit(check.get("details_url") or "")
         job = re.fullmatch(
             rf"/{re.escape(repository)}/(?:actions/runs/[0-9]+/job|runs/[0-9]+/jobs)/([0-9]+)",
             details.path,
@@ -289,7 +304,7 @@ def fetch_job_log_tail(client, repository, check, clock):
         return None
 
 
-def ci_failure_body(checks):
+def ci_failure_body(checks: list[dict[str, str]]) -> str:
     omitted = 0
     while True:
         body = json.dumps(checks + ([{"omitted_checks": omitted}] if omitted else []), ensure_ascii=False)
@@ -316,7 +331,7 @@ def ci_failure_body(checks):
             omitted += 1
 
 
-def fetch_pr(client, repository, number, clock):
+def fetch_pr(client: httpx.Client, repository: str, number: int, clock: Clock) -> ReadPR:
     try:
         response = client.get(
             f"https://api.github.com/repos/{repository}/pulls/{number}", timeout=30, follow_redirects=False
@@ -332,16 +347,20 @@ def fetch_pr(client, repository, number, clock):
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
-def fetch_task_pr(client, repository, task, clock):
+def fetch_task_pr(
+    client: httpx.Client, repository: str, task: ReadingRow, clock: Clock
+) -> tuple[ReadPR, list[tuple[str, str, str]]]:
     pr = fetch_pr(client, repository, task['pr_number'], clock)
     return pr, branch_update_chain(client, repository, pr, task['last_delivered_commit'], clock)
 
 
-def branch_update_chain(client, repository, pr, start, clock):
+def branch_update_chain(
+    client: httpx.Client, repository: str, pr: ReadPR, start: str | None, clock: Clock
+) -> list[tuple[str, str, str]]:
     endpoint = f"https://api.github.com/repos/{repository}"
     try:
-        head = (pr.get("head") or {}).get("sha")
-        base = pr.get("base") or {}
+        head = (pr.get("head") or cast(JSONObject, {})).get("sha")
+        base: JSONObject = pr.get("base") or {}
         if pr["state"] != "open" or not start or not head or head == start or not base.get("ref"):
             return []
         response = client.get(endpoint, timeout=30, follow_redirects=False)
@@ -353,8 +372,10 @@ def branch_update_chain(client, repository, pr, start, clock):
             return []
         if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (head, base["sha"])):
             raise ValueError("Commits do PR inválidos")
-        commit = head
-        chain = []
+        commit: str = head
+        chain: list[tuple[str, str, str]] = []
+        parents: JSONObject | JSONList | str | int | float | bool | None
+        first: DecodedJSON
         for _ in range(10):
             response = client.get(f"{endpoint}/commits/{commit}", timeout=30, follow_redirects=False)
             check_response(response, clock())
@@ -387,12 +408,20 @@ def branch_update_chain(client, repository, pr, start, clock):
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
-def fetch_check_runs(client, repository, commit, clock):
+def fetch_check_runs(client: httpx.Client, repository: str, commit: str, clock: Clock) -> JSONList:
     endpoint = f"https://api.github.com/repos/{repository}"
     return fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs")
 
 
-def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, require_all_completed=True):
+def fetch_failed_checks(
+    client: httpx.Client,
+    repository: str,
+    commit: str,
+    clock: Clock,
+    *,
+    include_ci_logs: bool,
+    require_all_completed: bool = True,
+) -> str | None:
     checks = fetch_check_runs(client, repository, commit, clock)
     failed = [check for check in checks if check["conclusion"] in ("failure", "timed_out")]
     if failed and (not require_all_completed or all(check["status"] == "completed" for check in checks)):
@@ -403,7 +432,7 @@ def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, r
                 "html_url": check["html_url"],
                 **(
                     {"title": check["output"]["title"]}
-                    if isinstance((check.get("output") or {}).get("title"), str)
+                    if isinstance((check.get("output") or cast(JSONObject, {})).get("title"), str)
                     else {}
                 ),
             }
@@ -417,27 +446,31 @@ def fetch_failed_checks(client, repository, commit, clock, *, include_ci_logs, r
     return None
 
 
-def pr_event(kind, repository, number, task_id, key, body, created_at):
+def pr_event(
+    kind: str, repository: str, number: int, task_id: str, key: Sequence[str | None], body: str, created_at: str
+) -> Event:
     event_id = identity(kind, {"id": number, "body": [task_id, *key]})
     conversation = f"https://api.github.com/repos/{repository}/issues/{number}"
     return Event(event_id, kind, number, repository, number, conversation, True, "", "", body, created_at)
 
 
-def conflict_commits(pr):
+def conflict_commits(pr: ReadPR) -> dict[str, str]:
     commits = {"head_sha": pr["head"]["sha"], "base_sha": pr["base"]["sha"]}
     if not all(isinstance(sha, str) and sha for sha in commits.values()):
         raise ValueError("Commits do PR inválidos")
     return commits
 
 
-def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
+def fetch_task_events(
+    client: httpx.Client, repository: str, task: ReadingRow, pr: ReadPR, clock: Clock, *, include_ci_logs: bool
+) -> tuple[_Closure, list[Event], bool]:
     endpoint = f"https://api.github.com/repos/{repository}"
     number = task["pr_number"]
     conversation = f"{endpoint}/issues/{number}"
     try:
         if pr["state"] == "closed":
             return "merged" if pr["merged"] else "closed", [], True
-        events = []
+        events: list[Event] = []
         if pr.get("mergeable") is False:
             commits = conflict_commits(pr)
             events.append(
@@ -469,7 +502,9 @@ def fetch_task_events(client, repository, task, pr, clock, *, include_ci_logs):
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
-def fetch_review_threads(client, repository, number, clock, cutoff):
+def fetch_review_threads(
+    client: httpx.Client, repository: str, number: int, clock: Clock, cutoff: datetime
+) -> Iterator[tuple[datetime, dict[str, str | int | None | list[dict[str, str | None]]]]]:
     fields = "nodes { createdAt author { login } body } pageInfo { hasNextPage endCursor }"
     threads_query = (
         """query($owner:String!, $name:String!, $number:Int!, $after:String) {
@@ -489,7 +524,7 @@ def fetch_review_threads(client, repository, number, clock, cutoff):
         % fields
     )
 
-    def query(document, **variables):
+    def query(document: str, **variables: str | int | None) -> JSONObject:
         response = client.post(
             "https://api.github.com/graphql", json={"query": document, "variables": variables}, timeout=30
         )
@@ -499,7 +534,7 @@ def fetch_review_threads(client, repository, number, clock, cutoff):
             raise SuperagentError("O GitHub não concluiu a leitura das conversas de revisão.")
         return result["data"]
 
-    def next_cursor(page):
+    def next_cursor(page: JSONObject) -> str | None:
         info = page["pageInfo"]
         if info["hasNextPage"]:
             if not info["endCursor"]:
@@ -514,14 +549,20 @@ def fetch_review_threads(client, repository, number, clock, cutoff):
         for thread in threads["nodes"]:
             if thread["isResolved"]:
                 continue
-            comments = []
+            comments: list[tuple[datetime, dict[str, str | None]]] = []
             page = thread["comments"]
             while True:
                 for comment in page["nodes"]:
                     date = datetime.fromisoformat(comment["createdAt"])
                     if date < cutoff:
                         comments.append(
-                            (date, {"author": (comment["author"] or {}).get("login"), "body": comment["body"]})
+                            (
+                                date,
+                                {
+                                    "author": (comment["author"] or cast(JSONObject, {})).get("login"),
+                                    "body": comment["body"],
+                                },
+                            )
                         )
                 if not (after := next_cursor(page)):
                     break
