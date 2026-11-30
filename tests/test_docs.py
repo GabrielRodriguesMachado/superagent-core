@@ -43,7 +43,7 @@ def _table_commands(text):
 
 
 def _missing_commands(paths, text):
-    top_level = set(_table_commands(EXAMPLE_BLOCKS.sub('\n', text)))
+    top_level = set(_table_commands(text))
     examples = [tuple(line.split()) for block in EXAMPLE_BLOCKS.findall(text) for line in block.splitlines()]
     missing = []
     for path in sorted(paths):
