@@ -38,9 +38,13 @@ def drop_worker_columns(db):
 
 
 def drop_investigation_schema(db):
-    for table in ('tasks', 'read_threads'):
+    for table, columns in (
+        ('tasks', UNRECORDED_TOKENS),
+        ('read_threads', UNRECORDED_TOKENS),
+        ('changes', ('discarded_at',)),
+    ):
         for _, name, *_ in db.execute(f'PRAGMA table_info({table})').fetchall():
-            if name in UNRECORDED_TOKENS:
+            if name in columns:
                 db.execute(f'ALTER TABLE {table} DROP COLUMN {name}')
     db.execute('DROP TRIGGER track_inserted_uncertain_effect')
     db.execute('DROP TRIGGER track_uncertain_effect')
