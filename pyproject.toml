@@ -18,7 +18,7 @@ typeCheckingMode = "standard"
 failOnWarnings = true
 pythonVersion = "3.12"
 include = ["superagent"]
-strict = ["superagent/common"]
+strict = ["superagent/common", "superagent/router_model"]
 
 [tool.pytest.ini_options]
 addopts = "-n auto"
