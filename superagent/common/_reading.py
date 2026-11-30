@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from ._config import NotesConfig, PortraitConfig, ReviewConfig
+
 FOLLOW_UP_REVIEW_PREFIX = 'read:review:follow-up:spawn:'
 
 
@@ -18,7 +20,9 @@ class ReadRequest:
 
 class ReadType(ABC):
     @abstractmethod
-    def dispatch_options(self, config):
+    def dispatch_options(
+        self, config
+    ) -> tuple[NotesConfig | PortraitConfig | ReviewConfig | None, tuple[str, bool] | None]:
         """Devolve a seção de configuração e um filtro SQL opcional com seu parâmetro."""
 
     def preflight(self, db, reading, api, clock, section):
@@ -35,7 +39,7 @@ class ReadType(ABC):
         return None
 
     @abstractmethod
-    def collect_result(self, db, reading, final):
+    def collect_result(self, db, reading, final) -> tuple[bool, dict | str | None, str | None]:
         """Devolve (concluir, resultado, erro). Um resultado nulo pode concluir a leitura."""
 
     @abstractmethod

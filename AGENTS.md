@@ -28,7 +28,8 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Linter: `uv run --frozen --all-groups ruff check .`.
 - Formatação: `uv run --frozen --all-groups ruff format --check .`.
 - Ciclos de imports: `uv run --frozen --all-groups lint-imports`.
-- Os quatro checks Python têm de passar antes do commit.
+- Verificação de tipos: `uv run --frozen --all-groups basedpyright`.
+- Os cinco checks Python têm de passar antes do commit.
 - Front (Node 24, na pasta `web/`): `npm ci`, `npm run typecheck`, `npm test` e `npm run build`.
 - Se alterar o front, os checks de tipos, testes e construção também têm de passar antes do commit.
 

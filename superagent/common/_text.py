@@ -2,6 +2,7 @@ import json
 import os
 import re
 from html.parser import HTMLParser
+from typing import cast
 
 from markdown_it import MarkdownIt
 
@@ -70,7 +71,7 @@ def json_result(text, *, only_block=False):
     blocks = [token for token in tokens if token.type == 'fence']
     if len(blocks) != 1 or blocks[0].info.strip() != 'json' or not blocks[0].markup.startswith('```'):
         raise ValueError('O texto deve conter um único bloco JSON.')
-    closing = text.splitlines()[blocks[0].map[1] - 1]
+    closing = text.splitlines()[cast(list[int], blocks[0].map)[1] - 1]
     if not re.fullmatch(rf' {{0,3}}`{{{len(blocks[0].markup)},}}[ \t]*', closing):
         raise ValueError('Bloco JSON sem fechamento.')
     return json.loads(blocks[0].content)

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 
 class SuperagentError(Exception):
-    pass
+    ingest_result: dict
 
 
 INVALID_CONFIG = (

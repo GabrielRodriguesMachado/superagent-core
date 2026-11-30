@@ -43,6 +43,8 @@ jobs:
         run: uv run --frozen --all-groups ruff format --check .
       - name: Check import cycles
         run: uv run --frozen --all-groups lint-imports
+      - name: Check Python types
+        run: uv run --frozen --all-groups basedpyright
   pytest:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:

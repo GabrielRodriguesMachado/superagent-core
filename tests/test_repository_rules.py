@@ -1,5 +1,8 @@
 import ast
 import re
+import tokenize
+import tomllib
+from io import StringIO
 from pathlib import Path
 
 import pytest
@@ -11,6 +14,7 @@ EFFECTS_WRITE = re.compile(
     r'(?:\w+\s*\.\s*)?(?:effects(?![\w$])|"effects")(?!\s*\.)',
     re.IGNORECASE,
 )
+TYPE_SUPPRESSION = re.compile(r'#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|basic))\b')
 
 
 def _effects_writes(path, source):
@@ -56,6 +60,39 @@ def _test_suppressions(source):
 
 def _invalid_module_name(path):
     return len(path.parts) > 2 and path.suffix == '.py' and not path.name.startswith('_')
+
+
+def _type_suppressions(source):
+    for token in tokenize.generate_tokens(StringIO(source).readline):
+        if token.type == tokenize.COMMENT and (match := TYPE_SUPPRESSION.search(token.string)):
+            yield token.start[0], match[0]
+
+
+def test_core_does_not_suppress_type_checks():
+    violations = [
+        f'{file.relative_to(ROOT)}:{line} usa {directive}. Corrija a tipagem sem supressão.'
+        for file in sorted((ROOT / 'superagent').rglob('*.py*'))
+        if file.suffix in ('.py', '.pyi')
+        for line, directive in _type_suppressions(file.read_text(encoding='utf-8'))
+    ]
+    assert not violations, '\n'.join(violations)
+
+
+@pytest.mark.parametrize('directive', ['# type: ignore', '# pyright: ignore', '# pyright: basic'])
+def test_type_suppression_detection_requires_comment(directive):
+    assert list(_type_suppressions(f'pass\nx = 1  {directive}\n')) == [(2, directive)]
+    assert list(_type_suppressions(f'x = {directive!r}\n')) == []
+
+
+def test_basedpyright_checks_core_in_standard_mode():
+    project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    settings = project['tool']['basedpyright']
+    assert sorted(settings.pop('exclude')) == ['superagent/cli.py', 'superagent/intake/_webhook.py']
+    assert settings == {
+        'typeCheckingMode': 'standard',
+        'pythonVersion': '3.12',
+        'include': ['superagent'],
+    }
 
 
 def test_only_delivery_and_migrations_write_effects():

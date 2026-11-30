@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import datetime, timedelta
+from typing import cast
 
 from ..adapters import bb
 from ..common import FOLLOW_UP_REVIEW_PREFIX, BBConfig, SuperagentError, bounded_text, redact
@@ -213,9 +214,10 @@ def _collect_turn(db, reading, config, now, deadline, thread_id, read_type):
     conclude = False
     result = error = None
     reused = thread_id == reading['previous_thread_id']
-    for event, final, effect_ids in bb.turn_events(thread_id):
+    for completed, final, effect_ids in bb.turn_events(thread_id):
         if reused and effect_ids[0] != reading['effect_id']:
             continue
+        event = cast(dict, completed)  # Sem include_active, o BB só devolve eventos de conclusão.
         if event['data'].get('status') != 'completed':
             error = 'O turno da revisão não concluiu com sucesso.'
         elif not isinstance(event.get('createdAt'), (int, float)):

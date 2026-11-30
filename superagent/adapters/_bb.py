@@ -3,6 +3,7 @@ import re
 import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Literal, cast, overload
 
 from ..common import BBConfig, SuperagentError
 
@@ -218,7 +219,7 @@ def thread_token_usage(thread_id: str) -> tuple[int, ...] | None:
             )
         )
         if all(type(value) is int and 0 <= value < 2**63 for value in counters):
-            return counters
+            return cast(tuple[int, ...], counters)
         return None
     return None
 
@@ -319,7 +320,15 @@ def show_thread(thread_id: str):
     return result
 
 
-def thread_environment(thread_id: str, *, require_idle=True):
+@overload
+def thread_environment(thread_id: str, *, require_idle: Literal[False]) -> dict: ...
+
+
+@overload
+def thread_environment(thread_id: str, *, require_idle: bool = True) -> dict | None: ...
+
+
+def thread_environment(thread_id: str, *, require_idle: bool = True) -> dict | None:
     result = show_thread(thread_id)
     if require_idle and result["thread"]["status"] != "idle":
         return None
@@ -341,10 +350,12 @@ def completed_turn_requests(thread_id: str, after: int | None, *, initial_effect
     return completed, request_effect_ids
 
 
-def next_completed_turn(thread_id: str, after: int | None, *, initial_effect_id=None):
+def next_completed_turn(
+    thread_id: str, after: int | None, *, initial_effect_id=None
+) -> tuple[int, str | None, list[str | None]] | tuple[None, None, None]:
     for seq, status, final, request_effect_ids in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
         if status == "completed":
-            return seq, final, request_effect_ids
+            return cast(int, seq), final, request_effect_ids
     return None, None, None
 
 

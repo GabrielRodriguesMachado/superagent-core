@@ -82,11 +82,11 @@ def process_approvals(db, api, failures):
     ).fetchall():
         receipt = json.loads(row['receipt'])
         number = receipt['number']
-        state = None
+        issue_state_result = None
         if row['outcome'] in ('pending', 'failed') and row['author'].casefold() in authors:
             try:
                 issue, _ = api.request('GET', f'/issues/{number}')
-                state = issue_state(issue)
+                issue_state_result = (issue, issue_state(issue))
             except SuperagentError as error:
                 failures.append({'issue_number': number, 'error': str(error)})
                 continue
@@ -101,8 +101,9 @@ def process_approvals(db, api, failures):
             outcome = db.execute(
                 'SELECT outcome FROM portrait_proposals WHERE portrait_id = ? AND position = ?', item
             ).fetchone()[0]
-            if not handled or outcome not in ('pending', 'failed') or state is None:
+            if not handled or outcome not in ('pending', 'failed') or issue_state_result is None:
                 continue
+            issue, state = issue_state_result
             if state == 'closed':
                 try:
                     closed_at = datetime.fromisoformat(issue.get('closed_at'))

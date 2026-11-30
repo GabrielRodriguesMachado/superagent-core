@@ -2,6 +2,7 @@ import re
 from codecs import escape_decode
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
+from typing import cast
 
 from ..common import SuperagentError
 
@@ -32,7 +33,8 @@ def _matches(path, pattern):
 def _git_path(value):
     value = value.removesuffix('\t')
     if value.startswith('"') and value.endswith('"'):
-        return escape_decode(value[1:-1].encode())[0].decode(errors='replace')
+        decoded = cast(bytes, escape_decode(value[1:-1].encode())[0])
+        return decoded.decode(errors='replace')
     return value
 
 
@@ -120,7 +122,7 @@ def guardrails_report(diff, patterns):
                 incomplete = True
                 if path := new or old:
                     incomplete_files.add(path)
-    report = {'touched': sorted(touched)[:ENTRY_LIMIT], 'new_suppressions': suppressions}
+    report: dict[str, list | int | bool] = {'touched': sorted(touched)[:ENTRY_LIMIT], 'new_suppressions': suppressions}
     if len(touched) > ENTRY_LIMIT:
         report['omitted_touched'] = len(touched) - ENTRY_LIMIT
     if omitted:

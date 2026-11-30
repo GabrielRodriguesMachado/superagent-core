@@ -3,6 +3,7 @@ import os
 import re
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import cast
 from urllib.parse import quote
 
 import httpx
@@ -221,7 +222,8 @@ class PublicationAPI:
 
     def local_pr(self, number):
         try:
-            pr, _ = self.request("GET", f"/pulls/{number}")
+            data, _ = self.request("GET", f"/pulls/{number}")
+            pr = cast(dict, data)
             if pr["state"] == "closed":
                 return None, "o PR está fechado"
             if pr["state"] != "open":
@@ -247,9 +249,10 @@ class PublicationAPI:
                 issue, _ = self.request("GET", f"/issues/{number}")
                 if not issue_is_pull_request(issue, self.config.repository, number):
                     return None, None
-            pr, reason = self.local_pr(number)
+            data, reason = self.local_pr(number)
             if reason:
                 return None, reason
+            pr = cast(dict, data)
             if pr["base"]["ref"] != self.default_branch():
                 return None, "a base do PR não é a branch padrão"
             return {"branch": pr["head"]["ref"], "base": pr["base"]["ref"]}, None
@@ -266,7 +269,7 @@ class PublicationAPI:
             comparison, _ = self.request(
                 "GET", _comparison_path(pr["base"]["ref"], pr["head"]["sha"]), params={"per_page": 1}
             )
-            ancestor = comparison["merge_base_commit"]["sha"]
+            ancestor = cast(dict, comparison)["merge_base_commit"]["sha"]
             if not re.fullmatch(r"[0-9a-f]{40}", ancestor):
                 raise ValueError
             return contract, ancestor

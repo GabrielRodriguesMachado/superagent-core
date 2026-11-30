@@ -1,6 +1,7 @@
 import json
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
+from typing import cast
 from uuid import uuid4
 
 from ..adapters import RateLimited, bb, issue_state
@@ -213,33 +214,37 @@ def _create_task_delivery(db, api, task, router):
     )
     first_revision_delivery = not router and task["approval"] == "before_code" and not task["revision_delivered"]
     message_plans = task["approval"] == "before_code" and task["interaction_id"] is None
-    final_text = None
+    turn = None
     if message_plans:
-        selected = _message_delivery_turn(db, task, router, initial_effect_id)
-        if selected is None:
+        turn = _message_delivery_turn(db, task, router, initial_effect_id)
+        if turn is None:
             return
-        turn_seq, final_text, request_effect_ids = selected
     elif router:
-        turn_seq, final_text, request_effect_ids = bb.next_completed_turn(
+        selected = bb.next_completed_turn(
             task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
         )
-        if turn_seq is None:
+        if selected[0] is None:
             return
+        turn = selected
     elif not first_revision_delivery:
         turn_seq, request_effect_ids = bb.completed_turn_requests(
             task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
         )
         if turn_seq is None:
             return
+        turn = turn_seq, None, request_effect_ids
     env = bb.thread_environment(task["thread_id"])
     if env is None or bb.pending_interactions(task["thread_id"]):
         return
-    if first_revision_delivery and not message_plans:
+    if turn is None:
+        # A primeira entrega do plano em interação consulta o turno depois do ambiente.
         turn_seq, request_effect_ids = bb.completed_turn_requests(
             task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
         )
         if turn_seq is None:
             return
+        turn = turn_seq, None, request_effect_ids
+    turn_seq, final_text, request_effect_ids = turn
     commit = bb.head_commit(env["id"])
     count = bb.commit_count(env["id"], task["pr_start_commit"])
     no_change = count == 0 and task["last_delivered_commit"] is None
@@ -295,7 +300,7 @@ def _message_delivery_turn(db, task, router, initial_effect_id):
                 return None
             continue
         if selected is None or not router:
-            selected = seq, text, request_effect_ids
+            selected = cast(int, seq), text, request_effect_ids
             request_effect_ids.extend(effect_ids)
     return selected
 

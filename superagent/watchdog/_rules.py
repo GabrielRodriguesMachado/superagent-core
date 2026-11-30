@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from ..delivery import enqueue
 
@@ -408,7 +409,8 @@ def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
                                             WHERE task_id = ? AND closed_at IS NULL AND effect_id IS NULL""",
                 (task["id"],),
             ).fetchall():
-                minutes = pr_stale_minutes if occurrence["reason"] == "stale_pr" else stale_minutes
+                # observe_reminders encerra a ocorrência de PR se o prazo estiver desativado.
+                minutes = cast(int, pr_stale_minutes) if occurrence["reason"] == "stale_pr" else stale_minutes
                 if now - datetime.fromisoformat(occurrence["first_seen_at"]) < timedelta(minutes=minutes):
                     continue
                 key = f"watchdog:{occurrence['id']}"
