@@ -1,9 +1,11 @@
 import json
+from sqlite3 import Connection, Row
 
 from ..adapters import WORKER_CUT, WORKER_EVENT_LIMIT
+from ..common import Config, JSONObject
 
 
-def _cut_worker_event(event):
+def _cut_worker_event(event: JSONObject) -> None:
     while (excess := len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT) > 0:
         field = max(("title", "body"), key=lambda key: len(event[key]))
         text = event[field].removesuffix(WORKER_CUT)
@@ -12,14 +14,22 @@ def _cut_worker_event(event):
         event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
 
 
-def worker_request(db, task_id, config, *, through_latest=False, issue_cuts=None):
-    origin = db.execute(
+def worker_request(
+    db: Connection,
+    task_id: str,
+    config: Config,
+    *,
+    through_latest: bool = False,
+    issue_cuts: dict[int, int] | None = None,
+) -> list[JSONObject]:
+    origin: Row = db.execute(
         """SELECT triggers.*, triggers.rowid AS position FROM tasks
                            JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?""",
         (task_id,),
     ).fetchone()
     allowed = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
-    events = []
+    events: list[JSONObject] = []
+    row: Row
     for row in db.execute(
         """SELECT * FROM triggers WHERE conversation_url = ?
                              AND (? OR created_at < ? OR (created_at = ? AND rowid <= ?))

@@ -1,18 +1,21 @@
 import json
 import re
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 
-from ..common import visible_text
+from ..common import JSONObject, visible_text
 
 MAX_QUERY_TERMS = 32
 
 
-def related_query(title, body):
+def related_query(title: str, body: str) -> str:
     return title + '\n' + visible_text(body)
 
 
-def task_items(db, repositories, task_id=None):
+def task_items(
+    db: sqlite3.Connection, repositories: list[str] | tuple[str, ...], task_id: str | None = None
+) -> list[JSONObject]:
     return [
         {key: row[key] for key in row.keys() if key != 'position'}
         for row in db.execute(
@@ -53,8 +56,8 @@ def task_items(db, repositories, task_id=None):
     ]
 
 
-def task_summary(db, task_id):
-    row = db.execute(
+def task_summary(db: sqlite3.Connection, task_id: str) -> str | None:
+    row: sqlite3.Row | None = db.execute(
         """SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
         LEFT JOIN effects AS pr ON pr.id = effects.depends_on
             AND pr.kind = 'pr' AND pr.task_id = worker_summaries.task_id
@@ -65,8 +68,9 @@ def task_summary(db, task_id):
     return row['summary'] if row is not None else None
 
 
-def task_documents(db, repository):
-    documents = []
+def task_documents(db: sqlite3.Connection, repository: str) -> list[JSONObject]:
+    documents: list[JSONObject] = []
+    row: sqlite3.Row
     for row in db.execute(
         """SELECT tasks.id AS task_id, 'task:' || tasks.id AS id,
         COALESCE(conversations.number, tasks.pr_number) AS number, tasks.pr_number,
@@ -88,7 +92,7 @@ def task_documents(db, repository):
     return documents
 
 
-def search_tasks(documents, text, limit):
+def search_tasks(documents: Sequence[JSONObject], text: str, limit: int) -> list[JSONObject]:
     terms = list(dict.fromkeys(re.findall(r'[^\W_]{3,}', text.lower())))[:MAX_QUERY_TERMS]
     if not terms:
         return []
