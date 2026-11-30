@@ -1,6 +1,9 @@
 import re
+import tokenize
 from codecs import escape_decode
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
+from io import StringIO
 from pathlib import PurePosixPath
 from typing import cast
 
@@ -67,6 +70,42 @@ def _missing_text(metadata):
     return False
 
 
+def _marks_in_python_strings(line: str, first: re.Match[str], matches: Iterator[re.Match[str]]) -> bool:
+    mark: re.Match[str] | None = first
+    openers = []
+    closers = {')': '(', ']': '['}
+    try:
+        for token in tokenize.generate_tokens(StringIO(line + '\n').readline):
+            if token.type == tokenize.ERRORTOKEN:
+                return False
+            if token.type == tokenize.OP:
+                if token.string in ('(', '['):
+                    openers.append(token.string)
+                if token.string in closers and (not openers or openers.pop() != closers[token.string]):
+                    return False
+            elif tokenize.tok_name[token.type] in ('STRING', 'FSTRING_MIDDLE', 'TSTRING_MIDDLE'):
+                while mark is not None and token.start <= (1, mark.start()) <= (1, mark.end()) <= token.end:
+                    mark = next(matches, None)
+    except (SyntaxError, tokenize.TokenError):
+        return False
+    return mark is None
+
+
+def _has_suppression(line: str, pattern: re.Pattern[str], previous_line: str | None) -> bool:
+    if pattern is not PYTHON_SUPPRESSION:
+        return pattern.search(line) is not None
+    matches = pattern.finditer(line)
+    first = next(matches, None)
+    if first is None:
+        return False
+    if previous_line is None or previous_line.removesuffix('\r').endswith('\\'):
+        return True
+    # Uma chave em texto isolado pode abrir ou fechar um campo de f-string no arquivo.
+    if any(delimiter in line for delimiter in ('"""', "'''", '{', '}')):
+        return True
+    return not _marks_in_python_strings(line, first, matches)
+
+
 def _hunk_suppressions(hunk, pattern):
     header, _, body = hunk.partition('\n')
     match = HUNK_HEADER.match(header)
@@ -77,12 +116,16 @@ def _hunk_suppressions(hunk, pattern):
     new_left = int(added_or_context or '1')
     number = int(new_start)
     found = []
+    previous_line = None
     for line in body.split('\n'):
-        if line.startswith('+') and pattern is not None and pattern.search(line, 1):
-            found.append((number, line.removesuffix('\r')[1:201]))
+        if line.startswith('+') and pattern is not None:
+            text = line[1:].removesuffix('\r')
+            if _has_suppression(text, pattern, previous_line):
+                found.append((number, text[:200]))
         if line.startswith(('-', ' ')):
             old_left -= 1
         if line.startswith(('+', ' ')):
+            previous_line = line
             new_left -= 1
             number += 1
     return found, old_left == new_left == 0
