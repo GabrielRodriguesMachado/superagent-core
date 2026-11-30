@@ -7,7 +7,6 @@ from typing import Literal, TypedDict, cast
 from ..common import (
     AgentResult,
     Config,
-    DecodedJSON,
     InvalidSummaryOutput,
     JSONValue,
     RouterConfig,
@@ -111,7 +110,7 @@ def route_summaries(
                         )
                     )
                     input_tokens, output_tokens = response.input_tokens, response.output_tokens
-                    value: DecodedJSON = response.value
+                    value = response.value
                     if not isinstance(value, dict) or set(cast(Iterable[Hashable], value)) != {'summary'}:
                         raise InvalidSummaryOutput('Objeto de resumo inválido; esperado somente o campo summary.')
                     if not isinstance(value['summary'], str) or not value['summary'].strip():
