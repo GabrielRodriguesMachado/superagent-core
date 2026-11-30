@@ -15,6 +15,7 @@ router = ["deepagents==0.7.35", "langchain-anthropic==1.7.10"]
 
 [tool.basedpyright]
 typeCheckingMode = "standard"
+failOnWarnings = true
 pythonVersion = "3.12"
 include = ["superagent"]
 exclude = ["superagent/cli.py", "superagent/intake/_webhook.py"]

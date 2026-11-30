@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Row
-from typing import cast
+from typing import Protocol, cast
 
 import httpx
 
@@ -26,6 +26,10 @@ from ..readings import read_threads
 from ..watchdog import watchdog
 from . import _reactions as reactions
 from ._fast_path import decide, has_mention
+
+
+class _ErrorWithIngestResult(Protocol):
+    ingest_result: dict
 
 
 @dataclass
@@ -631,7 +635,8 @@ def ingest(
         )
     except SuperagentError as error:
         if delivery_result is not None:
-            error.ingest_result = delivery_result
+            ingest_error = cast(_ErrorWithIngestResult, error)
+            ingest_error.ingest_result = delivery_result
         raise
     finally:
         db.close()
