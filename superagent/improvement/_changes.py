@@ -2,7 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 
-from ..common import connect
+from ..common import SuperagentError, connect
 
 
 def record_merge(db, task_id):
@@ -109,9 +109,35 @@ def record(row):
     }
 
 
+def _discarded_record(row, discarded_at):
+    return record(row) | {'state': 'discarded', 'discarded_at': discarded_at, 'verdict': None}
+
+
+def discard(database, ids, now):
+    discarded_at = now.isoformat()
+    discarded = []
+    with closing(connect(database)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        for change_id in dict.fromkeys(ids):
+            row = db.execute('SELECT * FROM changes WHERE id = ?', (str(change_id),)).fetchone()
+            if row is None:
+                raise SuperagentError(f'Mudança {change_id} não encontrada.')
+            if row['checked_portrait_id'] is not None:
+                raise SuperagentError(f'Mudança {change_id} já foi conferida.')
+            if row['discarded_at'] is not None:
+                raise SuperagentError(f'Mudança {change_id} já foi descartada.')
+            discarded.append(_discarded_record(row, discarded_at))
+        db.executemany(
+            'UPDATE changes SET discarded_at = ? WHERE id = ?',
+            ((discarded_at, change['id']) for change in discarded),
+        )
+    return discarded
+
+
 def pending(db, repository):
     for row in db.execute(
-        'SELECT * FROM changes WHERE repository = ? AND checked_portrait_id IS NULL ORDER BY id',
+        '''SELECT * FROM changes WHERE repository = ?
+           AND checked_portrait_id IS NULL AND discarded_at IS NULL ORDER BY id''',
         (repository,),
     ):
         yield record(row)
@@ -119,7 +145,8 @@ def pending(db, repository):
 
 def mark_checked(db, portrait_id, verdicts):
     db.executemany(
-        'UPDATE changes SET checked_portrait_id = ? WHERE id = ? AND checked_portrait_id IS NULL',
+        '''UPDATE changes SET checked_portrait_id = ?
+           WHERE id = ? AND checked_portrait_id IS NULL AND discarded_at IS NULL''',
         ((portrait_id, verdict['change_id']) for verdict in verdicts),
     )
 
@@ -128,13 +155,18 @@ def read(database, repositories):
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         return [
-            record(row)
+            _discarded_record(row, row['discarded_at'])
+            if row['discarded_at'] is not None
+            else record(row)
             | {
                 'state': 'checked' if row['checked_portrait_id'] is not None else 'testing',
                 'verdict': json.loads(row['verdict']) if row['verdict'] is not None else None,
             }
             for row in db.execute(
-                """SELECT changes.*, verdict.value AS verdict FROM changes
+                """SELECT changes.id, changes.repository, changes.type, changes.title, changes.description,
+                          changes.target, changes.applied_at, changes.measure, changes.task_id, changes.config_values,
+                          changes.checked_portrait_id, changes.discarded_at, verdict.value AS verdict
+                   FROM changes
                    LEFT JOIN read_threads ON read_threads.effect_id = changes.checked_portrait_id
                    LEFT JOIN json_each(read_threads.result, '$.verdicts') AS verdict
                        ON json_extract(verdict.value, '$.change_id') = changes.id

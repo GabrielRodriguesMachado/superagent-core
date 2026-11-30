@@ -157,6 +157,7 @@ def test_v60_preserves_existing_data(database):
     with closing(connect(database)) as db, db:
         enqueue(db, None, 'issue', 'prior-notice', {'repository': 'owner/project', 'title': 'Aviso', 'body': 'Texto'})
         db.execute('DROP TABLE bb_health')
+        db.execute('ALTER TABLE changes DROP COLUMN discarded_at')
         db.execute('PRAGMA user_version = 59')
     before = {table: rows(database, table) for table in ('source_state', 'effects')}
 

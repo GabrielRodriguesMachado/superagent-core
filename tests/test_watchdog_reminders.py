@@ -1160,6 +1160,7 @@ def test_long_turn_does_not_open_when_disabled_or_blocked(router_worker, databas
 
 def test_v59_preserves_watchdog_occurrences_and_index(worker, database):
     with closing(store.connect(database)) as db:
+        db.execute('ALTER TABLE changes DROP COLUMN discarded_at')
         db.executescript(schema.MIGRATION_V58)
         with db:
             effect_id = enqueue(db, worker['id'], 'comment', 'watchdog:7', {'number': 7, 'body': 'Aviso'})
@@ -1264,6 +1265,7 @@ def test_v58_migration_preserves_occurrences_and_index(worker, database):
         db.executescript('DROP TABLE watchdog_occurrences;')
         db.executescript(schema.MIGRATION_V11)
         db.executescript(schema.MIGRATION_V29)
+        db.execute('ALTER TABLE changes DROP COLUMN discarded_at')
         db.execute('PRAGMA user_version = 57')
         effect_id = enqueue(db, worker['id'], 'comment', 'watchdog:7', {'number': 7, 'body': 'Aviso'})
         db.executemany(

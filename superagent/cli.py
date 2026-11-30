@@ -396,8 +396,8 @@ def _add_service_commands(commands, config_option, database_option):
     portrait_selection = portraits_parser.add_mutually_exclusive_group()
     portrait_selection.add_argument("--repository", help="Repositório configurado; por padrão, todos")
     portrait_selection.add_argument("--id", help="Identificador do retrato ou da investigação")
-    changes_parser = commands.add_parser("changes", help="Lista ou registra mudanças em teste em JSON")
-    changes_parser.add_argument("changes_action", nargs="?", choices=("add",))
+    changes_parser = commands.add_parser("changes", help="Lista, registra ou descarta mudanças em teste em JSON")
+    changes_parser.add_argument("changes_action", nargs="?", choices=("add", "discard"))
     changes_parser.add_argument("--config", **config_option)
     changes_parser.add_argument("--database", **database_option)
     changes_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
@@ -405,6 +405,7 @@ def _add_service_commands(commands, config_option, database_option):
     changes_parser.add_argument("--before")
     changes_parser.add_argument("--after")
     changes_parser.add_argument("--at", type=iso_datetime)
+    changes_parser.add_argument("--id", type=int, action="append", help="ID de mudança para changes discard")
     return ingest_parser, route_parser, usage_parser, portraits_parser, changes_parser
 
 
@@ -529,6 +530,8 @@ def _portraits_or_changes(args):
     if args.command == "portraits" and args.id is not None:
         return portrait.read(args.database, portrait_id=args.id)
     config = Config.load(args.config)
+    if args.command == "changes" and args.changes_action == "discard":
+        return changes.discard(args.database, args.id, datetime.now(UTC))
     repositories = (
         config.repository_names
         if args.repository is None
@@ -634,18 +637,29 @@ def _build_parser():
     return parser, portraits_parser, changes_parser
 
 
+def _validate_changes_args(parser, args):
+    add_options = (args.key, args.before, args.after, args.at)
+    if args.changes_action == "add":
+        if any(value is None for value in add_options):
+            parser.error("changes add exige --key, --before, --after e --at.")
+    elif any(value is not None for value in add_options):
+        parser.error("Use --key, --before, --after e --at com changes add.")
+    if args.changes_action == "discard":
+        if args.id is None:
+            parser.error("changes discard exige pelo menos um --id.")
+        if args.repository is not None:
+            parser.error("changes discard não aceita --repository.")
+    elif args.id is not None:
+        parser.error("Use --id com changes discard.")
+
+
 def main(argv=None) -> int:
     parser, portraits_parser, changes_parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "portraits" and args.id is None and args.config is None:
         portraits_parser.error("Informe --config para listar os retratos e as investigações.")
     if args.command == "changes":
-        add_options = (args.key, args.before, args.after, args.at)
-        if args.changes_action == "add":
-            if any(value is None for value in add_options):
-                changes_parser.error("changes add exige --key, --before, --after e --at.")
-        elif any(value is not None for value in add_options):
-            changes_parser.error("Use --key, --before, --after e --at com changes add.")
+        _validate_changes_args(changes_parser, args)
     if args.command == "version":
         print(json.dumps({"commit": os.environ.get("SUPERAGENT_COMMIT") or None}, ensure_ascii=False))
         return 0
