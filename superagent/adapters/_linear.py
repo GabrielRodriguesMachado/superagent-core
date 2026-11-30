@@ -101,12 +101,6 @@ def cards(
 ) -> list[_CardSummary]: ...
 
 
-@overload
-def cards(
-    db: Connection, *, message_id: str | None = None, trigger_id: str | None = None, summary: bool
-) -> list[_Card] | list[_CardSummary]: ...
-
-
 def cards(
     db: Connection, *, message_id: str | None = None, trigger_id: str | None = None, summary: bool = False
 ) -> Sequence[_Card | _CardSummary]:
