@@ -1,8 +1,11 @@
 import math
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import date, time
 from pathlib import Path
+from typing import Any, Self, cast
 from urllib.parse import urlsplit
 
 
@@ -34,15 +37,21 @@ WATCHDOG_CLOSE_KEYS = {
 }
 
 
-def _valid_close_settings(settings):
+type TomlTable = dict[str, Any]
+type _TomlMapping = Mapping[str, Any]
+type _TomlNonTable = date | time | str | int | float | bool | list[Any]
+type TomlValue = _TomlNonTable | TomlTable
+
+
+def _valid_close_settings(settings: _TomlMapping) -> bool:
     notice = settings.get("close_notice_minutes", DEFAULT_CLOSE_NOTICE_MINUTES)
     return all(type(value) is int and value > 0 for value in settings.values()) and all(
         notice < settings[key] for key in settings.keys() - {"close_notice_minutes"}
     )
 
 
-def _valid_repository_options(settings):
-    values = settings.get("guardrails", [])
+def _valid_repository_options(settings: _TomlMapping) -> bool:
+    values: TomlValue = settings.get("guardrails", [])
     return (
         isinstance(values, list)
         and all(isinstance(value, str) and value.strip() for value in values)
@@ -50,7 +59,7 @@ def _valid_repository_options(settings):
     )
 
 
-def read_toml(path: Path):
+def read_toml(path: Path) -> TomlTable:
     try:
         with path.open("rb") as file:
             return tomllib.load(file)
@@ -156,14 +165,14 @@ class Config:
     merge_policy: dict[str, str] = field(default_factory=dict)
 
     @property
-    def repository_projects(self):
+    def repository_projects(self: Self) -> tuple[tuple[str, str], ...]:
         return self.repositories or ((self.repository, self.bb.project),)
 
     @property
-    def repository_names(self):
+    def repository_names(self: Self) -> tuple[str, ...]:
         return tuple(name.casefold() for name, _ in self.repository_projects)
 
-    def for_repository(self, repository=None):
+    def for_repository(self: Self, repository: str | None = None) -> Self:
         if repository is None:
             if len(self.repository_projects) != 1:
                 raise SuperagentError("Informe --repository quando houver mais de um repositório configurado.")
@@ -174,33 +183,33 @@ class Config:
         raise SuperagentError("Repositório não configurado.")
 
     @classmethod
-    def load(cls, path: Path) -> "Config":
+    def load(cls: type[Self], path: Path) -> "Config":
         return replace(cls.from_toml(read_toml(path)), path=path)
 
     @classmethod
-    def from_toml(cls, data) -> "Config":
+    def from_toml(cls: type[Self], data: _TomlMapping) -> "Config":
         try:
             repository = data["repository"]
             login = data["agent_login"]
-            authors = data["allowed_authors"]
+            authors: TomlValue = data["allowed_authors"]
             policy = data["github"]["policy"]
             ci_fix_attempts = data["github"]["ci_fix_attempts"]
-            bb = data["bb"]
+            bb: TomlValue = data["bb"]
             approval = data["approval"]
-            machines = data["machines"]
+            machines: dict[str, TomlValue] | _TomlNonTable = data["machines"]
             watchdog = data["watchdog"]
             stale_minutes = watchdog["stale_minutes"]
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             turn_minutes = watchdog.get("turn_minutes")
             machine_offline_minutes = watchdog.get("machine_offline_minutes")
             bb_offline_minutes = watchdog.get("bb_offline_minutes")
-            close_settings = {key: watchdog[key] for key in WATCHDOG_CLOSE_KEYS if key in watchdog}
-            router = data.get("router")
-            review = data.get("review")
-            notes = data.get("notes")
-            portrait = data.get("portrait")
+            close_settings: TomlTable = {key: watchdog[key] for key in WATCHDOG_CLOSE_KEYS if key in watchdog}
+            router: TomlValue | None = data.get("router")
+            review: TomlValue | None = data.get("review")
+            notes: TomlValue | None = data.get("notes")
+            portrait: TomlValue | None = data.get("portrait")
             portrait_limits = {"every_closed_tasks", "max_interval_days"} | PORTRAIT_SIGNAL_LIMITS
-            repositories = data.get("repositories", {})
+            repositories: dict[str, TomlValue] | _TomlNonTable = data.get("repositories", {})
             page_public_url = data.get("page_public_url")
             if policy == "router":
                 if (
@@ -343,6 +352,14 @@ class Config:
                 )
             )
             if valid:
+                authors = cast(list[str], authors)
+                bb = cast(TomlTable, bb)
+                machine_tables = cast(dict[str, TomlTable], machines)
+                repository_tables = cast(dict[str, TomlTable], repositories)
+                router = cast(TomlTable | None, router)
+                review = cast(TomlTable | None, review)
+                notes = cast(TomlTable | None, notes)
+                portrait = cast(TomlTable | None, portrait)
                 return cls(
                     repository,
                     login,
@@ -350,17 +367,17 @@ class Config:
                     policy,
                     BBConfig(**bb),
                     approval,
-                    {name: machine["permission_mode"] for name, machine in machines.items()},
+                    {name: machine["permission_mode"] for name, machine in machine_tables.items()},
                     ci_fix_attempts,
                     stale_minutes,
                     RouterConfig(**router) if router is not None else None,
-                    frozenset(name for name, machine in machines.items() if machine.get("network", False)),
+                    frozenset(name for name, machine in machine_tables.items() if machine.get("network", False)),
                     pr_stale_minutes,
                     ReviewConfig(**review) if review is not None else None,
                     NotesConfig(**notes) if notes is not None else None,
                     (
                         (repository, bb["project"]),
-                        *((name, settings["project"]) for name, settings in repositories.items()),
+                        *((name, settings["project"]) for name, settings in repository_tables.items()),
                     )
                     if repositories
                     else (),
@@ -371,12 +388,12 @@ class Config:
                     bb_offline_minutes=bb_offline_minutes,
                     guardrails={
                         name.casefold(): tuple(settings["guardrails"])
-                        for name, settings in ((repository, data), *repositories.items())
+                        for name, settings in ((repository, data), *repository_tables.items())
                         if "guardrails" in settings
                     },
                     merge_policy={
                         name.casefold(): settings["merge_policy"]
-                        for name, settings in ((repository, data), *repositories.items())
+                        for name, settings in ((repository, data), *repository_tables.items())
                         if "merge_policy" in settings
                     },
                     **close_settings,

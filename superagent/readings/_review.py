@@ -2,10 +2,11 @@ import json
 import os
 import re
 from datetime import UTC, datetime
+from typing import TypedDict, cast
 from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT, bb
-from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadRequest, ReadType, SuperagentError, json_result
+from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadPR, ReadRequest, ReadType, SuperagentError, json_result
 from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
@@ -269,6 +270,12 @@ def review_environment(thread_id, settings, previous_model):
     return None
 
 
+class _ReviewResult(TypedDict):
+    verdict: str
+    findings: list[dict[str, str | int]]
+    suggestions: list[str]
+
+
 class ReviewReading(ReadType):
     def dispatch_options(self, config):
         return config.review, None
@@ -296,6 +303,7 @@ class ReviewReading(ReadType):
         base_branch = head
         contract = None
         if reading['task_id'] is None:
+            pr = cast(ReadPR, pr)
             contract, base = api.review_diff(pr)
             head = pr['head']['sha']
             reading = dict(reading, commit_sha=head)
@@ -351,7 +359,7 @@ class ReviewReading(ReadType):
         if reading['task_id'] is not None and not error and config.review and config.review.deliver_findings:
             findings = [
                 f
-                for f in result['findings']
+                for f in cast(_ReviewResult, result)['findings']
                 if f['class'] in ('bug', 'missing_test', 'unnecessary_code', 'weakened_guardrail')
             ]
             heading = 'Revisão automática. Nenhum achado exige resposta do worker.'

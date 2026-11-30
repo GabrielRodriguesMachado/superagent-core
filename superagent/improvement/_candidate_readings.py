@@ -1,7 +1,6 @@
-from sqlite3 import Row
 from typing import ClassVar
 
-from ..common import ReadRequest, ReadType, SuperagentError, json_result
+from ..common import ReadingRow, ReadRequest, ReadType, SuperagentError, json_result
 from ._changes import mark_checked
 from ._investigation import prompt as investigation_prompt
 from ._portrait import prompt as portrait_prompt
@@ -10,7 +9,7 @@ from ._portrait_validation import validate
 
 
 class _CandidateReading(ReadType):
-    prompt: ClassVar["staticmethod[[Row], str]"]
+    prompt: ClassVar["staticmethod[[ReadingRow], str]"]
     invalid_result: ClassVar[str]
 
     def dispatch_options(self, config):

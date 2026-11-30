@@ -2,6 +2,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from typing import Any, Protocol, Self
 
 from ._config import SuperagentError
 from ._schema import (
@@ -314,7 +315,56 @@ def connect(path: Path) -> sqlite3.Connection:  # noqa: C901, PLR0915 - migraç�
         raise
 
 
-def save_event(db, event, decision, reason, task_id=None):
+class _Event(Protocol):
+    @property
+    def kind(self: Self) -> str: ...
+
+    @property
+    def channel(self: Self) -> str: ...
+
+    @property
+    def author(self: Self) -> str: ...
+
+    @property
+    def conversation_url(self: Self) -> str: ...
+
+    @property
+    def repository(self: Self) -> str: ...
+
+    @property
+    def number(self: Self) -> int | None: ...
+
+    @property
+    def is_pull_request(self: Self) -> bool | None: ...
+
+    @property
+    def identity(self: Self) -> str: ...
+
+    @property
+    def external_id(self: Self) -> int: ...
+
+    @property
+    def title(self: Self) -> str: ...
+
+    @property
+    def body(self: Self) -> str: ...
+
+    @property
+    def created_at(self: Self) -> str: ...
+
+    @property
+    def path(self: Self) -> str | None: ...
+
+    @property
+    def line(self: Self) -> int | None: ...
+
+
+type _RowData = dict[str, Any]
+
+
+def save_event(
+    db: sqlite3.Connection, event: _Event, decision: str, reason: str | None, task_id: str | None = None
+) -> int:
     if event.kind != 'page_message' and (event.kind == 'page_request') != (event.channel == 'page'):
         raise ValueError('Evento incompatível com o canal da conversa.')
     if event.kind in ('page_request', 'page_message') and not re.fullmatch(r'[A-Za-z0-9-]+', event.author):
@@ -353,12 +403,12 @@ def save_event(db, event, decision, reason, task_id=None):
     ).rowcount
 
 
-def list_deliveries(path: Path, state: str | None = None) -> list[dict]:
+def list_deliveries(path: Path, state: str | None = None) -> list[_RowData]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
         query = "SELECT delivery_id, event_type, received_at, state, error FROM webhook_deliveries"
-        params = ()
+        params: tuple[str, ...] = ()
         if state:
             query += " WHERE state = ?"
             params = (state,)
@@ -367,12 +417,12 @@ def list_deliveries(path: Path, state: str | None = None) -> list[dict]:
         db.close()
 
 
-def list_triggers(path: Path, decision: str | None = None) -> list[dict]:
+def list_triggers(path: Path, decision: str | None = None) -> list[_RowData]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
         query = "SELECT * FROM triggers"
-        params = ()
+        params: tuple[str, ...] = ()
         if decision:
             query += " WHERE decision = ?"
             params = (decision,)
@@ -381,11 +431,11 @@ def list_triggers(path: Path, decision: str | None = None) -> list[dict]:
         db.close()
 
 
-def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
+def list_tasks(path: Path, *, include_issue: bool = False) -> list[_RowData]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
-        tasks = [
+        tasks: list[_RowData] = [
             dict(row)
             for row in db.execute("""
             SELECT tasks.*, effects.id AS effect_id, effects.state AS effect_state,
@@ -427,7 +477,7 @@ def list_tasks(path: Path, *, include_issue: bool = False) -> list[dict]:
         db.close()
 
 
-def list_plans(path: Path) -> list[dict]:
+def list_plans(path: Path) -> list[_RowData]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row
@@ -443,7 +493,7 @@ def list_plans(path: Path) -> list[dict]:
         db.close()
 
 
-def list_effects(path: Path, task_id: str) -> list[dict]:
+def list_effects(path: Path, task_id: str) -> list[_RowData]:
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         db.row_factory = sqlite3.Row

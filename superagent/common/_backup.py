@@ -1,9 +1,11 @@
 import re
 import sqlite3
 import tempfile
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from ._config import SuperagentError
 from ._schema import SCHEMA_VERSION
@@ -11,14 +13,28 @@ from ._schema import SCHEMA_VERSION
 BACKUP_NAME = re.compile(r"state-(\d{8}T\d{6}Z)-v\d+\.sqlite3")
 
 
-def backup(database, directory, interval, keep, *, before_migration=False, clock=lambda: datetime.now(UTC)):
+class _BackupResult(TypedDict):
+    file: str
+    size: int
+    schema_version: int
+
+
+def backup(
+    database: Path,
+    directory: Path,
+    interval: int,
+    keep: int,
+    *,
+    before_migration: bool = False,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> _BackupResult | None:
     temporary = None
     try:
         if not database.exists():
             return None
         now = clock().astimezone(UTC)
         directory.mkdir(parents=True, exist_ok=True)
-        copies = []
+        copies: list[tuple[datetime, Path]] = []
         for path in directory.iterdir():
             match = BACKUP_NAME.fullmatch(path.name)
             if match and path.is_file():
@@ -32,7 +48,7 @@ def backup(database, directory, interval, keep, *, before_migration=False, clock
         if recent and not before_migration:
             return None
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as source:
-            version = source.execute("PRAGMA user_version").fetchone()[0]
+            version: int = source.execute("PRAGMA user_version").fetchone()[0]
             if recent and version >= SCHEMA_VERSION:
                 return None
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".backup-", suffix=".tmp", delete=False) as file:

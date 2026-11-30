@@ -1,7 +1,10 @@
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Self, cast
 
-from ._config import SuperagentError
+from ._config import Config, RouterConfig, SuperagentError
 
 
 @dataclass(frozen=True)
@@ -12,7 +15,9 @@ class AgentResult:
 
 
 class InvalidAgentOutput(ValueError):
-    def __init__(self, message, *, input_tokens=None, output_tokens=None):
+    def __init__(
+        self: Self, message: str, *, input_tokens: int | None = None, output_tokens: int | None = None
+    ) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
@@ -30,12 +35,12 @@ class InvalidSummaryOutput(InvalidAgentOutput):
     pass
 
 
-def agent_result(value):
+def agent_result(value: object) -> AgentResult:
     """Preserva funções injetadas que retornam somente o valor, sem uso."""
     return value if isinstance(value, AgentResult) else AgentResult(value)
 
 
-def daily_calls(db, repository, day):
+def daily_calls(db: sqlite3.Connection, repository: str, day: str) -> int:
     return db.execute(
         """SELECT
         (SELECT COUNT(*) FROM router_decisions JOIN conversations ON conversation_url = url
@@ -53,12 +58,12 @@ def daily_calls(db, repository, day):
     ).fetchone()[0]
 
 
-def model_usage(messages):
+def model_usage(messages: Iterable[object]) -> dict[str, int | None]:
     input_tokens = output_tokens = None
     for message in messages:
         if getattr(message, 'type', None) != 'ai':
             continue
-        usage = getattr(message, 'usage_metadata', None)
+        usage: dict[str, Any] | None = getattr(message, 'usage_metadata', None)
         if not isinstance(usage, dict):
             continue
         if any(type(usage.get(key)) is not int or usage[key] < 0 for key in ('input_tokens', 'output_tokens')):
@@ -68,20 +73,23 @@ def model_usage(messages):
     return {'input_tokens': input_tokens, 'output_tokens': output_tokens}
 
 
-def estimated_cost(router, input_tokens, output_tokens):
+def estimated_cost(router: RouterConfig, input_tokens: int, output_tokens: int) -> float:
     return round(
         (input_tokens * router.input_price_per_mtok + output_tokens * router.output_price_per_mtok) / 1_000_000,
         6,
     )
 
 
-def usage(config, database):
+type _UsageRow = dict[str, Any]
+
+
+def usage(config: Config, database: Path) -> list[_UsageRow]:
     if config.policy != 'router':
         raise SuperagentError('usage exige a política router.')
     db = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)
     try:
         db.row_factory = sqlite3.Row
-        records = [
+        records: list[_UsageRow] = [
             dict(row)
             for row in db.execute(
                 '''
@@ -124,5 +132,7 @@ def usage(config, database):
         }
     )
     for row in records:
-        row['estimated_cost_usd'] = estimated_cost(config.router, row['input_tokens'], row['output_tokens'])
+        row['estimated_cost_usd'] = estimated_cost(
+            cast(RouterConfig, config.router), row['input_tokens'], row['output_tokens']
+        )
     return records

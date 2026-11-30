@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+from typing import cast
 
 from ..common import ReadRequest, ReadType, SuperagentError
 from . import _notes as notes
@@ -31,13 +32,14 @@ class NotesReading(ReadType):
             "UPDATE memory_requests SET state = 'running' WHERE effect_id = ?",
             (reading['effect_id'],),
         )
+        write_token = cast(str, prepared.write_token)
         db.execute(
             'UPDATE read_threads SET write_token_hash = ? WHERE effect_id = ?',
-            (hashlib.sha256(prepared.write_token.encode()).hexdigest(), reading['effect_id']),
+            (hashlib.sha256(write_token.encode()).hexdigest(), reading['effect_id']),
         )
 
     def redact_send_error(self, failure, prepared):
-        failure.args = (str(failure).replace(prepared.write_token, '[credencial omitida]'),)
+        failure.args = (str(failure).replace(cast(str, prepared.write_token), '[credencial omitida]'),)
 
     def collect_result(self, db, reading, final):
         result = (

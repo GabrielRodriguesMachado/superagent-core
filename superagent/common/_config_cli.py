@@ -2,14 +2,26 @@ import json
 import os
 import re
 import shutil
+from argparse import ArgumentParser, Namespace
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Protocol, Self, TypedDict
 
 import tomli_w
 
-from ._config import INVALID_CONFIG, PORTRAIT_SIGNAL_LIMITS, WATCHDOG_CLOSE_KEYS, Config, SuperagentError, read_toml
+from ._config import (
+    INVALID_CONFIG,
+    PORTRAIT_SIGNAL_LIMITS,
+    WATCHDOG_CLOSE_KEYS,
+    Config,
+    SuperagentError,
+    TomlTable,
+    TomlValue,
+    read_toml,
+)
 
 BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
 
@@ -73,7 +85,22 @@ OPTIONAL = {
 }
 
 
-def add_commands(commands, config_option):
+class _ConfigCommands(Protocol):
+    def add_parser(self: Self, name: str, *, help: str) -> ArgumentParser: ...
+
+
+class _ConfigOption(TypedDict):
+    type: type[Path]
+    default: str | None
+    required: bool
+
+
+type _Scalar = str | bool | int | float
+type _Edit = tuple[TomlValue | None, TomlValue | None]
+type _Edits = dict[str | None, _Edit]
+
+
+def add_commands(commands: _ConfigCommands, config_option: _ConfigOption) -> None:
     config = commands.add_parser("config", help="Consulta e altera a configuração TOML")
     actions = config.add_subparsers(dest="action", required=True)
     for action in ("show", "check", "set", "unset", "authors", "repositories", "guardrails", "merge-policy"):
@@ -99,14 +126,14 @@ def add_commands(commands, config_option):
                 parser.add_argument("key")
 
 
-def scalar_value(key, text, kind):
+def scalar_value(key: str, text: str, kind: type[_Scalar]) -> _Scalar:
     try:
         return {"true": True, "false": False}[text.lower()] if kind is bool else kind(text)
     except (ValueError, KeyError):
         raise SuperagentError(f"Valor inválido para {key}.") from None
 
 
-def edit_scalar(data, key, text=None):
+def edit_scalar(data: TomlTable, key: str, text: str | None = None) -> _Edit:
     if key in ("agent_login", "repository"):
         raise SuperagentError(f"{key} não pode ser alterada pelo CLI.")
     machine = re.fullmatch(r"machines\.(.+)\.(network|permission_mode)", key, re.DOTALL)
@@ -132,11 +159,11 @@ def edit_scalar(data, key, text=None):
     return before, value
 
 
-def edit_list(data, args):
+def edit_list(data: TomlTable, args: Namespace) -> _Edit:
     name = args.name.casefold()
     adding = args.operation == "add"
     if args.action == "authors":
-        before = data["allowed_authors"]
+        before: TomlValue | None = data["allowed_authors"]
         if not isinstance(before, list):
             raise SuperagentError(INVALID_CONFIG)
         if adding:
@@ -149,7 +176,7 @@ def edit_list(data, args):
         if adding:
             return data["bb"]["project"], data["bb"]["project"]
         raise SuperagentError("O repositório principal não pode ser removido.")
-    repositories = data.setdefault("repositories", {})
+    repositories: dict[str, TomlTable] = data.setdefault("repositories", {})
     existing = next((item for item in repositories if item.casefold() == name), args.name)
     before = repositories.get(existing)
     if adding:
@@ -160,11 +187,12 @@ def edit_list(data, args):
     return before, after
 
 
-def edit_repository_option(data, args):
+def edit_repository_option(data: TomlTable, args: Namespace) -> _Edit:
     name = args.name.casefold()
-    settings = data
+    settings: TomlTable | None = data
     if name != data["repository"].casefold():
-        settings = next((entry for key, entry in data.get("repositories", {}).items() if key.casefold() == name), None)
+        repositories: dict[str, TomlTable] = data.get("repositories", {})
+        settings = next((entry for key, entry in repositories.items() if key.casefold() == name), None)
         if settings is None:
             raise SuperagentError("Repositório não configurado.")
     key = args.action.replace("-", "_")
@@ -176,9 +204,9 @@ def edit_repository_option(data, args):
     return before, settings.get(key)
 
 
-def _prune_backups(path):
+def _prune_backups(path: Path) -> None:
     prefix = f"{path.name}."
-    copies = []
+    copies: list[str] = []
     with os.scandir(path.parent) as entries:
         for entry in entries:
             name = entry.name
@@ -196,7 +224,7 @@ def _prune_backups(path):
             path.with_name(name).unlink()
 
 
-def write_changes(path, edit):
+def write_changes(path: Path, edit: Callable[[TomlTable], _Edits]) -> tuple[_Edits, bool]:
     path = path.resolve()
     with ExitStack() as stack:
         data = read_toml(path)
@@ -221,11 +249,11 @@ def write_changes(path, edit):
     return edits, True
 
 
-def set_values(path, pairs):
+def set_values(path: Path, pairs: Iterable[tuple[str, str]]) -> tuple[_Edits, bool]:
     return write_changes(path, lambda data: {key: edit_scalar(data, key, value) for key, value in pairs})
 
 
-def execute(args):
+def execute(args: Namespace) -> None:
     path = args.config
     if args.action == "check":
         Config.load(path)
@@ -238,7 +266,7 @@ def execute(args):
     if args.action == "set":
         if not args.pairs or len(args.pairs) % 2:
             raise SuperagentError("Informe um ou mais pares CHAVE VALOR.")
-        keys = args.pairs[::2]
+        keys: list[str] = args.pairs[::2]
         if len(set(keys)) != len(keys):
             raise SuperagentError("A mesma chave foi informada mais de uma vez.")
         edits, changed = set_values(path, zip(keys, args.pairs[1::2], strict=True))
