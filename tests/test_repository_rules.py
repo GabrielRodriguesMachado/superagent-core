@@ -133,8 +133,6 @@ def test_ruff_restricts_http_and_subprocess_imports_to_adapters():
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     lint = project['tool']['ruff']['lint']
     assert 'TID251' in lint['select']
-    assert 'TID251' not in lint.get('ignore', [])
-    assert 'TID251' not in lint.get('extend-ignore', [])
     assert lint['flake8-tidy-imports']['banned-api'] == {
         'httpx': {'msg': 'Use ou crie uma função em superagent/adapters.'},
         'subprocess': {'msg': 'Use ou crie uma função em superagent/adapters.'},
@@ -145,9 +143,12 @@ def test_ruff_restricts_http_and_subprocess_imports_to_adapters():
         'superagent/intake/_ingest.py': ['TID251'],
         'superagent/page/_auth.py': ['TID251'],
     }
-    assert not any(
-        rule == 'ALL' or 'TID251'.startswith(rule) for rules in lint['per-file-ignores'].values() for rule in rules
+    ignored_rule_lists = (
+        lint.get('ignore', []),
+        lint.get('extend-ignore', []),
+        *lint['per-file-ignores'].values(),
     )
+    assert not any(rule == 'ALL' or 'TID251'.startswith(rule) for rules in ignored_rule_lists for rule in rules)
 
 
 def test_tests_do_not_import_fixtures_from_other_modules():
