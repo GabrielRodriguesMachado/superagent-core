@@ -58,6 +58,7 @@ COPY tests ./tests
 COPY deploy ./deploy
 COPY evals ./evals
 COPY docs/configuracao.md docs/comandos.md ./docs/
+COPY docs/areas/publicacao-e-entrega.md ./docs/areas/
 COPY config.example.toml README.md ./
 COPY Dockerfile .bb-env-teardown.sh ./
 CMD ["uv", "run", "--frozen", "--all-groups", "python", "-m", "pytest", "-q"]
