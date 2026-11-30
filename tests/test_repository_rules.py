@@ -312,7 +312,6 @@ def test_python_files_stay_within_comment_limits(comment_limits):
         file.relative_to(ROOT).as_posix(): _comment_lines(file.read_bytes())
         for directory in ('superagent', 'tests', 'evals')
         for file in (ROOT / directory).rglob('*.py')
-        if file.is_file()
     }
     violations = list(_comment_limit_violations(comments, comment_limits))
     assert not violations, '\n'.join(violations)

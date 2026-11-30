@@ -54,6 +54,10 @@ A regra isenta temporariamente `superagent/intake/_ingest.py` e `superagent/page
 O pytest verifica a lista de isenções e aponta imports de fixtures entre módulos de teste.
 Se mais de um módulo usar uma fixture, defina a fixture em `tests/conftest.py`.
 
+O pytest conta tokens de comentário nos arquivos `.py` de `superagent/`, `tests/` e `evals/`.
+A contagem exclui `# noqa` com códigos, `#!` no início da primeira linha, strings e docstrings.
+Os tetos por arquivo ficam em `tests/comment_limits.json` e só podem diminuir, assim como o limite da soma.
+
 Cada teste deve ser independente, com pasta, banco, porta e variáveis de ambiente próprios, sem depender da ordem de execução.
 Um teste que falha só de vez em quando é um defeito e deve ser corrigido assim que aparecer.
 Não é aceito repetir a execução até passar, marcar o teste para ser ignorado nem aumentar o tempo de espera sem identificar a causa.
