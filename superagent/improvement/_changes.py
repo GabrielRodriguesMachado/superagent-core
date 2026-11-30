@@ -119,7 +119,7 @@ def discard(database, ids, now):
     with closing(connect(database)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         for change_id in dict.fromkeys(ids):
-            row = db.execute('SELECT * FROM changes WHERE id = ?', (str(change_id),)).fetchone()
+            row = db.execute('SELECT * FROM changes WHERE id = ?', (change_id,)).fetchone()
             if row is None:
                 raise SuperagentError(f'Mudança {change_id} não encontrada.')
             if row['checked_portrait_id'] is not None:
