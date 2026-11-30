@@ -668,6 +668,37 @@ def test_dispatch_isolates_repository_effects(repository_issues, multi_config, d
     assert next(row for row in saved if row['id'] == inflight)['state'] == 'uncertain'
 
 
+def test_dispatch_rejects_failed_readings_only_in_selected_repository(multi_config, database):
+    first = multi_config.for_repository('owner/project')
+    second = multi_config.for_repository('acme/other')
+    first_error = 'O retrato excede o limite do pedido à thread de leitura.'
+    second_error = 'Falha na preparação do outro retrato.'
+    at = CYCLE.isoformat()
+    with closing(connect(database)) as db, db:
+        for config, error in ((first, first_error), (second, second_error)):
+            repository = config.repository
+            effect_writes.create_read_spawn(
+                db, repository, config.bb.machine, at, at, '{}', f'read:portrait:{repository}'
+            )
+            db.execute(
+                """INSERT INTO read_threads (effect_id, type, state, repository, request_data, error)
+                   VALUES (?, 'portrait', 'failed', ?, '{}', ?)""",
+                (repository, repository, error),
+            )
+
+    dispatch(first, database, clock=lambda: CYCLE)
+    assert {row['id']: (row['state'], row['error']) for row in rows(database, 'effects')} == {
+        first.repository: ('rejected', first_error),
+        second.repository: ('pending', None),
+    }
+
+    dispatch(second, database, clock=lambda: CYCLE)
+    assert {row['id']: (row['state'], row['error']) for row in rows(database, 'effects')} == {
+        first.repository: ('rejected', first_error),
+        second.repository: ('rejected', second_error),
+    }
+
+
 @pytest.mark.parametrize(
     ('initial', 'http_status'), [('uncertain', 404), ('uncertain', 500), ('uncertain', 429), ('inflight', 404)]
 )

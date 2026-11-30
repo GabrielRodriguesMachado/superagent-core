@@ -342,6 +342,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
   e que o PR segue para revisão humana.
 - **Referência base inválida.** Um `base.ref` ausente, vazio ou com caracteres fora de letras ASCII, dígitos,
   `.`, `_`, `-` e `/` encerra a revisão com falha.
+- **Falha de preparação.** Quando uma falha na preparação encerra a revisão, o núcleo rejeita o efeito `read_spawn` no início do despacho seguinte, com o mesmo erro.
 - **Falha de consulta não encerra a revisão.** Indisponibilidade, erro HTTP ou limite de taxa em uma consulta
   ao BB ou ao GitHub preservam o estado, e o ciclo seguinte consulta de novo.
   A recusa do diff por tamanho segue a regra de [guardrails](#guardrails-por-repositório).
