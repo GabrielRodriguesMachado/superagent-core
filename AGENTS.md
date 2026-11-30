@@ -14,6 +14,7 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Não renomeie nem mude o formato de um dado já gravado (coluna, chave de JSON, payload de efeito) sem a issue pedir.
 - Para cada campo lido de uma resposta externa (GitHub, BB, Linear), trate o valor ausente e o valor nulo. Um dado opcional nunca impede o fluxo principal; na dúvida, siga a política de falhas que já existe.
 - Quando a issue descreve uma regra geral, implemente a regra geral. Se precisar restringir a um caso, pare e pergunte na issue.
+- Não escreva comentários com `#` em código ou testes. Use um nome claro, um tipo, um teste ou um check. A exceção é `# noqa: CÓDIGO - motivo`.
 
 ## Limites por função
 
