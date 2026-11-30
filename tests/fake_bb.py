@@ -167,6 +167,12 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         elif command == ["git", "fetch", "origin"]:
             behavior = state.get("fetch", {})
             output = ""
+        elif command[:4] == ["git", "--no-replace-objects", "merge-tree", "--write-tree"]:
+            behavior = state.get("merge_tree", {})
+            output = state["automatic_trees"][command[4]]
+        elif command[:3] == ["git", "--no-replace-objects", "rev-parse"]:
+            behavior = {}
+            output = state["commit_trees"][command[3].removesuffix("^{tree}")]
         elif command[:3] == ["git", "checkout", "--detach"]:
             behavior = state.get("checkout", {})
             output = ""

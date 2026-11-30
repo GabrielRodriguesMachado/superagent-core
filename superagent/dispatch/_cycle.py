@@ -16,7 +16,7 @@ from ..readings import merge_policy, read_threads
 from ..watchdog import bb_offline, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
 from ._issue_truncation import enqueue_issue_truncation
-from ._merge import claim_review_comment, send_merge
+from ._merge import claim_review_comment, merge_ready, send_merge
 from ._prompt import task_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
@@ -196,7 +196,7 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
 
 def _dispatch_publication(cycle: _DispatchCycle, effect):
     if effect["kind"] == "merge":
-        if _publication_ready(cycle, effect) and _claim_effect(cycle, effect):
+        if _publication_ready(cycle, effect) and merge_ready(cycle.api, effect) and _claim_effect(cycle, effect):
             send_merge(cycle.db, cycle.api, effect)
         return
     comment_suffix = ''

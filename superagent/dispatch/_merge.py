@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from ..common import SuperagentError, redact
 from ..delivery import effects, publication
@@ -63,7 +63,7 @@ def _attempt_merge(db, api, task_id, payload):
     review = db.execute(
         """SELECT result FROM read_threads WHERE effect_id = ? AND task_id = ? AND type = 'review'
            AND state = 'completed' AND commit_sha = ? AND pr_number = ? AND result IS NOT NULL""",
-        (review_id, task_id, sha, number),
+        (review_id, task_id, payload.get("reviewed_sha", sha), number),
     ).fetchone()
     if review is None:
         return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, "revisão válida indisponível")
@@ -75,6 +75,22 @@ def _attempt_merge(db, api, task_id, payload):
             return None, reason
         return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, reason)
     return api.merge_pr(number, sha)
+
+
+def merge_ready(api, effect):
+    payload = json.loads(effect["payload"])
+    if "reviewed_sha" not in payload or api.config.merge_policy.get(api.config.repository.casefold()) != "merge":
+        return True
+    deadline = datetime.fromisoformat(effect["created_at"]) + timedelta(minutes=api.config.stale_minutes)
+    if api.clock() >= deadline:
+        return True
+    try:
+        blockers = api.ci_check_blockers(payload["sha"])
+    except SuperagentError:
+        return False
+    return blockers is not None and all(
+        isinstance(check, dict) and check.get("status") == "completed" for check in blockers
+    )
 
 
 def send_merge(db, api, effect):
