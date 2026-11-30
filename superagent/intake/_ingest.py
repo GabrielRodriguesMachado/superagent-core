@@ -3,6 +3,8 @@ import os
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from sqlite3 import Row
+from typing import Protocol, cast
 
 import httpx
 
@@ -24,6 +26,10 @@ from ..readings import read_threads
 from ..watchdog import watchdog
 from . import _reactions as reactions
 from ._fast_path import decide, has_mention
+
+
+class _ErrorWithIngestResult(Protocol):
+    ingest_result: dict
 
 
 @dataclass
@@ -273,8 +279,8 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
         db.execute("SAVEPOINT delivery")
         count = 0
         error = None
+        stage = "json.loads"
         try:
-            stage = "json.loads"
             payload = json.loads(delivery["payload"])
             stage = "normalize_delivery"
             event, closure = normalize_delivery(delivery["event_type"], payload)
@@ -600,6 +606,7 @@ def ingest(
         started_at, state = _start_source_cycle(db, repository, clock, reconciliation)
         if state is None and reconciliation is None:
             return {"status": "initialized", "baseline": started_at.isoformat(), "inserted": 0}
+        state = cast(Row, state)  # Com reconciliação, _start_source_cycle cria a linha se faltar.
         delivery_result = _process_pending_deliveries(db, config, repository, state, started_at, reconciliation)
         if state["next_poll_at"] and started_at < datetime.fromisoformat(state["next_poll_at"]):
             return {"status": "rate_limited", "next_poll_at": state["next_poll_at"], **(delivery_result or {})}
@@ -628,7 +635,8 @@ def ingest(
         )
     except SuperagentError as error:
         if delivery_result is not None:
-            error.ingest_result = delivery_result
+            ingest_error = cast(_ErrorWithIngestResult, error)
+            ingest_error.ingest_result = delivery_result
         raise
     finally:
         db.close()

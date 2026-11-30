@@ -230,14 +230,11 @@ def ready_effect(db, config, now, effect):
             # A dependência aguarda a reconciliação se o comentário puder ter sido publicado.
             return effect if not stale_pr or all(state == 'accepted' for state in finals) else None
         deadline = _deadline(config, row)
-        if deadline is None:
-            reason = 'o prazo foi removido'
-    if reason is not None:
-        effects.reject_pending(db, effect['id'], f'Encerramento cancelado: {reason}.', now.isoformat())
-        return None
-    if close and stale_pr:
-        return None
-    return _prepare_comment(config, now, effect, row, deadline)
+        if deadline is not None:
+            return None if close and stale_pr else _prepare_comment(config, now, effect, row, deadline)
+        reason = 'o prazo foi removido'
+    effects.reject_pending(db, effect['id'], f'Encerramento cancelado: {reason}.', now.isoformat())
+    return None
 
 
 def _prepare_comment(config, now, effect, row, deadline):

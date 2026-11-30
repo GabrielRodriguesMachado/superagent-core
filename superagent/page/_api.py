@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
@@ -187,7 +188,8 @@ def search(db, repositories, query):
         if any(text in part[key].casefold() for key in ('slug', 'title', 'description', 'state'))
     ]
     for item in record_items(db, repositories):
-        record = issue_record(db, item['repository'], item['issue'])
+        # Cada item vem de uma ficha persistida com a mesma chave.
+        record = cast(dict, issue_record(db, item['repository'], item['issue']))
         if any(
             text in value.casefold()
             for value in (record['title'], record['request'], record['cause'], record['change'], *record['files'])

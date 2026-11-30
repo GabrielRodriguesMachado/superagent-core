@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
+from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -15,7 +16,8 @@ from ..common import connect
 def cookie(name, value, path, max_age):
     result = SimpleCookie()
     result[name] = value
-    result[name].update({'httponly': True, 'secure': True, 'samesite': 'Lax', 'path': path, 'max-age': max_age})
+    attributes: dict[str, Any] = {'httponly': True, 'secure': True, 'samesite': 'Lax', 'path': path, 'max-age': max_age}
+    result[name].update(attributes)
     return 'Set-Cookie', result[name].OutputString()
 
 

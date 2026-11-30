@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
+from typing import cast
 from uuid import uuid4
 
 from ..adapters import PublicationAPI, RateLimited, bb, linear, pr_event
@@ -129,10 +130,11 @@ def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=No
                 (config.bb.provider, config.bb.model, config.bb.reasoning_level, effect["task_id"]),
             )
         if claimed and pr_snapshot is not None:
-            adopted_pr["start_commit"], pr_context = pr_snapshot
-            adopted_pr["context"] = pr_context
-            adopted_pr.pop("pr_conflict", None)
-            effects.set_payload(db, effect["id"], json.dumps(adopted_pr))
+            snapshot_payload = cast(dict, adopted_pr)
+            snapshot_payload["start_commit"], pr_context = pr_snapshot
+            snapshot_payload["context"] = pr_context
+            snapshot_payload.pop("pr_conflict", None)
+            effects.set_payload(db, effect["id"], json.dumps(snapshot_payload))
             if conflict := pr_context.get("pr_conflict"):
                 record_initial_conflict(db, effect, conflict)
     return claimed
@@ -175,7 +177,7 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
             effect["machine"],
             ("Página" if effect["channel"] == "page" else f"GitHub #{effect['number']}") + f" · {effect['id']}",
             message,
-            base_branch="origin/" + adopted_pr["branch"] if adopted_pr else cycle.base_branch,
+            base_branch="origin/" + adopted_pr["branch"] if adopted_pr else cast(str, cycle.base_branch),
             permission_mode=permission_mode,
             plan=effect["approval"] == "before_code",
         )

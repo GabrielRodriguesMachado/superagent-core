@@ -132,6 +132,7 @@ def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
     if guardrails is not None:
         rules = rules.replace('Formato da resposta:', f'{GUARDRAILS_RULE}\n\nFormato da resposta:')
         data['guardrails'] = guardrails
+    issue = None
     if pr is None:
         task_id = reading['task_id']
         events = worker_request(db, task_id, config, through_latest=True)

@@ -1,3 +1,6 @@
+from sqlite3 import Row
+from typing import ClassVar
+
 from ..common import ReadRequest, ReadType, SuperagentError, json_result
 from ._changes import mark_checked
 from ._investigation import prompt as investigation_prompt
@@ -7,6 +10,9 @@ from ._portrait_validation import validate
 
 
 class _CandidateReading(ReadType):
+    prompt: ClassVar["staticmethod[[Row], str]"]
+    invalid_result: ClassVar[str]
+
     def dispatch_options(self, config):
         return config.portrait, (
             "AND (read_threads.type NOT IN ('portrait', 'investigation') OR ?)",

@@ -1,4 +1,5 @@
 import json
+from typing import Protocol, cast
 
 from deepagents import (
     FilesystemMiddleware,
@@ -136,6 +137,11 @@ def create_router(model_name, context, *, model=None):
     )
 
 
+class _UsageError(Protocol):
+    input_tokens: int | None
+    output_tokens: int | None
+
+
 class RouterUsage(BaseCallbackHandler):
     def __init__(self):
         self.input_tokens = self.output_tokens = None
@@ -146,7 +152,7 @@ class RouterUsage(BaseCallbackHandler):
         )
         if usage['input_tokens'] is not None:
             self.input_tokens = (self.input_tokens or 0) + usage['input_tokens']
-            self.output_tokens = (self.output_tokens or 0) + usage['output_tokens']
+            self.output_tokens = (self.output_tokens or 0) + cast(int, usage['output_tokens'])
 
     def on_llm_error(self, error, **kwargs):
         if kwargs.get('response') is not None:
@@ -178,8 +184,9 @@ def decide(model_name, context):
         raise InvalidRouterOutput(f"Saída estruturada recusada pelo SDK: {str(error)[:300]}") from None
     except Exception as error:
         if failed_usage.input_tokens is not None:
-            error.input_tokens = failed_usage.input_tokens
-            error.output_tokens = failed_usage.output_tokens
+            usage_error = cast(_UsageError, error)
+            usage_error.input_tokens = failed_usage.input_tokens
+            usage_error.output_tokens = failed_usage.output_tokens
         raise
     usage = model_usage(result.get("messages", []))
     if result.get("structured_response") is None:
@@ -293,8 +300,9 @@ def decide_message(model_name, context):
         ) from None
     except Exception as error:
         if failed_usage.input_tokens is not None:
-            error.input_tokens = failed_usage.input_tokens
-            error.output_tokens = failed_usage.output_tokens
+            usage_error = cast(_UsageError, error)
+            usage_error.input_tokens = failed_usage.input_tokens
+            usage_error.output_tokens = failed_usage.output_tokens
         raise
     usage = model_usage(result.get('messages', []))
     if result.get('structured_response') is None:

@@ -133,13 +133,14 @@ def capture_message_plans(db, task):
     ).fetchone()
     created = 0
     while True:
-        turn_seq, final, request_effect_ids = bb.next_completed_turn(
+        turn = bb.next_completed_turn(
             task["thread_id"],
             after,
             initial_effect_id=spawn["id"] if after is None else None,
         )
-        if turn_seq is None:
+        if turn[0] is None:
             return created
+        turn_seq, final, request_effect_ids = turn
         request_effect_id = request_effect_ids[0]
         requested_plan = (
             request_effect_id == spawn["id"]
@@ -291,8 +292,8 @@ def _capture_pending_interactions(db, task, interactions, plan_request_ids):
 
 
 def _sync_task(db, task, failures, clock):
+    thread_error = None
     try:
-        thread_error = None
         if bb.show_thread(task["thread_id"])["thread"]["status"] == "error":
             thread_error = {"error": "Thread em erro; causa ainda indisponível.", "started": None}
             started = False

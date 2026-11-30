@@ -116,16 +116,15 @@ def record_candidates(db, reading, result, config):
 def _record_candidate(db, config, context, position, candidate):
     kind = candidate['type']
     target = candidate['target']
-    direct = kind in PROPOSAL_TYPES
     repository = candidate.get('repository')
     repository = context.source if repository is None else repository.casefold()
     effect_id = None
     outcome = None
+    subject = config_values = None
     proposal = candidate['proposal']
     eligible = repository in config.repository_names
-    if direct:
+    if kind in PROPOSAL_TYPES:
         repository = context.source
-        outcome = 'pending'
         if kind == 'lesson':
             parts = current_subjects(db, (context.source,)) if len(proposal) <= 500 else ()
             subject = next((part for part in parts if part['slug'] == target), None)
@@ -140,8 +139,8 @@ def _record_candidate(db, config, context, position, candidate):
                     proposed = proposal
                 else:
                     eligible = proposed != value
-        if not eligible:
-            outcome = 'skipped'
+                config_values = value, proposed
+        outcome = 'pending' if eligible else 'skipped'
     if eligible and kind == 'eval_case' and context.reading_type == 'portrait':
         line = eval_case_line(db, context.clues.get(target), proposal)
         eligible = line is not None
@@ -156,7 +155,7 @@ def _record_candidate(db, config, context, position, candidate):
         title = candidate['title']
         evidence = candidate['evidence']
         measure = candidate['measure']
-        if kind == 'lesson':
+        if subject is not None:
             title = f'Lição proposta: {title}'
             body = (
                 '## O que é\n\nUma lição para a memória do time. Nenhum código muda.\n\n'
@@ -169,7 +168,8 @@ def _record_candidate(db, config, context, position, candidate):
                 'Se a issue for fechada sem isso, nada é gravado.\n\n'
                 f'{context.origin}'
             )
-        elif kind == 'config':
+        elif config_values is not None:
+            value, proposed = config_values
             title = f'Configuração proposta: {title}'
             body = (
                 '## O que é\n\nUma troca de valor na configuração do núcleo. Nenhum código muda.\n\n'
