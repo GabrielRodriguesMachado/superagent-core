@@ -23,8 +23,9 @@ Se você informar a opção, o CLI usa o caminho da opção.
 | `metrics --config ARQUIVO --database BANCO --since DATA [--until DATA] [--repository NOME]` | Resume tarefas, saúde e router por período em JSON, só leitura. Inclui médias de tokens do worker e da primeira revisão automática. `tasks.portrait` reúne as tarefas de candidatos do retrato e das investigações. `merge` conta avaliações, reprovações por condição, falhas de avaliação, merges aceitos e recusas. | [Medidas por período](areas/custo-e-uso.md#comando-metrics) |
 | `portraits --config ARQUIVO --database BANCO [--repository NOME]` | Lista retratos e investigações dos repositórios configurados. Inclui o sinal de cada investigação. JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `portraits --database BANCO --id ID` | Mostra o detalhe do retrato ou da investigação, com o desfecho e o link da issue por candidato. JSON, só leitura. | [Retrato](areas/retrato.md#consulta) |
-| `changes --config ARQUIVO --database BANCO [--repository NOME]` | Lista mudanças em teste e conferidas, com estado e veredito em JSON. Só leitura. | [Retrato](areas/retrato.md#consulta) |
+| `changes --config ARQUIVO --database BANCO [--repository NOME]` | Lista mudanças em teste, conferidas e descartadas em JSON. Só leitura. | [Retrato](areas/retrato.md#consulta) |
 | `changes add --config ARQUIVO --database BANCO --key CHAVE --before VALOR --after VALOR --at INSTANTE [--repository NOME]` | Registra uma troca de configuração no instante informado. Retorna as mudanças criadas em JSON. | [Registro manual](#changes-add) |
+| `changes discard --config ARQUIVO --database BANCO --id N [--id M ...]` | Descarta mudanças em teste. Retorna as mudanças descartadas em JSON. | [Descarte manual](#changes-discard) |
 | `approve TASK_ID REVISION --approver LOGIN` | Aprova a revisão atual do plano de uma tarefa. | [Planos e aprovação](areas/planos-e-aprovacao.md#comando-approve) |
 | `retry EFFECT_ID --requester LOGIN` | Libera nova tentativa de um efeito incerto. | [Abaixo](#retry) |
 | `recover TASK_ID --requester LOGIN` | Retoma uma thread que falhou antes do primeiro turno. | [Abaixo](#recover) |
@@ -119,7 +120,7 @@ Consulte as [chaves editáveis e as regras de gravação](configuracao.md#ediç�
 Com vários repositórios configurados, a opção é obrigatória.
 O nome deve corresponder a um repositório configurado, sem diferenciar maiúsculas.
 Com um único repositório, omitir a opção seleciona esse repositório.
-Para `metrics`, `changes` e a listagem de `portraits`, omitir `--repository` inclui todos os repositórios configurados.
+Para `metrics`, `changes add` e as listagens de `changes` e `portraits`, omitir `--repository` inclui todos os repositórios configurados.
 
 ```sh
 uv run python -m superagent.cli requeue 5 --repository acme/outro --requester alice --config config.toml --database superagent.sqlite3
@@ -141,6 +142,17 @@ A saída contém apenas as mudanças criadas. Se todos os registros já existire
 ```sh
 uv run python -m superagent.cli changes add --config config.toml --database superagent.sqlite3 \
   --key bb.model --before gpt-6.2-astra --after gpt-6.2-sol --at 2026-11-18T03:35:58Z
+```
+
+## changes discard
+
+Informe um `--id` por mudança. Cada ID identifica uma linha no banco, inclusive em lotes com vários repositórios. O comando recusa `--repository`.
+Se um ID estiver ausente do banco ou identificar uma mudança conferida ou descartada, o comando recusa o lote inteiro.
+O comando preserva cada linha e só grava `discarded_at`. O JSON da resposta traz os registros descartados com o instante em UTC.
+
+```sh
+uv run python -m superagent.cli changes discard --config config.toml --database superagent.sqlite3 --id 13 --id 15
+superagent-remoto piloto changes discard --id 13 --id 15
 ```
 
 ## retry

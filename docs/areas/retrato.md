@@ -141,6 +141,8 @@ Na primeira partida sem valores guardados, `run` só guarda os valores carregado
 Na partida ou numa releitura válida, cada chave com valor diferente gera uma mudança `config` por repositório configurado, com medida nula.
 O registro usa o instante da partida ou da releitura. Se a gravação falhar, o núcleo adota a configuração válida e segue.
 Use [`changes add`](../comandos.md#changes-add) para registrar uma troca histórica com seu próprio instante. O comando só grava no banco.
+Use [`changes discard`](../comandos.md#changes-discard) quando uma mudança ainda em teste só serviu a um teste e dispensa avaliação.
+Se a mesma troca gerou registros em vários repositórios, informe os IDs de todos os registros que deseja descartar. O descarte só afeta a avaliação pelo retrato.
 
 Na reserva, o núcleo reúne as mudanças em teste do repositório com pelo menos `every_closed_tasks` tarefas encerradas após a mudança e antes da reserva.
 Essa contagem inclui encerramentos com ou sem merge e tarefas originadas de candidatos. O gatilho da rodada segue a contagem descrita em [Reserva e período](#reserva-e-período).
@@ -161,7 +163,7 @@ Para `remove` de uma mudança que não seja `lesson`, a thread acrescenta uma pr
 A avaliação de `lesson` registra o veredito sem propor remoção da lição.
 A proposta passa pelo fluxo de candidatos. A decisão de aplicar a reversão cabe a uma pessoa.
 Se `candidate_index` apontar para um candidato fora do formato, o núcleo guarda o veredito e pula a publicação desse item.
-Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo guarda os vereditos e marca as mudanças como conferidas.
+Se faltar um veredito, a rodada falha. Ao concluir uma rodada válida, o núcleo guarda os vereditos e marca como conferidas as mudanças ainda em teste.
 
 ## Investigação por sinal
 
@@ -219,5 +221,6 @@ Se o item não for um objeto ou contiver um campo usado pelo detalhe, a consulta
 Os vereditos da rodada aparecem em `result.verdicts` quando a rodada conferiu mudanças.
 Enquanto o envio aguarda confirmação, o desfecho e o link são nulos. Com `SUPERAGENT_DATABASE` definido, pode omitir `--database`.
 `changes --config ARQUIVO --database BANCO` lista as mudanças dos repositórios configurados. Use `--repository DONO/NOME` para filtrar.
-`state` vale `testing` para mudanças em teste e `checked` para mudanças conferidas. O campo `verdict` é nulo até a conferência.
+`state` vale `testing` para mudanças em teste, `checked` para mudanças conferidas e `discarded` para mudanças descartadas.
+O campo `verdict` é nulo para mudanças em teste ou descartadas. O campo `discarded_at` aparece só nas mudanças descartadas.
 As consultas retornam JSON e só leem o banco. `status` conta os retratos e as investigações pendentes ou em andamento.

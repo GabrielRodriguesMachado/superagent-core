@@ -9,6 +9,11 @@ from markdown_it import MarkdownIt
 EVENT_TEXT_LIMIT = 8000
 CUT_MARKER = '\n[texto cortado pelo limite do router]'
 
+type DecodedJSON = Any
+type JSONObject = dict[str, DecodedJSON]
+type JSONList = list[DecodedJSON]
+type JSONValue = JSONObject | list[JSONValue] | str | int | float | bool | None
+
 
 def bounded_text(text: str, limit: int) -> str:
     secret = os.environ.get('ANTHROPIC_API_KEY')

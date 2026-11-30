@@ -1,16 +1,32 @@
 import json
 import re
 import subprocess
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Literal, cast, overload
+from typing import Literal, NotRequired, TypedDict, cast, overload
 
-from ..common import BBConfig, SuperagentError
+from ..common import BBConfig, DecodedJSON, JSONList, JSONObject, JSONValue, SuperagentError
 
 CALL_TIMEOUT = 30
 WORKER_REQUEST_LIMIT = 64000
 WORKER_CUT = "\n[texto cortado pelo limite do worker]"
-_call_observer = ContextVar('bb_call_observer', default=None)
+type _Observer = Callable[[list[str], int | None, str | bytes | None, str | bytes | None], None]
+type _EffectIds = list[str | None]
+
+_call_observer: ContextVar[_Observer | None] = ContextVar('bb_call_observer', default=None)
+
+
+class _LogEvent(TypedDict):
+    seq: int
+    type: str
+    data: JSONObject
+
+
+class _TellReceipt(TypedDict):
+    delivery: Literal["sent", "queued"]
+    queue_id: NotRequired[str]
+    seq: NotRequired[int]
 
 
 class BBError(SuperagentError):
@@ -26,7 +42,7 @@ class HostDisconnected(BBError):
 
 
 @contextmanager
-def observe_calls(observer):
+def observe_calls(observer: _Observer) -> Iterator[None]:
     token = _call_observer.set(observer)
     try:
         yield
@@ -34,7 +50,7 @@ def observe_calls(observer):
         _call_observer.reset(token)
 
 
-def call(args: list[str], *, prompt: str | None = None):
+def call(args: list[str], *, prompt: str | None = None) -> DecodedJSON:
     args = [*args, "--json"] if "--" not in args else [*args[: args.index("--")], "--json", *args[args.index("--") :]]
     observer = _call_observer.get()
     try:
@@ -50,7 +66,7 @@ def call(args: list[str], *, prompt: str | None = None):
     if observer is not None:
         observer(result.args, result.returncode, result.stdout, result.stderr)
     try:
-        payload = json.loads(result.stdout)
+        payload: dict[str, JSONValue] | JSONList | str | int | float | bool | None = json.loads(result.stdout)
     except ValueError:
         raise BBError("Saída do BB não é JSON válido.") from None
     if isinstance(payload, dict) and payload.get("ok") is False:
@@ -73,18 +89,18 @@ def call(args: list[str], *, prompt: str | None = None):
     return payload
 
 
-def machines() -> list[dict]:
-    result = call(["machine", "list"])
+def machines() -> list[JSONObject]:
+    result: JSONValue = call(["machine", "list"])
     if not isinstance(result, list) or not all(
         isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("status"), str)
         for item in result
     ):
         raise BBError("Lista de máquinas do BB inválida.")
-    return result
+    return cast(list[JSONObject], result)
 
 
-def threads(project: str) -> list[dict]:
-    result = call(["thread", "list", "--project", project, "--include-archived"])
+def threads(project: str) -> list[JSONObject]:
+    result: JSONValue = call(["thread", "list", "--project", project, "--include-archived"])
     if not isinstance(result, list) or not all(
         isinstance(item, dict)
         and isinstance(item.get("id"), str)
@@ -93,13 +109,13 @@ def threads(project: str) -> list[dict]:
         for item in result
     ):
         raise BBError("Lista de threads do BB inválida.")
-    return result
+    return cast(list[JSONObject], result)
 
 
 def spawn(
     config: BBConfig, machine: str, title: str, prompt: str, *, base_branch: str, permission_mode: str, plan: bool
 ) -> str:
-    result = call(
+    result: JSONValue = call(
         [
             "thread",
             "spawn",
@@ -131,8 +147,10 @@ def spawn(
     return result["id"]
 
 
-def pending_interactions(thread_id: str) -> list[dict]:
-    result = call(["thread", "interactions", "list", thread_id])
+def pending_interactions(thread_id: str) -> list[JSONObject]:
+    result: JSONObject | JSONList | str | int | float | bool | None = call(
+        ["thread", "interactions", "list", thread_id]
+    )
     if not isinstance(result, list):
         raise BBError("Lista de interações do BB inválida.")
     for item in result:
@@ -141,7 +159,7 @@ def pending_interactions(thread_id: str) -> list[dict]:
             raise BBError("Interação pendente do BB inválida.")
         payload = item["payload"]
         if payload.get("kind") == "approval":
-            subject = payload.get("subject")
+            subject: JSONValue = payload.get("subject")
             if not isinstance(subject, dict):
                 raise BBError("Objeto da aprovação do BB inválido.")
             kind = subject.get("kind")
@@ -150,7 +168,7 @@ def pending_interactions(thread_id: str) -> list[dict]:
     return result
 
 
-def validate_interaction(result, thread_id: str, interaction_id: str | None = None):
+def validate_interaction(result: JSONValue, thread_id: str, interaction_id: str | None = None) -> None:
     if (
         not isinstance(result, dict)
         or not isinstance(result.get("id"), str)
@@ -166,13 +184,13 @@ def validate_interaction(result, thread_id: str, interaction_id: str | None = No
         raise BBError("Resolução da interação do BB inválida.")
 
 
-def show_interaction(interaction_id: str, thread_id: str) -> dict:
+def show_interaction(interaction_id: str, thread_id: str) -> JSONObject:
     result = call(["thread", "interactions", "show", interaction_id, thread_id])
     validate_interaction(result, thread_id, interaction_id)
     return result
 
 
-def approve_interaction(interaction_id: str, thread_id: str) -> dict:
+def approve_interaction(interaction_id: str, thread_id: str) -> JSONObject:
     result = call(["thread", "interactions", "approve", interaction_id, thread_id])
     validate_interaction(result, thread_id, interaction_id)
     if not (
@@ -183,28 +201,28 @@ def approve_interaction(interaction_id: str, thread_id: str) -> dict:
     return result
 
 
-def stop(thread_id: str):
-    result = call(["thread", "stop", thread_id])
+def stop(thread_id: str) -> None:
+    result: JSONValue = call(["thread", "stop", thread_id])
     if not isinstance(result, dict) or result.get("ok") is not True or result.get("threadId") != thread_id:
         raise BBError("Recibo da parada inválido.")
 
 
-def archive(thread_id: str):
-    result = call(["thread", "archive", thread_id])
+def archive(thread_id: str) -> None:
+    result: JSONValue = call(["thread", "archive", thread_id])
     if not isinstance(result, dict) or result.get("ok") is not True or result.get("threadId") != thread_id:
         raise BBError("Recibo do arquivamento inválido.")
 
 
 def thread_token_usage(thread_id: str) -> tuple[int, ...] | None:
-    events = call(["thread", "messages", thread_id, "--all"])
+    events: JSONValue = call(["thread", "messages", thread_id, "--all"])
     if not isinstance(events, list):
         raise BBError("Log do BB inválido.")
     for event in reversed(events):
         if not isinstance(event, dict) or event.get("type") != "thread/tokenUsage/updated":
             continue
-        data = event.get("data")
-        usage = data.get("tokenUsage") if isinstance(data, dict) else None
-        total = usage.get("total") if isinstance(usage, dict) else None
+        data: JSONValue = event.get("data")
+        usage: JSONValue = data.get("tokenUsage") if isinstance(data, dict) else None
+        total: JSONValue = usage.get("total") if isinstance(usage, dict) else None
         if not isinstance(total, dict):
             return None
         counters = tuple(
@@ -232,8 +250,8 @@ def tell(
     mode: str = "queue",
     settings: BBConfig | None = None,
     permission_mode: str | None = None,
-) -> dict:
-    result = call(
+) -> _TellReceipt:
+    result: JSONValue = call(
         [
             "thread",
             "tell",
@@ -251,9 +269,9 @@ def tell(
     )
     if not isinstance(result, dict) or result.get("ok") is not True or result.get("delivery") not in ("sent", "queued"):
         raise BBError("Recibo do tell inválido.")
-    receipt = {"delivery": result["delivery"]}
+    receipt: _TellReceipt = {"delivery": result["delivery"]}
     if result["delivery"] == "queued":
-        queued = result.get("queuedMessage")
+        queued: JSONValue = result.get("queuedMessage")
         if not isinstance(queued, dict) or not isinstance(queued.get("id"), str) or not queued["id"]:
             raise BBError("Recibo do tell sem id da fila válido.")
         receipt["queue_id"] = queued["id"]
@@ -262,7 +280,7 @@ def tell(
     return receipt
 
 
-def text_contains_marker(blocks, marker: str) -> bool:
+def text_contains_marker(blocks: JSONValue, marker: str) -> bool:
     if not isinstance(blocks, list):
         raise BBError("Blocos de texto do BB inválidos.")
     return any(
@@ -274,8 +292,8 @@ def text_contains_marker(blocks, marker: str) -> bool:
     )
 
 
-def tell_receipt(thread_id: str, marker: str) -> dict | None:
-    queue = call(["thread", "queue", "list", thread_id])
+def tell_receipt(thread_id: str, marker: str) -> _TellReceipt | None:
+    queue: JSONValue = call(["thread", "queue", "list", thread_id])
     if not isinstance(queue, list):
         raise BBError("Fila do BB inválida.")
     for item in queue:
@@ -289,9 +307,9 @@ def tell_receipt(thread_id: str, marker: str) -> dict | None:
     return None
 
 
-def log_events(thread_id: str, after: int = 0):
+def log_events(thread_id: str, after: int = 0) -> Iterator[_LogEvent]:
     while True:
-        events = call(["thread", "log", thread_id, "--after-seq", str(after)])
+        events: JSONValue = call(["thread", "log", thread_id, "--after-seq", str(after)])
         if not isinstance(events, list):
             raise BBError("Log do BB inválido.")
         for event in events:
@@ -304,13 +322,13 @@ def log_events(thread_id: str, after: int = 0):
             ):
                 raise BBError("Evento do log do BB inválido.")
             after = event["seq"]
-            yield event
+            yield cast(_LogEvent, event)
         if len(events) < 100:
             return
 
 
-def show_thread(thread_id: str):
-    result = call(["thread", "show", thread_id])
+def show_thread(thread_id: str) -> JSONObject:
+    result: JSONValue = call(["thread", "show", thread_id])
     if (
         not isinstance(result, dict)
         or not isinstance(result.get("thread"), dict)
@@ -321,18 +339,18 @@ def show_thread(thread_id: str):
 
 
 @overload
-def thread_environment(thread_id: str, *, require_idle: Literal[False]) -> dict: ...
+def thread_environment(thread_id: str, *, require_idle: Literal[False]) -> JSONObject: ...
 
 
 @overload
-def thread_environment(thread_id: str, *, require_idle: bool = True) -> dict | None: ...
+def thread_environment(thread_id: str, *, require_idle: bool = True) -> JSONObject | None: ...
 
 
-def thread_environment(thread_id: str, *, require_idle: bool = True) -> dict | None:
+def thread_environment(thread_id: str, *, require_idle: bool = True) -> JSONObject | None:
     result = show_thread(thread_id)
     if require_idle and result["thread"]["status"] != "idle":
         return None
-    env = result.get("environment")
+    env: JSONValue = result.get("environment")
     if not isinstance(env, dict) or not all(
         isinstance(env.get(key), str) and env[key] for key in ("id", "branchName", "path")
     ):
@@ -340,9 +358,11 @@ def thread_environment(thread_id: str, *, require_idle: bool = True) -> dict | N
     return env
 
 
-def completed_turn_requests(thread_id: str, after: int | None, *, initial_effect_id=None):
+def completed_turn_requests(
+    thread_id: str, after: int | None, *, initial_effect_id: str | None = None
+) -> tuple[int | None, _EffectIds]:
     completed = None
-    request_effect_ids = []
+    request_effect_ids: _EffectIds = []
     for seq, status, _, effect_ids in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
         completed = seq if status == "completed" else None
         if status == "completed":
@@ -351,7 +371,7 @@ def completed_turn_requests(thread_id: str, after: int | None, *, initial_effect
 
 
 def next_completed_turn(
-    thread_id: str, after: int | None, *, initial_effect_id=None
+    thread_id: str, after: int | None, *, initial_effect_id: str | None = None
 ) -> tuple[int, str | None, list[str | None]] | tuple[None, None, None]:
     for seq, status, final, request_effect_ids in turn_results(thread_id, after, initial_effect_id=initial_effect_id):
         if status == "completed":
@@ -359,7 +379,9 @@ def next_completed_turn(
     return None, None, None
 
 
-def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, include_active=False):
+def turn_results(
+    thread_id: str, after: int | None, *, initial_effect_id: str | None = None, include_active: bool = False
+) -> Iterator[tuple[int | None, str | None, str | None, _EffectIds]]:
     for event, final, effect_ids in turn_events(
         thread_id, after, initial_effect_id=initial_effect_id, include_active=include_active
     ):
@@ -369,7 +391,11 @@ def turn_results(thread_id: str, after: int | None, *, initial_effect_id=None, i
             yield event["seq"], event["data"].get("status"), final, effect_ids
 
 
-def turn_events(thread_id: str, after: int | None = None, *, initial_effect_id=None, include_active=False):
+def turn_events(
+    thread_id: str, after: int | None = None, *, initial_effect_id: str | None = None, include_active: bool = False
+) -> Iterator[tuple[_LogEvent | None, str | None, _EffectIds]]:
+    final: str | None
+    active_requests: _EffectIds | None
     final = active_requests = None
     # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
     next_request = initial_effect_id
@@ -404,8 +430,10 @@ class BranchAdvanced(BBError):
     pass
 
 
-def terminal(environment: str, command: list[str], *, pushed_ref=None, message_exit_code: int | None = None) -> str:
-    result = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
+def terminal(
+    environment: str, command: list[str], *, pushed_ref: str | None = None, message_exit_code: int | None = None
+) -> str:
+    result: JSONValue = call(["terminal", "run", "--environment", environment, "--timeout", "120s", "--", *command])
     if not isinstance(result, dict) or result.get("status") != "exited" or not isinstance(result.get("output"), str):
         raise BBError("Comando no terminal do BB não concluiu com sucesso.")
     exit_code = result.get("exitCode")
@@ -423,7 +451,7 @@ def terminal(environment: str, command: list[str], *, pushed_ref=None, message_e
     return result["output"].strip()
 
 
-def clean_thread_storage(environment: str, thread_id: str):
+def clean_thread_storage(environment: str, thread_id: str) -> None:
     validation_exit_code = 64
     terminal(
         environment,
@@ -462,7 +490,7 @@ fi
     )
 
 
-def commit_count(environment, start):
+def commit_count(environment: str, start: str | None) -> int:
     count = terminal(environment, ["git", "rev-list", "--count", f"{start or 'origin/HEAD'}..HEAD"])
     if not count.isdecimal():
         raise BBError("Quantidade de commits retornada pelo BB inválida.")

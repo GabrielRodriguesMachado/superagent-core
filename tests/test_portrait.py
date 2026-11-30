@@ -1053,6 +1053,7 @@ def test_only_candidate_merges_record_changes(database, enabled, closed_task, fa
         'task_id': changed,
         'config_values': None,
         'checked_portrait_id': None,
+        'discarded_at': None,
     }
     assert change['applied_at'] == end.isoformat()
 
@@ -1350,6 +1351,131 @@ def test_changes_cli_lists_state_and_verdict_without_writing(config_file, databa
     assert database.read_bytes() == snapshot
 
 
+def test_discarded_changes_stay_in_history_and_leave_next_portrait(
+    config_file, database, enabled, closed_task, fake_bb, capsys, monkeypatch
+):
+    monkeypatch.setenv('SUPERAGENT_CONFIG', str(config_file))
+    monkeypatch.setenv('SUPERAGENT_DATABASE', str(database))
+    original_config = config_file.read_bytes()
+    for model in ('teste', 'restaurado', 'controle'):
+        changes.add_config(database, ('owner/project',), 'bb.model', 'anterior', model, CYCLE - 2 * MINUTE)
+    assert cli.main(['changes']) == 0
+    first, second, control = json.loads(capsys.readouterr().out)
+    before = rows(database, 'changes')
+
+    assert cli.main(['changes', 'discard', '--id', str(first['id']), '--id', str(second['id'])]) == 0
+    discarded = json.loads(capsys.readouterr().out)
+    instant = discarded[0]['discarded_at']
+    assert datetime.fromisoformat(instant).utcoffset() == timedelta(0)
+    assert instant != first['applied_at']
+    assert discarded == [change | {'state': 'discarded', 'discarded_at': instant} for change in (first, second)]
+    assert cli.main(['changes']) == 0
+    assert json.loads(capsys.readouterr().out) == [*discarded, control]
+    assert rows(database, 'changes') == [
+        row | {'discarded_at': instant} if row['id'] in (first['id'], second['id']) else row for row in before
+    ]
+    assert config_file.read_bytes() == original_config
+
+    closed_task(1)
+    closed_task(2)
+    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+    assert [item['change']['id'] for item in sent_data(fake_bb)['changes']] == [control['id']]
+
+
+def test_portrait_finishes_without_marking_a_change_discarded_after_reservation(
+    config_file, database, enabled, closed_task, fake_bb
+):
+    for model in ('teste', 'controle'):
+        changes.add_config(database, ('owner/project',), 'bb.model', 'anterior', model, CYCLE - 2 * MINUTE)
+    discarded, control = [row['id'] for row in rows(database, 'changes')]
+    closed_task(1)
+    closed_task(2)
+    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+    ids = [item['change']['id'] for item in sent_data(fake_bb)['changes']]
+    assert ids == [discarded, control]
+
+    assert (
+        cli.main(
+            ['changes', 'discard', '--config', str(config_file), '--database', str(database), '--id', str(discarded)]
+        )
+        == 0
+    )
+    finished = CYCLE + MINUTE
+    portrait_id = finish_round(database, fake_bb, finished, EMPTY_RESULT | {'verdicts': [verdict_for(i) for i in ids]})
+    assert dispatch(enabled, database, clock=lambda: finished)['portraits_completed'] == 1
+    assert {row['id']: row['checked_portrait_id'] for row in rows(database, 'changes')} == {
+        discarded: None,
+        control: portrait_id,
+    }
+
+
+def test_discard_selects_by_id_across_repositories(config_file, database, capsys):
+    created = changes.add_config(database, ('owner/project', 'acme/outro'), 'bb.model', 'anterior', 'teste', CYCLE)
+    command = ['changes', 'discard', '--config', str(config_file), '--database', str(database)]
+    for change in created:
+        command.extend(['--id', str(change['id'])])
+
+    with pytest.raises(SystemExit) as failure:
+        cli.main([*command, '--repository', 'owner/project'])
+    assert failure.value.code == 2
+    assert 'changes discard não aceita --repository.' in capsys.readouterr().err
+
+    assert cli.main(command) == 0
+    assert [change['id'] for change in json.loads(capsys.readouterr().out)] == [change['id'] for change in created]
+
+
+@pytest.mark.parametrize(
+    'state, reason',
+    [('missing', 'não encontrada'), ('checked', 'já foi conferida'), ('discarded', 'já foi descartada')],
+)
+def test_discard_rejects_entire_batch(config_file, database, capsys, state, reason):
+    (valid,) = changes.add_config(database, ('owner/project',), 'bb.model', 'anterior', 'teste', CYCLE)
+    (other,) = changes.add_config(database, ('acme/outro',), 'bb.model', 'anterior', 'teste', CYCLE)
+    command = ['changes', 'discard', '--config', str(config_file), '--database', str(database)]
+    invalid = other['id']
+    if state == 'missing':
+        invalid += 1
+    elif state == 'checked':
+        seed_completed_portrait(database, 'old', 'acme/outro')
+        with closing(connect(database)) as db, db:
+            db.execute("UPDATE changes SET checked_portrait_id = 'old' WHERE id = ?", (invalid,))
+    else:
+        assert cli.main([*command, '--id', str(invalid)]) == 0
+        capsys.readouterr()
+    before = rows(database, 'changes')
+
+    assert cli.main([*command, '--id', str(valid['id']), '--id', str(invalid)]) == 1
+    assert capsys.readouterr() == ('', f'Mudança {invalid} {reason}.\n')
+    assert rows(database, 'changes') == before
+
+
+def test_v63_migration_preserves_v62_changes_and_listing_is_read_only(config_file, tmp_path, capsys):
+    database = tmp_path / 'v62.sqlite3'
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript(schema.SCHEMA_V1)
+        for version in range(2, 63):
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
+        for after in ('teste', 'restaurado'):
+            values = json.dumps({'before': 'anterior', 'after': after})
+            changes.insert_config(db, 'owner/project', 'bb.model', values, CYCLE.isoformat(), 'Troca antiga')
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 62
+    before = rows(database, 'changes')
+    snapshot = database.read_bytes()
+    command = ['changes', '--config', str(config_file), '--database', str(database)]
+    assert cli.main(command) == 1
+    assert capsys.readouterr() == ('', 'Falha ao acessar ou gravar o banco; ciclo não concluído.\n')
+    assert database.read_bytes() == snapshot
+
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 63
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert rows(database, 'changes') == [row | {'discarded_at': None} for row in before]
+    assert cli.main(command) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert [row['id'] for row in listed] == [row['id'] for row in before]
+    assert all(row['state'] == 'testing' and 'discarded_at' not in row for row in listed)
+
+
 def test_config_observation_migration_preserves_v55_changes(tmp_path):
     database = tmp_path / 'legacy.sqlite3'
     with closing(sqlite3.connect(database)) as db, db:
@@ -1366,7 +1492,7 @@ def test_config_observation_migration_preserves_v55_changes(tmp_path):
     with closing(connect(database)) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('SELECT * FROM observed_config').fetchall() == []
-    assert rows(database, 'changes') == before
+    assert rows(database, 'changes') == [row | {'discarded_at': None} for row in before]
 
 
 def test_change_migration_preserves_portraits_and_tasks(database, closed_task):
@@ -1747,6 +1873,7 @@ def test_proposal_migration_preserves_v52_rows(tmp_path):
         assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     before['read_threads'][0].update(UNRECORDED_TOKENS)
+    before['changes'][0]['discarded_at'] = None
     assert {table: rows(database, table) for table in tables} == before
     (legacy,) = portrait_query.read(database, portrait_id='old')['result']['candidates']
     assert legacy['outcome'] is None and legacy['issue_url'] is None
