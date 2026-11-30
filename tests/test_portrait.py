@@ -23,6 +23,7 @@ import superagent.improvement._portrait_query as portrait_query
 import superagent.memory._notes as notes
 from evals.triagem.run import validate_case
 from superagent import cli
+from superagent.adapters import _bb as bb
 from superagent.adapters._github import normalize, pr_event
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._schema import SCHEMA_VERSION
@@ -1091,9 +1092,10 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     request = json.loads(reading['request_data'])
     assert request['tasks']
     limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': []}, ensure_ascii=False))
+    base_limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': [], 'changes': []}, ensure_ascii=False))
     with monkeypatch.context() as patch:
-        patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', limit - 1)
-        with pytest.raises(SuperagentError, match='O retrato excede o limite do pedido'):
+        patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', base_limit - 1)
+        with pytest.raises(SuperagentError, match=r'^O retrato excede o limite do pedido à thread de leitura\.$'):
             portrait.prompt(reading)
         patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', limit)
         assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
@@ -1117,6 +1119,146 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     closed_task(8, closed=second + 3 * MINUTE)
     assert dispatch(updated, database, clock=lambda: second + 4 * MINUTE)['portraits_dispatched'] == 1
     assert sent_data(fake_bb)['changes'] == []
+
+
+def reserve_portrait_changes(database, config, at, descriptions):
+    with closing(connect(database)) as db:
+        with db:
+            for index, description in enumerate(descriptions):
+                changes.insert_config(
+                    db,
+                    config.repository,
+                    'bb.model',
+                    changes.config_values(f'modelo {index}', f'modelo {index + 1}'),
+                    (CYCLE - index * MINUTE).isoformat(),
+                    description,
+                )
+        portrait.reserve(db, config, at)
+    return rows(database, 'read_threads')[-1]
+
+
+def portrait_text(data):
+    return portrait.RULES + json.dumps(data, ensure_ascii=False)
+
+
+def test_portrait_sends_oldest_fitting_changes_and_checks_each_once(
+    database, enabled, closed_task, fake_bb, monkeypatch
+):
+    config = replace(enabled, portrait=replace(enabled.portrait, every_closed_tasks=21))
+    for number in range(1, 22):
+        closed_task(number, closed=CYCLE + number * MINUTE, body='Pedido ' * 143)
+    add_observations(database, 'owner/project#21', at=CYCLE + 22 * MINUTE, comments=40)
+    first = CYCLE + 22 * MINUTE
+    reading = reserve_portrait_changes(database, config, first, ['Medição "antes"\n' * 200] * 5)
+    data = json.loads(reading['request_data'])
+    ready = data['changes']
+    change_ids = sorted(row['id'] for row in rows(database, 'changes'))
+    assert len(change_ids) == 5
+    assert [item['change']['id'] for item in ready] == change_ids
+    assert len(data['tasks']) == 21
+    expected_tasks = data['tasks'][:13]
+    newest = expected_tasks[0]
+    review = newest['first_automatic_review']
+    (finding,) = review['findings']
+    assert len(newest['person_comments']) == 40
+    expected_tasks[0] = newest | {
+        'first_automatic_review': review | {'findings': [finding | {'evidence': ''}]},
+        'person_comments': [''] * 40,
+    }
+    expected = data | {'changes': ready[:2], 'tasks': expected_tasks}
+    limit = len(portrait_text(expected))
+    assert len(portrait_text(data | {'tasks': []})) > limit
+    monkeypatch.setattr(portrait, 'WORKER_REQUEST_LIMIT', limit)
+
+    original_spawn = bb.spawn
+
+    def spawn(settings, machine, title, prompt, **kwargs):
+        stored = rows(database, 'read_threads')[-1]
+        sent = json.loads(prompt.removeprefix(portrait.RULES))
+        assert stored['state'] == 'running'
+        assert json.loads(stored['request_data'])['changes'] == sent['changes']
+        return original_spawn(settings, machine, title, prompt, **kwargs)
+
+    monkeypatch.setattr(bb, 'spawn', spawn)
+    dispatched = dispatch(config, database, clock=lambda: first)
+    assert dispatched['portraits_dispatched'] == 1, rows(database, 'read_threads')[-1]['error']
+    assert sent_data(fake_bb) == expected
+    stored = json.loads(rows(database, 'read_threads')[-1]['request_data'])
+    assert stored == data | {'changes': ready[:2]}
+
+    first_ids = change_ids[:2]
+    result = EMPTY_RESULT | {'verdicts': [verdict_for(change_id) for change_id in first_ids]}
+    first_id = finish_round(database, fake_bb, first + MINUTE, result)
+    assert dispatch(config, database, clock=lambda: first + MINUTE)['portraits_completed'] == 1
+    checked = {row['id']: row['checked_portrait_id'] for row in rows(database, 'changes')}
+    deferred_ids = change_ids[2:]
+    assert checked == {change_id: first_id for change_id in first_ids} | dict.fromkeys(deferred_ids)
+
+    second = first + 7 * DAY
+    closed_task(22, closed=second - MINUTE)
+    assert dispatch(config, database, clock=lambda: second)['portraits_dispatched'] == 1
+    assert [item['change']['id'] for item in sent_data(fake_bb)['changes']] == deferred_ids
+    result = EMPTY_RESULT | {'verdicts': [verdict_for(change_id) for change_id in deferred_ids]}
+    second_id = finish_round(database, fake_bb, second + MINUTE, result)
+    assert dispatch(config, database, clock=lambda: second + MINUTE)['portraits_completed'] == 1
+    assert {row['id']: row['checked_portrait_id'] for row in rows(database, 'changes')} == (
+        {change_id: first_id for change_id in first_ids} | dict.fromkeys(deferred_ids, second_id)
+    )
+
+
+@pytest.mark.parametrize('case', ['all-fit', 'oldest-alone', 'skip-oversized', 'none-fit', 'base-too-large'])
+def test_portrait_change_budget_boundaries(database, enabled, closed_task, fake_bb, monkeypatch, case):
+    closed_task(1, closed=CYCLE + MINUTE, body='Medição "depois"\n' * 55)
+    closed_task(2, closed=CYCLE + 2 * MINUTE, body='Medição "antes"\n' * 60)
+    at = CYCLE + 3 * MINUTE
+    descriptions = ['Medição "antes"\n' * 500, 'Medição "depois"\n' * (10 if case == 'skip-oversized' else 470)]
+    reading = reserve_portrait_changes(database, enabled, at, descriptions)
+    data = json.loads(reading['request_data'])
+    ready = data['changes']
+    if case == 'all-fit':
+        expected = data
+    elif case == 'oldest-alone':
+        expected = data | {'changes': ready[:1], 'tasks': []}
+    elif case == 'skip-oversized':
+        expected = data | {'changes': ready[1:]}
+    elif case == 'none-fit':
+        expected = data | {'changes': []}
+    else:
+        expected = data | {'changes': [], 'tasks': []}
+    limit = len(portrait_text(expected)) - (case == 'base-too-large')
+    monkeypatch.setattr(portrait, 'WORKER_REQUEST_LIMIT', limit)
+    result = dispatch(enabled, database, clock=lambda: at)
+    stored = rows(database, 'read_threads')[-1]
+    if case == 'base-too-large':
+        assert result['portraits_failed'] == 1
+        assert stored['error'] == 'O retrato excede o limite do pedido à thread de leitura.'
+        assert fake_bb.calls(['thread', 'spawn']) == []
+    else:
+        assert result['portraits_dispatched'] == 1
+        sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+        expected_text = portrait.RULES + reading['request_data'] if case == 'all-fit' else portrait_text(expected)
+        assert sent.encode() == expected_text.encode()
+        assert json.loads(stored['request_data'])['changes'] == expected['changes']
+
+
+def test_portrait_sends_older_reservation_without_changes_field(database, enabled, closed_task, fake_bb):
+    closed_task(1)
+    closed_task(2)
+    with closing(connect(database)) as db:
+        portrait.reserve(db, enabled, CYCLE)
+        reading = rows(database, 'read_threads')[-1]
+        data = json.loads(reading['request_data'])
+        del data['changes']
+        with db:
+            db.execute(
+                'UPDATE read_threads SET request_data = ? WHERE effect_id = ?',
+                (json.dumps(data, ensure_ascii=False), reading['effect_id']),
+            )
+
+    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+    assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == portrait_text(data)
+    finish_round(database, fake_bb, CYCLE + MINUTE)
+    assert dispatch(enabled, database, clock=lambda: CYCLE + MINUTE)['portraits_completed'] == 1
 
 
 @pytest.mark.parametrize('malformed', [False, True], ids=['valid-reversal', 'malformed-reversal'])
