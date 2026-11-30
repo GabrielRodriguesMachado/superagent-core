@@ -3,6 +3,15 @@ import json
 from ..adapters import WORKER_CUT, WORKER_EVENT_LIMIT
 
 
+def _cut_worker_event(event):
+    while (excess := len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT) > 0:
+        field = max(("title", "body"), key=lambda key: len(event[key]))
+        text = event[field].removesuffix(WORKER_CUT)
+        # Um caractere pode ocupar seis posições quando escapado no JSON.
+        cut = (excess + 5) // 6 + (0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT))
+        event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
+
+
 def worker_request(db, task_id, config, *, through_latest=False, issue_cuts=None):
     origin = db.execute(
         """SELECT triggers.*, triggers.rowid AS position FROM tasks
@@ -21,12 +30,7 @@ def worker_request(db, task_id, config, *, through_latest=False, issue_cuts=None
             continue
         event = {key: row[key] for key in ("kind", "author", "title", "body")}
         event["origin"] = row["identity"] == origin["identity"]
-        while (excess := len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT) > 0:
-            field = max(("title", "body"), key=lambda key: len(event[key]))
-            text = event[field].removesuffix(WORKER_CUT)
-            # Um caractere pode ocupar seis posições quando escapado no JSON.
-            cut = (excess + 5) // 6 + (0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT))
-            event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
+        _cut_worker_event(event)
         if issue_cuts is not None and event["kind"] == "issue":
             removed = sum(
                 len(row[field]) - len(event[field].removesuffix(WORKER_CUT))
