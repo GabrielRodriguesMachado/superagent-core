@@ -56,6 +56,11 @@ Tipos de candidato:
   {{"acceptable":["start_task","ask"],"note":"Nota curta sobre o erro."}}. As ações são start_task, ask ou ignore.
   Se closed_unmerged for a única pista, cite outra evidência nos dados.
 
+Antes de propor rule ou lesson, siga esta ordem:
+1. Veja se uma mudança no código elimina o erro. Se elimina, proponha fix.
+2. Veja se um check automático impede o erro: um teste, uma regra de lint ou um tipo. Se impede, proponha fix. O alvo é o arquivo do check.
+3. Só proponha rule ou lesson quando o caso pede um julgamento que um check não faz. Em evidence, diga por que um check automático não impede o erro.
+
 Só inclua um candidato quando a evidência nos dados sustentar um desses tipos.
 Se a evidência não se encaixar em nenhum tipo, registre-a apenas no resumo. Uma lista vazia é válida.
 
