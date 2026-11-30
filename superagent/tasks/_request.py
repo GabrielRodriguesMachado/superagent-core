@@ -1,5 +1,5 @@
 import json
-from sqlite3 import Connection, Row
+from sqlite3 import Connection
 
 from ..adapters import WORKER_CUT, WORKER_EVENT_LIMIT
 from ..common import Config, JSONObject
@@ -22,14 +22,13 @@ def worker_request(
     through_latest: bool = False,
     issue_cuts: dict[int, int] | None = None,
 ) -> list[JSONObject]:
-    origin: Row = db.execute(
+    origin = db.execute(
         """SELECT triggers.*, triggers.rowid AS position FROM tasks
                            JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?""",
         (task_id,),
     ).fetchone()
     allowed = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
     events: list[JSONObject] = []
-    row: Row
     for row in db.execute(
         """SELECT * FROM triggers WHERE conversation_url = ?
                              AND (? OR created_at < ? OR (created_at = ? AND rowid <= ?))

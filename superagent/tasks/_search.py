@@ -57,7 +57,7 @@ def task_items(
 
 
 def task_summary(db: sqlite3.Connection, task_id: str) -> str | None:
-    row: sqlite3.Row | None = db.execute(
+    row = db.execute(
         """SELECT summary FROM worker_summaries JOIN effects ON effect_id = effects.id
         LEFT JOIN effects AS pr ON pr.id = effects.depends_on
             AND pr.kind = 'pr' AND pr.task_id = worker_summaries.task_id
@@ -70,7 +70,6 @@ def task_summary(db: sqlite3.Connection, task_id: str) -> str | None:
 
 def task_documents(db: sqlite3.Connection, repository: str) -> list[JSONObject]:
     documents: list[JSONObject] = []
-    row: sqlite3.Row
     for row in db.execute(
         """SELECT tasks.id AS task_id, 'task:' || tasks.id AS id,
         COALESCE(conversations.number, tasks.pr_number) AS number, tasks.pr_number,
