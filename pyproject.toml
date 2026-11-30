@@ -18,7 +18,6 @@ typeCheckingMode = "standard"
 failOnWarnings = true
 pythonVersion = "3.12"
 include = ["superagent"]
-exclude = ["superagent/cli.py", "superagent/intake/_webhook.py"]
 
 [tool.pytest.ini_options]
 addopts = "-n auto"
