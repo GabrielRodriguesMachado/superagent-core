@@ -49,6 +49,11 @@ Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -
 
 ### Regras da suíte
 
+O Ruff usa `TID251` para impedir imports de `httpx` e `subprocess` em `superagent/` fora de `superagent/adapters/`.
+A regra isenta temporariamente `superagent/intake/_ingest.py` e `superagent/page/_auth.py` para ambas as APIs.
+O pytest verifica a lista de isenções e aponta imports de fixtures entre módulos de teste.
+Se mais de um módulo usar uma fixture, defina a fixture em `tests/conftest.py`.
+
 Cada teste deve ser independente, com pasta, banco, porta e variáveis de ambiente próprios, sem depender da ordem de execução.
 Um teste que falha só de vez em quando é um defeito e deve ser corrigido assim que aparecer.
 Não é aceito repetir a execução até passar, marcar o teste para ser ignorado nem aumentar o tempo de espera sem identificar a causa.

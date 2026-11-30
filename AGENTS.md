@@ -45,6 +45,7 @@ Se `BB_THREAD_STORAGE` estiver ausente ou vazia, confirme o ID da thread no BB. 
 
 ## Imports
 
+- Faça chamadas HTTP e execute processos externos em `superagent/adapters`.
 - Os módulos de `superagent/` não podem formar ciclos de imports.
 - Coloque imports no topo do arquivo. Se um import depende do SDK opcional do router, mantenha-o local e justifique o `# noqa: PLC0415`. A regra não se aplica a `tests/**`.
 
