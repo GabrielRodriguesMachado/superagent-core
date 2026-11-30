@@ -3,7 +3,19 @@ from ._backup import backup
 from ._config import BBConfig, Config, SuperagentError
 from ._reading import FOLLOW_UP_REVIEW_PREFIX, ReadingRow, ReadPR, ReadRequest, ReadType
 from ._store import connect, list_deliveries, list_effects, list_plans, list_tasks, list_triggers, save_event
-from ._text import CUT_MARKER, EVENT_TEXT_LIMIT, bounded_text, json_result, limited, redact, visible_text
+from ._text import (
+    CUT_MARKER,
+    EVENT_TEXT_LIMIT,
+    DecodedJSON,
+    JSONList,
+    JSONObject,
+    JSONValue,
+    bounded_text,
+    json_result,
+    limited,
+    redact,
+    visible_text,
+)
 from ._usage import (
     AgentResult,
     InvalidMemoryOutput,
@@ -21,10 +33,14 @@ __all__ = [
     "BBConfig",
     "CUT_MARKER",
     "Config",
+    "DecodedJSON",
     "EVENT_TEXT_LIMIT",
     "InvalidMemoryOutput",
     "InvalidRouterOutput",
     "InvalidSummaryOutput",
+    "JSONList",
+    "JSONObject",
+    "JSONValue",
     "ReadPR",
     "ReadRequest",
     "ReadingRow",
