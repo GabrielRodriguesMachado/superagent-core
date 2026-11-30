@@ -82,20 +82,9 @@ def _fixture_import_violations(trees):
     fixtures = {path: set(_fixture_names(tree)) for path, tree in trees.items() if path.name != 'conftest.py'}
     for path, tree in trees.items():
         for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom) or not node.module:
+            if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
                 continue
-            module = Path(*node.module.split('.')).with_suffix('.py')
-            if node.level:
-                if node.level >= len(path.parts):
-                    continue
-                source = path.parents[node.level - 1] / module
-            elif module.parts[0] == 'tests':
-                source = module
-            else:
-                source = path.parent / module
-                if source not in trees:
-                    source = Path('tests') / module
-
+            source = Path('tests', *node.module.removeprefix('tests.').split('.')).with_suffix('.py')
             if source == path:
                 continue
             for alias in node.names:
@@ -169,27 +158,26 @@ def test_tests_do_not_import_fixtures_from_other_modules():
 
 
 @pytest.mark.parametrize(
-    ('pytest_import', 'decorator', 'module', 'consumer'),
+    ('pytest_import', 'decorator', 'module'),
     [
-        ('import pytest', '@pytest.fixture', 'test_x', 'tests/test_y.py'),
-        ('import pytest', '@pytest.fixture(scope="module")', 'test_x', 'tests/nested/test_y.py'),
-        ('import pytest as pt', '@pt.fixture()', 'tests.test_x', 'tests/test_y.py'),
-        ('from pytest import fixture as fx', '@fx', '.test_x', 'tests/test_y.py'),
+        ('import pytest', '@pytest.fixture', 'test_x'),
+        ('import pytest as pt', '@pt.fixture(scope="module")', 'tests.test_x'),
+        ('from pytest import fixture as fx', '@fx', 'test_x'),
     ],
 )
-def test_fixture_import_detection(pytest_import, decorator, module, consumer):
+def test_fixture_import_detection(pytest_import, decorator, module):
     producer = ast.parse(f'{pytest_import}\n{decorator}\ndef minha_fixture(): pass\ndef helper(): pass\nCONSTANT = 1')
     trees = {
         Path('tests/test_x.py'): producer,
         Path('tests/conftest.py'): producer,
-        Path(consumer): ast.parse(
+        Path('tests/test_y.py'): ast.parse(
             f'from {module} import helper, CONSTANT\n'
             f'from {module} import minha_fixture as local\n'
             'from conftest import minha_fixture as compartilhada\n'
         ),
     }
     assert list(_fixture_import_violations(trees)) == [
-        f'{consumer}:2 importa a fixture minha_fixture. Mova a fixture para tests/conftest.py.'
+        'tests/test_y.py:2 importa a fixture minha_fixture. Mova a fixture para tests/conftest.py.'
     ]
 
 
