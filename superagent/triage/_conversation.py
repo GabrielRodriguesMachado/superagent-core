@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..adapters import Event, linear
@@ -10,6 +11,9 @@ from ..common import agent_result, bounded_text, daily_calls, save_event
 from ..memory import RepositoryObjects
 from ..tasks import search_tasks, task_documents, task_items
 from ._message_router import validate_message_decision
+
+if TYPE_CHECKING:
+    from ..router_model import MessageContext
 
 FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
 
@@ -179,7 +183,7 @@ def route_messages(db, config, result, calls, decide, clock):
                 if task['stage'] == 'awaiting_reply':
                     task['stage'] = 'working'
                 task['state'] = task['stage']
-            context = {
+            context: MessageContext = {
                 'message': message['text'],
                 'login': message['login'],
                 'repository': message['repository'],

@@ -1,18 +1,22 @@
 import json
-from typing import Protocol, cast
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Never, NotRequired, Protocol, TypedDict, cast
 
 from deepagents import (
     FilesystemMiddleware,
     GeneralPurposeSubagentProfile,
     HarnessProfile,
-    create_deep_agent,
     register_harness_profile,
 )
 from deepagents.backends import StateBackend
+from langchain.agents.middleware.types import InputAgentState
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputError
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import message_chunk_to_message
+from langchain_core.outputs import ChatGeneration, LLMResult
+from langchain_core.runnables import RunnableConfig
 
 from ..common import (
     EVENT_TEXT_LIMIT,
@@ -20,10 +24,78 @@ from ..common import (
     InvalidMemoryOutput,
     InvalidRouterOutput,
     InvalidSummaryOutput,
+    ReadingRow,
     bounded_text,
     limited,
     model_usage,
 )
+
+type _Row = dict[str, Any]
+type _JSON = dict[str, Any]
+type _JSONValue = str | int | float | bool | None | list[_JSONValue] | dict[str, _JSONValue]
+type _ToolOutput = _JSON | list[_Row] | list[str] | list[dict[str, str]]
+
+
+class _Graph(Protocol):
+    def invoke(self, input: InputAgentState, config: RunnableConfig | None = None) -> _JSON: ...
+
+
+class _CreateDeepAgent(Protocol):
+    def __call__(
+        self,
+        *,
+        model: BaseChatModel | str,
+        tools: Sequence[Callable[..., _ToolOutput]],
+        system_prompt: str,
+        backend: StateBackend,
+        middleware: Sequence[FilesystemMiddleware],
+        subagents: Sequence[Never],
+        response_format: ProviderStrategy[_JSONValue],
+    ) -> _Graph: ...
+
+
+if TYPE_CHECKING:
+    create_deep_agent: _CreateDeepAgent
+else:
+    from deepagents import create_deep_agent
+
+
+class _SearchObjects(Protocol):
+    def get(self, id: str) -> _JSON | None: ...
+    def search_tasks(self, query: str) -> list[_Row]: ...
+
+
+class _RepositoryObjects(_SearchObjects, Protocol):
+    def memory_index(self) -> list[_Row]: ...
+
+
+class _History(Protocol):
+    def previous(self) -> list[dict[str, str]]: ...
+
+
+class _RouterContext(TypedDict):
+    objects: _RepositoryObjects
+    conversation: _Row
+    events: Sequence[ReadingRow]
+    decisions: list[_Row]
+    open_tasks: Sequence[ReadingRow]
+    notes: Sequence[ReadingRow]
+    pending_event_ids: list[str]
+    requeue: NotRequired[_JSON]
+
+
+class MessageContext(TypedDict):
+    objects: _SearchObjects
+    history: _History
+    message: str
+    login: str
+    repository: str | None
+    repositories: tuple[str, ...]
+    memory_index: list[_Row]
+    cards: NotRequired[list[_Row]]
+    recent: list[dict[str, str]]
+    open_tasks: Sequence[ReadingRow]
+
 
 CALL_TIMEOUT = 120
 RECURSION_LIMIT = 120
@@ -61,7 +133,7 @@ RESPONSE_SCHEMA = {
 }
 
 
-def create_router(model_name, context, *, model=None):
+def create_router(model_name: str, context: _RouterContext, *, model: BaseChatModel | str | None = None) -> _Graph:
     register_harness_profile(
         model_name,
         HarnessProfile(
@@ -70,11 +142,11 @@ def create_router(model_name, context, *, model=None):
     )
     backend = StateBackend()
 
-    def memory_index() -> list[dict]:
+    def memory_index() -> list[_Row]:
         """Lista os assuntos atuais da memória deste repositório."""
         return context['objects'].memory_index()
 
-    def search_tasks(query: str) -> list[dict]:
+    def search_tasks(query: str) -> list[_Row]:
         """Busca tarefas abertas e encerradas deste repositório, até cinco resultados."""
         return [
             {key: task[key] for key in ('id', 'number', 'state', 'closed_reason', 'pr_number')}
@@ -82,14 +154,14 @@ def create_router(model_name, context, *, model=None):
             for task in context['objects'].search_tasks(query)
         ]
 
-    def recall(id: str) -> dict:
+    def recall(id: str) -> _JSON:
         """Lê conversation:N, task:ID, event:TIPO:ID ou subject:SLUG deste repositório."""
         value = context["objects"].get(id)
         return value if value is not None else {"id": id, "error": "not_found"}
 
-    def conversation_events() -> dict:
+    def conversation_events() -> _JSON:
         """Lê os eventos ordenados e as decisões anteriores da conversa em análise."""
-        events = []
+        events: list[_Row] = []
         for event in context["events"]:
             title = limited(event["title"], EVENT_TEXT_LIMIT // 2)
             body = limited(event["body"], EVENT_TEXT_LIMIT - len(title))
@@ -97,7 +169,7 @@ def create_router(model_name, context, *, model=None):
                 {key: event[key] for key in ("identity", "kind", "author", "decision", "reason")}
                 | {"title": title, "body": body}
             )
-        result = {
+        result: _JSON = {
             "id": f"conversation:{context['conversation']['number']}",
             "events": events,
             "decisions": context["decisions"],
@@ -106,7 +178,7 @@ def create_router(model_name, context, *, model=None):
             result["requeue"] = context["requeue"]
         return result
 
-    def open_tasks() -> list[dict]:
+    def open_tasks() -> list[_Row]:
         """Lê id (task:ID), number da conversa, title, request de origem e pr_number (ou nulo) das tarefas abertas.
 
         request contém até 300 caracteres, incluindo a marca de corte.
@@ -143,23 +215,27 @@ class _UsageError(Protocol):
 
 
 class RouterUsage(BaseCallbackHandler):
-    def __init__(self):
+    def __init__(self) -> None:
+        self.input_tokens: int | None
+        self.output_tokens: int | None
         self.input_tokens = self.output_tokens = None
 
-    def on_llm_end(self, response, **kwargs):
+    def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         usage = model_usage(
-            message_chunk_to_message(generation.message) for batch in response.generations for generation in batch
+            message_chunk_to_message(cast(ChatGeneration, generation).message)
+            for batch in response.generations
+            for generation in batch
         )
         if usage['input_tokens'] is not None:
             self.input_tokens = (self.input_tokens or 0) + usage['input_tokens']
             self.output_tokens = (self.output_tokens or 0) + cast(int, usage['output_tokens'])
 
-    def on_llm_error(self, error, **kwargs):
+    def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
         if kwargs.get('response') is not None:
             self.on_llm_end(kwargs['response'])
 
 
-def decide(model_name, context):
+def decide(model_name: str, context: _RouterContext) -> AgentResult:
     agent = create_router(model_name, context)
     failed_usage = RouterUsage()
     try:
@@ -249,17 +325,17 @@ MESSAGE_RESPONSE_SCHEMA = {
 }
 
 
-def decide_message(model_name, context):
-    def recall(id: str) -> dict:
+def decide_message(model_name: str, context: MessageContext) -> AgentResult:
+    def recall(id: str) -> _JSON:
         """Lê um objeto da memória ou uma tarefa pelo ID."""
         value = context['objects'].get(id)
         return value if value is not None else {'id': id, 'error': 'not_found'}
 
-    def search_tasks(query: str) -> list[dict]:
+    def search_tasks(query: str) -> list[_Row]:
         """Busca até cinco tarefas abertas ou encerradas nos repositórios configurados."""
         return context['objects'].search_tasks(query)[:5]
 
-    def previous_exchanges() -> list[dict]:
+    def previous_exchanges() -> list[dict[str, str]]:
         """Lê até 20 trocas anteriores a recent, em ordem, com speaker e text."""
         return context['history'].previous()[-20:]
 
@@ -277,7 +353,7 @@ def decide_message(model_name, context):
         subagents=[],
         response_format=ProviderStrategy(MESSAGE_RESPONSE_SCHEMA),
     )
-    payload = {key: context[key] for key in ('message', 'login', 'repository', 'repositories', 'memory_index')}
+    payload: _JSON = {key: context[key] for key in ('message', 'login', 'repository', 'repositories', 'memory_index')}
     if 'cards' in context:
         payload['cards'] = context['cards']
     payload['recent'] = context['recent'][-20:]
@@ -332,7 +408,7 @@ SUMMARY_SCHEMA = {
 }
 
 
-def summarize(model_name, context):
+def summarize(model_name: str, context: Mapping[str, str]) -> AgentResult:
     register_harness_profile(
         model_name,
         HarnessProfile(
@@ -394,7 +470,7 @@ MEMORY_SCHEMA = {
 }
 
 
-def remember(model_name, context):
+def remember(model_name: str, context: Mapping[str, _JSONValue]) -> AgentResult:
     register_harness_profile(
         model_name,
         HarnessProfile(
@@ -421,7 +497,7 @@ def remember(model_name, context):
             'Saída estruturada da memória recusada pelo SDK: ' + bounded_text(str(error), 300)
         ) from None
     usage = model_usage(result.get('messages', []))
-    value = result.get('structured_response')
+    value: _JSONValue = result.get('structured_response')
     if value is None:
         raise InvalidMemoryOutput('Agente de memória terminou sem resposta estruturada.', **usage)
     if not isinstance(value, dict) or set(value) != {'new_notes'}:
