@@ -1091,9 +1091,10 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     request = json.loads(reading['request_data'])
     assert request['tasks']
     limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': []}, ensure_ascii=False))
+    base_limit = len(portrait.RULES) + len(json.dumps(request | {'tasks': [], 'changes': []}, ensure_ascii=False))
     with monkeypatch.context() as patch:
-        patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', limit - 1)
-        with pytest.raises(SuperagentError, match='O retrato excede o limite do pedido'):
+        patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', base_limit - 1)
+        with pytest.raises(SuperagentError, match=r'^O retrato excede o limite do pedido à thread de leitura\.$'):
             portrait.prompt(reading)
         patch.setattr('superagent.improvement._portrait.WORKER_REQUEST_LIMIT', limit)
         assert dispatch(updated, database, clock=lambda: second)['portraits_dispatched'] == 1
