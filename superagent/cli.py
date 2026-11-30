@@ -612,7 +612,7 @@ def _execute_command(args):
     return 1
 
 
-def main(argv=None) -> int:
+def _build_parser():
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
     config_option = path_option("SUPERAGENT_CONFIG")
@@ -624,6 +624,11 @@ def main(argv=None) -> int:
     forget_parser = _add_workflow_commands(commands, config_option, database_option)
     for command_parser in (ingest_parser, route_parser, dispatch_parser, usage_parser, requeue_parser, forget_parser):
         command_parser.add_argument("--repository", help="Repositório configurado; obrigatório quando houver vários")
+    return parser, portraits_parser, changes_parser
+
+
+def main(argv=None) -> int:
+    parser, portraits_parser, changes_parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "portraits" and args.id is None and args.config is None:
         portraits_parser.error("Informe --config para listar os retratos e as investigações.")
