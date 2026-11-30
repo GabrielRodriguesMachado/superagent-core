@@ -17,7 +17,7 @@ A última mensagem deve conter só um bloco ```json com summary (texto em Markdo
 Cada candidato contém type, title, evidence, target, proposal e measure. Use links em evidence.
 O núcleo publica summary, evidence e proposal no GitHub. Escreva esses campos em Markdown comum,
 sem blocos de código das linguagens `ui` ou `app`.
-Use rule para uma regra em AGENTS.md ou em um texto fixo do núcleo e fix para uma correção de código ou teste.
+Use fix para uma correção de código ou teste, inclusive um check automático que impeça o erro. Use rule para uma regra em AGENTS.md ou em um texto fixo do núcleo só quando um check automático não impede o erro, e diga o motivo em evidence.
 Use eval_case só para uma decisão errada da triagem e indique evals/triagem/cases.jsonl.
 Em target, indique o arquivo. Em proposal, dê a causa e a mudança. Em measure, indique a medida que deve mudar.
 {portrait.CANDIDATE_LANGUAGE}
