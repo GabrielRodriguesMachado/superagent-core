@@ -87,7 +87,6 @@ def test_type_suppression_detection_requires_comment(directive):
 def test_basedpyright_checks_core_in_standard_mode():
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     settings = project['tool']['basedpyright']
-    assert sorted(settings.pop('exclude')) == ['superagent/cli.py', 'superagent/intake/_webhook.py']
     assert settings.pop('failOnWarnings', None) is True
     assert settings == {
         'typeCheckingMode': 'standard',

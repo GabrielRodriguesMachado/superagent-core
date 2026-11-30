@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from typing import cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..common import connect
@@ -49,7 +50,7 @@ class WebhookServer(ThreadingHTTPServer):
 
 class WebhookHandler(BaseHTTPRequestHandler):
     def parse_request(self):
-        self.config = self.server.config
+        self.config = cast(WebhookServer, self.server).config
         return super().parse_request()
 
     def log_message(self, format, *args):
@@ -95,16 +96,17 @@ class WebhookHandler(BaseHTTPRequestHandler):
         path = unquote(url.path)
         subject = re.fullmatch(r'/memory/subjects/([a-z0-9-]+)', path)
         record = re.fullmatch(r'/memory/records/([^/]+)/([^/]+)/([1-9][0-9]*)', path)
-        if not self.server.memory_token or not (path in ('/memory/index', '/memory/search') or subject or record):
+        server = cast(WebhookServer, self.server)
+        if not server.memory_token or not (path in ('/memory/index', '/memory/search') or subject or record):
             self.respond_json(404)
             return
         if not hmac.compare_digest(
-            self.headers.get('Authorization', '').encode(), ('Bearer ' + self.server.memory_token).encode()
+            self.headers.get('Authorization', '').encode(), ('Bearer ' + server.memory_token).encode()
         ):
             self.respond_json(401)
             return
         repositories = self.config.repository_names
-        with closing(sqlite3.connect(Path(self.server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        with closing(sqlite3.connect(Path(server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             if path == '/memory/index':
                 data = memory_index(db, repositories)
@@ -128,12 +130,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.respond_json(404 if data is None else 200, data)
 
     def serve_web(self):
-        if not self.server.web_dir:
+        server = cast(WebhookServer, self.server)
+        if not server.web_dir:
             self.respond(404)
             return
         path = unquote(urlsplit(self.path).path).removeprefix('/app/')
         try:
-            root = Path(self.server.web_dir).resolve()
+            root = Path(server.web_dir).resolve()
             file = (root / (path or 'index.html')).resolve()
             if '..' in Path(path).parts or not file.is_relative_to(root):
                 self.respond(404)
@@ -161,7 +164,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
         path = unquote(urlsplit(self.path).path)
         subject = re.fullmatch(r'/memory/subjects/([^/]+)/([^/]+)/([^/]+)', path)
         record = re.fullmatch(r'/memory/records/([^/]+)/([^/]+)/([1-9][0-9]*)', path)
-        if not self.server.memory_token or not (subject or record and self.command == 'PUT'):
+        server = cast(WebhookServer, self.server)
+        if not server.memory_token or not (subject or record and self.command == 'PUT'):
             self.respond_json(404)
             return
         authorization = self.headers.get('Authorization', '')
@@ -170,7 +174,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
         token_hash = hashlib.sha256(authorization.removeprefix('Bearer ').encode()).hexdigest()
         try:
-            with closing(connect(self.server.database)) as db, db:
+            with closing(connect(server.database)) as db, db:
                 db.execute('BEGIN IMMEDIATE')
                 reading = db.execute(
                     """SELECT * FROM read_threads WHERE type = 'notes' AND state = 'running'
@@ -196,6 +200,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     repository = (record[1] + '/' + record[2]).casefold()
                     notes.write_record(db, reading, repository, int(record[3]), data)
                 else:
+                    # A guarda da rota exige subject quando record está ausente.
+                    subject = cast(re.Match[str], subject)
                     repository = (subject[1] + '/' + subject[2]).casefold()
                     notes.write_subject(db, reading, repository, subject[3], data, remove=self.command == 'DELETE')
         except ValueError as error:
@@ -231,7 +237,8 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.respond(413)
             return
         body = self.rfile.read(length)
-        expected = "sha256=" + hmac.new(self.server.secret, body, hashlib.sha256).hexdigest()
+        server = cast(WebhookServer, self.server)
+        expected = "sha256=" + hmac.new(server.secret, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature.encode(), expected.encode()):
             self.respond(401)
             return
@@ -251,7 +258,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.respond(400)
             return
         try:
-            db = connect(self.server.database)
+            db = connect(server.database)
             try:
                 with db:
                     db.execute(
@@ -265,5 +272,5 @@ class WebhookHandler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             self.respond(500)
             return
-        self.server.wake.set()
+        server.wake.set()
         self.respond(202)

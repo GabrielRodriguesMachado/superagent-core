@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from typing import cast
 
 from .common import (
     Config,
@@ -30,6 +31,8 @@ from .memory import forget, list_notes
 from .plans import approve, sync
 from .triage import ACTIONS, mark_error, requeue, require_router_dependencies, route
 from .watchdog import format_status, record_heartbeat, status
+
+_MISSING_INGEST_RESULT = object()
 
 
 def positive_interval(value):
@@ -229,11 +232,12 @@ def _run_cycle(state, database, wake):
                 if step == "ingest" and reconciliations
                 else {}
             )
-            outcome = {"result": function(*args, **kwargs)}
+            outcome: dict[str, object] = {"result": function(*args, **kwargs)}
         except SuperagentError as error:
             outcome = {"error": str(error)}
-            if hasattr(error, "ingest_result"):
-                outcome["result"] = error.ingest_result
+            ingest_result = getattr(error, "ingest_result", _MISSING_INGEST_RESULT)
+            if ingest_result is not _MISSING_INGEST_RESULT:
+                outcome["result"] = ingest_result
         if step == "ingest" and not state.stopped and config.policy != "ignore":
             _queue_reactions(state, args[0], database, outcome)
         finished_at = datetime.now(UTC).isoformat()
@@ -589,21 +593,24 @@ def _execute_command(args):
             print(format_tasks(result, datetime.now(UTC)))
             return 0
         print(json.dumps(result, ensure_ascii=False))
-        if args.command in ("ingest", "sync", "dispatch") and (
-            result.get("tasks_failed") or result.get("deliveries_failed")
-        ):
-            return 1
-        if args.command == "route" and (
-            result.get("conversations_failed")
-            or result.get("messages_failed")
-            or result.get("summaries_failed")
-            or result.get("memory_failed")
-        ):
-            return 1
+        if args.command in ("ingest", "sync", "dispatch"):
+            cycle_result = cast(dict, result)
+            if cycle_result.get("tasks_failed") or cycle_result.get("deliveries_failed"):
+                return 1
+        if args.command == "route":
+            route_result = cast(dict, result)
+            if (
+                route_result.get("conversations_failed")
+                or route_result.get("messages_failed")
+                or route_result.get("summaries_failed")
+                or route_result.get("memory_failed")
+            ):
+                return 1
         return 0
     except SuperagentError as error:
-        if hasattr(error, "ingest_result"):
-            print(json.dumps(error.ingest_result, ensure_ascii=False))
+        ingest_result = getattr(error, "ingest_result", _MISSING_INGEST_RESULT)
+        if ingest_result is not _MISSING_INGEST_RESULT:
+            print(json.dumps(ingest_result, ensure_ascii=False))
         if args.command in ("approve", "retry", "recover", "forget", "requeue", "router-error"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         print(str(error), file=sys.stderr)
