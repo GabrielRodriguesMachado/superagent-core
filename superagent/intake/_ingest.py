@@ -12,6 +12,7 @@ from ..adapters import (
     Event,
     RateLimited,
     bb,
+    branch_update_chain,
     fetch_events,
     fetch_is_pull_request,
     fetch_pr,
@@ -22,7 +23,7 @@ from ..adapters import (
 )
 from ..common import Config, SuperagentError, connect, save_event, visible_text
 from ..improvement import changes, portrait
-from ..readings import read_threads
+from ..readings import merge_policy, read_threads
 from ..watchdog import watchdog
 from . import _reactions as reactions
 from ._fast_path import decide, has_mention
@@ -335,14 +336,39 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
 def advance_worktree(task, head):
     env = bb.thread_environment(task["thread_id"])
     if env is None:
-        return False
+        return None
     if bb.terminal(env["id"], ["git", "status", "--porcelain", "--untracked-files=no"]):
-        return False
+        return None
     if bb.head_commit(env["id"]) != task["last_delivered_commit"]:
-        return False
+        return None
     bb.terminal(env["id"], ["git", "fetch", "origin"])
     bb.terminal(env["id"], ["git", "merge", "--ff-only", head])
-    return True
+    return env["id"]
+
+
+def _adopt_branch_update(db, client, config, task, pr, chain, clock, *, mark_read):
+    task_id, number = task["id"], task["pr_number"]
+    review = None
+    if config.merge_policy.get(config.repository.casefold()) == "merge":
+        review = merge_policy.adoption_review(db, task_id, number)
+    head = chain[0][0]
+    environment = advance_worktree(task, head)
+    verified = False
+    try:
+        if environment is not None and review is not None:
+            if review["commit_sha"] != task["last_delivered_commit"]:
+                chain = branch_update_chain(client, config.repository, pr, review["commit_sha"], clock)
+            verified = bool(chain) and all(bb.has_automatic_merge_tree(environment, *step) for step in chain)
+    finally:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if mark_read:
+                db.execute("UPDATE tasks SET pr_read_pending = 1 WHERE id = ?", (task_id,))
+            if environment is not None:
+                db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = ?", (head, task_id))
+                if verified and review is not None:
+                    merge_policy.enqueue_adopted_merge(db, task_id, number, head, review["effect_id"])
+    return environment is not None
 
 
 def _start_source_cycle(db, repository, clock, reconciliation):
@@ -410,19 +436,14 @@ def _read_task_prs(
     ).fetchall()
     for task in tasks:
         try:
-            pr, updated_head = fetch_task_pr(client, config.repository, task, clock)
+            pr, chain = fetch_task_pr(client, config.repository, task, clock)
+            updated_head = chain[0][0] if chain else None
             adoption_pending = False
             if updated_head:
-                adoption_pending = not advance_worktree(task, updated_head)
                 # Uma adoção concluída não pode ser desfeita por falha posterior da API.
-                with db:
-                    if reconciliation is not None:
-                        db.execute("UPDATE tasks SET pr_read_pending = 1 WHERE id = ?", (task["id"],))
-                    if not adoption_pending:
-                        db.execute(
-                            "UPDATE tasks SET last_delivered_commit = ? WHERE id = ?",
-                            (updated_head, task["id"]),
-                        )
+                adoption_pending = not _adopt_branch_update(
+                    db, client, config, task, pr, chain, clock, mark_read=reconciliation is not None
+                )
                 if not adoption_pending:
                     task = dict(task, last_delivered_commit=updated_head)
             with db:

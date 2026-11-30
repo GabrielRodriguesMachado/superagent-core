@@ -474,3 +474,12 @@ def head_commit(environment: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise BBError("Commit retornado pelo BB inválido.")
     return commit
+
+
+def has_automatic_merge_tree(environment: str, commit: str, first: str, second: str) -> bool:
+    try:
+        expected = terminal(environment, ["git", "--no-replace-objects", "merge-tree", "--write-tree", first, second])
+        actual = terminal(environment, ["git", "--no-replace-objects", "rev-parse", f"{commit}^{{tree}}"])
+    except BBError:
+        return False
+    return actual == expected and re.fullmatch(r"[0-9a-f]{40}", actual) is not None

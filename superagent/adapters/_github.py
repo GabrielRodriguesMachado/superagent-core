@@ -328,24 +328,28 @@ def fetch_pr(client, repository, number, clock):
 
 
 def fetch_task_pr(client, repository, task, clock):
-    endpoint = f"https://api.github.com/repos/{repository}"
     pr = fetch_pr(client, repository, task['pr_number'], clock)
+    return pr, branch_update_chain(client, repository, pr, task['last_delivered_commit'], clock)
+
+
+def branch_update_chain(client, repository, pr, start, clock):
+    endpoint = f"https://api.github.com/repos/{repository}"
     try:
-        delivered = task["last_delivered_commit"]
         head = (pr.get("head") or {}).get("sha")
         base = pr.get("base") or {}
-        if pr["state"] != "open" or not delivered or not head or head == delivered or not base.get("ref"):
-            return pr, None
+        if pr["state"] != "open" or not start or not head or head == start or not base.get("ref"):
+            return []
         response = client.get(endpoint, timeout=30, follow_redirects=False)
         check_response(response, clock())
         default_branch = response.json()["default_branch"]
         if not isinstance(default_branch, str) or not default_branch:
             raise ValueError("Branch padrão inválida")
         if base["ref"] != default_branch:
-            return pr, None
+            return []
         if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (head, base["sha"])):
             raise ValueError("Commits do PR inválidos")
         commit = head
+        chain = []
         for _ in range(10):
             response = client.get(f"{endpoint}/commits/{commit}", timeout=30, follow_redirects=False)
             check_response(response, clock())
@@ -353,7 +357,7 @@ def fetch_task_pr(client, repository, task, clock):
             if not isinstance(parents, list):
                 raise ValueError("Pais do commit inválidos")
             if len(parents) != 2:
-                return pr, None
+                return []
             first, second = (parent["sha"] for parent in parents)
             if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (first, second)):
                 raise ValueError("Pais do commit inválidos")
@@ -366,11 +370,12 @@ def fetch_task_pr(client, repository, task, clock):
                 )
                 check_response(response, clock())
                 if response.json()["merge_base_commit"]["sha"] != second:
-                    return pr, None
-            if first == delivered:
-                return pr, head
+                    return []
+            chain.append((commit, first, second))
+            if first == start:
+                return chain
             commit = first
-        return pr, None
+        return []
     except httpx.HTTPError:
         raise SuperagentError("Falha de comunicação com o GitHub.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):

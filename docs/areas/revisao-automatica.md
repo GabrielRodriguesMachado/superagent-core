@@ -268,17 +268,28 @@ A seção **Condições do merge pelo núcleo** fica no fim do comentário. Cada
 O resultado conta as condições atendidas de um total de cinco. Com `report` ou uma condição reprovada, a decisão de merge fica com uma pessoa.
 
 Com `merge` e as cinco condições atendidas, o comentário informa que o núcleo fará o merge do commit revisado.
-O núcleo registra um efeito `merge` por revisão e espera o comentário da revisão ficar `accepted`.
-Antes do envio, o núcleo consulta o GitHub de novo e confere as cinco condições no mesmo commit.
+O núcleo registra um efeito `merge` com o commit revisado como alvo.
+
+Com `merge`, a [adoção de uma atualização de branch](acompanhamento-do-pr.md#adoção-de-atualização-de-branch) também pode registrar um efeito `merge` para a ponta nova.
+O núcleo exige a última revisão concluída com `approve`, sem achado nem sugestão e sem revisão `pending` ou `running`.
+Cada commit da cadeia de atualização, a partir do commit revisado, precisa ter a mesma árvore que o merge automático dos seus dois pais, sem conflitos.
+A conferência de conteúdo usa o Git do ambiente da tarefa, o mesmo que a adoção já usa.
+Se a conferência falhar ou a revisão ainda estiver ativa na adoção, o núcleo não reaproveita a aprovação.
+Quando a revisão termina depois da adoção, o comentário avalia o commit revisado como de costume.
+O efeito da adoção fica `pending` enquanto faltarem checks, houver checks em andamento ou a consulta falhar.
+Se atingir `watchdog.stale_minutes` desde a criação do efeito, o núcleo segue para a conferência de envio.
+
+O núcleo espera o comentário da revisão ficar `accepted`.
+Antes do envio, consulta o GitHub de novo, exige a ponta do PR igual ao SHA alvo e confere as cinco condições nesse SHA.
 Se a tarefa estiver encerrada na última conferência, o núcleo rejeita o efeito com `Tarefa encerrada antes do envio.` e dispensa o comentário de recusa.
 O núcleo exige que essa seja a revisão concluída mais recente da tarefa e que nenhuma revisão esteja `pending` ou `running`.
-Se as verificações passarem, o núcleo pede squash merge com o SHA revisado. O recibo guarda o SHA do merge.
+Se as verificações passarem, o núcleo pede squash merge com o SHA alvo. O recibo guarda o SHA do merge.
 
 Se outra conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
-O comentário informa o commit revisado, o motivo da recusa e que o merge fica com uma pessoa.
+O comentário informa o SHA alvo, o motivo da recusa e que o merge fica com uma pessoa.
 Se a tarefa encerrar antes do envio, o despacho rejeita os efeitos pendentes da tarefa.
 Falhas de rede, `5xx` e limite de taxa seguem a política de efeitos incertos.
-O recibo de um merge incerto exige um PR mesclado com a ponta igual ao commit revisado. O núcleo não repete o envio sozinho.
+O recibo de um merge incerto exige um PR mesclado com a ponta igual ao SHA alvo. O núcleo não repete o envio sozinho.
 
 Se a avaliação falhar, o núcleo mantém o resultado da revisão salvo. O enfileiramento dos achados segue a configuração da revisão.
 O núcleo conta `watchdog.stale_minutes` a partir da criação do efeito do comentário.

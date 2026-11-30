@@ -1,7 +1,8 @@
 import json
 import re
 
-from ..common import SuperagentError
+from ..common import FOLLOW_UP_REVIEW_PREFIX, SuperagentError
+from ..delivery import publication
 from ._review_guardrails import guardrails_report
 
 REVIEW_COMMENT_KEY = 'read:review:comment'
@@ -17,6 +18,59 @@ _LABELS = (
 )
 
 
+def is_follow_up(reading):
+    return (reading['dedupe_key'] or '').startswith(FOLLOW_UP_REVIEW_PREFIX)
+
+
+def review_comment_key(reading):
+    if reading['requester'] or is_follow_up(reading):
+        return f"{REVIEW_COMMENT_KEY}:{reading['effect_id']}"
+    return REVIEW_COMMENT_KEY
+
+
+def adoption_review(db, task_id, number):
+    review = db.execute(
+        """SELECT review.effect_id, review.commit_sha, review.pr_number, review.result, review.requester, spawn.dedupe_key
+           FROM read_threads AS review JOIN effects AS spawn ON spawn.id = review.effect_id
+           JOIN tasks ON tasks.id = review.task_id
+           WHERE tasks.id = ? AND tasks.closed_at IS NULL AND review.type = 'review' AND review.state = 'completed'
+             AND NOT EXISTS (SELECT 1 FROM read_threads WHERE task_id = tasks.id AND type = 'review'
+                             AND state IN ('pending', 'running'))
+           ORDER BY review.rowid DESC LIMIT 1""",
+        (task_id,),
+    ).fetchone()
+    if (
+        review is not None
+        and review['pr_number'] == number
+        and review['commit_sha']
+        and review['result'] is not None
+        and not _review_result_reasons(json.loads(review['result']))
+    ):
+        return review
+    return None
+
+
+def enqueue_adopted_merge(db, task_id, number, sha, review_id):
+    review = adoption_review(db, task_id, number)
+    if review is None or review['effect_id'] != review_id:
+        return
+    key = f'merge:adoption:{review_id}:{sha}'
+    comment = db.execute(
+        """SELECT id FROM effects WHERE task_id = ? AND kind = 'comment' AND dedupe_key = ?
+           AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = ? AND dedupe_key = ?)""",
+        (task_id, review_comment_key(review), task_id, key),
+    ).fetchone()
+    if comment is not None:
+        publication.enqueue(
+            db,
+            task_id,
+            'merge',
+            key,
+            {'number': number, 'sha': sha, 'review_id': review_id, 'reviewed_sha': review['commit_sha']},
+            depends_on=comment['id'],
+        )
+
+
 def review_comment(db, api, effect):
     mode = api.config.merge_policy.get(api.config.repository.casefold())
     if effect['kind'] != 'comment':
@@ -27,7 +81,8 @@ def review_comment(db, api, effect):
     if (
         effect['retry_requested_at']
         and db.execute(
-            "SELECT 1 FROM effects WHERE task_id = ? AND kind = 'merge' AND depends_on = ?",
+            """SELECT 1 FROM effects WHERE task_id = ? AND kind = 'merge' AND depends_on = ?
+               AND dedupe_key LIKE 'merge:review:%'""",
             (effect['task_id'], effect['id']),
         ).fetchone()
     ):
@@ -111,14 +166,19 @@ def _ci_reason(blockers):
     return ', '.join(reasons) or None
 
 
-def _review_reason(result, commit, head):
+def _review_result_reasons(result):
     reasons = []
-    if result['verdict'] == 'changes':
-        reasons.append('veredito `changes`')
+    if result['verdict'] != 'approve':
+        reasons.append(f'veredito {_code(result["verdict"])}')
     if result['findings']:
         reasons.append(_count(len(result['findings']), 'achado'))
     if result['suggestions']:
         reasons.append(_count(len(result['suggestions']), 'sugestão', 'sugestões'))
+    return reasons
+
+
+def _review_reason(result, commit, head):
+    reasons = _review_result_reasons(result)
     if head != commit:
         reasons.append(f'a ponta do PR é {_code(head)}')
     return ', '.join(reasons) or None
