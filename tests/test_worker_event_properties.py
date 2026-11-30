@@ -21,6 +21,7 @@ _TEXT = st.builds(
 @example(title='', body=_MIXED + 'a' * _BODY_ROOM)
 @example(title='', body=_MIXED + 'a' * (_BODY_ROOM + 1))
 @example(title='a' * 6000, body='é' * 6000)
+@example(title='', body='\x00' * 2000)
 @settings(max_examples=100, derandomize=True, database=None, deadline=None)
 def test_worker_event_cut_respects_json_limit_and_preserves_prefixes(title, body):
     original = {**_EVENT, 'title': title, 'body': body}
@@ -28,9 +29,12 @@ def test_worker_event_cut_respects_json_limit_and_preserves_prefixes(title, body
 
     _cut_worker_event(event)
 
-    assert len(json.dumps(event, ensure_ascii=False)) <= WORKER_EVENT_LIMIT
+    size = len(json.dumps(event, ensure_ascii=False))
+    assert size <= WORKER_EVENT_LIMIT
     if len(json.dumps(original, ensure_ascii=False)) <= WORKER_EVENT_LIMIT:
         assert event == original
+    else:
+        assert size > WORKER_EVENT_LIMIT - (5 * len(WORKER_CUT) + 5)
     for field in ('title', 'body'):
         if event[field] != original[field]:
             assert event[field].endswith(WORKER_CUT)
