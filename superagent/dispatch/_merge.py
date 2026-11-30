@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from ..common import SuperagentError, redact
 from ..delivery import effects, publication
@@ -116,7 +117,7 @@ def send_review_action(db, api, effect):
         accept_effect(db, effect, receipt, api.config)
         return
     closed = refusal is _TASK_CLOSED
-    reason = TASK_CLOSED_BEFORE_SEND if closed else redact(refusal)
+    reason = TASK_CLOSED_BEFORE_SEND if closed else redact(cast(str, refusal))
     with db:
         rejected = effects.reject_inflight_or_uncertain(db, effect["id"], reason, datetime.now(UTC).isoformat())
         if rejected and not closed:

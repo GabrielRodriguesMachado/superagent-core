@@ -49,6 +49,9 @@ Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -
 
 ### Regras da suíte
 
+O basedpyright usa o modo estrito em `superagent/common` e o modo `standard` nos demais pacotes.
+A lista de pacotes no modo estrito cresce de baixo para cima, um pacote por vez.
+
 O Ruff usa `TID251` para impedir imports de `httpx` e `subprocess` em `superagent/` fora de `superagent/adapters/`.
 O pytest verifica a lista de isenções e aponta imports de fixtures entre módulos de teste.
 Se mais de um módulo usar uma fixture, defina a fixture em `tests/conftest.py`.
