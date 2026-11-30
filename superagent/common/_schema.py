@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 62
+SCHEMA_VERSION = 63
 
 
 SCHEMA_V1 = """
@@ -1622,5 +1622,13 @@ BEGIN
 END;
 
 PRAGMA user_version = 62;
+COMMIT;
+"""
+
+
+MIGRATION_V63 = """
+BEGIN IMMEDIATE;
+ALTER TABLE changes ADD COLUMN discarded_at TEXT;
+PRAGMA user_version = 63;
 COMMIT;
 """

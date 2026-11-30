@@ -511,7 +511,7 @@ def test_migration_v61_preserves_effects_and_accepts_merge(tmp_path):
 
     db = connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 62
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 63
         assert [tuple(row) for row in db.execute('SELECT rowid, * FROM effects ORDER BY rowid')] == before
         assert rows(path, 'uncertain_effects') == [{'effect_id': 'later', 'since': 'first'}]
         assert rows(path, 'effect_triggers') == [{'trigger_id': 'trigger', 'effect_id': 'review-comment'}]
@@ -559,7 +559,7 @@ def test_migration_v62_preserves_effects_and_accepts_update_branch(tmp_path):
 
     db = connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 62
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 63
         assert [tuple(row) for row in db.execute('SELECT rowid, * FROM effects ORDER BY rowid')] == before
         assert rows(path, 'uncertain_effects') == [{'effect_id': 'merge', 'since': 'first'}]
         assert rows(path, 'effect_triggers') == [{'trigger_id': 'trigger', 'effect_id': 'review'}]
