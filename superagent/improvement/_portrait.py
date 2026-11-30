@@ -394,10 +394,17 @@ def _fitting_changes(data):
     return selected or first_fitting
 
 
-def prompt(reading, *, select_changes=False):
+def prepare_prompt(reading):
     data = json.loads(reading['request_data'])
-    if select_changes and data.get('changes'):
-        data['changes'] = _fitting_changes(data)
+    if reserved_changes := data.get('changes'):
+        selected = _fitting_changes(data)
+        if selected != reserved_changes:
+            reading = dict(reading, request_data=json.dumps(data | {'changes': selected}, ensure_ascii=False))
+    return prompt(reading)
+
+
+def prompt(reading):
+    data = json.loads(reading['request_data'])
     request = _render(data)
     if len(request) <= WORKER_REQUEST_LIMIT:
         return request

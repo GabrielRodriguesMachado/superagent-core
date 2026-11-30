@@ -1,12 +1,11 @@
 import json
-from functools import partial
 from typing import ClassVar
 
 from ..common import ReadingRow, ReadRequest, ReadType, SuperagentError, json_result
 from ._changes import mark_checked
 from ._investigation import prompt as investigation_prompt
 from ._portrait import RULES as PORTRAIT_RULES
-from ._portrait import prompt as portrait_prompt
+from ._portrait import prepare_prompt as portrait_prompt
 from ._portrait_recording import record_candidates
 from ._portrait_validation import validate
 
@@ -49,7 +48,7 @@ class _CandidateReading(ReadType):
 
 
 class PortraitReading(_CandidateReading):
-    prompt = staticmethod(partial(portrait_prompt, select_changes=True))
+    prompt = staticmethod(portrait_prompt)
     invalid_result = 'Resultado do retrato inválido.'
 
     def on_claim(self, db, reading, prepared):
