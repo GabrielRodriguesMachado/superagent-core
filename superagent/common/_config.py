@@ -165,14 +165,14 @@ class Config:
     merge_policy: dict[str, str] = field(default_factory=dict)
 
     @property
-    def repository_projects(self: Self) -> tuple[tuple[str, str], ...]:
+    def repository_projects(self) -> tuple[tuple[str, str], ...]:
         return self.repositories or ((self.repository, self.bb.project),)
 
     @property
-    def repository_names(self: Self) -> tuple[str, ...]:
+    def repository_names(self) -> tuple[str, ...]:
         return tuple(name.casefold() for name, _ in self.repository_projects)
 
-    def for_repository(self: Self, repository: str | None = None) -> Self:
+    def for_repository(self, repository: str | None = None) -> Self:
         if repository is None:
             if len(self.repository_projects) != 1:
                 raise SuperagentError("Informe --repository quando houver mais de um repositório configurado.")
@@ -183,11 +183,11 @@ class Config:
         raise SuperagentError("Repositório não configurado.")
 
     @classmethod
-    def load(cls: type[Self], path: Path) -> "Config":
+    def load(cls, path: Path) -> "Config":
         return replace(cls.from_toml(read_toml(path)), path=path)
 
     @classmethod
-    def from_toml(cls: type[Self], data: _TomlMapping) -> "Config":
+    def from_toml(cls, data: _TomlMapping) -> "Config":
         try:
             repository = data["repository"]
             login = data["agent_login"]

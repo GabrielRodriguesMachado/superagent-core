@@ -2,7 +2,7 @@ import json
 import os
 import re
 from html.parser import HTMLParser
-from typing import Any, Self, cast
+from typing import Any, cast
 
 from markdown_it import MarkdownIt
 
@@ -23,26 +23,26 @@ def limited(text: str, limit: int) -> str:
 
 
 class VisibleText(HTMLParser):
-    def __init__(self: Self) -> None:
+    def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.hidden: list[str] = []
         self.parts: list[str] = []
 
-    def handle_starttag(self: Self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"code", "pre", "blockquote", "script", "style"}:
             self.hidden.append(tag)
         self.parts.append(" ")
 
-    def handle_endtag(self: Self, tag: str) -> None:
+    def handle_endtag(self, tag: str) -> None:
         if tag in self.hidden:
             del self.hidden[len(self.hidden) - 1 - self.hidden[::-1].index(tag) :]
         self.parts.append(" ")
 
-    def handle_data(self: Self, data: str) -> None:
+    def handle_data(self, data: str) -> None:
         if not self.hidden:
             self.parts.append(data)
 
-    def handle_comment(self: Self, data: str) -> None:
+    def handle_comment(self, data: str) -> None:
         self.parts.append(" ")
 
 

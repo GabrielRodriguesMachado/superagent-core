@@ -8,7 +8,7 @@ from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Protocol, Self, TypedDict
+from typing import Protocol, TypedDict
 
 import tomli_w
 
@@ -86,7 +86,7 @@ OPTIONAL = {
 
 
 class _ConfigCommands(Protocol):
-    def add_parser(self: Self, name: str, *, help: str) -> ArgumentParser: ...
+    def add_parser(self, name: str, *, help: str) -> ArgumentParser: ...
 
 
 class _ConfigOption(TypedDict):

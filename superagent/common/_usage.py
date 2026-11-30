@@ -2,7 +2,7 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, cast
 
 from ._config import Config, RouterConfig, SuperagentError
 
@@ -15,9 +15,7 @@ class AgentResult:
 
 
 class InvalidAgentOutput(ValueError):
-    def __init__(
-        self: Self, message: str, *, input_tokens: int | None = None, output_tokens: int | None = None
-    ) -> None:
+    def __init__(self, message: str, *, input_tokens: int | None = None, output_tokens: int | None = None) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
