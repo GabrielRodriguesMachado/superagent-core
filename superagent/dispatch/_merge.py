@@ -9,25 +9,26 @@ from ._effects import EFFECT_REACTIONS, TASK_CLOSED_BEFORE_SEND, accept_effect
 _TASK_CLOSED = object()
 
 
-def claim_review_comment(db, effect, suffix, review, evaluation):
+def claim_review_comment(db, effect, suffix, review_action, evaluation):
     payload = json.loads(effect["payload"])
     previous_evaluation = payload.pop("merge_evaluation", None)
     if evaluation is not None:
         payload["merge_evaluation"] = evaluation
-    if review is not None:
+    if review_action is not None:
         payload["body"] += suffix
     with db:
         if not effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"]):
             return None
-        if review is not None or evaluation != previous_evaluation:
+        if review_action is not None or evaluation != previous_evaluation:
             effect = {**effect, "payload": json.dumps(payload, ensure_ascii=False)}
             effects.set_payload(db, effect["id"], effect["payload"])
-        if review is not None:
+        if review_action is not None:
+            action, review = review_action
             publication.enqueue(
                 db,
                 effect["task_id"],
-                "merge",
-                f"merge:review:{review['effect_id']}",
+                action,
+                f"{action}:review:{review['effect_id']}",
                 {"number": payload["number"], "sha": review["commit_sha"], "review_id": review["effect_id"]},
                 depends_on=effect["id"],
             )
@@ -53,11 +54,15 @@ def _review_blocker(db, task_id, review_id):
     return None
 
 
-def _attempt_merge(db, api, task_id, payload):
+def _attempt_review_action(db, api, task_id, payload, kind):
     number, sha, review_id = payload["number"], payload["sha"], payload["review_id"]
     pr, _ = api.request("GET", f"/pulls/{number}")
-    if receipt := api.merged_pr_receipt(pr, sha):
+    updating = kind == "update_branch"
+    receipt = api.updated_branch_receipt(pr, sha) if updating else api.merged_pr_receipt(pr, sha)
+    if receipt:
         return receipt, None
+    if updating and _review_blocker(db, task_id, review_id) is _TASK_CLOSED:
+        return None, _TASK_CLOSED
     if api.config.merge_policy.get(api.config.repository.casefold()) != "merge":
         return None, "a política de merge do repositório não está ativa"
     review = db.execute(
@@ -68,12 +73,18 @@ def _attempt_merge(db, api, task_id, payload):
     if review is None:
         return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, "revisão válida indisponível")
     reasons = merge_policy.evaluate(api, number, sha, review["result"], pr=pr)
-    if reason := merge_policy.first_failure(reasons):
+    reason = merge_policy.update_branch_failure(reasons) if updating else merge_policy.first_failure(reasons)
+    if reason and not updating:
         return None, reason
-    if reason := _review_blocker(db, task_id, review_id):
-        if reason is _TASK_CLOSED:
-            return None, reason
-        return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, reason)
+    blocker = _review_blocker(db, task_id, review_id)
+    if blocker is _TASK_CLOSED:
+        return None, blocker
+    if reason:
+        return None, reason
+    if blocker:
+        return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, blocker)
+    if updating:
+        return api.update_branch(number, sha)
     return api.merge_pr(number, sha)
 
 
@@ -93,10 +104,11 @@ def merge_ready(api, effect):
     )
 
 
-def send_merge(db, api, effect):
+def send_review_action(db, api, effect):
     payload = json.loads(effect["payload"])
+    kind = effect["kind"]
     try:
-        receipt, refusal = _attempt_merge(db, api, effect["task_id"], payload)
+        receipt, refusal = _attempt_review_action(db, api, effect["task_id"], payload, kind)
     except SuperagentError as failure:
         effects.record_failure(db, effect, "uncertain", str(failure), EFFECT_REACTIONS)
         return
@@ -108,14 +120,15 @@ def send_merge(db, api, effect):
     with db:
         rejected = effects.reject_inflight_or_uncertain(db, effect["id"], reason, datetime.now(UTC).isoformat())
         if rejected and not closed:
+            action = "atualizou a branch" if kind == "update_branch" else "fez o merge"
             publication.enqueue(
                 db,
                 effect["task_id"],
                 "comment",
-                f"merge:refusal:{effect['id']}",
+                f"{kind}:refusal:{effect['id']}",
                 {
                     "number": payload["number"],
-                    "body": f"O núcleo não fez o merge do commit `{payload['sha']}`: {reason.removesuffix('.')}. "
+                    "body": f"O núcleo não {action} do commit `{payload['sha']}`: {reason.removesuffix('.')}. "
                     "O merge fica com uma pessoa.",
                 },
             )

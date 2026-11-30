@@ -40,6 +40,8 @@ Uma edição gera outro Trigger; reler conteúdo igual não duplica o evento.
 
 ### Adoção de atualização de branch
 
+Com `merge_policy = "merge"`, o núcleo pode [pedir ao GitHub uma atualização por revisão](revisao-automatica.md#condições-do-merge-pelo-núcleo).
+A regra vale quando o PR aprovado só está atrás da base.
 Antes de consultar o CI, o núcleo pode adotar uma atualização de branch já existente no PR, como a criada por `Update branch` no GitHub.
 O PR deve estar aberto, usar a branch padrão como base e ter head diferente de `last_delivered_commit`.
 A partir do head, a cadeia pelo primeiro pai deve chegar ao commit entregue em até 10 commits.
@@ -64,6 +66,7 @@ Os avisos de CI com log, a detecção de conflito e a publicação da entrega se
 Com `merge_policy = "merge"`, a adoção pode [reaproveitar a aprovação da última revisão concluída](revisao-automatica.md#condições-do-merge-pelo-núcleo).
 Para isso, a cadeia entre a ponta nova e o commit revisado deve atender à mesma regra estrutural da adoção. Cada commit também precisa ter a mesma árvore que o merge automático dos seus dois pais, sem conflitos.
 O Git confere as árvores após o fetch, sem alterar o índice ou os arquivos da worktree. Se a conferência falhar, a adoção segue sem registrar o efeito `merge`. A adoção não reserva nova revisão.
+Se a base avançar de novo antes do merge da ponta adotada, a conferência do merge reprova e o merge fica com uma pessoa.
 
 ### Falha de CI
 

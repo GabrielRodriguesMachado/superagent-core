@@ -105,6 +105,7 @@ def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, 
         'issue': {'accepted': 0, 'pending': 0, 'uncertain': 0},
         'close_issue': {'accepted': 0, 'pending': 0, 'uncertain': 0},
         'merge': {'accepted': 0, 'pending': 0, 'uncertain': 0},
+        'update_branch': {'accepted': 0, 'pending': 0, 'uncertain': 0},
         'read_spawn': {'accepted': 0, 'pending': 0, 'uncertain': 0},
     }
     terminal = fake_bb.calls(['terminal', 'run'])
@@ -231,6 +232,9 @@ def test_existing_pr_and_new_approved_commit(ready, database, config, fake_bb, f
         ('merge:refusal:merge-effect', 'pending', True),
         ('merge:refusal:merge-effect', 'inflight', True),
         ('merge:refusal:merge-effect', 'uncertain', True),
+        ('update_branch:refusal:update-effect', 'pending', True),
+        ('update_branch:refusal:update-effect', 'inflight', True),
+        ('update_branch:refusal:update-effect', 'uncertain', True),
         ('ci-limit', 'uncertain', False),
     ],
 )
@@ -507,7 +511,7 @@ def test_migration_v61_preserves_effects_and_accepts_merge(tmp_path):
 
     db = connect(path)
     try:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 61
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 62
         assert [tuple(row) for row in db.execute('SELECT rowid, * FROM effects ORDER BY rowid')] == before
         assert rows(path, 'uncertain_effects') == [{'effect_id': 'later', 'since': 'first'}]
         assert rows(path, 'effect_triggers') == [{'trigger_id': 'trigger', 'effect_id': 'review-comment'}]
@@ -528,6 +532,45 @@ def test_migration_v61_preserves_effects_and_accepts_merge(tmp_path):
         assert rows(path, 'uncertain_effects') == [{'effect_id': 'later', 'since': 'first'}]
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+    finally:
+        db.close()
+
+
+def test_migration_v62_preserves_effects_and_accepts_update_branch(tmp_path):
+    path = tmp_path / 'v61.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.executescript(SCHEMA_V1)
+        for version in range(2, 62):
+            db.executescript(getattr(schema, f'MIGRATION_V{version}'))
+        db.executescript(
+            """INSERT INTO conversations (url, repository, number) VALUES ('url', 'owner/project', 7);
+            INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
+                VALUES ('trigger', 'issue', 123, 'url', 'Alice', 'Pedido', 'texto', 'now', 'candidate');
+            INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('task', 'url', 'trigger', 'now');
+            INSERT INTO effects (rowid, id, task_id, kind, state, machine, created_at, updated_at, receipt, dedupe_key)
+                VALUES (42, 'review', 'task', 'comment', 'accepted', '', 'old', 'old', '{"id":3}', 'read:review:comment');
+            INSERT INTO effects (rowid, id, task_id, kind, state, machine, created_at, updated_at, error, depends_on)
+                VALUES (88, 'merge', 'task', 'merge', 'uncertain', '', 'old', 'first', 'erro', 'review');
+            UPDATE effects SET updated_at = 'last' WHERE id = 'merge';
+            INSERT INTO effect_triggers VALUES ('trigger', 'review');"""
+        )
+        before = db.execute('SELECT rowid, * FROM effects ORDER BY rowid').fetchall()
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 61
+
+    db = connect(path)
+    try:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 62
+        assert [tuple(row) for row in db.execute('SELECT rowid, * FROM effects ORDER BY rowid')] == before
+        assert rows(path, 'uncertain_effects') == [{'effect_id': 'merge', 'since': 'first'}]
+        assert rows(path, 'effect_triggers') == [{'trigger_id': 'trigger', 'effect_id': 'review'}]
+        with db:
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, dedupe_key, depends_on)
+                   VALUES ('update', 'task', 'update_branch', 'uncertain', '', 'now', 'now',
+                           'update_branch:review:test', 'review')"""
+            )
+        assert rows(path, 'uncertain_effects')[-1] == {'effect_id': 'update', 'since': 'now'}
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     finally:
         db.close()
 

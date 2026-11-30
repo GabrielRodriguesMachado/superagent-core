@@ -9,7 +9,7 @@ from ..common import SuperagentError, bounded_text, redact
 from ._effects import create_publication
 from ._worker_summary import FINAL_TEXT_LIMIT
 
-KINDS = ("comment", "push", "pr", "issue", "close_issue", "merge")
+KINDS = ("comment", "push", "pr", "issue", "close_issue", "merge", "update_branch")
 
 
 def read_payload(config, section):
@@ -188,7 +188,8 @@ def create_deliveries(db, api):
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                         AND kind IN ('push', 'pr', 'comment')
                         AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%'
-                        AND (kind != 'comment' OR dedupe_key NOT LIKE 'merge:refusal:%')
+                        AND (kind != 'comment' OR (dedupe_key NOT LIKE 'merge:refusal:%'
+                                                   AND dedupe_key NOT GLOB 'update_branch:refusal:*'))
                         AND state NOT IN ('accepted', 'rejected'))
         ORDER BY tasks.rowid
     """,
@@ -440,9 +441,11 @@ def find_receipt(api, effect):
             raise SuperagentError("Issue do efeito já observada, mas seu marcador não consta na consulta.")
         return receipt
     payload = json.loads(effect["payload"])
-    if effect["kind"] == "merge":
+    if effect["kind"] in ("merge", "update_branch"):
         pr, _ = api.request("GET", f"/pulls/{payload['number']}")
-        return api.merged_pr_receipt(pr, payload["sha"])
+        if effect["kind"] == "merge":
+            return api.merged_pr_receipt(pr, payload["sha"])
+        return api.updated_branch_receipt(pr, payload["sha"])
     if effect["kind"] == "close_issue":
         item, _ = api.request("GET", f"/issues/{payload['number']}")
         return {"number": payload["number"]} if issue_state(item) == "closed" else None

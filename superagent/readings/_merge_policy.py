@@ -81,8 +81,8 @@ def review_comment(db, api, effect):
     if (
         effect['retry_requested_at']
         and db.execute(
-            """SELECT 1 FROM effects WHERE task_id = ? AND kind = 'merge' AND depends_on = ?
-               AND dedupe_key LIKE 'merge:review:%'""",
+            """SELECT 1 FROM effects WHERE task_id = ? AND depends_on = ?
+               AND (kind = 'update_branch' OR (kind = 'merge' AND dedupe_key LIKE 'merge:review:%'))""",
             (effect['task_id'], effect['id']),
         ).fetchone()
     ):
@@ -102,9 +102,14 @@ def review_comment(db, api, effect):
         return '', None, None
 
     reasons = evaluate(api, json.loads(effect['payload'])['number'], review['commit_sha'], review['result'])
-    will_merge = mode == 'merge' and not any(reasons)
     failed = [condition for condition, reason in zip(_CONDITIONS, reasons, strict=True) if reason is not None]
-    return _section(reasons, will_merge), review if will_merge else None, failed
+    action = None
+    if mode == 'merge':
+        if not failed:
+            action = 'merge'
+        elif failed == ['base']:
+            action = 'update_branch'
+    return _section(reasons, action), (action, review) if action else None, failed
 
 
 def evaluate(api, number, commit, result, *, pr=None):
@@ -213,15 +218,24 @@ def first_failure(reasons):
     )
 
 
-def _section(reasons, will_merge):
+def update_branch_failure(reasons):
+    _, review, _, _, base = reasons
+    if review:
+        return condition_failure(REVIEW_LABEL, review)
+    return first_failure((*reasons[:-1], None)) or ('a branch já está atualizada com a base' if not base else None)
+
+
+def _section(reasons, action):
     lines = [
         f'- {condition_failure(label, reason)}.' if reason else f'- {label}: atendida.'
         for label, reason in zip(_LABELS, reasons, strict=True)
     ]
     passed = reasons.count(None)
     decision = 'O merge fica com uma pessoa.'
-    if will_merge:
+    if action == 'merge':
         decision = 'O núcleo vai fazer o merge deste commit.'
+    elif action == 'update_branch':
+        decision = 'O núcleo vai atualizar a branch com a base.'
     elif passed == len(_LABELS):
         decision = 'O núcleo não faz o merge nesta instalação; o merge fica com uma pessoa.'
     return (

@@ -386,7 +386,8 @@ def merge_effects(database):
 @pytest.fixture
 def adopted_merge(adoption_config, database, update_feed, fake_github):
     reading = save_adoption_review(database, adoption_config)
-    dispatch(adoption_config, database, clock=lambda: CYCLE)
+    report = replace(adoption_config, merge_policy={'owner/project': 'report'})
+    dispatch(report, database, clock=lambda: CYCLE)
     assert merge_effects(database) == []
     assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
@@ -402,6 +403,36 @@ def adopted_merge(adoption_config, database, update_feed, fake_github):
     fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=update_feed.states[12])
     fake_github.failures['PUT', '/pulls/12/merge'] = httpx.Response(200, json={'merged': True, 'sha': 'd' * 40})
     return effect
+
+
+def test_update_branch_flows_through_adoption_ci_and_merge(adoption_config, database, update_feed, fake_github):
+    save_adoption_review(database, adoption_config)
+    update_endpoint = '/pulls/12/update-branch'
+    fake_github.failures['PUT', update_endpoint] = httpx.Response(202)
+    dispatch(adoption_config, database, clock=lambda: CYCLE)
+    cycle = dispatch(adoption_config, database, clock=lambda: CYCLE)
+    assert cycle['effects_by_kind']['update_branch']['accepted'] == 1
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == DELIVERED
+    assert merge_effects(database) == []
+
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+    (merge,) = merge_effects(database)
+    assert merge['state'] == 'pending'
+    now = datetime.fromisoformat(merge['created_at'])
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=update_feed.states[12])
+    fake_github.failures['PUT', '/pulls/12/merge'] = httpx.Response(200, json={'merged': True, 'sha': 'd' * 40})
+    set_merge_checks(fake_github, UPDATED, state='running')
+    dispatch(adoption_config, database, clock=lambda: now)
+    assert merge_effects(database)[0]['state'] == 'pending'
+
+    set_merge_checks(fake_github, UPDATED, state='success')
+    dispatch(adoption_config, database, clock=lambda: now)
+    assert merge_effects(database)[0]['state'] == 'accepted'
+    assert [(call['suffix'], call['body']) for call in fake_github.calls if call['method'] == 'PUT'] == [
+        (update_endpoint, {'expected_head_sha': DELIVERED}),
+        ('/pulls/12/merge', {'sha': UPDATED, 'merge_method': 'squash'}),
+    ]
 
 
 def test_adopted_merge_waits_unclaimed_and_squashes_updated_head(adoption_config, adopted_merge, database, fake_github):

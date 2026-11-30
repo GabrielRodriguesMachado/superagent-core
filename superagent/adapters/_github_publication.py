@@ -44,6 +44,17 @@ def _comparison_path(base, head):
     return f"/compare/{quote(base, safe='')}...{quote(head, safe='')}"
 
 
+def _refused_by_github(response):
+    try:
+        result = response.json()
+    except ValueError:
+        result = None
+    message = result.get("message") if isinstance(result, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        message = f"HTTP {response.status_code}"
+    return f"o GitHub recusou: {message.strip()}"
+
+
 class PublicationAPI:
     def __init__(self, db, config, *, transport=None, clock=lambda: datetime.now(UTC)):
         self.db = db
@@ -100,15 +111,12 @@ class PublicationAPI:
                 follow_redirects=False,
             )
             check_response(response, self.clock(), accepted=(200, 405, 409, 422))
+            if response.status_code != 200:
+                return None, _refused_by_github(response)
             try:
                 result = response.json()
             except ValueError:
                 result = None
-            if response.status_code != 200:
-                message = result.get("message") if isinstance(result, dict) else None
-                if not isinstance(message, str) or not message.strip():
-                    message = f"HTTP {response.status_code}"
-                return None, f"o GitHub recusou: {message.strip()}"
             if not isinstance(result, dict) or result.get("merged") is not True:
                 raise SuperagentError("O GitHub não confirmou o merge do PR.")
             return self._merge_commit_receipt(result.get("sha")), None
@@ -126,6 +134,35 @@ class PublicationAPI:
         if not isinstance(head, dict) or head.get("sha") != sha:
             return None
         return self._merge_commit_receipt(pr.get("merge_commit_sha"))
+
+    def update_branch(self, number, sha):
+        with self.client() as client:
+            response = client.put(
+                f"{self.endpoint}/pulls/{number}/update-branch",
+                json={"expected_head_sha": sha},
+                timeout=30,
+                follow_redirects=False,
+            )
+            if response.status_code == 202:
+                return {"status": 202}, None
+            if response.status_code == 422:
+                return None, _refused_by_github(response)
+            check_response(response, self.clock())
+            raise SuperagentError("O GitHub não confirmou o pedido de atualização da branch.")
+
+    def updated_branch_receipt(self, pr, sha):
+        head = pr.get("head") if isinstance(pr, dict) else None
+        current = head.get("sha") if isinstance(head, dict) else None
+        if current == sha or not isinstance(current, str) or not re.fullmatch(r"[0-9a-f]{40}", current):
+            return None
+        commit, _ = self.request("GET", f"/commits/{current}", missing=True)
+        parents = commit.get("parents") if isinstance(commit, dict) else None
+        if not isinstance(parents, list) or len(parents) != 2:
+            return None
+        first, second = (parent.get("sha") if isinstance(parent, dict) else None for parent in parents)
+        if first == sha and isinstance(second, str) and re.fullmatch(r"[0-9a-f]{40}", second):
+            return {"sha": current}
+        return None
 
     def react(self, target):
         with self.client() as client:
