@@ -14,7 +14,7 @@ from ..improvement import portrait
 from ..memory import notes
 from ..readings import merge_policy, read_threads
 from ..watchdog import bb_offline, inactivity, watchdog
-from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
+from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending, reject_failed_pending_readings
 from ._issue_truncation import enqueue_issue_truncation
 from ._merge import claim_review_comment, merge_ready, send_review_action
 from ._prompt import task_prompt
@@ -36,6 +36,7 @@ class _DispatchCycle:
 
 def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     db, config, api, clock, failures = cycle.db, cycle.config, cycle.api, cycle.clock, cycle.failures
+    reject_failed_pending_readings(db, config.repository, clock().isoformat())
     reconcile(db, config.bb.project, api)
     reject_closed_pending(db, config.repository, clock().isoformat())
     portrait.process_approvals(db, api, failures)
