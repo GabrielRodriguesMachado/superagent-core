@@ -36,9 +36,7 @@ def _test_suppressions(source):
             imports.update(
                 (alias.asname or alias.name, alias.name) for alias in node.names if alias.name in {'pytest', 'unittest'}
             )
-        elif (
-            isinstance(node, ast.ImportFrom) and not node.level and node.module in {'pytest', 'pytest.mark', 'unittest'}
-        ):
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module in {'pytest', 'unittest'}:
             imports.update((alias.asname or alias.name, f'{node.module}.{alias.name}') for alias in node.names)
 
     for node in nodes:
