@@ -186,6 +186,24 @@ A conferência usa estes recibos:
 
 ### Transição do efeito e reações
 
+```mermaid
+stateDiagram-v2
+  [*] --> pending: create_publication, create_read_spawn, create_recovery_tell, create_review_tell, create_spawn, create_tell
+  inflight --> accepted: mark_accepted, record_reaction_result
+  inflight --> pending: mark_failed
+  inflight --> rejected: mark_failed, record_reaction_result, reject_inflight_or_uncertain
+  inflight --> uncertain: mark_failed
+  pending --> accepted: record_reaction_result
+  pending --> inflight: claim, claim_read
+  pending --> rejected: record_reaction_result, reject_pending, reject_pending_dependents
+  rejected --> accepted: record_reaction_result
+  rejected --> rejected: record_reaction_result
+  uncertain --> accepted: mark_accepted, record_reaction_result
+  uncertain --> pending: mark_failed, retry
+  uncertain --> rejected: mark_failed, record_reaction_result, reject_inflight_or_uncertain
+  uncertain --> uncertain: mark_failed
+```
+
 `delivery/_effects.py` grava o aceite ou a falha e recebe o registro de reações de quem o chama.
 Se a linha mudar, as reações do tipo do efeito rodam na ordem do registro, na mesma transação.
 Se o tipo faltar no registro, a função lança `SuperagentError` antes da transação.

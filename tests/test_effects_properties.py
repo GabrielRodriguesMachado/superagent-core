@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,38 @@ _REPOSITORY = 'owner/project'
 _FAILURE_STATES = st.sampled_from(('pending', 'uncertain', 'rejected'))
 
 
+def _effect_database():
+    db = connect(Path(':memory:'))
+    with db:
+        db.execute(
+            "INSERT INTO conversations (url, repository, channel) VALUES ('page:request', ?, 'page')",
+            (_REPOSITORY,),
+        )
+        db.execute(
+            """INSERT INTO triggers
+               (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
+               VALUES ('page:request', 'page_request', 1, 'page:request', 'alice', '', '', ?, 'candidate')""",
+            (_START.isoformat(),),
+        )
+        db.execute(
+            """INSERT INTO tasks (id, conversation_url, trigger_id, created_at)
+               VALUES (?, 'page:request', 'page:request', ?)""",
+            (_TASK_ID, _START.isoformat()),
+        )
+    return db
+
+
+def _creation_state(operation):
+    sources, (state,) = _effects.EFFECT_TRANSITIONS[operation]
+    assert sources == (None,), operation
+    return state
+
+
+def _allows_transition(operation, source, destination):
+    sources, destinations = _effects.EFFECT_TRANSITIONS[operation]
+    return source in sources and destination in destinations
+
+
 @dataclass
 class ExpectedEffect:
     kind: str
@@ -34,8 +67,8 @@ class ExpectedEffect:
     depends_on: str | None
     payload: str | None
     updated_at: str
+    state: str
     tell_plan: int | None = None
-    state: str = 'pending'
     receipt: str | None = None
     error: str | None = None
     uncertain_since: str | None = None
@@ -55,26 +88,10 @@ class EffectsMachine(RuleBasedStateMachine):
 
     def __init__(self):
         super().__init__()
-        self.db = connect(Path(':memory:'))
+        self.db = _effect_database()
         self.expected: dict[str, ExpectedEffect] = {}
         self.task_open = True
         self.now = _START
-        with self.db:
-            self.db.execute(
-                "INSERT INTO conversations (url, repository, channel) VALUES ('page:request', ?, 'page')",
-                (_REPOSITORY,),
-            )
-            self.db.execute(
-                """INSERT INTO triggers
-                   (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
-                   VALUES ('page:request', 'page_request', 1, 'page:request', 'alice', '', '', ?, 'candidate')""",
-                (_START.isoformat(),),
-            )
-            self.db.execute(
-                """INSERT INTO tasks (id, conversation_url, trigger_id, created_at)
-                   VALUES (?, 'page:request', 'page:request', ?)""",
-                (_TASK_ID, _START.isoformat()),
-            )
 
     def teardown(self):
         self.db.close()
@@ -90,7 +107,9 @@ class EffectsMachine(RuleBasedStateMachine):
         _effects.create_publication(
             self.db, effect_id, task_id, kind, timestamp, payload, dedupe_key=effect_id, depends_on=parent
         )
-        self.expected[effect_id] = ExpectedEffect(kind, task_id, parent, payload, timestamp)
+        self.expected[effect_id] = ExpectedEffect(
+            kind, task_id, parent, payload, timestamp, _creation_state('create_publication')
+        )
         return effect_id
 
     @initialize(
@@ -139,7 +158,9 @@ class EffectsMachine(RuleBasedStateMachine):
         effect_id = str(len(self.expected))
         timestamp = self.tick()
         _effects.create_tell(self.db, effect_id, _TASK_ID, 'machine', timestamp, 1)
-        self.expected[effect_id] = ExpectedEffect('tell', _TASK_ID, None, None, timestamp, tell_plan=1)
+        self.expected[effect_id] = ExpectedEffect(
+            'tell', _TASK_ID, None, None, timestamp, _creation_state('create_tell'), tell_plan=1
+        )
         return effect_id
 
     @precondition(lambda self: self.task_open)
@@ -154,7 +175,11 @@ class EffectsMachine(RuleBasedStateMachine):
         timestamp = self.tick()
         effect = self.expected[effect_id]
         payload = effect.payload if matching_payload else '{}'
-        can_claim = effect.state == 'pending' and matching_payload and (effect.task_id is None or self.task_open)
+        can_claim = (
+            _allows_transition('claim', effect.state, 'inflight')
+            and matching_payload
+            and (effect.task_id is None or self.task_open)
+        )
         assert _effects.claim(self.db, effect_id, timestamp, payload) == int(can_claim)
         if can_claim:
             effect.transition('inflight', timestamp)
@@ -165,7 +190,7 @@ class EffectsMachine(RuleBasedStateMachine):
         effect = self.expected[effect_id]
         receipt = {'id': timestamp}
         encoded_receipt = json.dumps(receipt)
-        can_accept = effect.state in ('inflight', 'uncertain')
+        can_accept = _allows_transition('mark_accepted', effect.state, 'accepted')
         if via_wrapper:
             with patch.object(_effects, 'datetime') as clock:
                 clock.now.return_value = self.now
@@ -190,7 +215,7 @@ class EffectsMachine(RuleBasedStateMachine):
         timestamp = self.tick()
         error = f'failure at {timestamp}'
         effect = self.expected[effect_id]
-        can_fail = effect.state in ('inflight', 'uncertain')
+        can_fail = _allows_transition('mark_failed', effect.state, state)
         if via_wrapper:
             with patch.object(_effects, 'datetime') as clock:
                 clock.now.return_value = self.now
@@ -207,7 +232,7 @@ class EffectsMachine(RuleBasedStateMachine):
         timestamp = self.tick()
         error = f'rejected at {timestamp}'
         effect = self.expected[effect_id]
-        can_reject = effect.state == 'pending'
+        can_reject = _allows_transition('reject_pending', effect.state, 'rejected')
         assert _effects.reject_pending(self.db, effect_id, error, timestamp) == int(can_reject)
         if can_reject:
             effect.transition('rejected', timestamp, error)
@@ -217,7 +242,7 @@ class EffectsMachine(RuleBasedStateMachine):
         timestamp = self.tick()
         error = f'rejected at {timestamp}'
         effect = self.expected[effect_id]
-        can_reject = effect.state in ('inflight', 'uncertain')
+        can_reject = _allows_transition('reject_inflight_or_uncertain', effect.state, 'rejected')
         assert _effects.reject_inflight_or_uncertain(self.db, effect_id, error, timestamp) == int(can_reject)
         if can_reject:
             effect.transition('rejected', timestamp, error)
@@ -228,14 +253,16 @@ class EffectsMachine(RuleBasedStateMachine):
         error = f'dependency rejected at {timestamp}'
         _effects.reject_pending_dependents(self.db, parent, error, timestamp)
         for effect in self.expected.values():
-            if effect.depends_on == parent and effect.state == 'pending':
+            if effect.depends_on == parent and _allows_transition(
+                'reject_pending_dependents', effect.state, 'rejected'
+            ):
                 effect.transition('rejected', timestamp, error)
 
     @rule(effect_id=effects)
     def retry(self, effect_id):
         timestamp = self.tick()
         effect = self.expected[effect_id]
-        can_retry = effect.state == 'uncertain'
+        can_retry = _allows_transition('retry', effect.state, 'pending')
         assert _effects.retry(self.db, effect_id, 'alice', timestamp) == int(can_retry)
         if can_retry:
             effect.transition('pending', timestamp)
@@ -248,7 +275,7 @@ class EffectsMachine(RuleBasedStateMachine):
         error = None if accepted else f'reaction failed at {timestamp}'
         _effects.record_reaction_result(self.db, effect_id, state, receipt, error, timestamp)
         effect = self.expected[effect_id]
-        if effect.state != 'accepted':
+        if _allows_transition('record_reaction_result', effect.state, state):
             effect.transition(state, timestamp, error)
             effect.receipt = receipt
 
@@ -320,3 +347,79 @@ def test_effects_match_state_model():
         EffectsMachine,
         settings=settings(max_examples=100, stateful_step_count=30, derandomize=True, database=None, deadline=None),
     )
+
+
+def _observe_creations(db, now):
+    operations = {
+        _effects.create_publication: ((_TASK_ID, 'comment', now, None), {'dedupe_key': 'comment', 'depends_on': None}),
+        _effects.create_spawn: ((_TASK_ID, 'machine', now, None), {}),
+        _effects.create_tell: ((_TASK_ID, 'machine', now, 1), {}),
+        _effects.create_recovery_tell: (
+            (_TASK_ID, 'machine', now),
+            {'tell_plan': 0, 'payload': '{}', 'dedupe_key': 'recovery'},
+        ),
+        _effects.create_read_spawn: (('machine', now, now, '{}', 'read'), {}),
+        _effects.create_review_tell: ((now, '{}', 'review', _TASK_ID), {}),
+    }
+    observed = {}
+    for operation, (args, kwargs) in operations.items():
+        if operation is _effects.create_review_tell:
+            db.execute(
+                """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
+                   VALUES ('spawn', ?, 'spawn', 'accepted', 'machine', ?, ?)""",
+                (_TASK_ID, now, now),
+            )
+        operation(db, 'created', *args, **kwargs)
+        row = db.execute("SELECT state FROM effects WHERE id = 'created'").fetchone()
+        observed[operation.__name__] = {(None, row['state'])} if row is not None else set()
+        db.rollback()
+    return observed
+
+
+def _observe_updates(db, now):
+    operations = {
+        _effects.claim: (('target', now, None),),
+        _effects.claim_read: (('target', now, '{}', _TASK_ID),),
+        _effects.mark_accepted: (('target', '{}', now),),
+        _effects.mark_failed: tuple(('target', state, 'error', now) for state in ('pending', 'uncertain', 'rejected')),
+        _effects.reject_pending: (('target', 'error', now),),
+        _effects.reject_inflight_or_uncertain: (('target', 'error', now),),
+        _effects.reject_pending_dependents: (('parent', 'error', now),),
+        _effects.record_reaction_result: (
+            ('target', 'accepted', '1', None, now),
+            ('target', 'rejected', None, 'error', now),
+        ),
+        _effects.retry: (('target', 'alice', now),),
+    }
+    started = _START.isoformat()
+    with db:
+        _effects.create_publication(
+            db, 'parent', _TASK_ID, 'comment', started, None, dedupe_key='parent', depends_on=None
+        )
+    observed = {operation.__name__: set() for operation in operations}
+    for operation, calls in operations.items():
+        kind = 'reaction' if operation is _effects.record_reaction_result else 'read_spawn'
+        for source in ('pending', 'inflight', 'accepted', 'uncertain', 'rejected'):
+            for args in calls:
+                db.execute(
+                    """INSERT INTO effects (id, kind, state, machine, created_at, updated_at, depends_on)
+                       VALUES ('target', ?, ?, 'machine', ?, ?, 'parent')""",
+                    (kind, source, started, started),
+                )
+                operation(db, *args)
+                state, updated_at = db.execute("SELECT state, updated_at FROM effects WHERE id = 'target'").fetchone()
+                if (state, updated_at) != (source, started):
+                    observed[operation.__name__].add((source, state))
+                db.rollback()
+    return observed
+
+
+def test_effects_match_transition_table():
+    now = (_START + timedelta(seconds=1)).isoformat()
+    with closing(_effect_database()) as db:
+        observed = _observe_creations(db, now) | _observe_updates(db, now)
+
+    assert observed == {
+        name: {(source, destination) for source in sources for destination in destinations}
+        for name, (sources, destinations) in _effects.EFFECT_TRANSITIONS.items()
+    }
