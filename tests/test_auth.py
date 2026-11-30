@@ -194,6 +194,34 @@ def test_exchange_without_access_token(server, oauth, database):
         assert db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] == 0
 
 
+@pytest.mark.parametrize(
+    'method,path,failure',
+    [
+        pytest.param(method, path, failure, id=f'{field}-{case}')
+        for method, path, field in [('POST', '/login/oauth/access_token', 'access_token'), ('GET', '/user', 'login')]
+        for case, failure in [
+            ('network', httpx.ConnectError('Connection failed')),
+            ('http', httpx.Response(503, json={field: 'Alice'})),
+            ('invalid-json', httpx.Response(200, content=b'invalid json')),
+            ('non-object', httpx.Response(200, json=[])),
+            ('empty', httpx.Response(200, json={field: ''})),
+            ('null', httpx.Response(200, json={field: None})),
+            ('wrong-type', httpx.Response(200, json={field: 42})),
+        ]
+    ]
+    + [pytest.param('GET', '/user', httpx.Response(200, json={}), id='login-missing')],
+)
+def test_oauth_request_failure(server, oauth, database, method, path, failure):
+    oauth.failures[(method, path)] = failure
+    response, _, cookies = callback(server)
+    assert response.status == 502 and 'superagent_session' not in cookies
+    assert len(oauth.oauth_calls) == (1 if method == 'POST' else 2)
+    last_call = oauth.oauth_calls[-1]
+    assert (last_call.method, last_call.url.path) == (method, path)
+    with closing(store.connect(database)) as db:
+        assert db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] == 0
+
+
 @pytest.mark.parametrize('invalidated_by', ['expiration', 'allowlist'])
 def test_session_no_longer_valid(server, database, invalidated_by):
     _, _, cookies = callback(server)

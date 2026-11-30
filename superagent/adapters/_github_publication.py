@@ -17,6 +17,7 @@ from ._github import (
     fetch_failed_checks,
     fetch_list,
     fetch_review_threads,
+    github_api_client,
     issue_is_pull_request,
 )
 
@@ -67,10 +68,7 @@ class PublicationAPI:
         if not token:
             raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN no ambiente para consultar o GitHub.")
         try:
-            with httpx.Client(
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-                transport=self.transport,
-            ) as client:
+            with github_api_client(token, transport=self.transport) as client:
                 yield client
         except RateLimited as error:
             with self.db:

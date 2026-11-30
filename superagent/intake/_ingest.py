@@ -6,8 +6,6 @@ from pathlib import Path
 from sqlite3 import Row
 from typing import Protocol, cast
 
-import httpx
-
 from ..adapters import (
     Event,
     RateLimited,
@@ -18,6 +16,7 @@ from ..adapters import (
     fetch_pr,
     fetch_task_events,
     fetch_task_pr,
+    github_api_client,
     identity,
     normalize_delivery,
 )
@@ -516,10 +515,7 @@ def _resolve_comment_types(db, client, config, repository, clock, events):
 def _collect_api_events(
     db, config, repository, clock, started_at, state, token, *, transport, reconciliation, delivery_result, result
 ):
-    with httpx.Client(
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-        transport=transport,
-    ) as client:
+    with github_api_client(token, transport=transport) as client:
         reconcile_at = clock()
         reconcile = (
             reconciliation is None

@@ -144,8 +144,6 @@ def test_ruff_restricts_http_and_subprocess_imports_to_adapters():
     assert lint['extend-per-file-ignores'] == {
         '!superagent/**': ['TID251'],
         'superagent/adapters/**': ['TID251'],
-        'superagent/intake/_ingest.py': ['TID251'],
-        'superagent/page/_auth.py': ['TID251'],
     }
     ignored_rule_lists = (
         lint.get('ignore', []),

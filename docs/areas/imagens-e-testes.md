@@ -50,7 +50,6 @@ Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -
 ### Regras da suíte
 
 O Ruff usa `TID251` para impedir imports de `httpx` e `subprocess` em `superagent/` fora de `superagent/adapters/`.
-A regra isenta temporariamente `superagent/intake/_ingest.py` e `superagent/page/_auth.py` para ambas as APIs.
 O pytest verifica a lista de isenções e aponta imports de fixtures entre módulos de teste.
 Se mais de um módulo usar uma fixture, defina a fixture em `tests/conftest.py`.
 
