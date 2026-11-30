@@ -45,7 +45,9 @@ Cada caso traz identificação, pedido, encerramento, revisões do plano, primei
 Os textos seguem a medida `person_comments`. Incluem comentários após a primeira entrega e até o encerramento, com autor diferente do agente e decisão diferente de `ignored`.
 Cada comentário entra uma vez, inclusive após edição.
 O pedido de cada tarefa tem até 1.000 caracteres. Evidências e comentários têm até 300 caracteres cada.
-Se o pedido exceder 64.000 caracteres, o núcleo encurta esses textos. Se ainda precisar de espaço, retira as tarefas mais antigas.
+Depois de selecionar as mudanças em teste, o núcleo usa o espaço restante para as tarefas.
+Se o pedido exceder 64.000 caracteres, o núcleo encurta evidências e comentários. Se ainda precisar de espaço, retira as tarefas mais antigas.
+O núcleo registra uma falha se o pedido ainda exceder o limite com as listas de tarefas e mudanças vazias.
 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
@@ -140,12 +142,17 @@ Na partida ou numa releitura válida, cada chave com valor diferente gera uma mu
 O registro usa o instante da partida ou da releitura. Se a gravação falhar, o núcleo adota a configuração válida e segue.
 Use [`changes add`](../comandos.md#changes-add) para registrar uma troca histórica com seu próprio instante. O comando só grava no banco.
 
-Na reserva, o núcleo inclui as mudanças em teste do repositório com pelo menos `every_closed_tasks` tarefas encerradas após a mudança e antes da reserva.
+Na reserva, o núcleo reúne as mudanças em teste do repositório com pelo menos `every_closed_tasks` tarefas encerradas após a mudança e antes da reserva.
 Essa contagem inclui encerramentos com ou sem merge e tarefas originadas de candidatos. O gatilho da rodada segue a contagem descrita em [Reserva e período](#reserva-e-período).
 Cada item de `changes` contém o registro em `change` e as medidas de `metrics` em `before` e `after`.
 `before` usa até `every_closed_tasks` tarefas imediatamente anteriores à mudança. Com menos tarefas, usa as disponíveis.
 `after` usa todas as tarefas encerradas depois da mudança e antes da reserva.
 Várias mudanças podem estar em teste ao mesmo tempo. Se as mudanças se sobrepõem, `before` e `after` mostram o efeito combinado, sem isolar o efeito de cada mudança.
+
+Na preparação do envio, o núcleo seleciona todas as mudanças se couberem no pedido com a lista de tarefas vazia.
+Caso contrário, reserva espaço para até dez tarefas recentes com evidências e comentários vazios. Em ordem de `id`, seleciona as mudanças que couberem no espaço restante.
+Se nenhuma couber nesse espaço, seleciona a mais antiga que caiba com a lista de tarefas vazia. Se nenhuma couber, envia a lista de mudanças vazia.
+Antes de enviar, o núcleo grava em `request_data` a lista de mudanças selecionadas. As demais continuam em observação para as próximas rodadas.
 
 Se a rodada receber mudanças, a resposta deve trazer `verdicts` com um objeto por mudança.
 Cada objeto traz `change_id`, `verdict` (`keep`, `remove` ou `inconclusive`) e `reason` com uma frase.

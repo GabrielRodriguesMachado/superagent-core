@@ -352,30 +352,59 @@ def task_data(db, repository, task, observations):
     }
 
 
-def prompt(reading):
+def _render(data):
+    return RULES + json.dumps(data, ensure_ascii=False)
+
+
+def _shorten_tasks(tasks, limit):
+    shortened = []
+    for task in tasks:
+        review = task['first_automatic_review']
+        shortened.append(
+            {
+                **task,
+                'first_automatic_review': {
+                    **review,
+                    'findings': [finding | {'evidence': finding['evidence'][:limit]} for finding in review['findings']],
+                },
+                'person_comments': [comment[:limit] for comment in task['person_comments']],
+            }
+        )
+    return shortened
+
+
+def _fitting_changes(data):
+    without_tasks = data | {'tasks': []}
+    if len(_render(without_tasks)) <= WORKER_REQUEST_LIMIT:
+        return data['changes']
+
+    room = WORKER_REQUEST_LIMIT - len(_render(without_tasks | {'changes': []}))
+    tasks = _shorten_tasks(data['tasks'][:10], 0)
+    remaining = room - (len(json.dumps(tasks, ensure_ascii=False)) - len('[]'))
+    selected = []
+    first_fitting = []
+    for change in data['changes']:
+        size = len(json.dumps(change, ensure_ascii=False))
+        if not first_fitting and size <= room:
+            first_fitting.append(change)
+        cost = size + (len(', ') if selected else 0)
+        if cost <= remaining:
+            selected.append(change)
+            remaining -= cost
+    return selected or first_fitting
+
+
+def prompt(reading, *, select_changes=False):
     data = json.loads(reading['request_data'])
-    request = RULES + json.dumps(data, ensure_ascii=False)
+    if select_changes and data.get('changes'):
+        data['changes'] = _fitting_changes(data)
+    request = _render(data)
     if len(request) <= WORKER_REQUEST_LIMIT:
         return request
     tasks = data.pop('tasks')
 
     def render(limit, count):
-        shortened = []
-        for task in tasks[:count]:
-            review = task['first_automatic_review']
-            shortened.append(
-                {
-                    **task,
-                    'first_automatic_review': {
-                        **review,
-                        'findings': [
-                            finding | {'evidence': finding['evidence'][:limit]} for finding in review['findings']
-                        ],
-                    },
-                    'person_comments': [comment[:limit] for comment in task['person_comments']],
-                }
-            )
-        return RULES + json.dumps(data | {'tasks': shortened}, ensure_ascii=False)
+        return _render(data | {'tasks': _shorten_tasks(tasks[:count], limit)})
 
     if len(render(0, 0)) > WORKER_REQUEST_LIMIT:
         raise SuperagentError('O retrato excede o limite do pedido à thread de leitura.')

@@ -1,8 +1,11 @@
+import json
+from functools import partial
 from typing import ClassVar
 
 from ..common import ReadingRow, ReadRequest, ReadType, SuperagentError, json_result
 from ._changes import mark_checked
 from ._investigation import prompt as investigation_prompt
+from ._portrait import RULES as PORTRAIT_RULES
 from ._portrait import prompt as portrait_prompt
 from ._portrait_recording import record_candidates
 from ._portrait_validation import validate
@@ -46,8 +49,20 @@ class _CandidateReading(ReadType):
 
 
 class PortraitReading(_CandidateReading):
-    prompt = staticmethod(portrait_prompt)
+    prompt = staticmethod(partial(portrait_prompt, select_changes=True))
     invalid_result = 'Resultado do retrato inválido.'
+
+    def on_claim(self, db, reading, prepared):
+        data = json.loads(reading['request_data'])
+        reserved_changes = data.get('changes')
+        if not reserved_changes:
+            return
+        sent_changes = json.loads(prepared.text.removeprefix(PORTRAIT_RULES))['changes']
+        if sent_changes != reserved_changes:
+            db.execute(
+                'UPDATE read_threads SET request_data = ? WHERE effect_id = ?',
+                (json.dumps(data | {'changes': sent_changes}, ensure_ascii=False), reading['effect_id']),
+            )
 
     def on_finish(self, db, reading, config, result, error):
         if not error:
