@@ -133,6 +133,8 @@ def test_ruff_restricts_http_and_subprocess_imports_to_adapters():
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     lint = project['tool']['ruff']['lint']
     assert 'TID251' in lint['select']
+    assert 'TID251' not in lint.get('ignore', [])
+    assert 'TID251' not in lint.get('extend-ignore', [])
     assert lint['flake8-tidy-imports']['banned-api'] == {
         'httpx': {'msg': 'Use ou crie uma função em superagent/adapters.'},
         'subprocess': {'msg': 'Use ou crie uma função em superagent/adapters.'},
