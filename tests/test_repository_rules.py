@@ -1,8 +1,9 @@
 import ast
+import json
 import re
 import tokenize
 import tomllib
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,9 @@ EFFECTS_WRITE = re.compile(
     re.IGNORECASE,
 )
 TYPE_SUPPRESSION = re.compile(r'#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|basic))\b')
+CODED_NOQA = re.compile(r'^# noqa:[ \t]*[A-Z]+[0-9]+(?:[ \t]*,[ \t]*[A-Z]+[0-9]+)*(?=$|[ \t])')
+COMMENT_LIMITS_PATH = Path('tests/comment_limits.json')
+MAX_TOTAL_COMMENTS = 71
 
 
 def _effects_writes(path, source):
@@ -265,3 +269,100 @@ def test_invalid_module_name_only_checks_modules_inside_subpackages():
     assert _invalid_module_name(Path('superagent/x/modulo.py'))
     for path in ('superagent/x/__init__.py', 'superagent/x/_modulo.py', 'superagent/cli.py'):
         assert not _invalid_module_name(Path(path))
+
+
+def _comment_lines(source):
+    return [
+        token.start[0]
+        for token in tokenize.tokenize(BytesIO(source).readline)
+        if token.type == tokenize.COMMENT
+        and not (token.start == (1, 0) and token.string.startswith('#!'))
+        and not CODED_NOQA.match(token.string)
+    ]
+
+
+def _comment_limit_violations(comments, limits):
+    for path in sorted(comments.keys() | limits.keys()):
+        lines = comments.get(path, [])
+        count = len(lines)
+        limit = limits.get(path, 0)
+        if count == 0 and path in limits:
+            yield f'{path}: remova a entrada de {COMMENT_LIMITS_PATH}. O arquivo não tem comentários ou foi removido.'
+        elif count > limit:
+            yield (
+                f'{path}:{lines[limit]}: Use um nome claro, um tipo, um teste ou um check. '
+                'Comentário não é conferido por ninguém.'
+            )
+        elif count < limit:
+            yield f'{path}: atualize o teto de {limit} para {count} em {COMMENT_LIMITS_PATH}.'
+
+
+def _assert_total_comment_limit(limits):
+    total = sum(limits.values())
+    assert total <= MAX_TOTAL_COMMENTS, f'A soma dos tetos é {total}. Reduza para até {MAX_TOTAL_COMMENTS}.'
+
+
+@pytest.fixture
+def comment_limits():
+    return json.loads((ROOT / COMMENT_LIMITS_PATH).read_text(encoding='utf-8'))
+
+
+def test_python_files_stay_within_comment_limits(comment_limits):
+    comments = {
+        file.relative_to(ROOT).as_posix(): _comment_lines(file.read_bytes())
+        for directory in ('superagent', 'tests', 'evals')
+        for file in (ROOT / directory).rglob('*.py')
+        if file.is_file()
+    }
+    violations = list(_comment_limit_violations(comments, comment_limits))
+    assert not violations, '\n'.join(violations)
+
+
+def test_total_comment_limit(comment_limits):
+    _assert_total_comment_limit(comment_limits)
+
+
+@pytest.mark.parametrize(
+    ('source', 'lines'),
+    [
+        (b'#!/usr/bin/env python3\n"""# docstring"""\nx = "# isto e texto"\n', []),
+        (b'x = 1  # noqa: E501 - motivo\ny = 2  # noqa: F401, E501\n', []),
+        (b'x = 1  # noqa\ny = 2  # noqa: sem codigo\nz = 3  # noqa: E501texto\n', [1, 2, 3]),
+        (b'x = 1  # type: ignore\ny = 2  # comentario\n#!fora da primeira linha\n', [1, 2, 3]),
+    ],
+)
+def test_comment_detection_counts_only_nonexempt_comments(source, lines):
+    assert _comment_lines(source) == lines
+
+
+def test_comment_limit_detection():
+    sources = {
+        'tests/excess.py': b'# antigo\nx = 1\n# novo\n# outro\n',
+        'tests/fewer.py': b'# restante\n',
+        'tests/new.py': b'x = 1\n# novo\n',
+        'tests/unchanged.py': b'# permitido\n',
+        'tests/zero.py': b'x = 1\n',
+    }
+    comments = {path: _comment_lines(source) for path, source in sources.items()}
+    limits = {
+        'tests/excess.py': 1,
+        'tests/fewer.py': 2,
+        'tests/missing.py': 1,
+        'tests/unchanged.py': 1,
+        'tests/zero.py': 0,
+    }
+    guidance = 'Use um nome claro, um tipo, um teste ou um check. Comentário não é conferido por ninguém.'
+    remove_entry = 'remova a entrada de tests/comment_limits.json. O arquivo não tem comentários ou foi removido.'
+    assert list(_comment_limit_violations(comments, limits)) == [
+        f'tests/excess.py:3: {guidance}',
+        'tests/fewer.py: atualize o teto de 2 para 1 em tests/comment_limits.json.',
+        f'tests/missing.py: {remove_entry}',
+        f'tests/new.py:2: {guidance}',
+        f'tests/zero.py: {remove_entry}',
+    ]
+
+
+def test_total_comment_limit_rejects_more_than_71():
+    _assert_total_comment_limit({'tests/a.py': 70, 'tests/b.py': 1})
+    with pytest.raises(AssertionError, match='A soma dos tetos é 72'):
+        _assert_total_comment_limit({'tests/a.py': 70, 'tests/b.py': 2})
