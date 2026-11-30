@@ -34,6 +34,7 @@ EFFECT_REACTIONS = {
     "comment": {"accepted": (publication.set_delivered_commit,), "failed": ()},
     "close_issue": {"accepted": (), "failed": ()},
     "merge": {"accepted": (), "failed": ()},
+    "update_branch": {"accepted": (), "failed": ()},
 }
 
 

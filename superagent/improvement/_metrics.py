@@ -163,7 +163,9 @@ def health(db, repository):
     ):
         watchdog_by_reason[reason] = {'occurrences': occurrences, 'warnings': warnings}
     effects = {
-        state: dict.fromkeys(('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue', 'merge'), 0)
+        state: dict.fromkeys(
+            ('spawn', 'tell', 'comment', 'push', 'pr', 'read_spawn', 'reaction', 'issue', 'merge', 'update_branch'), 0
+        )
         for state in ('uncertain', 'rejected')
     }
     for state, kind, count in db.execute(

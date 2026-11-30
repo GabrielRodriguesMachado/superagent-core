@@ -265,10 +265,29 @@ O núcleo recalcula o relatório de guardrails a partir do diff entre a branch b
 Se a lista estiver ausente ou o diff estiver incompleto, as condições 3 e 4 reprovam.
 
 A seção **Condições do merge pelo núcleo** fica no fim do comentário. Cada linha informa se a condição foi atendida e inclui o motivo da reprovação, quando houver.
-O resultado conta as condições atendidas de um total de cinco. Com `report` ou uma condição reprovada, a decisão de merge fica com uma pessoa.
+O resultado conta as condições atendidas de um total de cinco. Com `report`, o merge fica com uma pessoa.
 
 Com `merge` e as cinco condições atendidas, o comentário informa que o núcleo fará o merge do commit revisado.
 O núcleo registra um efeito `merge` com o commit revisado como alvo.
+
+Com `merge`, se só a condição da base reprovar, o comentário anuncia a atualização da branch.
+O núcleo registra um efeito `update_branch` por revisão e espera o aceite do comentário.
+Ao despachar o efeito, o núcleo consulta o PR e procura um recibo antes das outras conferências.
+O recibo exige uma ponta diferente do SHA revisado, com exatamente dois pais e o SHA revisado como primeiro pai.
+Se encontrar o recibo, o núcleo aceita o efeito e dispensa o pedido de atualização.
+
+Sem recibo, o núcleo confere a política, a tarefa aberta, a última revisão concluída e a ausência de revisão pendente ou em andamento.
+O núcleo reavalia as cinco condições com consultas novas.
+Se a ponta ainda for o SHA revisado e só a base reprovar, o núcleo pede ao GitHub a atualização com esse SHA esperado.
+Se o GitHub responder `202`, o núcleo aceita o efeito. A ingestão acompanha a atualização pelo fluxo de adoção.
+Se uma conferência reprovar ou o GitHub responder `422`, o núcleo rejeita o efeito e comenta no PR com o SHA e o motivo.
+O comentário de recusa informa que o merge fica com uma pessoa e permite a entrega seguinte.
+Se a tarefa encerrar antes do envio, o núcleo rejeita o efeito sem comentário.
+
+Falhas de rede, `5xx` e limite de taxa seguem a política de efeitos incertos.
+A reconciliação consulta a ponta do PR e usa o mesmo critério de recibo.
+Se uma pessoa pedir `retry`, o núcleo procura o recibo antes de qualquer novo pedido de atualização.
+Com outras reprovações no comentário da revisão, o merge fica com uma pessoa.
 
 Com `merge`, a [adoção de uma atualização de branch](acompanhamento-do-pr.md#adoção-de-atualização-de-branch) também pode registrar um efeito `merge` para a ponta nova.
 O núcleo exige a última revisão concluída com `approve`, sem achado nem sugestão e sem revisão `pending` ou `running`.

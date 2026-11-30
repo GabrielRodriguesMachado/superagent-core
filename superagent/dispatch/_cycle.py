@@ -16,7 +16,7 @@ from ..readings import merge_policy, read_threads
 from ..watchdog import bb_offline, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending
 from ._issue_truncation import enqueue_issue_truncation
-from ._merge import claim_review_comment, merge_ready, send_merge
+from ._merge import claim_review_comment, merge_ready, send_review_action
 from ._prompt import task_prompt
 from ._tasks import create_tasks, create_tells, record_initial_conflict
 from ._tell import send_tell
@@ -195,9 +195,14 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
 
 
 def _dispatch_publication(cycle: _DispatchCycle, effect):
-    if effect["kind"] == "merge":
-        if _publication_ready(cycle, effect) and merge_ready(cycle.api, effect) and _claim_effect(cycle, effect):
-            send_merge(cycle.db, cycle.api, effect)
+    kind = effect["kind"]
+    if kind in ("merge", "update_branch"):
+        if (
+            _publication_ready(cycle, effect)
+            and (kind != "merge" or merge_ready(cycle.api, effect))
+            and _claim_effect(cycle, effect)
+        ):
+            send_review_action(cycle.db, cycle.api, effect)
         return
     comment_suffix = ''
     if inactivity.is_effect(effect):
@@ -215,7 +220,7 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         if not _publication_ready(cycle, effect):
             return
         try:
-            comment_suffix, review, evaluation = merge_policy.review_comment(cycle.db, cycle.api, effect)
+            comment_suffix, review_action, evaluation = merge_policy.review_comment(cycle.db, cycle.api, effect)
         except SuperagentError as failure:
             error = redact(str(failure))
             cycle.failures.append({'task_id': effect['task_id'], 'thread_id': effect['thread_id'], 'error': error})
@@ -224,11 +229,11 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
                 with cycle.db:
                     effects.set_pending_error(cycle.db, effect['id'], error)
                 return
-            comment_suffix, review, evaluation = merge_policy.failure_section(error), None, 'not_evaluated'
-        if evaluation is not None or (effect["kind"] == "comment" and effect["retry_requested_at"]):
-            prepared = claim_review_comment(cycle.db, effect, comment_suffix, review, evaluation)
+            comment_suffix, review_action, evaluation = merge_policy.failure_section(error), None, 'not_evaluated'
+        if evaluation is not None or (kind == "comment" and effect["retry_requested_at"]):
+            prepared = claim_review_comment(cycle.db, effect, comment_suffix, review_action, evaluation)
             if prepared is not None:
-                _send_publication(cycle, prepared, comment_suffix=comment_suffix if review is None else '')
+                _send_publication(cycle, prepared, comment_suffix=comment_suffix if review_action is None else '')
             return
         claimed = _claim_effect(cycle, effect)
     if claimed:
