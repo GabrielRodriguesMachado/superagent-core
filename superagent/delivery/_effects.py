@@ -1,7 +1,29 @@
 import json
 from datetime import UTC, datetime
+from typing import Literal
 
 from ..common import SuperagentError
+
+type EffectTransitions = dict[str, tuple[tuple[str | None, ...], tuple[str, ...]]]
+type _FailureState = Literal['pending', 'uncertain', 'rejected']
+
+EFFECT_TRANSITIONS: EffectTransitions = {
+    'create_publication': ((None,), ('pending',)),
+    'create_spawn': ((None,), ('pending',)),
+    'create_tell': ((None,), ('pending',)),
+    'create_recovery_tell': ((None,), ('pending',)),
+    'create_read_spawn': ((None,), ('pending',)),
+    'create_review_tell': ((None,), ('pending',)),
+    'claim': (('pending',), ('inflight',)),
+    'claim_read': (('pending',), ('inflight',)),
+    'mark_accepted': (('inflight', 'uncertain'), ('accepted',)),
+    'mark_failed': (('inflight', 'uncertain'), ('pending', 'uncertain', 'rejected')),
+    'reject_pending': (('pending',), ('rejected',)),
+    'reject_inflight_or_uncertain': (('inflight', 'uncertain'), ('rejected',)),
+    'reject_pending_dependents': (('pending',), ('rejected',)),
+    'record_reaction_result': (('pending', 'inflight', 'uncertain', 'rejected'), ('accepted', 'rejected')),
+    'retry': (('uncertain',), ('pending',)),
+}
 
 
 def create_publication(db, effect_id, task_id, kind, now, payload, *, dedupe_key, depends_on):
@@ -115,7 +137,7 @@ def mark_accepted(db, effect_id, receipt, updated_at):
     ).rowcount
 
 
-def mark_failed(db, effect_id, state, error, updated_at):
+def mark_failed(db, effect_id, state: _FailureState, error, updated_at):
     return db.execute(
         """
             UPDATE effects SET state = ?, error = ?, updated_at = ?
@@ -147,7 +169,7 @@ def accept(db, effect, receipt, reactions):
                 react(db, effect, receipt)
 
 
-def record_failure(db, effect, state: str, error: str, reactions):
+def record_failure(db, effect, state: _FailureState, error: str, reactions):
     on_failure = _reactions_for(effect, reactions)["failed"]
     with db:
         changed = mark_failed(db, effect["id"], state, error, datetime.now(UTC).isoformat())
@@ -179,7 +201,7 @@ def reject_pending_dependents(db, effect_id, error, updated_at):
     )
 
 
-def record_reaction_result(db, effect_id, state, receipt, error, updated_at):
+def record_reaction_result(db, effect_id, state: Literal['accepted', 'rejected'], receipt, error, updated_at):
     db.execute(
         """UPDATE effects SET state = ?, receipt = ?, error = ?, updated_at = ?
                        WHERE id = ? AND state != 'accepted'""",
