@@ -2537,7 +2537,7 @@ def test_update_branch_rechecks_before_put(queued_update, branch_behind, databas
     assert update_requests(fake_github) == []
 
 
-@pytest.mark.parametrize('when', ['pending', 'inflight'])
+@pytest.mark.parametrize('when', ['pending', 'inflight', 'before_policy'])
 def test_update_branch_rejects_closed_task_without_notice(
     queued_update,
     branch_behind,
@@ -2546,10 +2546,15 @@ def test_update_branch_rejects_closed_task_without_notice(
     monkeypatch,
     when,
 ):
+    close_on = MERGE_DIFF
+    if when == 'before_policy':
+        close_on = ('GET', '/pulls/12', 'application/vnd.github+json')
+        branch_behind = replace(branch_behind, merge_policy={'owner/project': 'report'})
+
     def respond(request):
         reply = fake_github.respond(request)
         call = fake_github.calls[-1]
-        if (call['method'], call['suffix'], request.headers.get('accept')) == MERGE_DIFF:
+        if (call['method'], call['suffix'], request.headers.get('accept')) == close_on:
             assert call['states'][queued_update['id']] == 'inflight'
             close(database, queued_update['task_id'], reason='closed')
         return reply
