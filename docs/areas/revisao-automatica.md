@@ -219,7 +219,7 @@ Uma revisão pendente usa a lista vigente no momento do disparo.
 
 - `touched` lista, em ordem alfabética, os caminhos protegidos que o diff cria, altera, remove ou renomeia.
   Em uma renomeação, o núcleo compara o nome antigo e o novo com a lista.
-- `new_suppressions` lista as linhas acrescentadas que contêm uma marca de supressão, mesmo em caminhos fora da lista.
+- `new_suppressions` lista as linhas acrescentadas que contam como supressões, mesmo em caminhos fora da lista.
   Cada entrada contém `file`, `line` no arquivo novo e `text` com até 200 caracteres.
 - Se uma dessas listas ultrapassar 50 entradas, o núcleo limita a lista e informa o excedente em `omitted_touched` ou `omitted_suppressions`.
 - Se o texto de algum arquivo estiver indisponível, o núcleo marca `incomplete: true` e lista até 50 caminhos em `incomplete_files`.
@@ -233,6 +233,11 @@ Uma revisão pendente usa a lista vigente no momento do disparo.
   As marcas aceitam variações de espaço depois de `#` e dos dois-pontos.
   O núcleo compara `# noqa` e `# ruff: noqa` sem distinguir maiúsculas de minúsculas.
   O núcleo também busca `pytest.mark.skip`, `pytest.mark.xfail`, `pytest.skip(` e `pytest.xfail(`.
+  Para excluir a linha, o tokenizador precisa localizar todas as marcas em texto de string.
+  A linha anterior do arquivo novo precisa aparecer no mesmo bloco do diff.
+  Se a linha anterior terminar com uma barra invertida (`\`), o núcleo conta a linha acrescentada.
+  O núcleo também conta a linha acrescentada se houver erro de tokenização, três aspas consecutivas ou chaves (`{` ou `}`).
+  Um fechamento de delimitador sem abertura correspondente na própria linha também faz a linha contar.
 - Em `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` e `.cjs`, busca `@ts-ignore`, `@ts-expect-error` e `@ts-nocheck`.
   O núcleo também busca `eslint-disable`, `it.skip`, `test.skip` e `describe.skip`.
 
