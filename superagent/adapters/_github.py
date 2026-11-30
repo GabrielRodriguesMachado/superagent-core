@@ -135,6 +135,11 @@ class RateLimited(SuperagentError):
         self.until = until
 
 
+def github_api_client(token: str, *, transport: httpx.BaseTransport | None) -> httpx.Client:
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    return httpx.Client(headers=headers, transport=transport)
+
+
 def check_response(response: httpx.Response, now: datetime, accepted=(200,)):
     headers = response.headers
     if response.status_code == 429 or "retry-after" in headers or headers.get("x-ratelimit-remaining") == "0":

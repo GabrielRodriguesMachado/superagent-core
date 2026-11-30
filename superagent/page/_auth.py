@@ -8,8 +8,7 @@ from http.cookies import CookieError, SimpleCookie
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-import httpx
-
+from ..adapters import fetch_oauth_login
 from ..common import connect
 
 
@@ -86,27 +85,8 @@ def callback(handler, query):
     if not state or not hmac.compare_digest(state.encode(), cookie_value(handler, 'superagent_state').encode()):
         handler.respond(400)
         return
-    try:
-        with httpx.Client(timeout=30) as client:
-            response = client.post(
-                'https://github.com/login/oauth/access_token',
-                data={
-                    'client_id': server.oauth_client_id,
-                    'client_secret': server.oauth_client_secret,
-                    'code': query.get('code', [''])[0],
-                },
-                headers={'Accept': 'application/json'},
-            )
-            response.raise_for_status()
-            token = response.json()['access_token']
-            if not isinstance(token, str) or not token:
-                raise ValueError
-            response = client.get('https://api.github.com/user', headers={'Authorization': 'Bearer ' + token})
-            response.raise_for_status()
-            login = response.json()['login']
-            if not isinstance(login, str) or not login:
-                raise ValueError
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    login = fetch_oauth_login(server.oauth_client_id, server.oauth_client_secret, query.get('code', [''])[0])
+    if login is None:
         handler.respond(502)
         return
     if login.casefold() not in {author.casefold() for author in handler.config.allowed_authors}:

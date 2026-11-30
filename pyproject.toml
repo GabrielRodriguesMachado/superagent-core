@@ -80,5 +80,3 @@ max-statements = 50
 [tool.ruff.lint.extend-per-file-ignores]
 "!superagent/**" = ["TID251"]
 "superagent/adapters/**" = ["TID251"]
-"superagent/intake/_ingest.py" = ["TID251"]
-"superagent/page/_auth.py" = ["TID251"]

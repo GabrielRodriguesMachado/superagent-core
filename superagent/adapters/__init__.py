@@ -11,12 +11,14 @@ from ._github import (
     fetch_pr,
     fetch_task_events,
     fetch_task_pr,
+    github_api_client,
     identity,
     issue_state,
     normalize,
     normalize_delivery,
     pr_event,
 )
+from ._github_oauth import fetch_oauth_login
 from ._github_publication import PublicationAPI
 
 __all__ = [
@@ -31,9 +33,11 @@ __all__ = [
     "branch_update_chain",
     "fetch_events",
     "fetch_is_pull_request",
+    "fetch_oauth_login",
     "fetch_pr",
     "fetch_task_events",
     "fetch_task_pr",
+    "github_api_client",
     "identity",
     "issue_state",
     "linear",
