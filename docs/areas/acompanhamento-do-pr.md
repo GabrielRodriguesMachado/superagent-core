@@ -61,6 +61,10 @@ As novas consultas preservam o tratamento de limite de taxa e de falhas por tare
 A regra também vale sem webhook, quando todas as tarefas abertas com PR são consultadas a cada ciclo.
 Os avisos de CI com log, a detecção de conflito e a publicação da entrega seguinte mantêm suas regras existentes.
 
+Com `merge_policy = "merge"`, a adoção pode [reaproveitar a aprovação da última revisão concluída](revisao-automatica.md#condições-do-merge-pelo-núcleo).
+Para isso, a cadeia entre a ponta nova e o commit revisado deve atender à mesma regra estrutural da adoção. Cada commit também precisa ter a mesma árvore que o merge automático dos seus dois pais, sem conflitos.
+O Git confere as árvores após o fetch, sem alterar o índice ou os arquivos da worktree. Se a conferência falhar, a adoção segue sem registrar o efeito `merge`. A adoção não reserva nova revisão.
+
 ### Falha de CI
 
 Uma falha de CI exige todos os check runs concluídos e ao menos um com `failure` ou `timed_out`.

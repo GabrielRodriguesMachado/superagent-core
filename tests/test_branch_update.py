@@ -1,7 +1,9 @@
 import json
 import sqlite3
 import subprocess
-from datetime import timedelta
+from contextlib import closing
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -10,8 +12,11 @@ from helpers import BASE, CYCLE, DELIVERED, UPDATED, completed
 from test_pr_followup import actions_check, add_second_task, review
 
 from superagent.adapters import _bb as bb
+from superagent.common._store import connect
 from superagent.dispatch._cycle import dispatch
+from superagent.dispatch._effects import retry_effect
 from superagent.intake._ingest import Reconciliation, ingest
+from superagent.readings._cycle import finish, reserve
 
 
 def poll(config, database, feed, schedule=None, seconds=0):
@@ -313,3 +318,327 @@ def test_next_delivery_pushes_after_real_fast_forward(
     assert ['git', 'push', '-u', 'origin', 'HEAD'] in terminal_calls
     assert git(remote, 'rev-parse', 'refs/heads/worker') == next_commit
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == next_commit
+
+
+@pytest.fixture
+def adoption_config(delivered, fake_bb, fake_github):
+    fake_bb.configure(automatic_trees={DELIVERED: '1' * 40}, commit_trees={UPDATED: '1' * 40})
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(
+        200, json={'state': 'open', 'merged': False, 'head': {'sha': DELIVERED}, 'base': {'ref': 'main', 'sha': BASE}}
+    )
+    set_merge_checks(fake_github, DELIVERED, state='success', behind=1)
+    return replace(
+        delivered, merge_policy={'owner/project': 'merge'}, guardrails={'owner/project': ('pyproject.toml',)}
+    )
+
+
+def set_merge_checks(fake_github, sha, *, state, behind=0):
+    compare = f'/compare/main...{sha}'
+    checks = (
+        []
+        if state is None
+        else [
+            {
+                'name': 'pytest',
+                'status': 'in_progress' if state == 'running' else 'completed',
+                'conclusion': None if state == 'running' else state,
+            }
+        ]
+    )
+    fake_github.failures['GET', f'/commits/{sha}/check-runs'] = httpx.Response(200, json={'check_runs': checks})
+    fake_github.failures['GET', compare] = httpx.Response(200, json={'behind_by': behind})
+    fake_github.failures['GET', compare, 'application/vnd.github.diff'] = httpx.Response(200, text='')
+
+
+def save_adoption_review(database, config, commit=DELIVERED, *, state='completed', requester=None, result=None):
+    with closing(connect(database)) as db, db:
+        task_id = db.execute('SELECT id FROM tasks').fetchone()['id']
+        effect_id = reserve(
+            db,
+            task_id,
+            'review',
+            {'commit': commit, 'review': {'model': 'review-model'}},
+            12,
+            requester=requester,
+            key='read:review:spawn:manual' if requester else None,
+        )
+        reading = db.execute(
+            '''SELECT read_threads.*, effects.dedupe_key, effects.payload, NULL AS previous_commit
+               FROM read_threads JOIN effects ON effects.id = effect_id WHERE effect_id = ?''',
+            (effect_id,),
+        ).fetchone()
+        if state == 'completed':
+            db.execute("UPDATE effects SET state = 'accepted' WHERE id = ?", (effect_id,))
+            assert (
+                finish(db, reading, config, result=result or {'verdict': 'approve', 'findings': [], 'suggestions': []})
+                == 'completed'
+            )
+        elif state == 'running':
+            db.execute("UPDATE effects SET state = 'accepted' WHERE id = ?", (effect_id,))
+            db.execute("UPDATE read_threads SET state = 'running' WHERE effect_id = ?", (effect_id,))
+        return reading
+
+
+def merge_effects(database):
+    return [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
+
+
+@pytest.fixture
+def adopted_merge(adoption_config, database, update_feed, fake_github):
+    reading = save_adoption_review(database, adoption_config)
+    dispatch(adoption_config, database, clock=lambda: CYCLE)
+    assert merge_effects(database) == []
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+    (effect,) = merge_effects(database)
+    assert effect['state'] == 'pending'
+    assert effect['dedupe_key'] == f"merge:adoption:{reading['effect_id']}:{UPDATED}"
+    assert json.loads(effect['payload']) == {
+        'number': 12,
+        'sha': UPDATED,
+        'reviewed_sha': DELIVERED,
+        'review_id': reading['effect_id'],
+    }
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=update_feed.states[12])
+    fake_github.failures['PUT', '/pulls/12/merge'] = httpx.Response(200, json={'merged': True, 'sha': 'd' * 40})
+    return effect
+
+
+def test_adopted_merge_waits_unclaimed_and_squashes_updated_head(adoption_config, adopted_merge, database, fake_github):
+    created = datetime.fromisoformat(adopted_merge['created_at'])
+    check_runs = f'/commits/{UPDATED}/check-runs'
+    for state in (None, 'running', 'unavailable'):
+        set_merge_checks(fake_github, UPDATED, state=state)
+        if state == 'unavailable':
+            fake_github.failures['GET', check_runs] = httpx.Response(503)
+        fake_github.calls.clear()
+        dispatch(adoption_config, database, clock=lambda: created)
+        assert merge_effects(database)[0] == adopted_merge
+        assert [(call['method'], call['suffix']) for call in fake_github.calls] == [('GET', check_runs)]
+
+    set_merge_checks(fake_github, UPDATED, state='success')
+    fake_github.calls.clear()
+    dispatch(adoption_config, database, clock=lambda: created)
+    comparison = f'/compare/main...{UPDATED}'
+    assert [(call['method'], call['suffix']) for call in fake_github.calls] == [
+        ('GET', check_runs),
+        ('GET', '/pulls/12'),
+        ('GET', check_runs),
+        ('GET', comparison),
+        ('GET', comparison),
+        ('PUT', '/pulls/12/merge'),
+    ]
+    assert fake_github.calls[0]['states'][adopted_merge['id']] == 'pending'
+    assert fake_github.calls[2]['states'][adopted_merge['id']] == 'inflight'
+    assert fake_github.calls[-1]['body'] == {'sha': UPDATED, 'merge_method': 'squash'}
+    (effect,) = merge_effects(database)
+    assert effect['state'] == 'accepted'
+    assert json.loads(effect['receipt']) == {'sha': 'd' * 40}
+
+
+@pytest.mark.parametrize(
+    ('change', 'reason'),
+    [
+        ('failure', 'check com falha'),
+        ('expired', 'sem check run'),
+        ('base', '2 commits atrás de `main`'),
+        ('head', f'a ponta do PR é `{"e" * 40}`'),
+    ],
+)
+def test_adopted_merge_rechecks_and_refuses(adoption_config, adopted_merge, database, fake_github, change, reason):
+    now = datetime.fromisoformat(adopted_merge['created_at'])
+    if change == 'expired':
+        now += timedelta(minutes=adoption_config.stale_minutes)
+    if change in ('head', 'base'):
+        pr = fake_github.failures['GET', '/pulls/12'].json()
+        pr['head' if change == 'head' else 'base']['sha'] = 'e' * 40
+        fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pr)
+    state = {'failure': 'failure', 'expired': None}.get(change, 'success')
+    set_merge_checks(fake_github, UPDATED, state=state, behind=2 if change == 'base' else 0)
+    fake_github.calls.clear()
+    dispatch(adoption_config, database, clock=lambda: now)
+    assert len(fake_github.calls) == (4 if change == 'expired' else 5)
+    assert all(call['method'] == 'GET' for call in fake_github.calls)
+    (effect,) = merge_effects(database)
+    assert effect['state'] == 'rejected' and reason in effect['error']
+    dispatch(adoption_config, database, clock=lambda: now)
+    published = fake_github.posts('/issues/12/comments')[-1]['body']['body']
+    assert published.startswith(
+        f'O núcleo não fez o merge do commit `{UPDATED}`: {effect["error"]}. O merge fica com uma pessoa.'
+    )
+
+
+@pytest.mark.parametrize('condition', ['off', 'report', 'finding', 'suggestion', 'changes', 'pending', 'running'])
+def test_adoption_without_reusable_review(adoption_config, database, update_feed, fake_bb, condition):
+    result = {
+        'verdict': 'changes' if condition == 'changes' else 'approve',
+        'findings': [
+            {
+                'class': 'bug',
+                'id': 'bug',
+                'title': 'Bug',
+                'file': 'app.py',
+                'line': 1,
+                'evidence': 'Teste',
+                'request': 'Corrigir',
+            }
+        ]
+        if condition == 'finding'
+        else [],
+        'suggestions': ['Simplificar'] if condition == 'suggestion' else [],
+    }
+    save_adoption_review(database, adoption_config, result=result)
+    if condition in ('pending', 'running'):
+        save_adoption_review(database, adoption_config, state=condition, requester='alice')
+    if condition in ('off', 'report'):
+        policy = {'owner/project': 'report'} if condition == 'report' else {}
+        adoption_config = replace(adoption_config, merge_policy=policy)
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+    assert all('merge-tree' not in command for command in commands(fake_bb))
+    assert merge_effects(database) == []
+
+
+@pytest.mark.parametrize('invalid', ['command', 'single_parent', 'foreign_base'])
+def test_adoption_keeps_merge_blocked_on_invalid_update(adoption_config, database, update_feed, fake_bb, invalid):
+    save_adoption_review(database, adoption_config)
+    if invalid == 'command':
+        fake_bb.configure(merge_tree={'exit': 129})
+    elif invalid == 'single_parent':
+        update_feed.commits[UPDATED] = [DELIVERED]
+    else:
+        update_feed.commits[UPDATED] = [DELIVERED, 'e' * 40]
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    expected = UPDATED if invalid == 'command' else DELIVERED
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == expected
+    assert any('merge-tree' in command for command in commands(fake_bb)) is (invalid == 'command')
+    assert merge_effects(database) == []
+
+
+def test_review_finishing_after_adoption_keeps_its_original_head(adoption_config, database, update_feed, fake_github):
+    reading = save_adoption_review(database, adoption_config, state='running')
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
+    with closing(connect(database)) as db:
+        assert (
+            finish(db, reading, adoption_config, result={'verdict': 'approve', 'findings': [], 'suggestions': []})
+            == 'completed'
+        )
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=update_feed.states[12])
+    dispatch(adoption_config, database, clock=lambda: CYCLE)
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert f"Commit revisado: {DELIVERED}" in post['body']['body']
+    assert f"não atendida (a ponta do PR é `{UPDATED}`)" in post['body']['body']
+    assert merge_effects(database) == []
+
+
+def test_adopted_merge_waits_for_its_review_comment(adoption_config, database, update_feed, fake_github):
+    reading = save_adoption_review(database, adoption_config, requester='alice')
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    (effect,) = merge_effects(database)
+    comments = {row['id']: row for row in rows(database, 'effects') if row['kind'] == 'comment'}
+    comment = comments[effect['depends_on']]
+    assert comment['dedupe_key'] == f"read:review:comment:{reading['effect_id']}"
+    now = datetime.fromisoformat(effect['created_at'])
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=update_feed.states[12])
+    set_merge_checks(fake_github, UPDATED, state='success')
+    endpoint = '/issues/12/comments'
+    fake_github.failures['POST', endpoint] = httpx.Response(503)
+    fake_github.failures['PUT', '/pulls/12/merge'] = httpx.Response(200, json={'merged': True, 'sha': 'd' * 40})
+
+    dispatch(adoption_config, database, clock=lambda: now)
+    assert merge_effects(database) == [effect]
+    assert next(row for row in rows(database, 'effects') if row['id'] == comment['id'])['state'] == 'uncertain'
+    del fake_github.failures['POST', endpoint]
+    retry_effect(adoption_config, database, comment['id'], 'alice', transport=fake_github.transport, clock=lambda: now)
+    dispatch(adoption_config, database, clock=lambda: now)
+    assert merge_effects(database) == [effect]
+    _, post = fake_github.posts(endpoint)
+    assert f"não atendida (a ponta do PR é `{UPDATED}`)" in post['body']['body']
+
+    dispatch(adoption_config, database, clock=lambda: now)
+    (merge,) = merge_effects(database)
+    assert merge['state'] == 'accepted'
+
+
+@pytest.mark.parametrize('case', ['two_pure', 'extra_change', 'conflict', 'unreviewed_delivery'])
+def test_adoption_compares_real_git_trees(adoption_config, database, update_feed, tmp_path, monkeypatch, case):
+    origin = tmp_path / 'origin'
+    worker = tmp_path / 'clone'
+
+    def git(*args, directory=origin, check=True):
+        return subprocess.run(['git', '-C', str(directory), *args], check=check, capture_output=True, text=True)
+
+    git('init', '-b', 'main', str(origin), directory=tmp_path)
+    git('config', 'user.name', 'Test')
+    git('config', 'user.email', 'test@example.com')
+    shared = origin / 'shared.txt'
+    shared.write_text('initial\n')
+    git('add', '.')
+    git('commit', '-m', 'initial')
+    git('switch', '-c', 'worker')
+    (origin / 'worker.txt').write_text('reviewed\n')
+    if case == 'conflict':
+        shared.write_text('worker change\n')
+    git('add', '.')
+    git('commit', '-m', 'reviewed')
+    reviewed = git('rev-parse', 'HEAD').stdout.strip()
+    if case == 'unreviewed_delivery':
+        (origin / 'worker.txt').write_text('unreviewed\n')
+        git('commit', '-am', 'unreviewed delivery')
+    delivered_head = head = git('rev-parse', 'HEAD').stdout.strip()
+    git('clone', '--branch', 'worker', str(origin), str(worker), directory=tmp_path)
+
+    bases = []
+    for index in range(2 if case == 'two_pure' else 1):
+        git('switch', 'main')
+        shared.write_text(f'base {index}\n')
+        git('commit', '-am', 'advance base')
+        base = git('rev-parse', 'HEAD').stdout.strip()
+        bases.append(base)
+        git('switch', 'worker')
+        merged = git('merge', '--no-ff', '--no-commit', 'main', check=False)
+        assert merged.returncode == (1 if case == 'conflict' else 0)
+        if case == 'extra_change':
+            (origin / 'worker.txt').write_text('extra change in merge\n')
+        elif case == 'conflict':
+            shared.write_text('manual resolution\n')
+        git('add', '.')
+        git('commit', '-m', 'branch update')
+        previous, head = head, git('rev-parse', 'HEAD').stdout.strip()
+        update_feed.commits[head] = [previous, base]
+    if len(bases) == 2:
+        update_feed.failures[f'/compare/{bases[0]}...{bases[1]}'] = httpx.Response(
+            200, json={'merge_base_commit': {'sha': bases[0]}}
+        )
+    if case == 'unreviewed_delivery':
+        update_feed.commits[delivered_head] = [reviewed]
+    update_feed.states[12].update(head={'sha': head}, base={'ref': 'main', 'sha': bases[-1]})
+    with sqlite3.connect(database) as db:
+        db.execute('UPDATE tasks SET last_delivered_commit = ?', (delivered_head,))
+    save_adoption_review(database, adoption_config, reviewed)
+    original = bb.call
+    checked = []
+
+    def call(arguments, **kwargs):
+        if arguments[:2] != ['terminal', 'run']:
+            return original(arguments, **kwargs)
+        command = arguments[arguments.index('--') + 1 :]
+        result = git(*command[1:], directory=worker, check=False)
+        if 'merge-tree' in command:
+            checked.append((command[-2:], result.returncode))
+        return {'status': 'exited', 'exitCode': result.returncode, 'output': result.stdout + result.stderr}
+
+    monkeypatch.setattr(bb, 'call', call)
+    assert poll(adoption_config, database, update_feed)['tasks_failed'] == []
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == head
+    assert git('rev-parse', 'HEAD', directory=worker).stdout.strip() == head
+    assert git('status', '--porcelain', directory=worker).stdout == ''
+    if case == 'two_pure':
+        assert checked == [(update_feed.commits[head], 0), ([reviewed, bases[0]], 0)]
+        (effect,) = merge_effects(database)
+        assert json.loads(effect['payload'])['sha'] == head
+    else:
+        expected = [] if case == 'unreviewed_delivery' else [(update_feed.commits[head], int(case == 'conflict'))]
+        assert merge_effects(database) == []
+        assert checked == expected

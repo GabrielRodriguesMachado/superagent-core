@@ -9,7 +9,7 @@ from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadRequest, ReadType,
 from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
-from ._merge_policy import REVIEW_COMMENT_KEY
+from ._merge_policy import is_follow_up, review_comment_key
 from ._review_guardrails import guardrails_report
 
 APPROVED_PLANS_RULE = (
@@ -179,10 +179,6 @@ def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
         data['issue']['events'].remove(oldest)
         data['issue']['omitted_events'] += 1
     return rules + json.dumps(data, ensure_ascii=False)
-
-
-def is_follow_up(reading):
-    return (reading['dedupe_key'] or '').startswith(FOLLOW_UP_REVIEW_PREFIX)
 
 
 def follow_up_count(db, task_id):
@@ -384,7 +380,7 @@ class ReviewReading(ReadType):
             db,
             reading['task_id'],
             'comment',
-            REVIEW_COMMENT_KEY + suffix,
+            review_comment_key(reading),
             {
                 'number': reading['pr_number'],
                 'body': comment(reading, model, result, error, heading, limit_reached=limit_reached),
