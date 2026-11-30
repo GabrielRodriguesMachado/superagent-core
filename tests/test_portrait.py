@@ -1252,6 +1252,18 @@ def test_portrait_change_budget_boundaries(database, enabled, closed_task, fake_
         assert result['portraits_failed'] == 1
         assert stored['error'] == 'O retrato excede o limite do pedido à thread de leitura.'
         assert fake_bb.calls(['thread', 'spawn']) == []
+        assert stored['state'] == 'failed'
+
+        next_cycle = at + (enabled.portrait.pending_minutes + 1) * MINUTE
+        dispatch(enabled, database, clock=lambda: next_cycle)
+        effect = next(row for row in rows(database, 'effects') if row['id'] == stored['effect_id'])
+        assert (effect['state'], effect['error']) == ('rejected', stored['error'])
+        assert rows(database, 'read_threads') == [stored]
+        with connect(database) as db:
+            assert not any(
+                signal == 'pending:read_spawn'
+                for signal, _, _ in investigation.signals(db, enabled.repository, enabled.portrait, next_cycle)
+            )
     else:
         assert result['portraits_dispatched'] == 1
         sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']

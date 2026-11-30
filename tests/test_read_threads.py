@@ -2092,6 +2092,7 @@ def test_machine_query_failure_keeps_review_pending(ready, config, database, fak
     assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == 0
     reading = rows(database, 'read_threads')[0]
     assert reading['state'] == 'pending' and reading['dispatched_at'] is None and reading['error'] is None
+    assert cycle['effects_by_kind']['read_spawn']['pending'] == 1
     assert cycle['tasks_failed'] == (
         []
         if failure == 'offline'
@@ -2107,6 +2108,29 @@ def test_machine_query_failure_keeps_review_pending(ready, config, database, fak
     assert cycle['reviews_dispatched'] == 1 and cycle['reviews_failed'] == 0
     assert rows(database, 'read_threads')[0]['state'] == 'running'
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
+    assert cycle['effects_by_kind']['read_spawn']['accepted'] == 1
+
+
+def test_dispatch_rejects_pending_effect_of_failed_review_with_original_error(ready, config, database):
+    error = 'Referência base do PR inválida.'
+    with store.connect(database) as db:
+        effect_id = reserve(
+            db, ready['id'], 'review', {'commit': HEAD, 'review': read_payload(config, config.review)}, 12
+        )
+        db.execute(
+            "UPDATE read_threads SET state = 'failed', error = ?, pr_closed_at = ? WHERE effect_id = ?",
+            (error, CYCLE.isoformat(), effect_id),
+        )
+        db.execute(
+            "UPDATE tasks SET closed_at = ?, closed_reason = 'closed' WHERE id = ?",
+            (CYCLE.isoformat(), ready['id']),
+        )
+    effect = next(row for row in rows(database, 'effects') if row['id'] == effect_id)
+    assert effect['state'] == 'pending'
+
+    dispatch(config, database, clock=lambda: CYCLE)
+    effect = next(row for row in rows(database, 'effects') if row['id'] == effect_id)
+    assert (effect['state'], effect['error']) == ('rejected', error)
 
 
 @pytest.fixture

@@ -48,6 +48,7 @@ O pedido de cada tarefa tem até 1.000 caracteres. Evidências e comentários t�
 Depois de selecionar as mudanças em teste, o núcleo usa o espaço restante para as tarefas.
 Se o pedido exceder 64.000 caracteres, o núcleo encurta evidências e comentários. Se ainda precisar de espaço, retira as tarefas mais antigas.
 O núcleo registra uma falha se o pedido ainda exceder o limite com as listas de tarefas e mudanças vazias.
+No início do despacho seguinte, o núcleo rejeita o efeito `read_spawn` com o mesmo erro da leitura.
 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
