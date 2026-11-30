@@ -1,18 +1,31 @@
 import json
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
-from typing import cast
+from sqlite3 import Connection, Row
+from typing import Protocol, cast
 from uuid import uuid4
 
-from ..adapters import RateLimited, bb, issue_state
-from ..common import SuperagentError, bounded_text, redact
-from ._effects import create_publication
+from ..adapters import PublicationAPI, RateLimited, bb, issue_state
+from ..common import Config, JSONObject, ReadingRow, SuperagentError, bounded_text, redact
+from ._effects import EffectReceipt, PublicationReceipt, create_publication
 from ._worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue", "merge", "update_branch")
 
 
-def read_payload(config, section):
+class _ReadSection(Protocol):
+    @property
+    def provider(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def reasoning_level(self) -> str | None: ...
+
+
+def read_payload(config: Config, section: _ReadSection) -> JSONObject:
     return asdict(
         replace(
             config.bb,
@@ -23,7 +36,9 @@ def read_payload(config, section):
     )
 
 
-def enqueue(db, task_id, kind, key, payload, depends_on=None):
+def enqueue(
+    db: Connection, task_id: str | None, kind: str, key: str, payload: JSONObject, depends_on: str | None = None
+) -> str:
     if kind == 'comment' and payload['number'] is None:
         conversation = db.execute(
             "SELECT conversation_url FROM tasks JOIN conversations ON conversation_url = url WHERE tasks.id = ? AND channel = 'page'",
@@ -45,7 +60,7 @@ def enqueue(db, task_id, kind, key, payload, depends_on=None):
     return effect_id
 
 
-def comment_numbers(db, task_id, request_effect_id):
+def comment_numbers(db: Connection, task_id: str, request_effect_id: str | None) -> list[int | None]:
     review = db.execute(
         """SELECT tasks.pr_number FROM effects JOIN tasks ON tasks.id = effects.task_id
            WHERE effects.id = ? AND effects.task_id = ?
@@ -91,7 +106,16 @@ def comment_numbers(db, task_id, request_effect_id):
     ]
 
 
-def enqueue_comments(db, task_id, key, payload, numbers, depends_on=None, *, share_summary=False):
+def enqueue_comments(
+    db: Connection,
+    task_id: str,
+    key: str,
+    payload: JSONObject,
+    numbers: Sequence[int | None],
+    depends_on: str | None = None,
+    *,
+    share_summary: bool = False,
+) -> str | None:
     first = None
     for number in numbers:
         target_payload = {**payload, "number": number}
@@ -110,7 +134,13 @@ def enqueue_comments(db, task_id, key, payload, numbers, depends_on=None, *, sha
     return first
 
 
-def plan_comment(db, plan, *, request_effect_ids=(None,), changed_before_approval=False):
+def plan_comment(
+    db: Connection,
+    plan: ReadingRow,
+    *,
+    request_effect_ids: Sequence[str | None] = (None,),
+    changed_before_approval: bool = False,
+) -> None:
     warning = (
         "Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.\n"
         if changed_before_approval
@@ -138,7 +168,7 @@ def plan_comment(db, plan, *, request_effect_ids=(None,), changed_before_approva
         )
 
 
-def pr_body(task, config):
+def pr_body(task: ReadingRow, config: Config) -> str:
     plan = (
         task['plan']
         if task['approval'] == 'before_code'
@@ -159,15 +189,15 @@ def pr_body(task, config):
 @dataclass
 class _Delivery:
     turn_seq: int
-    final_text: object
+    final_text: str | None
     request_effect_ids: list[str | None]
     key: int | str
-    payload: dict
+    payload: JSONObject
     no_change: bool
     base: str | None
 
 
-def create_deliveries(db, api):
+def create_deliveries(db: Connection, api: PublicationAPI) -> list[dict[str, str]]:
     tasks = db.execute(
         """
         SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number, conversations.channel,
@@ -195,7 +225,7 @@ def create_deliveries(db, api):
     """,
         (api.config.repository.casefold(),),
     ).fetchall()
-    failures = []
+    failures: list[dict[str, str]] = []
     router = api.config.policy == "router"
     for task in tasks:
         try:
@@ -207,7 +237,7 @@ def create_deliveries(db, api):
     return failures
 
 
-def _create_task_delivery(db, api, task, router):
+def _create_task_delivery(db: Connection, api: PublicationAPI, task: ReadingRow, router: bool) -> None:
     initial_effect_id = (
         db.execute("SELECT id FROM effects WHERE task_id = ? AND kind = 'spawn'", (task["id"],)).fetchone()[0]
         if task["last_evaluated_turn_seq"] is None
@@ -278,7 +308,9 @@ def _create_task_delivery(db, api, task, router):
     _record_delivery(db, api, task, router, delivery)
 
 
-def _message_delivery_turn(db, task, router, initial_effect_id):
+def _message_delivery_turn(
+    db: Connection, task: ReadingRow, router: bool, initial_effect_id: str | None
+) -> tuple[int, str | None, list[str | None]] | None:
     plan_effects = {
         row[0]
         for row in db.execute(
@@ -287,7 +319,7 @@ def _message_delivery_turn(db, task, router, initial_effect_id):
         )
     }
     selected = None
-    request_effect_ids = []
+    request_effect_ids: list[str | None] = []
     # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
     for seq, status, text, effect_ids in bb.turn_results(
         task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
@@ -306,7 +338,7 @@ def _message_delivery_turn(db, task, router, initial_effect_id):
     return selected
 
 
-def _record_delivery(db, api, task, router, delivery):
+def _record_delivery(db: Connection, api: PublicationAPI, task: ReadingRow, router: bool, delivery: _Delivery) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         # Outra execução pode ter criado a entrega durante as consultas externas.
@@ -346,9 +378,19 @@ def _record_delivery(db, api, task, router, delivery):
         _enqueue_delivery(db, api, task, router, delivery, comment_key, delivered=delivered)
 
 
-def _enqueue_delivery(db, api, task, router, delivery, comment_key, *, delivered):
+def _enqueue_delivery(
+    db: Connection,
+    api: PublicationAPI,
+    task: ReadingRow,
+    router: bool,
+    delivery: _Delivery,
+    comment_key: str,
+    *,
+    delivered: bool | Row | None,
+) -> None:
     payload = delivery.payload
     dependency = None
+    comment_payload: JSONObject
     if delivery.no_change or delivered:
         comment_payload = {
             "body": (
@@ -414,21 +456,24 @@ def _enqueue_delivery(db, api, task, router, delivery, comment_key, *, delivered
         )
 
 
-def marker(effect):
+def marker(effect: ReadingRow) -> str:
     return f"<!-- superagent-effect: {effect['id']} -->"
 
 
-def set_pr_number(db, effect, receipt):
-    db.execute("UPDATE tasks SET pr_number = ? WHERE id = ?", (receipt["number"], effect["task_id"]))
+def set_pr_number(db: Connection, effect: ReadingRow, receipt: EffectReceipt) -> None:
+    db.execute(
+        "UPDATE tasks SET pr_number = ? WHERE id = ?",
+        (cast(dict[str, str | int], receipt)["number"], effect["task_id"]),
+    )
 
 
-def set_delivered_commit(db, effect, _receipt):
+def set_delivered_commit(db: Connection, effect: ReadingRow, _receipt: EffectReceipt) -> None:
     payload = json.loads(effect["payload"])
     if "commit" in payload:
         db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = ?", (payload["commit"], effect["task_id"]))
 
 
-def find_receipt(api, effect):
+def find_receipt(api: PublicationAPI, effect: ReadingRow) -> PublicationReceipt | None:
     if effect["kind"] == "issue":
         receipt = api.find_issue_receipt(marker(effect))
         if (
@@ -463,7 +508,7 @@ def find_receipt(api, effect):
     return api.pr_receipt(payload)
 
 
-def _comment_body(db, api, effect, payload):
+def _comment_body(db: Connection, api: PublicationAPI, effect: ReadingRow, payload: JSONObject) -> str:
     body = payload.get("body")
     if body is None:
         pr = db.execute("SELECT pr_number FROM tasks WHERE id = ?", (effect["task_id"],)).fetchone()[0]
@@ -485,7 +530,7 @@ def _comment_body(db, api, effect, payload):
     return body
 
 
-def send(db, api, effect, *, comment_suffix=''):
+def send(db: Connection, api: PublicationAPI, effect: ReadingRow, *, comment_suffix: str = '') -> PublicationReceipt:
     payload = json.loads(effect["payload"])
     if effect["kind"] == "issue":
         if effect["retry_requested_at"] and (receipt := find_receipt(api, effect)):

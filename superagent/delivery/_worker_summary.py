@@ -1,14 +1,46 @@
 import json
-from datetime import UTC
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from datetime import UTC, datetime
+from sqlite3 import Connection
+from typing import Literal, TypedDict, cast
 
-from ..common import InvalidSummaryOutput, agent_result, bounded_text, daily_calls
+from ..common import (
+    AgentResult,
+    Config,
+    DecodedJSON,
+    InvalidSummaryOutput,
+    JSONValue,
+    RouterConfig,
+    agent_result,
+    bounded_text,
+    daily_calls,
+)
 
 FINAL_TEXT_LIMIT = 16000
 CONVERSATION_TEXT_LIMIT = 8000
 SUMMARY_LIMIT = 2000
 
 
-def route_summaries(db, config, result, calls, summarize, clock):
+class _SummaryFailure(TypedDict):
+    task_id: str
+    turn_seq: int
+    error: str
+
+
+class SummaryResult(TypedDict):
+    limit_reached: Literal['daily', 'cycle'] | None
+    summaries_written: int
+    summaries_failed: list[_SummaryFailure]
+
+
+def route_summaries(
+    db: Connection,
+    config: Config,
+    result: SummaryResult,
+    calls: int,
+    summarize: Callable[[str, Mapping[str, str]], AgentResult | JSONValue] | None,
+    clock: Callable[[], datetime],
+) -> int:
     pending = db.execute(
         """SELECT worker_summaries.*, effects.payload FROM worker_summaries
                             JOIN tasks ON tasks.id = worker_summaries.task_id JOIN conversations ON tasks.conversation_url = url
@@ -25,11 +57,12 @@ def route_summaries(db, config, result, calls, summarize, clock):
             error = 'Chamada de resumo interrompida antes de gravar o resultado; não será repetida.'
         elif item['final_text']:
             day = clock().astimezone(UTC).date().isoformat()
+            router = cast(RouterConfig, config.router)
             limit = (
                 'daily'
-                if daily_calls(db, config.repository.casefold(), day) >= config.router.daily_event_limit
+                if daily_calls(db, config.repository.casefold(), day) >= router.daily_event_limit
                 else 'cycle'
-                if calls >= config.router.cycle_event_limit
+                if calls >= router.cycle_event_limit
                 else None
             )
             if limit:
@@ -41,7 +74,7 @@ def route_summaries(db, config, result, calls, summarize, clock):
                                             WHERE task_id = ? AND turn_seq = ?
                                             AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_id AND closed_at IS NULL)
                                             AND EXISTS (SELECT 1 FROM effects WHERE effects.id = effect_id AND effects.state = 'pending')""",
-                        (config.router.model, clock().astimezone(UTC).isoformat(), item['task_id'], item['turn_seq']),
+                        (router.model, clock().astimezone(UTC).isoformat(), item['task_id'], item['turn_seq']),
                     ).rowcount
                 if not claimed:
                     continue
@@ -68,7 +101,7 @@ def route_summaries(db, config, result, calls, summarize, clock):
                     ]
                     response = agent_result(
                         summarize(
-                            config.router.model,
+                            router.model,
                             {
                                 'worker_final_response': item['final_text'],
                                 'conversation_request': bounded_text(
@@ -78,8 +111,8 @@ def route_summaries(db, config, result, calls, summarize, clock):
                         )
                     )
                     input_tokens, output_tokens = response.input_tokens, response.output_tokens
-                    value = response.value
-                    if not isinstance(value, dict) or set(value) != {'summary'}:
+                    value: DecodedJSON = response.value
+                    if not isinstance(value, dict) or set(cast(Iterable[Hashable], value)) != {'summary'}:
                         raise InvalidSummaryOutput('Objeto de resumo inválido; esperado somente o campo summary.')
                     if not isinstance(value['summary'], str) or not value['summary'].strip():
                         raise InvalidSummaryOutput('Resumo vazio ou não textual.')
