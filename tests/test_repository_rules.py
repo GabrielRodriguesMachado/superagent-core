@@ -18,7 +18,7 @@ EFFECTS_WRITE = re.compile(
 TYPE_SUPPRESSION = re.compile(r'#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|basic))\b')
 CODED_NOQA = re.compile(r'^# noqa:[ \t]*[A-Z]+[0-9]+(?:[ \t]*,[ \t]*[A-Z]+[0-9]+)*(?=$|[ \t])')
 COMMENT_LIMITS_PATH = Path('tests/comment_limits.json')
-MAX_TOTAL_COMMENTS = 1
+MAX_TOTAL_COMMENTS = 0
 SHORT_NAME_LIMITS_PATH = Path('tests/short_name_limits.json')
 MAX_TOTAL_SHORT_NAMES = 286
 ALLOWED_SHORT_NAMES = {'db', 'pr', 'id', 'bb', 'ci', 'i', 'st'}
@@ -378,10 +378,10 @@ def test_comment_limit_detection():
     ]
 
 
-def test_total_comment_limit_rejects_more_than_1():
-    _assert_total_comment_limit({'tests/a.py': 1})
-    with pytest.raises(AssertionError, match='A soma dos tetos é 2'):
-        _assert_total_comment_limit({'tests/a.py': 1, 'tests/b.py': 1})
+def test_total_comment_limit_rejects_more_than_0():
+    _assert_total_comment_limit({})
+    with pytest.raises(AssertionError, match='A soma dos tetos é 1'):
+        _assert_total_comment_limit({'tests/a.py': 1})
 
 
 def _short_name_occurrences(source):

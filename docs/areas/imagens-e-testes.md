@@ -68,7 +68,7 @@ Se mais de um módulo usar uma fixture, defina a fixture em `tests/conftest.py`.
 
 O pytest conta tokens de comentário nos arquivos `.py` de `superagent/`, `tests/` e `evals/`.
 A contagem exclui `# noqa` com códigos, `#!` no início da primeira linha, strings e docstrings.
-Os tetos por arquivo ficam em `tests/comment_limits.json` e só podem diminuir, assim como o limite da soma.
+Os tetos por arquivo ficam em `tests/comment_limits.json`. A lista está vazia (`{}`) e o limite da soma é zero: qualquer comentário contado nesses arquivos faz o check falhar.
 
 O pytest conta nomes criados com menos de três caracteres nos arquivos `.py` de `superagent/`, `tests/` e `evals/`.
 O check conta variáveis, parâmetros, nomes de `except ... as`, apelidos de import e nomes de funções e classes.
