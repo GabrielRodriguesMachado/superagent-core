@@ -49,6 +49,13 @@ Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, confor
 Se a variável estiver definida, `-n auto` usa o valor dela. Se o comando informar `-n N`, o pytest usa `N`.
 Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -q -n 0`.
 
+### Quem roda cada check
+
+O worker roda antes do commit o linter, a formatação, os ciclos de imports, a verificação de tipos e os testes da área alterada.
+Os testes da área alterada são os arquivos de teste que o diff cria ou altera, os que exercitam os módulos alterados, e sempre `tests/test_repository_rules.py` e `tests/test_docs.py`.
+O CI roda a suíte inteira em todo pull request, sobre o commit entregue. O job `ruff` roda o linter, a formatação, os ciclos de imports e a verificação de tipos.
+O merge exige o check `pytest` verde no commit.
+
 ### Regras da suíte
 
 O basedpyright usa o modo estrito em `superagent/common`, `superagent/router_model`, `superagent/adapters`, `superagent/tasks`, `superagent/delivery`, `superagent/memory`, `superagent/watchdog`, `superagent/plans`, `superagent/triage`, `superagent/page`, `superagent/improvement`, `superagent/readings`, `superagent/dispatch` e `superagent/intake`.
