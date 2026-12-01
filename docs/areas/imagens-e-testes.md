@@ -61,6 +61,13 @@ O pytest conta tokens de comentário nos arquivos `.py` de `superagent/`, `tests
 A contagem exclui `# noqa` com códigos, `#!` no início da primeira linha, strings e docstrings.
 Os tetos por arquivo ficam em `tests/comment_limits.json` e só podem diminuir, assim como o limite da soma.
 
+O pytest conta nomes criados com menos de três caracteres nos arquivos `.py` de `superagent/`, `tests/` e `evals/`.
+O check conta variáveis, parâmetros, nomes de `except ... as`, apelidos de import e nomes de funções e classes.
+O check exclui atribuições a atributos, nomes compostos só de `_` e as siglas `db`, `pr`, `id`, `bb`, `ci`, `i` e `st`.
+O teto é zero em `superagent/` e em arquivos sem entrada em `tests/short_name_limits.json`.
+O JSON guarda os tetos de `tests/` e `evals/`. A soma dos tetos pode chegar a 286.
+Quando a contagem de um arquivo cair, reduza seu teto. Se a contagem chegar a zero, remova a entrada.
+
 Cada teste deve ser independente, com pasta, banco, porta e variáveis de ambiente próprios, sem depender da ordem de execução.
 Um teste que falha só de vez em quando é um defeito e deve ser corrigido assim que aparecer.
 Não é aceito repetir a execução até passar, marcar o teste para ser ignorado nem aumentar o tempo de espera sem identificar a causa.

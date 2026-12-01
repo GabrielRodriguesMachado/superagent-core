@@ -56,9 +56,10 @@ def thread_status(db, task, login, agent_login):
     seen_at = datetime.fromisoformat(personal['seen_at']) if personal['seen_at'] is not None else None
     return {
         'following': following,
-        'unseen': following and any(author != login and (seen_at is None or at > seen_at) for author, at in activity),
+        'unseen': following
+        and any(author != login and (seen_at is None or activity_at > seen_at) for author, activity_at in activity),
         'last_activity_at': max(
-            (at for _, at in activity), default=datetime.fromisoformat(task['created_at'])
+            (activity_at for _, activity_at in activity), default=datetime.fromisoformat(task['created_at'])
         ).isoformat(),
     }
 
