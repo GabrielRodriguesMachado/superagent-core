@@ -1252,6 +1252,26 @@ def test_ci_reserves_unconfirmed_attempt(delivered, database, fake_bb, feed, pol
     assert len([effect for effect in effects(database) if effect['dedupe_key'] == 'ci-limit']) == 1
 
 
+def test_uncertain_tell_blocks_new_conflict_until_receipt(delivered, database, fake_bb, feed, poll):
+    config = replace(delivered, ci_fix_attempts=1)
+    fake_bb.configure(tell={'deliver': False, 'raw': 'recibo perdido'})
+    feed.checks['a' * 40] = [check()]
+    poll()
+    dispatch(config, database)
+    (effect,) = effects(database, 'tell')
+    assert effect['state'] == 'uncertain'
+    fake_bb.configure(tell={})
+    feed.states[12] = conflicting_pr(head={'sha': 'a' * 40})
+    poll()
+    dispatch(config, database)
+    assert len(fake_bb.calls(['thread', 'tell'])) == 1
+    assert not any(item['dedupe_key'] == 'ci-limit' for item in effects(database))
+    assert retry_effect(config, database, effect['id'], 'alice')['state'] == 'pending'
+    dispatch(config, database)
+    dispatch(config, database)
+    assert len([item for item in effects(database) if item['dedupe_key'] == 'ci-limit']) == 1
+
+
 def test_human_feedback_does_not_spend_ci_attempt(delivered, database, fake_bb, feed, poll):
     config = replace(delivered, ci_fix_attempts=1)
     feed.inline = [inline()]
