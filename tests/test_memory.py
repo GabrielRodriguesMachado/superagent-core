@@ -117,7 +117,7 @@ def test_note_deduplication_and_audit(router_worker, database, run_cycle, values
     memory_route(router_worker, database, lambda *_: values)
     assert {note['text'] for note in list_notes(database)} == expected
     call = rows(database, 'memory_calls')[-1]
-    assert [d['reason'] for d in json.loads(call['discarded'])] == reasons
+    assert [discarded_note['reason'] for discarded_note in json.loads(call['discarded'])] == reasons
     assert len(json.loads(call['accepted'])) == len(expected) - 1
 
 
@@ -128,7 +128,7 @@ def test_third_note_discarded_and_long_note_marked(router_worker, database):
     cut = 'x' * (500 - len(marker)) + marker
     assert {note['text'] for note in list_notes(database)} == {cut, 'Nova'}
     (call,) = rows(database, 'memory_calls')
-    assert [n['text'] for n in json.loads(call['accepted'])] == [cut, 'Nova']
+    assert [accepted_note['text'] for accepted_note in json.loads(call['accepted'])] == [cut, 'Nova']
     assert json.loads(call['discarded']) == [
         {'text': cut, 'reason': 'texto cortado pelo limite de 500 caracteres'},
         {'text': 'Excedente', 'reason': 'limite por chamada'},
@@ -152,11 +152,13 @@ def test_repository_retention(router_worker, database, oldest_date, evicted_ids)
     notes = list_notes(database)
     assert len(notes) == 101
     (call,) = rows(database, 'memory_calls')
-    assert {n['id'] for n in notes} == (
-        {str(i) for i in range(100)} - evicted_ids | {'other'} | {n['id'] for n in json.loads(call['accepted'])}
+    assert {note['id'] for note in notes} == (
+        {str(i) for i in range(100)} - evicted_ids
+        | {'other'}
+        | {accepted_note['id'] for accepted_note in json.loads(call['accepted'])}
     )
-    assert {n['text'] for n in json.loads(call['accepted'])} == {'Nova', 'Segunda'}
-    assert sorted(json.loads(call['evicted']), key=lambda n: n['id']) == [
+    assert {accepted_note['text'] for accepted_note in json.loads(call['accepted'])} == {'Nova', 'Segunda'}
+    assert sorted(json.loads(call['evicted']), key=lambda evicted_note: evicted_note['id']) == [
         {'id': i, 'text': f'Nota {i}', 'created_at': oldest_date if i == '99' else '2025-01-01'}
         for i in sorted(evicted_ids)
     ]
@@ -255,7 +257,8 @@ def test_v22_migration_preserves_existing_rows(router_worker, database):
         db.execute('PRAGMA user_version = 21')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
-            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+            table: ', '.join(['rowid', *(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
         }
         before = {
             table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
@@ -287,15 +290,15 @@ def test_triage_context_and_read_tool(router_worker, database, run_cycle, monkey
             output(decision('ignore')),
         ]
     )
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
 
     def decide(name, context):
         contexts.append(context)
         return router_agent.decide(name, context)
 
     route(router_worker, database, decide=decide)
-    assert [n['text'] for n in contexts[0]['notes']] == texts[::-1]
-    reply = next(m for m in model.received[-1] if isinstance(m, ToolMessage))
+    assert [note['text'] for note in contexts[0]['notes']] == texts[::-1]
+    reply = next(message for message in model.received[-1] if isinstance(message, ToolMessage))
     assert (json.loads(reply.content) if texts else reply.content) == texts[::-1]
     system = model.received[0][0].content
     assert 'não regras' in system and 'Não responda perguntas de status' in system
@@ -318,7 +321,11 @@ def test_worker_spawn_recover_and_summary_exclude_notes(router_worker, database,
     fake_bb.configure(logs={'thr_test_2': logs['thr_test_1']})
     dispatch(router_worker, database)
     contexts = []
-    memory_route(router_worker, database, summarize=lambda _, c: contexts.append(c) or {'summary': 'Resumo'})
+    memory_route(
+        router_worker,
+        database,
+        summarize=lambda _, summary_context: contexts.append(summary_context) or {'summary': 'Resumo'},
+    )
     assert len(contexts) == 1
     assert contexts[0]['worker_final_response'] == 'Resposta do worker'
     assert 'MEMORIA PRIVADA DO ROUTER' not in json.dumps(contexts)
@@ -342,7 +349,7 @@ def test_recalled_request_stays_out_of_spawn_summary_and_memory(
     )
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     assert route(config, database)['conversations_decided']['start_task'] == 1
-    recalled = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
+    recalled = [json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)]
     assert recalled[0]['events'][0]['text'] == other_request
     dispatch(config, database)
     task_id = rows(database, 'tasks')[-1]['id']
@@ -361,7 +368,11 @@ def test_recalled_request_stays_out_of_spawn_summary_and_memory(
     fake_bb.configure(logs={'thr_test_2': fake_bb.state()['logs']['thr_test_1']})
     dispatch(config, database)
     summaries = []
-    memory_route(config, database, summarize=lambda _, c: summaries.append(c) or {'summary': 'Resumo'})
+    memory_route(
+        config,
+        database,
+        summarize=lambda _, summary_context: summaries.append(summary_context) or {'summary': 'Resumo'},
+    )
     assert len(summaries) == 1
     assert 'outro pedido' in summaries[0]['conversation_request']
     assert summaries[0]['worker_final_response'] == 'Resposta da segunda tarefa'
@@ -369,7 +380,7 @@ def test_recalled_request_stays_out_of_spawn_summary_and_memory(
     assert 'open_tasks' not in summaries[0] and 'objects' not in summaries[0]
     close(database, task_id, reason='issue_closed')
     memories = []
-    memory_route(config, database, remember=lambda _, c: memories.append(c) or [])
+    memory_route(config, database, remember=lambda _, memory_context: memories.append(memory_context) or [])
     assert len(memories) == 1 and memories[0]['task_id'] == task_id
     assert 'outro pedido' in json.dumps(memories)
     assert other_request not in json.dumps(memories)
@@ -422,7 +433,7 @@ def test_execution_three_attempts_and_other_task(router_worker, database, run_cy
         result = memory_route(router_worker, database, remember)
         assert len(result['memory_failed']) == int(i < 3)
     assert calls == [first, second, first, first]
-    assert [c['state'] for c in rows(database, 'memory_calls')] == ['error', 'done', 'error', 'failed']
+    assert [call['state'] for call in rows(database, 'memory_calls')] == ['error', 'done', 'error', 'failed']
     assert rows(database, 'memory_calls')[-1]['error'] == 'Falha na execução da memória: TimeoutError.'
     assert list_notes(database)[0]['task_id'] == second
 
@@ -461,9 +472,11 @@ def test_notes_readonly_and_forget_cli(router_worker, database, router_file, cap
 def test_memory_agent_three_sync_calls(monkeypatch):
     model = ScriptedModel(responses=[output({'new_notes': ['Nota']}) for _ in range(3)])
     construction = []
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda name, **kw: construction.append((name, kw)) or model)
+    monkeypatch.setattr(
+        router_agent, 'init_chat_model', lambda name, **kwargs: construction.append((name, kwargs)) or model
+    )
 
-    def forbidden(*a, **k):
+    def forbidden(*args, **kwargs):
         pytest.fail('Memória exige invoke síncrono')
 
     monkeypatch.setattr(asyncio, 'run', forbidden)
@@ -568,9 +581,10 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(router_worker, dat
         db.execute('DROP TABLE memory_requests')
         drop_worker_columns(db)
         db.execute('PRAGMA user_version = 12')
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
-            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+            table: ', '.join(['rowid', *(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
         }
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     assert before['worker_summaries'] and before['router_decisions'] and before['effect_triggers']
@@ -578,12 +592,12 @@ def test_v13_migration_preserves_data_and_oldest_closed_first(router_worker, dat
     assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
     assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     for table in tables:
-        assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
+        assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
     db.close()
     calls = []
     config = replace(router_worker, router=replace(router_worker.router, cycle_event_limit=1))
     for _ in range(3):
-        memory_route(config, database, lambda _, c: calls.append(c['task_id']) or [])
+        memory_route(config, database, lambda _, memory_context: calls.append(memory_context['task_id']) or [])
     assert calls == [second, first]
 
 
@@ -602,7 +616,7 @@ def test_memory_context_includes_decisions_current_notes_and_only_published_summ
     assert rows(database, 'worker_summaries')[0]['summary'] == 'Resumo não publicado'
     close(database)
     contexts = []
-    memory_route(router_worker, database, lambda _, c: contexts.append(c) or [])
+    memory_route(router_worker, database, lambda _, memory_context: contexts.append(memory_context) or [])
     (context,) = contexts
     assert context['decisions'] == [decision()]
     assert context['existing_notes'] == ['Nota anterior']
@@ -621,7 +635,7 @@ def test_memory_context_includes_decisions_current_notes_and_only_published_summ
 def test_memory_sdk_invalid_output_is_processed(router_worker, database, monkeypatch, content, cause):
     close(database)
     model = ScriptedModel(responses=[AIMessage(content=content)])
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_worker, database)
     assert not route(router_worker, database)['memory_failed']
     (call,) = rows(database, 'memory_calls')
@@ -643,8 +657,8 @@ def test_interrupted_calls_count_toward_three_attempts(router_worker, database):
             memory_route(router_worker, database, crash)
     memory_route(router_worker, database, lambda *_: pytest.fail('Quarta tentativa'))
     calls = rows(database, 'memory_calls')
-    assert [c['state'] for c in calls] == ['error', 'error', 'failed']
-    assert all('interrompida' in c['error'] for c in calls)
+    assert [call['state'] for call in calls] == ['error', 'error', 'failed']
+    assert all('interrompida' in call['error'] for call in calls)
 
 
 def test_notes_missing_database_does_not_create_file(tmp_path):
@@ -670,16 +684,16 @@ def test_memory_event_text_is_cut_before_call(router_worker, database, run_cycle
     contexts = []
     memory_route(router_worker, database, lambda _, context: contexts.append(context) or [])
     (context,) = contexts
-    large_comment = next(e for e in context['events'] if e['external_id'] == 900)
-    large_issue = next(e for e in context['events'] if e['title'].startswith('tt'))
+    large_comment = next(event for event in context['events'] if event['external_id'] == 900)
+    large_issue = next(event for event in context['events'] if event['title'].startswith('tt'))
     marker = '[texto cortado pelo limite do router]'
     assert len(large_comment['body']) == 8000 and large_comment['body'].endswith(marker)
     assert len(large_issue['title']) == len(large_issue['body']) == 4000
     assert large_issue['title'].endswith(marker) and large_issue['body'].endswith(marker)
     assert context['omitted_events'] == 0
     originals = rows(database, 'triggers')
-    assert next(e for e in originals if e['external_id'] == 900)['body'] == 'b' * 12000
-    assert any(e['title'] == 't' * 9000 for e in originals)
+    assert next(event for event in originals if event['external_id'] == 900)['body'] == 'b' * 12000
+    assert any(event['title'] == 't' * 9000 for event in originals)
 
 
 @pytest.mark.parametrize('reason', ['merged', 'closed'])

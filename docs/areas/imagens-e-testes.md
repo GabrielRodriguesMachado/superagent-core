@@ -74,7 +74,7 @@ O pytest conta nomes criados com menos de três caracteres nos arquivos `.py` de
 O check conta variáveis, parâmetros, nomes de `except ... as`, apelidos de import e nomes de funções e classes.
 O check exclui atribuições a atributos, nomes compostos só de `_` e as siglas `db`, `pr`, `id`, `bb`, `ci`, `i` e `st`.
 O teto é zero em `superagent/` e em arquivos sem entrada em `tests/short_name_limits.json`.
-O JSON guarda os tetos de `tests/` e `evals/`. A soma dos tetos pode chegar a 286.
+O JSON guarda os tetos de `tests/` e `evals/`. A soma dos tetos pode chegar a 125.
 Quando a contagem de um arquivo cair, reduza seu teto. Se a contagem chegar a zero, remova a entrada.
 
 Cada teste deve ser independente, com pasta, banco, porta e variáveis de ambiente próprios, sem depender da ordem de execução.
