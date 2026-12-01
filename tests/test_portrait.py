@@ -101,6 +101,25 @@ def sent_data(fake_bb):
     return json.loads(sent.split('\nDados (JSON):\n', 1)[1])
 
 
+def test_portrait_sends_fix_priority_instructions(database, enabled, closed_task, fake_bb):
+    closed_task(1)
+    closed_task(2)
+    assert dispatch(enabled, database, clock=lambda: CYCLE)['portraits_dispatched'] == 1
+
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    instructions, _, _ = spawn['stdin'].partition('\nDados (JSON):\n')
+    assert (
+        '  Se closed_unmerged for a única pista, cite outra evidência nos dados.\n\n'
+        'Antes de propor rule ou lesson, siga esta ordem:\n'
+        '1. Veja se uma mudança no código elimina o erro. Se elimina, proponha fix.\n'
+        '2. Veja se um check automático impede o erro: um teste, uma regra de lint ou um tipo. '
+        'Se impede, proponha fix. O alvo é o arquivo do check.\n'
+        '3. Só proponha rule ou lesson quando o caso pede um julgamento que um check não faz. '
+        'Em evidence, diga por que um check automático não impede o erro.\n\n'
+        'Só inclua um candidato quando a evidência nos dados sustentar um desses tipos.'
+    ) in instructions
+
+
 @pytest.mark.parametrize('other_remains_configured', [True, False])
 def test_trigger_requires_threshold_configuration_and_global_slot(
     database, config, enabled, closed_task, fake_bb, other_remains_configured
@@ -1233,6 +1252,18 @@ def test_portrait_change_budget_boundaries(database, enabled, closed_task, fake_
         assert result['portraits_failed'] == 1
         assert stored['error'] == 'O retrato excede o limite do pedido à thread de leitura.'
         assert fake_bb.calls(['thread', 'spawn']) == []
+        assert stored['state'] == 'failed'
+
+        next_cycle = at + (enabled.portrait.pending_minutes + 1) * MINUTE
+        dispatch(enabled, database, clock=lambda: next_cycle)
+        effect = next(row for row in rows(database, 'effects') if row['id'] == stored['effect_id'])
+        assert (effect['state'], effect['error']) == ('rejected', stored['error'])
+        assert rows(database, 'read_threads') == [stored]
+        with connect(database) as db:
+            assert not any(
+                signal == 'pending:read_spawn'
+                for signal, _, _ in investigation.signals(db, enabled.repository, enabled.portrait, next_cycle)
+            )
     else:
         assert result['portraits_dispatched'] == 1
         sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
@@ -1877,6 +1908,24 @@ def test_proposal_migration_preserves_v52_rows(tmp_path):
     assert {table: rows(database, table) for table in tables} == before
     (legacy,) = portrait_query.read(database, portrait_id='old')['result']['candidates']
     assert legacy['outcome'] is None and legacy['issue_url'] is None
+
+
+def test_investigation_sends_check_instructions(database, enabled, fake_bb):
+    for offset in range(3, 0, -1):
+        at = CYCLE - offset * MINUTE
+        record_heartbeat(database, ('owner/project',), 'ingest', at.isoformat(), {'error': 'Falha na leitura'})
+
+    dispatch(enabled, database, clock=lambda: CYCLE)
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    instructions, _, _ = spawn['stdin'].partition('\nDados (JSON):\n')
+    assert (
+        'Use fix para uma correção de código ou teste, inclusive um check automático que impeça o erro. '
+        'Use rule para uma regra em AGENTS.md ou em um texto fixo do núcleo só quando um check automático '
+        'não impede o erro, e diga o motivo em evidence.'
+    ) in instructions.splitlines()
+    assert (
+        'Use rule para uma regra em AGENTS.md ou em um texto fixo do núcleo e fix para uma correção de código ou teste.'
+    ) not in instructions
 
 
 def test_investigation_loop_signal_resets_after_success(database, config, enabled, fake_bb):

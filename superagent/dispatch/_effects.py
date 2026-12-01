@@ -61,6 +61,21 @@ def _finish_closed_summary(db, effect_id):
     )
 
 
+def reject_failed_pending_readings(db, repository, now):
+    pending = db.execute(
+        """SELECT effects.id, read_threads.error FROM effects
+           JOIN read_threads ON read_threads.effect_id = effects.id
+           LEFT JOIN tasks ON tasks.id = read_threads.task_id
+           LEFT JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE effects.kind = 'read_spawn' AND effects.state = 'pending' AND read_threads.state = 'failed'
+             AND lower(COALESCE(conversations.repository, read_threads.repository)) = ?""",
+        (repository.casefold(),),
+    ).fetchall()
+    with db:
+        for effect in pending:
+            effect_writes.reject_pending(db, effect['id'], effect['error'], now)
+
+
 def reject_closed_pending(db, repository, now):
     pending = db.execute(
         """SELECT effects.id, effects.kind FROM effects JOIN tasks ON tasks.id = effects.task_id

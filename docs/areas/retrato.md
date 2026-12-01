@@ -48,6 +48,7 @@ O pedido de cada tarefa tem até 1.000 caracteres. Evidências e comentários t�
 Depois de selecionar as mudanças em teste, o núcleo usa o espaço restante para as tarefas.
 Se o pedido exceder 64.000 caracteres, o núcleo encurta evidências e comentários. Se ainda precisar de espaço, retira as tarefas mais antigas.
 O núcleo registra uma falha se o pedido ainda exceder o limite com as listas de tarefas e mudanças vazias.
+No início do despacho seguinte, o núcleo rejeita o efeito `read_spawn` com o mesmo erro da leitura.
 
 A thread lê o repositório e cita links para os casos. Para propor uma correção, confere a causa no código.
 A resposta tem um único bloco JSON com `summary` em Markdown e `candidates`. Cada candidato traz `type`, `title`, `evidence` com links, `target`, `proposal` e `measure`.
@@ -69,6 +70,15 @@ A thread do retrato só propõe `lesson` quando as quatro condições valem.
 2. O código e os testes atuais ainda permitem o erro. A thread confere na pasta de trabalho.
 3. A lição diz quando vale e o que o worker deve fazer.
 4. O assunto em `subjects` trata da área do erro. Se faltar um assunto adequado, a thread registra a observação apenas no resumo.
+
+Antes de propor `rule` ou `lesson`, o retrato segue esta ordem.
+
+1. Se uma mudança no código eliminar o erro, propõe `fix`.
+2. Se um teste, uma regra de lint ou um tipo impedir o erro, propõe `fix` e indica o arquivo do check em `target`.
+3. Se o caso exigir um julgamento que um check não faz, pode propor `rule` ou `lesson`. Em `evidence`, explica por que um check automático não impede o erro.
+
+A investigação usa `fix` para correções de código ou teste, inclusive checks automáticos que impeçam o erro.
+Se um check automático não impedir o erro, a investigação pode propor `rule` e explica o motivo em `evidence`.
 
 Se a evidência não sustentar nenhum tipo de candidato, a thread registra a evidência apenas no resumo. Uma lista vazia é válida.
 O núcleo aceita qualquer texto não vazio em `measure`.
