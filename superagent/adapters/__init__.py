@@ -4,6 +4,7 @@ from ._bb import WORKER_CUT, WORKER_REQUEST_LIMIT, BBError
 from ._github import (
     WORKER_EVENT_LIMIT,
     Event,
+    GitHubClient,
     RateLimited,
     branch_update_chain,
     fetch_events,
@@ -24,6 +25,7 @@ from ._github_publication import PublicationAPI, Transport
 __all__ = [
     "BBError",
     "Event",
+    "GitHubClient",
     "PublicationAPI",
     "RateLimited",
     "Transport",

@@ -17,6 +17,7 @@ CI_LOG_LIMIT = 3000
 CI_LOG_CUT = "[início do log cortado]\n"
 
 type Clock = Callable[[], datetime]
+type GitHubClient = httpx.Client
 type QueryParams = Mapping[str, str | int | bool | float | None] | httpx.QueryParams
 type _Closure = Literal["closed", "merged"] | None
 

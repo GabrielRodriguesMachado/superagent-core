@@ -147,6 +147,7 @@ def test_basedpyright_checks_core_in_standard_mode():
             'superagent/improvement',
             'superagent/readings',
             'superagent/dispatch',
+            'superagent/intake',
         ],
     }
 

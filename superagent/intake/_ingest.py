@@ -1,14 +1,17 @@
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from sqlite3 import Row
-from typing import Protocol, cast
+from sqlite3 import Connection, Row
+from typing import NotRequired, Protocol, TypedDict, cast
 
 from ..adapters import (
     Event,
+    GitHubClient,
     RateLimited,
+    Transport,
     bb,
     branch_update_chain,
     fetch_events,
@@ -20,7 +23,17 @@ from ..adapters import (
     identity,
     normalize_delivery,
 )
-from ..common import Config, SuperagentError, connect, save_event, visible_text
+from ..common import (
+    Config,
+    JSONObject,
+    JSONValue,
+    ReadingRow,
+    ReadPR,
+    SuperagentError,
+    connect,
+    save_event,
+    visible_text,
+)
 from ..improvement import changes, portrait
 from ..readings import merge_policy, read_threads
 from ..watchdog import watchdog
@@ -28,8 +41,16 @@ from . import _reactions as reactions
 from ._fast_path import decide, has_mention
 
 
+class _DeliveryResult(TypedDict):
+    deliveries_processed: int
+    deliveries_failed: list[JSONObject]
+    inserted: int
+    reconciled: NotRequired[bool]
+    tasks_read: NotRequired[int]
+
+
 class _ErrorWithIngestResult(Protocol):
-    ingest_result: dict
+    ingest_result: _DeliveryResult
 
 
 @dataclass
@@ -46,20 +67,20 @@ class _APIReadResult:
     read_marks: list[tuple[int, str]] = field(default_factory=list)
 
 
-def close_conversation(db, event, started_at):
+def close_conversation(db: Connection, event: Event, started_at: datetime) -> None:
     task = db.execute(
         """SELECT id, created_at FROM tasks WHERE conversation_url = ?
                          AND closed_at IS NULL AND pr_number IS NULL""",
         (event.conversation_url,),
     ).fetchone()
-    if task is not None and event.closed_at > datetime.fromisoformat(task["created_at"]):
+    if task is not None and cast(datetime, event.closed_at) > datetime.fromisoformat(task["created_at"]):
         db.execute(
             "UPDATE tasks SET closed_at = ?, closed_reason = 'issue_closed', pr_read_pending = 0 WHERE id = ?",
             (started_at.isoformat(), task["id"]),
         )
 
 
-def close_pr_reviews(db, repository, number, now):
+def close_pr_reviews(db: Connection, repository: str, number: int | None, now: datetime) -> None:
     db.execute(
         """UPDATE read_threads SET pr_closed_at = ? WHERE repository = ? AND pr_number = ?
            AND task_id IS NULL AND state != 'pending' AND pr_closed_at IS NULL AND thread_archived_at IS NULL""",
@@ -67,7 +88,7 @@ def close_pr_reviews(db, repository, number, now):
     )
 
 
-def before_pr_task(db, event, task):
+def before_pr_task(db: Connection, event: Event, task: ReadingRow) -> bool:
     birth = datetime.fromisoformat(task["created_at"])
     if datetime.fromisoformat(event.created_at) >= birth or (
         event.updated_at and datetime.fromisoformat(event.updated_at) >= birth
@@ -85,7 +106,7 @@ def before_pr_task(db, event, task):
     return True
 
 
-def _observe_issues(db, config, events, repository, started_at):
+def _observe_issues(db: Connection, config: Config, events: list[Event], repository: str, started_at: datetime) -> None:
     for event in events:
         if event.kind == "issue" and event.repository.casefold() == repository:
             if not event.is_pull_request:
@@ -96,7 +117,7 @@ def _observe_issues(db, config, events, repository, started_at):
                 close_conversation(db, event, started_at)
 
 
-def _prepare_event(db, config, event):
+def _prepare_event(db: Connection, config: Config, event: Event) -> tuple[Event, Row | None, Row | None] | None:
     if (
         event.author.casefold() == config.agent_login.casefold()
         and db.execute(
@@ -141,7 +162,9 @@ def _prepare_event(db, config, event):
     return event, owner, task
 
 
-def _decide_event(db, config, event, baseline, owner, task):
+def _decide_event(
+    db: Connection, config: Config, event: Event, baseline: datetime, owner: Row | None, task: Row | None
+) -> tuple[str, str | None] | None:
     if task is not None and task["closed_at"]:
         decision, reason = "ignored", "closed"
     elif (
@@ -186,7 +209,7 @@ def _decide_event(db, config, event, baseline, owner, task):
     return decision, reason
 
 
-def apply_events(db, config, events, baseline, started_at):
+def apply_events(db: Connection, config: Config, events: list[Event], baseline: datetime, started_at: datetime) -> int:
     repository = config.repository.casefold()
     count = 0
     _observe_issues(db, config, events, repository, started_at)
@@ -217,7 +240,7 @@ def apply_events(db, config, events, baseline, started_at):
     return count
 
 
-def mark_task_reads(db, repository, event_type, payload):
+def mark_task_reads(db: Connection, repository: str, event_type: str, payload: JSONObject) -> None:
     if event_type in ("check_run", "check_suite") and payload["action"] == "completed":
         commit = payload[event_type]["head_sha"]
         if not isinstance(commit, str) or not commit:
@@ -246,7 +269,7 @@ def mark_task_reads(db, repository, event_type, payload):
     )
 
 
-def _apply_delivery_closure(db, config, event, closure, started_at):
+def _apply_delivery_closure(db: Connection, config: Config, event: Event, closure: str, started_at: datetime) -> None:
     close_pr_reviews(db, config.repository.casefold(), event.number, started_at)
     closed_tasks = db.execute(
         """UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
@@ -260,8 +283,10 @@ def _apply_delivery_closure(db, config, event, closure, started_at):
     close_conversation(db, event, started_at)
 
 
-def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
-    result = {"deliveries_processed": 0, "deliveries_failed": [], "inserted": 0}
+def process_deliveries(
+    db: Connection, config: Config, baseline: datetime, started_at: datetime, *, mark_reads: bool = False
+) -> _DeliveryResult:
+    result: _DeliveryResult = {"deliveries_processed": 0, "deliveries_failed": [], "inserted": 0}
     # Um snapshot limita o ciclo; entregas posteriores acordam o próximo ciclo.
     pending = db.execute(
         """SELECT sequence FROM webhook_deliveries
@@ -290,8 +315,11 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
             if event is not None:
                 stage = "validate_event"
                 if (
-                    not all(isinstance(value, str) for value in (event.author, event.title, event.body))
-                    or (event.path is not None and not isinstance(event.path, str))
+                    not all(
+                        isinstance(value, str)
+                        for value in cast(tuple[JSONValue, ...], (event.author, event.title, event.body))
+                    )
+                    or (event.path is not None and not isinstance(cast(JSONValue, event.path), str))
                     or (event.line is not None and type(event.line) is not int)
                 ):
                     raise ValueError("Campos do evento inválidos")
@@ -304,7 +332,7 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
                     stage = "apply_events"
                     if event.kind == 'comment' and not event.is_pull_request:
                         issue = payload['issue']
-                        author = issue.get('user')
+                        author = cast(JSONValue, issue.get('user'))
                         portrait.observe_issue(
                             db,
                             config,
@@ -332,7 +360,7 @@ def process_deliveries(db, config, baseline, started_at, *, mark_reads=False):
     return result
 
 
-def advance_worktree(task, head):
+def advance_worktree(task: ReadingRow, head: str) -> str | None:
     env = bb.thread_environment(task["thread_id"])
     if env is None:
         return None
@@ -345,7 +373,17 @@ def advance_worktree(task, head):
     return env["id"]
 
 
-def _adopt_branch_update(db, client, config, task, pr, chain, clock, *, mark_read):
+def _adopt_branch_update(
+    db: Connection,
+    client: GitHubClient,
+    config: Config,
+    task: ReadingRow,
+    pr: ReadPR,
+    chain: list[tuple[str, str, str]],
+    clock: Callable[[], datetime],
+    *,
+    mark_read: bool,
+) -> bool:
     task_id, number = task["id"], task["pr_number"]
     review = None
     if config.merge_policy.get(config.repository.casefold()) == "merge":
@@ -370,7 +408,9 @@ def _adopt_branch_update(db, client, config, task, pr, chain, clock, *, mark_rea
     return environment is not None
 
 
-def _start_source_cycle(db, repository, clock, reconciliation):
+def _start_source_cycle(
+    db: Connection, repository: str, clock: Callable[[], datetime], reconciliation: Reconciliation | None
+) -> tuple[datetime, Row | None]:
     db.execute("BEGIN IMMEDIATE")
     started_at = clock()
     state = db.execute("SELECT * FROM source_state WHERE repository = ?", (repository,)).fetchone()
@@ -387,7 +427,14 @@ def _start_source_cycle(db, repository, clock, reconciliation):
     return started_at, state
 
 
-def _process_pending_deliveries(db, config, repository, state, started_at, reconciliation):
+def _process_pending_deliveries(
+    db: Connection,
+    config: Config,
+    repository: str,
+    state: Row,
+    started_at: datetime,
+    reconciliation: Reconciliation | None,
+) -> _DeliveryResult | None:
     if (
         reconciliation is not None
         or db.execute(
@@ -404,7 +451,15 @@ def _process_pending_deliveries(db, config, repository, state, started_at, recon
     return None
 
 
-def _read_standalone_prs(db, client, config, repository, clock, started_at, failures):
+def _read_standalone_prs(
+    db: Connection,
+    client: GitHubClient,
+    config: Config,
+    repository: str,
+    clock: Callable[[], datetime],
+    started_at: datetime,
+    failures: list[dict[str, int | str]],
+) -> None:
     for row in db.execute(
         """SELECT DISTINCT pr_number FROM read_threads WHERE repository = ? AND pr_number IS NOT NULL
                            AND task_id IS NULL AND thread_id IS NOT NULL AND thread_archived_at IS NULL AND pr_closed_at IS NULL""",
@@ -424,8 +479,18 @@ def _read_standalone_prs(db, client, config, repository, clock, started_at, fail
 
 
 def _read_task_prs(
-    db, client, config, repository, clock, started_at, reconcile, *, reconciliation, delivery_result, result
-):
+    db: Connection,
+    client: GitHubClient,
+    config: Config,
+    repository: str,
+    clock: Callable[[], datetime],
+    started_at: datetime,
+    reconcile: bool,
+    *,
+    reconciliation: Reconciliation | None,
+    delivery_result: _DeliveryResult | None,
+    result: _APIReadResult,
+) -> None:
     tasks = db.execute(
         """SELECT tasks.* FROM tasks JOIN conversations ON conversation_url = url
                                       WHERE closed_at IS NULL AND pr_number IS NOT NULL
@@ -461,14 +526,21 @@ def _read_task_prs(
             result.failures.append({"task_id": task["id"], "error": str(error)})
             continue
         if reconciliation is not None:
-            delivery_result["tasks_read"] += 1
+            cast(JSONObject, delivery_result)["tasks_read"] += 1
             result.read_marks.append((int(adoption_pending or not merge_known), task["id"]))
         if reason:
             result.closures.append((started_at.isoformat(), reason, task["id"]))
         result.events.extend(task_events)
 
 
-def _resolve_comment_types(db, client, config, repository, clock, events):
+def _resolve_comment_types(
+    db: Connection,
+    client: GitHubClient,
+    config: Config,
+    repository: str,
+    clock: Callable[[], datetime],
+    events: list[Event],
+) -> None:
     conversation_types = dict(
         db.execute(
             """SELECT number, is_pull_request FROM conversations
@@ -508,13 +580,26 @@ def _resolve_comment_types(db, client, config, repository, clock, events):
                 (event.conversation_url,),
             ).fetchone()
         ):
-            conversation_types[event.number] = fetch_is_pull_request(client, config.repository, event.number, clock)
+            conversation_types[event.number] = fetch_is_pull_request(
+                client, config.repository, cast(int, event.number), clock
+            )
         events[index] = replace(event, is_pull_request=conversation_types.get(event.number))
 
 
 def _collect_api_events(
-    db, config, repository, clock, started_at, state, token, *, transport, reconciliation, delivery_result, result
-):
+    db: Connection,
+    config: Config,
+    repository: str,
+    clock: Callable[[], datetime],
+    started_at: datetime,
+    state: Row,
+    token: str,
+    *,
+    transport: Transport | None,
+    reconciliation: Reconciliation | None,
+    delivery_result: _DeliveryResult | None,
+    result: _APIReadResult,
+) -> bool:
     with github_api_client(token, transport=transport) as client:
         reconcile_at = clock()
         reconcile = (
@@ -550,7 +635,13 @@ def _collect_api_events(
     return reconcile
 
 
-def _record_rate_limit(db, repository, error, failures, delivery_result):
+def _record_rate_limit(
+    db: Connection,
+    repository: str,
+    error: RateLimited,
+    failures: list[dict[str, int | str]],
+    delivery_result: _DeliveryResult | None,
+) -> JSONObject:
     db.execute("BEGIN IMMEDIATE")
     next_poll_at = db.execute("SELECT next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()[0]
     until = max(error.until, datetime.fromisoformat(next_poll_at)) if next_poll_at else error.until
@@ -564,7 +655,17 @@ def _record_rate_limit(db, repository, error, failures, delivery_result):
     }
 
 
-def _commit_api_events(db, config, repository, state, started_at, reconcile, result, *, delivery_result):
+def _commit_api_events(
+    db: Connection,
+    config: Config,
+    repository: str,
+    state: Row,
+    started_at: datetime,
+    reconcile: bool,
+    result: _APIReadResult,
+    *,
+    delivery_result: _DeliveryResult | None,
+) -> JSONObject:
     db.execute("BEGIN IMMEDIATE")
     current = db.execute("SELECT cursor, next_poll_at FROM source_state WHERE repository = ?", (repository,)).fetchone()
     cursor = max(started_at, datetime.fromisoformat(current["cursor"])).isoformat() if reconcile else current["cursor"]
@@ -601,10 +702,10 @@ def ingest(
     config: Config,
     database: Path,
     *,
-    clock=lambda: datetime.now(UTC),
-    transport=None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    transport: Transport | None = None,
     reconciliation: Reconciliation | None = None,
-) -> dict:
+) -> JSONObject:
     if config.policy == "ignore":
         return {
             "status": "ignored",
