@@ -1,9 +1,13 @@
+from sqlite3 import Connection
+
 from ..delivery import publication
 
 ISSUE_TRUNCATION_KEY = "read:issue-truncated"
 
 
-def enqueue_issue_truncation(db, task_id, number, removed, *, depends_on=None):
+def enqueue_issue_truncation(
+    db: Connection, task_id: str, number: int, removed: int, *, depends_on: str | None = None
+) -> None:
     if (
         not removed
         or db.execute(

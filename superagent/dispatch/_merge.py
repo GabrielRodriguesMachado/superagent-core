@@ -1,16 +1,29 @@
 import json
 from datetime import UTC, datetime, timedelta
+from sqlite3 import Connection
 from typing import cast
 
-from ..common import SuperagentError, redact
+from ..adapters import PublicationAPI
+from ..common import JSONObject, ReadingRow, SuperagentError, redact
 from ..delivery import effects, publication
 from ..readings import merge_policy
 from ._effects import EFFECT_REACTIONS, TASK_CLOSED_BEFORE_SEND, accept_effect
 
-_TASK_CLOSED = object()
+
+class _TaskClosed:
+    pass
 
 
-def claim_review_comment(db, effect, suffix, review_action, evaluation):
+_TASK_CLOSED = _TaskClosed()
+
+
+def claim_review_comment(
+    db: Connection,
+    effect: ReadingRow,
+    suffix: str,
+    review_action: tuple[str, ReadingRow] | None,
+    evaluation: list[str] | str | None,
+) -> ReadingRow | None:
     payload = json.loads(effect["payload"])
     previous_evaluation = payload.pop("merge_evaluation", None)
     if evaluation is not None:
@@ -36,7 +49,7 @@ def claim_review_comment(db, effect, suffix, review_action, evaluation):
     return effect
 
 
-def _review_blocker(db, task_id, review_id):
+def _review_blocker(db: Connection, task_id: str, review_id: str) -> str | _TaskClosed | None:
     task = db.execute(
         """SELECT closed_at,
                   (SELECT effect_id FROM read_threads WHERE task_id = tasks.id AND type = 'review'
@@ -55,7 +68,9 @@ def _review_blocker(db, task_id, review_id):
     return None
 
 
-def _attempt_review_action(db, api, task_id, payload, kind):
+def _attempt_review_action(
+    db: Connection, api: PublicationAPI, task_id: str, payload: JSONObject, kind: str
+) -> tuple[effects.PublicationReceipt | None, str | _TaskClosed | None]:
     number, sha, review_id = payload["number"], payload["sha"], payload["review_id"]
     pr, _ = api.request("GET", f"/pulls/{number}")
     updating = kind == "update_branch"
@@ -89,7 +104,7 @@ def _attempt_review_action(db, api, task_id, payload, kind):
     return api.merge_pr(number, sha)
 
 
-def merge_ready(api, effect):
+def merge_ready(api: PublicationAPI, effect: ReadingRow) -> bool:
     payload = json.loads(effect["payload"])
     if "reviewed_sha" not in payload or api.config.merge_policy.get(api.config.repository.casefold()) != "merge":
         return True
@@ -105,7 +120,7 @@ def merge_ready(api, effect):
     )
 
 
-def send_review_action(db, api, effect):
+def send_review_action(db: Connection, api: PublicationAPI, effect: ReadingRow) -> None:
     payload = json.loads(effect["payload"])
     kind = effect["kind"]
     try:
@@ -114,7 +129,7 @@ def send_review_action(db, api, effect):
         effects.record_failure(db, effect, "uncertain", str(failure), EFFECT_REACTIONS)
         return
     if refusal is None:
-        accept_effect(db, effect, receipt, api.config)
+        accept_effect(db, effect, cast(effects.PublicationReceipt, receipt), api.config)
         return
     closed = refusal is _TASK_CLOSED
     reason = TASK_CLOSED_BEFORE_SEND if closed else redact(cast(str, refusal))

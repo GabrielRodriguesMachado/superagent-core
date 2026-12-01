@@ -1,11 +1,13 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from sqlite3 import Connection
+from typing import cast
 
-from ..adapters import PublicationAPI, RateLimited, bb
-from ..common import Config, SuperagentError, connect
+from ..adapters import PublicationAPI, RateLimited, Transport, bb
+from ..common import Config, JSONObject, ReadingRow, SuperagentError, connect
 from ..delivery import effects as effect_writes
 from ..delivery import publication
 from ..improvement import portrait
@@ -16,13 +18,13 @@ from ..watchdog import bb_offline, machine_offline
 TASK_CLOSED_BEFORE_SEND = "Tarefa encerrada antes do envio."
 
 
-def set_task_thread(db, effect, receipt):
+def set_task_thread(db: Connection, effect: ReadingRow, receipt: effect_writes.EffectReceipt) -> None:
     db.execute("UPDATE tasks SET thread_id = ? WHERE id = ?", (receipt, effect["task_id"]))
 
 
-def _admit_portrait_issue(db, effect, receipt):
+def _admit_portrait_issue(db: Connection, effect: ReadingRow, receipt: effect_writes.EffectReceipt) -> None:
     if not (machine_offline.is_notice(effect) or bb_offline.is_notice(effect)):
-        portrait.admit_issue(db, effect, receipt)
+        portrait.admit_issue(db, effect, cast(JSONObject, receipt))
 
 
 EFFECT_REACTIONS: dict[str, effect_writes.EffectReactions] = {
@@ -39,7 +41,7 @@ EFFECT_REACTIONS: dict[str, effect_writes.EffectReactions] = {
 }
 
 
-def accept_effect(db, effect, receipt, config):
+def accept_effect(db: Connection, effect: ReadingRow, receipt: effect_writes.EffectReceipt, config: Config) -> None:
     reactions: Mapping[str, effect_writes.AcceptedReactions] = EFFECT_REACTIONS
     if effect['kind'] == 'comment' and config.review and config.review.follow_up_limit:
         reactions = {
@@ -53,7 +55,7 @@ def accept_effect(db, effect, receipt, config):
     effect_writes.accept(db, effect, receipt, reactions)
 
 
-def _finish_closed_summary(db, effect_id):
+def _finish_closed_summary(db: Connection, effect_id: str) -> None:
     db.execute(
         """UPDATE worker_summaries SET state = 'done', summary = NULL, error = 'Tarefa encerrada antes do resumo.'
            WHERE effect_id = ? AND state != 'done'""",
@@ -61,7 +63,7 @@ def _finish_closed_summary(db, effect_id):
     )
 
 
-def reject_failed_pending_readings(db, repository, now):
+def reject_failed_pending_readings(db: Connection, repository: str, now: str) -> None:
     pending = db.execute(
         """SELECT effects.id, read_threads.error FROM effects
            JOIN read_threads ON read_threads.effect_id = effects.id
@@ -76,7 +78,7 @@ def reject_failed_pending_readings(db, repository, now):
             effect_writes.reject_pending(db, effect['id'], effect['error'], now)
 
 
-def reject_closed_pending(db, repository, now):
+def reject_closed_pending(db: Connection, repository: str, now: str) -> None:
     pending = db.execute(
         """SELECT effects.id, effects.kind FROM effects JOIN tasks ON tasks.id = effects.task_id
            JOIN conversations ON conversations.url = tasks.conversation_url
@@ -98,7 +100,7 @@ def reject_closed_pending(db, repository, now):
                 )
 
 
-def reconcile(db, project: str, api, *, readings=False):
+def reconcile(db: Connection, project: str, api: PublicationAPI, *, readings: bool = False) -> None:
     effects = db.execute(
         """
         SELECT effects.*, tasks.thread_id, tasks.closed_at FROM effects LEFT JOIN tasks ON tasks.id = effects.task_id
@@ -134,7 +136,7 @@ def reconcile(db, project: str, api, *, readings=False):
             effect_writes.record_failure(db, effect, "uncertain", error, EFFECT_REACTIONS)
 
 
-def find_receipt(project: str, effect, api):
+def find_receipt(project: str, effect: ReadingRow, api: PublicationAPI) -> effect_writes.EffectReceipt | None:
     if effect["kind"] in publication.KINDS:
         return publication.find_receipt(api, effect)
     if effect["kind"] == "tell":
@@ -149,8 +151,14 @@ def find_receipt(project: str, effect, api):
 
 
 def retry_effect(
-    config: Config, database: Path, effect_id: str, requester: str, *, transport=None, clock=lambda: datetime.now(UTC)
-) -> dict:
+    config: Config,
+    database: Path,
+    effect_id: str,
+    requester: str,
+    *,
+    transport: Transport | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> JSONObject:
     if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError("Solicitante não está em allowed_authors.")
     db = connect(database)

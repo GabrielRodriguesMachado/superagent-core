@@ -1,14 +1,15 @@
 import json
 from datetime import UTC, datetime
+from sqlite3 import Connection
 from uuid import uuid4
 
-from ..adapters import pr_event
-from ..common import Config, SuperagentError, save_event
+from ..adapters import PublicationAPI, pr_event
+from ..common import Config, JSONObject, ReadingRow, SuperagentError, save_event
 from ..delivery import effects, publication
 from ..memory import memory_document
 
 
-def record_initial_conflict(db, effect, conflict):
+def record_initial_conflict(db: Connection, effect: ReadingRow, conflict: JSONObject) -> None:
     task_id = effect["task_id"]
     event = pr_event(
         "pr_conflict",
@@ -26,7 +27,7 @@ def record_initial_conflict(db, effect, conflict):
     )
 
 
-def create_tasks(db, config: Config, api, *, failures) -> int:
+def create_tasks(db: Connection, config: Config, api: PublicationAPI, *, failures: list[JSONObject]) -> int:
     count = 0
     candidates = db.execute(
         """
@@ -40,7 +41,7 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
         """,
         (config.repository.casefold(),),
     ).fetchall()
-    handled = set()
+    handled: set[str] = set()
     for trigger in candidates:
         url = trigger["conversation_url"]
         if url in handled:
@@ -94,7 +95,7 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
                    UNION ALL SELECT memory FROM conversation_links WHERE trigger_id = ? ''',
                 (trigger['identity'], trigger['identity']),
             ).fetchone()
-            memory = []
+            memory: list[str] = []
             if decision:
                 for id in json.loads(decision['memory']):
                     if memory_document(db, config.repository_names, id) is not None:
@@ -143,7 +144,7 @@ def create_tasks(db, config: Config, api, *, failures) -> int:
     return count
 
 
-def create_tells(db, ci_fix_attempts: int, repository: str):
+def create_tells(db: Connection, ci_fix_attempts: int, repository: str) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         tasks = db.execute(

@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ..common import Config, DecodedJSON, JSONList, JSONObject, JSONValue, ReadPR, SuperagentError
+from ..common import Config, DecodedJSON, JSONObject, JSONValue, ReadPR, SuperagentError
 from ._github import (
     Clock,
     QueryParams,
@@ -208,7 +208,7 @@ class PublicationAPI:
     def ci_completed_without_failure(self, commit: str) -> bool:
         return self.ci_check_blockers(commit) == []
 
-    def ci_check_blockers(self, commit: str) -> JSONList | None:
+    def ci_check_blockers(self, commit: str) -> list[JSONValue] | None:
         """Devolve os checks que impedem a aprovação, ou None se não houver checks."""
         with self.client() as client:
             checks: list[JSONValue] = fetch_check_runs(client, self.config.repository, commit, self.clock)
