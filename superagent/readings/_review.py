@@ -7,7 +7,7 @@ from sqlite3 import Connection
 from typing import TypedDict, cast
 from uuid import uuid4
 
-from ..adapters import WORKER_REQUEST_LIMIT, bb
+from ..adapters import bb
 from ..common import (
     CUT_MARKER,
     FOLLOW_UP_REVIEW_PREFIX,
@@ -36,6 +36,7 @@ APPROVED_PLANS_RULE = (
     'um plano posterior complementa ou substitui o anterior. Um plano que aparece só nos eventos da issue não foi aprovado. '
     'O pedido da issue continua sendo o contrato.'
 )
+REVIEW_REQUEST_LIMIT = 200_000
 REQUEST_TOO_LARGE = 'Pedido da revisão excede o limite de tamanho.'
 MAX_JSON_WIDTH_PER_CHAR = 6
 GUARDRAILS_RULE = (
@@ -229,9 +230,9 @@ def prompt(
         data['focus'] = reading['focus']
     if index := worker_memory_index(db, config.repository_names):
         data['memory_index'] = index
-        if len(rules + json.dumps(data, ensure_ascii=False)) > WORKER_REQUEST_LIMIT:
+        if len(rules + json.dumps(data, ensure_ascii=False)) > REVIEW_REQUEST_LIMIT:
             del data['memory_index']
-    while (excess := len(rules + json.dumps(data, ensure_ascii=False)) - WORKER_REQUEST_LIMIT) > 0:
+    while (excess := len(rules + json.dumps(data, ensure_ascii=False)) - REVIEW_REQUEST_LIMIT) > 0:
         if pr is not None:
             pr_data = cast(ReadPR, data.get('pr'))
             body = pr_data['body'].removesuffix(CUT_MARKER)

@@ -347,10 +347,12 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
   O modo de permissão não é uma proteção de arquivos somente para leitura: mesmo que o revisor faça um commit,
   o núcleo não gera push, PR nem comentário de entrega dessa thread.
 - **O núcleo nunca aprova interações do revisor.**
-- **Tamanho do pedido de revisão de tarefa.** Se o pedido exceder 64.000 caracteres, o núcleo remove
-  `memory_index` primeiro. Depois, remove os eventos mais antigos, preserva a issue e o evento de origem
-  e conta as remoções em `issue.omitted_events`. Os planos aprovados e `guardrails` ficam inteiros. Se o pedido ainda
-  exceder o limite, o núcleo registra a falha da revisão e continua o despacho.
+- **Tamanho do pedido de revisão.** O teto de 200.000 caracteres vale apenas para pedidos de revisão de tarefa ou de PR sem tarefa.
+  Se o pedido exceder o teto, o núcleo remove `memory_index` primeiro.
+  Na revisão de tarefa, remove depois os eventos mais antigos e conta as remoções em `issue.omitted_events`.
+  O núcleo preserva a issue, o evento de origem, os planos aprovados e `guardrails`.
+  Na revisão de PR sem tarefa, o núcleo corta o corpo do PR.
+  Se o pedido ainda exceder o teto, o núcleo registra a falha da revisão e continua o despacho.
 - **Causas de falha.** Erro da thread, interação pendente (cartão de pergunta com texto livre não conta), término sem resultado válido ou nenhum turno concluído
   até `watchdog.stale_minutes` depois do disparo encerram a revisão com falha, sem nova tentativa.
   O núcleo registra a causa, pede a parada da thread quando preciso e comenta no PR que a revisão não foi concluída
