@@ -25,6 +25,11 @@ def tell_message(db: Connection, effect: ReadingRow) -> str:
         else "Há eventos novos na conversa. Trate-os e faça commit na branch atual.\n"
     )
     if effect["tell_plan"]:
+        instruction += (
+            "Se havia um cartão de plano aberto, o Superagent o interrompeu por causa do evento novo. "
+            "Interrupção não é recusa. "
+            "Apresente o plano revisado do mesmo jeito que apresentou o anterior.\n"
+        )
         instruction += PLAN_RULES
     else:
         instruction += "Não apresente plano.\n"
