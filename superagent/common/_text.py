@@ -52,7 +52,6 @@ class VisibleText(HTMLParser):
 
 
 def visible_text(text: str) -> str:
-    # Renderizar mantém a semântica de Markdown e HTML antes de excluir código e citações.
     visible = VisibleText()
     visible.feed(MarkdownIt("commonmark").render(text))
     visible.close()
