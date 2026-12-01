@@ -15,6 +15,7 @@ from ..common import DecodedJSON, JSONList, JSONObject, JSONValue, ReadingRow, R
 WORKER_EVENT_LIMIT = 10000
 CI_LOG_LIMIT = 3000
 CI_LOG_CUT = "[início do log cortado]\n"
+MAX_SERIALIZED_CHAR_WIDTH = 7
 
 type Clock = Callable[[], datetime]
 type GitHubClient = httpx.Client
@@ -131,7 +132,6 @@ def normalize_delivery(event_type: str, payload: JSONObject) -> tuple[Event | No
         pr = payload["pull_request"]
         if pr["state"] != "closed" or not isinstance(pr["merged"], bool):
             raise ValueError("Fechamento de PR inválido")
-        # O ID do PR só valida o objeto; este fechamento não cria Trigger.
         event = normalize("issue", {**pr, "url": pr["issue_url"], "pull_request": {}})
         return event, "merged" if pr["merged"] else "closed"
     return None, None
@@ -159,7 +159,6 @@ def check_response(response: httpx.Response, now: datetime, accepted: tuple[int,
                 deadlines.append(parsedate_to_datetime(headers["retry-after"]).astimezone(UTC))
         if headers.get("x-ratelimit-remaining") == "0" and "x-ratelimit-reset" in headers:
             deadlines.append(datetime.fromtimestamp(float(headers["x-ratelimit-reset"]), UTC))
-        # Sem prazo no cabeçalho, o GitHub exige ao menos um minuto para limite secundário.
         raise RateLimited(max([now, *deadlines]) if deadlines else now + timedelta(seconds=60))
     if response.status_code in accepted:
         return
@@ -183,7 +182,6 @@ def fetch_list(
     url: httpx.URL | str | None = expected.copy_merge_params(params)
     alias = r"/repositories/[0-9]+/" + re.escape(expected.path.split("/", 4)[-1])
     while url:
-        # Link é entrada externa e não pode encaminhar a credencial a outro destino.
         parsed = httpx.URL(url)
         if repository_pages and re.fullmatch(alias, parsed.path):
             parsed = parsed.copy_with(path=expected.path)
@@ -273,7 +271,6 @@ def fetch_job_log_tail(client: httpx.Client, repository: str, check: JSONObject,
         if location.scheme != "https" or not location.host or location.userinfo:
             return None
         request = client.build_request("GET", location, timeout=30)
-        # O destino assinado não recebe a credencial, mesmo quando mantém o host.
         del request.headers["authorization"]
         response = client.send(request, auth=None, follow_redirects=False)
         check_response(response, clock())
@@ -309,7 +306,6 @@ def ci_failure_body(checks: list[dict[str, str]]) -> str:
     omitted = 0
     while True:
         body = json.dumps(checks + ([{"omitted_checks": omitted}] if omitted else []), ensure_ascii=False)
-        # body é JSON dentro de uma string JSON; o limite inclui os dois escapes.
         event = {"kind": "ci_failure", "author": "", "title": "", "body": body}
         excess = len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT
         if excess <= 0:
@@ -318,8 +314,7 @@ def ci_failure_body(checks: list[dict[str, str]]) -> str:
         if logs:
             check = max(logs, key=lambda item: len(item["log_tail"]))
             text = check["log_tail"].removeprefix(CI_LOG_CUT)
-            # Um caractere ocupa até sete posições após os dois escapes.
-            keep = len(check["log_tail"]) - max(1, excess // (7 * len(logs))) - len(CI_LOG_CUT)
+            keep = len(check["log_tail"]) - max(1, excess // (MAX_SERIALIZED_CHAR_WIDTH * len(logs))) - len(CI_LOG_CUT)
             if keep > 0:
                 check["log_tail"] = CI_LOG_CUT + text[-keep:]
             else:
@@ -492,7 +487,6 @@ def fetch_task_events(
         if commit:
             body = fetch_failed_checks(client, repository, commit, clock, include_ci_logs=include_ci_logs)
             if body:
-                # CI tem identidade por tarefa e commit, mesmo se o conjunto de falhas mudar.
                 events.append(
                     pr_event("ci_failure", repository, number, task["id"], [commit], body, clock().isoformat())
                 )

@@ -13,6 +13,7 @@ from test_publication import effects, pushes
 import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
+from superagent.adapters._github import pr_event
 from superagent.common._config import Config, SuperagentError
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
@@ -235,6 +236,15 @@ def test_ci_dedupe_per_commit(delivered, database, poll, feed, fake_bb):
     assert len(fake_bb.calls(['thread', 'tell'])) == 2
     paths = [r.url.path for r in feed.calls[before:] if '/commits/' in r.url.path]
     assert paths == [f"/repos/owner/project/commits/{'b' * 40}/check-runs"]
+
+
+def test_ci_identity_depends_on_task_and_commit():
+    def event_identity(task_id='task-1', commit='a' * 40, body='[]'):
+        return pr_event('ci_failure', 'owner/project', 12, task_id, [commit], body, CYCLE.isoformat()).identity
+
+    assert event_identity() == event_identity(body='[{"name": "outro"}]')
+    assert event_identity() != event_identity(task_id='task-2')
+    assert event_identity() != event_identity(commit='b' * 40)
 
 
 def actions_check(

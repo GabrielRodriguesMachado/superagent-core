@@ -400,7 +400,6 @@ def turn_events(
     final: str | None
     active_requests: _EffectIds | None
     final = active_requests = None
-    # O spawn não tem marcador; somente seu primeiro turno pode herdar o efeito inicial.
     next_request = initial_effect_id
     for event in log_events(thread_id, after or 0):
         if event["type"] == "client/turn/requested":

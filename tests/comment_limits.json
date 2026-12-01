@@ -1,8 +1,5 @@
 {
   "evals/bb/run.py": 1,
-  "superagent/adapters/_bb.py": 1,
-  "superagent/adapters/_github.py": 7,
-  "superagent/adapters/_github_publication.py": 1,
   "superagent/delivery/_publication.py": 4,
   "superagent/dispatch/_cycle.py": 1,
   "superagent/dispatch/_prompt.py": 2,

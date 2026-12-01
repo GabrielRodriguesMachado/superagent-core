@@ -190,7 +190,6 @@ class PublicationAPI:
     def react(self, target: str) -> str:
         with self.client() as client:
             response = client.post(self.endpoint + target + '/reactions', json={'content': 'eyes'}, timeout=30)
-            # O limite de uma reação não adia a ingestão nem a publicação da tarefa.
             if response.status_code not in (200, 201):
                 raise SuperagentError(f'GitHub HTTP {response.status_code} ao enviar reação.')
             item: JSONValue = response.json()
