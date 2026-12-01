@@ -62,7 +62,7 @@ def finding(kind='bug'):
     }
 
 
-def complete(fake_bb, thread_id, text=None, *, at=CYCLE, seq=None, status='completed'):
+def complete(fake_bb, thread_id, text=None, *, moment=CYCLE, seq=None, status='completed'):
     logs = fake_bb.state().get('logs', {})
     events = logs.setdefault(thread_id, [])
     if seq is None:
@@ -71,18 +71,23 @@ def complete(fake_bb, thread_id, text=None, *, at=CYCLE, seq=None, status='compl
         [
             {'seq': seq, 'type': 'turn/started', 'data': {}},
             {'seq': seq + 1, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}},
-            {'seq': seq + 2, 'type': 'turn/completed', 'createdAt': at.timestamp() * 1000, 'data': {'status': status}},
+            {
+                'seq': seq + 2,
+                'type': 'turn/completed',
+                'createdAt': moment.timestamp() * 1000,
+                'data': {'status': status},
+            },
         ]
     )
     fake_bb.configure(logs=logs)
 
 
-def response(fake_bb, reading, value=None, *, text=None, at=CYCLE):
+def response(fake_bb, reading, value=None, *, text=None, moment=CYCLE):
     complete(
         fake_bb,
         reading['thread_id'],
         text if text is not None else '```json\n' + json.dumps(value or result()) + '\n```',
-        at=at,
+        moment=moment,
     )
 
 
@@ -117,9 +122,9 @@ def save_review_plans(ready, database):
     return save
 
 
-def settle(config, database, *, at=CYCLE):
-    cycle = dispatch(config, database, clock=lambda: at)
-    dispatch(config, database, clock=lambda: at)
+def settle(config, database, *, moment=CYCLE):
+    cycle = dispatch(config, database, clock=lambda: moment)
+    dispatch(config, database, clock=lambda: moment)
     return cycle
 
 
@@ -335,16 +340,16 @@ def test_follow_up_review_reserves_once_when_second_receipt_arrives_after_review
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_failed'] == 1
 
     delivery_effects = [
-        e for e in rows(database, 'effects') if (e['dedupe_key'] or '').startswith(f'delivery:{updated}')
+        effect for effect in rows(database, 'effects') if (effect['dedupe_key'] or '').startswith(f'delivery:{updated}')
     ]
-    assert {(json.loads(e['payload'])['number'], e['state']) for e in delivery_effects} == {
+    assert {(json.loads(effect['payload'])['number'], effect['state']) for effect in delivery_effects} == {
         (7, 'accepted'),
         (12, 'uncertain'),
     }
     del fake_github.failures['GET', destination]
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
-    effects_by_id = {e['id']: e for e in rows(database, 'effects')}
-    assert all(effects_by_id[e['id']]['state'] == 'accepted' for e in delivery_effects)
+    effects_by_id = {effect['id']: effect for effect in rows(database, 'effects')}
+    assert all(effects_by_id[effect['id']]['state'] == 'accepted' for effect in delivery_effects)
     assert {row['effect_id'] for row in rows(database, 'read_threads')} == {
         reading['effect_id'],
         follow_up['effect_id'],
@@ -397,9 +402,9 @@ def test_follow_up_review_after_new_plan_and_reply_without_commit(follow_up_conf
     assert (follow_up['commit_sha'], follow_up['previous_id']) == (updated, reading['effect_id'])
     assert follow_up['pr_number'] == reading['pr_number'] == 12
     assert [
-        json.loads(e['payload'])['number']
-        for e in rows(database, 'effects')
-        if e['kind'] == 'comment' and (e['dedupe_key'] or '').startswith('delivery:2')
+        json.loads(effect['payload'])['number']
+        for effect in rows(database, 'effects')
+        if effect['kind'] == 'comment' and (effect['dedupe_key'] or '').startswith('delivery:2')
     ] == [7]
 
 
@@ -518,7 +523,9 @@ def test_follow_up_review_skips_reviewed_sha_after_late_delivery_receipt(
         dispatch(config, database, clock=lambda: CYCLE)
     fake_github.crash_after = None
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == delivered
-    (late_comment,) = [e for e in rows(database, 'effects') if e['kind'] == 'comment' and e['state'] == 'inflight']
+    (late_comment,) = [
+        effect for effect in rows(database, 'effects') if effect['kind'] == 'comment' and effect['state'] == 'inflight'
+    ]
     late_payload = json.loads(late_comment['payload'])
     assert (late_payload['number'], late_payload['commit']) == (12, delivered)
 
@@ -543,13 +550,13 @@ def test_follow_up_review_skips_reviewed_sha_after_late_delivery_receipt(
     response(fake_bb, running, result([finding()]))
     assert settle(config, database)['reviews_completed'] == 1
     (findings_tell,) = [
-        e for e in rows(database, 'effects') if e['dedupe_key'] == f"review:tell:{running['effect_id']}"
+        effect for effect in rows(database, 'effects') if effect['dedupe_key'] == f"review:tell:{running['effect_id']}"
     ]
     assert findings_tell['state'] == 'accepted'
 
     complete(fake_bb, worker)
     assert dispatch(config, database, clock=lambda: CYCLE)['tasks_failed'] == []
-    (reply,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == f'delivery:{reviewed}']
+    (reply,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == f'delivery:{reviewed}']
     assert reply['state'] == 'accepted'
     payload = json.loads(reply['payload'])
     assert (payload['number'], payload['commit']) == (12, reviewed)
@@ -656,11 +663,11 @@ def test_no_review_preserves_calls_and_old_pr_is_not_reviewed(ready, config, dat
     assert cycle['reviews_dispatched'] == 0
     assert rows(database, 'read_threads') == []
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
-    assert {c['suffix'] for c in fake_github.calls} == {'', '/pulls', '/issues/7/comments'}
+    assert {call['suffix'] for call in fake_github.calls} == {'', '/pulls', '/issues/7/comments'}
     assert not fake_github.posts('/issues/12/comments')
     calls = fake_bb.calls()
     dispatch(config, database)
-    assert fake_bb.calls(['thread', 'spawn']) == [c for c in calls if c['args'][:2] == ['thread', 'spawn']]
+    assert fake_bb.calls(['thread', 'spawn']) == [call for call in calls if call['args'][:2] == ['thread', 'spawn']]
     assert rows(database, 'read_threads') == []
 
 
@@ -920,7 +927,7 @@ def test_lost_spawn_receipt_reconciles_once(ready, config, database, fake_bb):
     dispatch(config, database, clock=lambda: CYCLE)
     reading = rows(database, 'read_threads')[0]
     assert reading['thread_id'] is None
-    effect = next(e for e in rows(database, 'effects') if e['kind'] == 'read_spawn')
+    effect = next(effect_row for effect_row in rows(database, 'effects') if effect_row['kind'] == 'read_spawn')
     assert effect['state'] == 'uncertain'
     fake_bb.configure(spawn={})
     cycle = dispatch(config, database, clock=lambda: CYCLE)
@@ -947,7 +954,9 @@ def test_result_sections_and_inconsistent_verdict_are_published(
     reading, config, database, fake_bb, fake_github, verdict
 ):
     value = result(
-        [finding(k) for k in ('preference', 'bug', 'missing_test', 'unnecessary_code')], ['Decisão humana'], verdict
+        [finding(kind) for kind in ('preference', 'bug', 'missing_test', 'unnecessary_code')],
+        ['Decisão humana'],
+        verdict,
     )
     response(fake_bb, reading, value)
     cycle = settle(config, database)
@@ -973,10 +982,16 @@ def test_result_sections_and_inconsistent_verdict_are_published(
         'Para a pessoa decidir',
         'Decisão humana',
     ]
-    assert [body.index(s) for s in ordered] == sorted(body.index(s) for s in ordered)
-    for f in value['findings']:
-        assert f"{f['file']}:{f['line']}" in body and f['evidence'] in body and f['request'] in body
-    effect = next(e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment')
+    assert [body.index(section) for section in ordered] == sorted(body.index(section) for section in ordered)
+    for review_finding in value['findings']:
+        assert (
+            f"{review_finding['file']}:{review_finding['line']}" in body
+            and review_finding['evidence'] in body
+            and review_finding['request'] in body
+        )
+    effect = next(
+        effect_row for effect_row in rows(database, 'effects') if effect_row['dedupe_key'] == 'read:review:comment'
+    )
     assert posts[0]['states'][effect['id']] == 'inflight' and effect['state'] == 'accepted'
     assert fake_bb.calls(['thread', 'tell']) == []
 
@@ -987,7 +1002,7 @@ def test_deliver_findings(reading, config, database, fake_bb, fake_github, deliv
     if deliver_findings:
         config = replace(config, review=replace(config.review, deliver_findings=True))
     assert settle(config, database)['reviews_completed'] == 1
-    messages = [e for e in rows(database, 'effects') if e['kind'] == 'tell']
+    messages = [effect_row for effect_row in rows(database, 'effects') if effect_row['kind'] == 'tell']
     heading = fake_github.posts('/issues/12/comments')[0]['body']['body'].splitlines()[0]
     if not deliver_findings:
         assert messages == []
@@ -1098,7 +1113,7 @@ def test_review_message_uncertain_is_observed(reading, config, database, fake_bb
     if uncertain:
         fake_bb.configure(tell={'raw': 'resposta perdida', 'deliver': False})
     settle(config, database)
-    (effect,) = [e for e in rows(database, 'effects') if e['kind'] == 'tell']
+    (effect,) = [effect_row for effect_row in rows(database, 'effects') if effect_row['kind'] == 'tell']
     assert effect['state'] == ('uncertain' if uncertain else 'accepted')
     occurrences = rows(database, 'watchdog_occurrences')
     if uncertain:
@@ -1129,7 +1144,7 @@ def test_deliver_findings_without_findings(reading, config, database, fake_bb, f
     config = replace(config, review=replace(config.review, deliver_findings=True))
     response(fake_bb, reading, result(suggestions=['Sugestão']))
     assert settle(config, database)['reviews_completed'] == 1
-    assert not any(e['kind'] == 'tell' for e in rows(database, 'effects'))
+    assert not any(effect['kind'] == 'tell' for effect in rows(database, 'effects'))
     heading = fake_github.posts('/issues/12/comments')[0]['body']['body'].splitlines()[0]
     assert heading == 'Revisão automática. Nenhum achado para enviar ao worker.'
 
@@ -1138,7 +1153,7 @@ def test_deliver_findings_failed_review(reading, config, database, fake_bb):
     config = replace(config, review=replace(config.review, deliver_findings=True))
     response(fake_bb, reading, text='Resultado inválido')
     assert settle(config, database)['reviews_failed'] == 1
-    assert not any(e['kind'] == 'tell' for e in rows(database, 'effects'))
+    assert not any(effect['kind'] == 'tell' for effect in rows(database, 'effects'))
 
 
 @pytest.mark.parametrize('value', ['true', 'false', '"true"'])
@@ -1172,7 +1187,7 @@ def test_empty_sections(reading, config, database, fake_bb, fake_github, finding
     settle(config, database)
     body = fake_github.posts('/issues/12/comments')[0]['body']['body']
     assert expected in body
-    assert all(s not in body for s in absent)
+    assert all(section not in body for section in absent)
 
 
 @pytest.mark.parametrize('value', [result(), {**result(), 'notes': []}], ids=['without-notes', 'empty-notes'])
@@ -1198,8 +1213,8 @@ INVALID = [
     {**result(), 'notes': [], 'extra': 'x'},
     [],
     *[result([{**finding(), key: ' '}]) for key in ('id', 'class', 'title', 'file', 'evidence', 'request')],
-    *[result([{**finding(), 'line': v}]) for v in (0, -1, 1.5, True, '1', None)],
-    *[result([{k: v for k, v in finding().items() if k != key}]) for key in finding()],
+    *[result([{**finding(), 'line': line}]) for line in (0, -1, 1.5, True, '1', None)],
+    *[result([{field: value for field, value in finding().items() if field != key}]) for key in finding()],
 ]
 
 
@@ -1255,20 +1270,20 @@ def test_execution_failure_stops_thread(reading, config, database, fake_bb, fake
         )
     elif failure == 'failed_turn':
         complete(fake_bb, reading['thread_id'], status='interrupted')
-    at = CYCLE + timedelta(minutes=31) if failure == 'timeout' else CYCLE
-    cycle = settle(config, database, at=at)
+    moment = CYCLE + timedelta(minutes=31) if failure == 'timeout' else CYCLE
+    cycle = settle(config, database, moment=moment)
     assert cycle['reviews_failed'] == 1
     assert rows(database, 'read_threads')[0]['error']
     assert [call['args'][2] for call in fake_bb.calls(['thread', 'stop'])] == [reading['thread_id']]
     assert len(fake_github.posts('/issues/12/comments')) == 1
-    assert not any(c['args'][:3] == ['thread', 'interactions', 'approve'] for c in fake_bb.calls())
+    assert not any(call['args'][:3] == ['thread', 'interactions', 'approve'] for call in fake_bb.calls())
     assert fake_bb.calls(['thread', 'tell']) == []
 
 
 @pytest.mark.parametrize('minutes,failed', [(29, False), (30, False), (31, True)])
 def test_completion_time_controls_deadline(reading, config, database, fake_bb, minutes, failed):
-    response(fake_bb, reading, at=CYCLE + timedelta(minutes=minutes))
-    cycle = settle(config, database, at=CYCLE + timedelta(minutes=60))
+    response(fake_bb, reading, moment=CYCLE + timedelta(minutes=minutes))
+    cycle = settle(config, database, moment=CYCLE + timedelta(minutes=60))
     assert cycle['reviews_failed'] == int(failed)
     assert cycle['reviews_completed'] == int(not failed)
 
@@ -1351,7 +1366,9 @@ def test_review_comment_pending_does_not_block_delivery(reading, config, databas
     fake_bb.configure(commit='c' * 40)
     dispatch(config, database, clock=lambda: CYCLE)
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'c' * 40
-    review_effect = next(e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment')
+    review_effect = next(
+        effect for effect in rows(database, 'effects') if effect['dedupe_key'] == 'read:review:comment'
+    )
     assert review_effect['state'] == 'uncertain'
     assert len(fake_github.posts('/issues/7/comments')) == 2
     assert fake_bb.calls(['thread', 'tell']) == []
@@ -1413,14 +1430,15 @@ def test_requested_review(reading, config, database, fake_bb, fake_github, run_c
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
     readings = rows(database, 'read_threads')
     assert len(readings) == 2
-    current = next(r for r in readings if r['effect_id'] != reading['effect_id'])
+    current = next(read_thread for read_thread in readings if read_thread['effect_id'] != reading['effect_id'])
     assert current['thread_id'] == reading['thread_id']
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
     calls = fake_bb.calls()[calls_before:]
     fetch, checkout, sent = [
-        c
-        for c in calls
-        if c['args'][:4] == ['terminal', 'run', '--environment', 'env_review'] or c['args'][:2] == ['thread', 'tell']
+        call
+        for call in calls
+        if call['args'][:4] == ['terminal', 'run', '--environment', 'env_review']
+        or call['args'][:2] == ['thread', 'tell']
     ]
     assert fetch['args'][8:] == ['git', 'fetch', 'origin']
     assert checkout['args'][8:] == ['git', 'checkout', '--detach', 'c' * 40]
@@ -1457,7 +1475,7 @@ def test_requested_review_creates_thread_when_unavailable(reading, config, datab
     response(fake_bb, reading)
     settle(config, database)
     threads = fake_bb.state()['threads']
-    previous = next(t for t in threads if t['id'] == reading['thread_id'])
+    previous = next(thread for thread in threads if thread['id'] == reading['thread_id'])
     if unavailable == 'missing':
         threads.remove(previous)
     elif unavailable == 'error':
@@ -1472,7 +1490,7 @@ def test_requested_review_creates_thread_when_unavailable(reading, config, datab
         selected_config=config,
     )
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
-    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'running']
+    (current,) = [read_thread for read_thread in rows(database, 'read_threads') if read_thread['state'] == 'running']
     assert current['thread_id'] != reading['thread_id']
     spawns = fake_bb.calls(['thread', 'spawn'])
     assert len(spawns) == 3 and current['effect_id'] in spawns[-1]['args'][spawns[-1]['args'].index('--title') + 1]
@@ -1518,11 +1536,11 @@ def test_requested_review_keeps_last_completed_after_failure(reading, config, da
     command = comment(issue_url='https://api.github.com/repos/owner/project/issues/12', body='/revisar')
     run_cycle(comments=[command], selected_config=config)
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
-    at = CYCLE + timedelta(minutes=31)
-    assert settle(config, database, at=at)['reviews_failed'] == 1
-    run_cycle(comments=[{**command, 'id': 457}], selected_config=config, now=at)
-    assert dispatch(config, database, clock=lambda: at)['reviews_dispatched'] == 1
-    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'running']
+    moment = CYCLE + timedelta(minutes=31)
+    assert settle(config, database, moment=moment)['reviews_failed'] == 1
+    run_cycle(comments=[{**command, 'id': 457}], selected_config=config, now=moment)
+    assert dispatch(config, database, clock=lambda: moment)['reviews_dispatched'] == 1
+    (current,) = [read_thread for read_thread in rows(database, 'read_threads') if read_thread['state'] == 'running']
     assert current['previous_id'] == reading['effect_id']
     sent = fake_bb.calls(['thread', 'tell'])[-1]
     assert sent['args'][2] == current['thread_id']
@@ -1539,7 +1557,7 @@ def test_requested_review_bounds_focus_when_saving(reading, config, database, fa
         ],
         selected_config=config,
     )
-    (current,) = [r for r in rows(database, 'read_threads') if r['state'] == 'pending']
+    (current,) = [read_thread for read_thread in rows(database, 'read_threads') if read_thread['state'] == 'pending']
     marker = '\n[texto cortado pelo limite do router]'
     assert current['focus'] == 'x' * (2000 - len(marker)) + marker
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
@@ -1587,13 +1605,13 @@ def test_closed_task_archives_both_threads(reading, config, database, fake_bb, r
     cycle = sync(database, clock=lambda: CYCLE)
     assert cycle['threads_archived'] == 2
     readings = rows(database, 'read_threads')
-    assert [(r['thread_id'], r['thread_archived_at']) for r in readings] == [
+    assert [(read_thread['thread_id'], read_thread['thread_archived_at']) for read_thread in readings] == [
         (reading['thread_id'], CYCLE.isoformat())
     ] * 2
-    assert [{key: r[key] for key in counters} for r in readings] == [counters, counters]
+    assert [{key: read_thread[key] for key in counters} for read_thread in readings] == [counters, counters]
     (worker,) = rows(database, 'tasks')
     assert {key: worker[key] for key in counters} == UNRECORDED_TOKENS
-    assert sorted(c['args'][2] for c in fake_bb.calls(['thread', 'archive'])) == ['thr_test_1', 'thr_test_2']
+    assert sorted(call['args'][2] for call in fake_bb.calls(['thread', 'archive'])) == ['thr_test_1', 'thr_test_2']
     calls = fake_bb.calls()
     assert sync(database)['threads_archived'] == 0
     dispatch(config, database, clock=lambda: CYCLE)
@@ -1699,22 +1717,26 @@ def test_review_migrations_preserve_data(tmp_path, version):
             db.execute(
                 'INSERT INTO observed_config (id, values_json) VALUES (1, ?)', (json.dumps({'bb.model': 'saved'}),)
             )
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        columns = {t: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({t})')) for t in tables}
-        before = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in tables}
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        columns = {
+            table_name: ', '.join(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table_name})'))
+            for table_name in tables
+        }
+        before = {table_name: db.execute(f'SELECT * FROM {table_name}').fetchall() for table_name in tables}
     db = store.connect(path)
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table, values in before.items():
-            assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == values
+            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == values
         for table in ('tasks', 'read_threads'):
             assert all(
                 {key: row[key] for key in UNRECORDED_TOKENS} == UNRECORDED_TOKENS
                 for row in db.execute(f'SELECT * FROM {table}')
             )
         assert [
-            tuple(r) for r in db.execute("SELECT requester, focus, previous_id FROM read_threads WHERE type = 'review'")
+            tuple(row)
+            for row in db.execute("SELECT requester, focus, previous_id FROM read_threads WHERE type = 'review'")
         ] == ([(None, None, None)] if version >= 30 else [])
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE effects SET depends_on = 'missing' WHERE id = 'pr'")
@@ -1733,8 +1755,8 @@ def test_prompt_bounds_and_authors(ready, config, database, fake_bb, run_cycle):
     assert sent.startswith(REVIEW_RULES) and len(sent) <= 64000
     data = json.loads(sent.split('Dados (JSON):\n')[1])
     assert data['issue']['omitted_events'] > 0
-    assert all(len(json.dumps(e, ensure_ascii=False)) <= 10000 for e in data['issue']['events'])
-    assert all(e['author'].casefold() != 'outsider' for e in data['issue']['events'])
+    assert all(len(json.dumps(event, ensure_ascii=False)) <= 10000 for event in data['issue']['events'])
+    assert all(event['author'].casefold() != 'outsider' for event in data['issue']['events'])
     assert data['issue']['events'][0]['kind'] == 'issue'
     assert data['issue']['events'][-1]['body'].startswith('111')
 
@@ -1787,11 +1809,11 @@ def test_review_fails_if_approved_plans_exceed_limit(config, database, fake_bb, 
 def test_uncertain_review_never_generates_watchdog_event(ready, config, database, fake_bb, fake_github):
     fake_bb.configure(spawn={'create': False, 'raw': 'lost'})
     dispatch(config, database, clock=lambda: CYCLE)
-    cycle = settle(config, database, at=CYCLE + timedelta(minutes=31))
+    cycle = settle(config, database, moment=CYCLE + timedelta(minutes=31))
     assert cycle['reviews_failed'] == 1
     assert rows(database, 'watchdog_occurrences') == []
     assert len(fake_github.posts('/issues/7/comments')) == 1
-    effect = next(e for e in rows(database, 'effects') if e['kind'] == 'read_spawn')
+    effect = next(effect_row for effect_row in rows(database, 'effects') if effect_row['kind'] == 'read_spawn')
     with pytest.raises(SuperagentError, match='não aceita nova tentativa'):
         retry_effect(config, database, effect['id'], 'alice')
 
@@ -1822,7 +1844,7 @@ def test_late_receipt_stops_failed_reading(ready, config, database, fake_bb, mon
     threads[1]['status'] = 'active'
     fake_bb.configure(threads=threads)
     monkeypatch.setattr(bb, 'threads', actual)
-    settle(config, database, at=CYCLE + timedelta(minutes=32))
+    settle(config, database, moment=CYCLE + timedelta(minutes=32))
     reading = rows(database, 'read_threads')[0]
     assert reading['state'] == 'failed' and reading['thread_id'] == 'thr_test_2'
     assert fake_bb.state()['threads'][1]['status'] == 'idle'
@@ -1845,7 +1867,7 @@ def test_review_base_uses_pr_ref(ready, config, database, fake_bb, fake_github, 
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
     assert data['base'] == f'origin/{ref}' and data['base'] != BASE
     assert rows(database, 'read_threads')[0]['base_sha'] == f'origin/{ref}'
-    assert len([c for c in fake_github.calls if c['method'] == 'GET' and c['suffix'] == '/pulls/12']) == 1
+    assert len([call for call in fake_github.calls if call['method'] == 'GET' and call['suffix'] == '/pulls/12']) == 1
 
 
 def test_review_guardrails_reports_protected_paths_and_added_suppressions(
@@ -1913,7 +1935,7 @@ new mode 100755
     rules, payload = message.split('Dados (JSON):\n')
     assert 'Confira cada item no diff.' in rules
     assert patch.request.headers['accept'] == 'application/vnd.github.diff'
-    assert [c['suffix'] for c in fake_github.calls if c['suffix'].startswith('/compare/')] == [comparison]
+    assert [call['suffix'] for call in fake_github.calls if call['suffix'].startswith('/compare/')] == [comparison]
     assert json.loads(payload)['guardrails'] == {
         'touched': [
             '.github/deleted.yml',
@@ -1958,7 +1980,7 @@ def test_review_guardrails_distinguishes_absent_and_empty(ready, config, databas
     assert 'class ("bug", "missing_test", "unnecessary_code", "weakened_guardrail" ou "preference")' in rules
     assert ('Registre um achado de classe weakened_guardrail quando' in rules) == configured
     data = json.loads(payload)
-    comparisons = [c['suffix'] for c in fake_github.calls if c['suffix'].startswith('/compare/')]
+    comparisons = [call['suffix'] for call in fake_github.calls if call['suffix'].startswith('/compare/')]
     if configured:
         assert comparisons == [comparison]
         assert data['guardrails'] == {
@@ -2102,7 +2124,7 @@ def test_disconnected_spawn_keeps_worker_policy(ready, config, database, fake_bb
     assert cycle['reviews_dispatched'] == 0 and cycle['reviews_failed'] == 0
     reading = rows(database, 'read_threads')[0]
     assert reading['state'] == 'pending' and reading['dispatched_at'] is None
-    effect = next(e for e in rows(database, 'effects') if e['kind'] == 'read_spawn')
+    effect = next(effect_row for effect_row in rows(database, 'effects') if effect_row['kind'] == 'read_spawn')
     assert effect['state'] == 'pending'
     fake_bb.configure(spawn={})
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
@@ -2128,7 +2150,7 @@ def test_overlapping_dispatch_claims_review_once(ready, config, database, fake_b
     monkeypatch.setattr(bb, 'spawn', overlap)
     cycle = dispatch(config, database, clock=lambda: CYCLE)
     assert cycle['reviews_dispatched'] == 1
-    assert [c['reviews_dispatched'] for c in nested] == [0]
+    assert [nested_cycle['reviews_dispatched'] for nested_cycle in nested] == [0]
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
 
 
@@ -2145,7 +2167,7 @@ def test_bb_query_failure_preserves_review_until_collection(
     reading, config, database, fake_bb, fake_github, message, expected, completed_minutes
 ):
     if completed_minutes is not None:
-        response(fake_bb, reading, at=CYCLE + timedelta(minutes=completed_minutes))
+        response(fake_bb, reading, moment=CYCLE + timedelta(minutes=completed_minutes))
     fake_bb.configure(thread_show={'response': {'ok': False, 'error': {'code': 'unavailable', 'message': message}}})
     cycle = dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=32))
     assert cycle['reviews_dispatched'] == cycle['reviews_failed'] == cycle['reviews_completed'] == 0
@@ -2153,12 +2175,12 @@ def test_bb_query_failure_preserves_review_until_collection(
         {'task_id': reading['task_id'], 'thread_id': reading['thread_id'], 'error': f'BB unavailable: {expected}'}
     ]
     assert rows(database, 'read_threads') == [reading]
-    assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
+    assert not any(effect['dedupe_key'] == 'read:review:comment' for effect in rows(database, 'effects'))
     assert fake_github.posts('/issues/12/comments') == []
     assert fake_bb.calls(['thread', 'stop']) == []
 
     fake_bb.configure(thread_show={})
-    cycle = settle(config, database, at=CYCLE + timedelta(minutes=33))
+    cycle = settle(config, database, moment=CYCLE + timedelta(minutes=33))
     assert cycle['tasks_failed'] == []
     saved = rows(database, 'read_threads')[0]
     posts = fake_github.posts('/issues/12/comments')
@@ -2196,7 +2218,7 @@ def test_github_query_failure_keeps_review_pending(ready, config, database, fake
     assert reading['state'] == 'pending' and reading['dispatched_at'] is None and reading['error'] is None
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert fake_github.posts('/issues/12/comments') == []
-    assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
+    assert not any(effect['dedupe_key'] == 'read:review:comment' for effect in rows(database, 'effects'))
 
     del fake_github.failures['GET', '/pulls/12']
     next_cycle = CYCLE + timedelta(minutes=60)
@@ -2206,7 +2228,7 @@ def test_github_query_failure_keeps_review_pending(ready, config, database, fake
     reading = rows(database, 'read_threads')[0]
     assert reading['state'] == 'running' and reading['dispatched_at'] == next_cycle.isoformat()
     assert len(fake_bb.calls(['thread', 'spawn'])) == 2
-    assert len([c for c in fake_github.calls if c['method'] == 'GET' and c['suffix'] == '/pulls/12']) == 2
+    assert len([call for call in fake_github.calls if call['method'] == 'GET' and call['suffix'] == '/pulls/12']) == 2
 
 
 @pytest.mark.parametrize('failure', ['BB unavailable', 'Host is not connected', 'offline'])
@@ -2232,7 +2254,7 @@ def test_machine_query_failure_keeps_review_pending(ready, config, database, fak
     )
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert fake_github.posts('/issues/12/comments') == []
-    assert not any(e['dedupe_key'] == 'read:review:comment' for e in rows(database, 'effects'))
+    assert not any(effect['dedupe_key'] == 'read:review:comment' for effect in rows(database, 'effects'))
 
     fake_bb.configure(machines=machines)
     cycle = dispatch(config, database, clock=lambda: CYCLE + timedelta(minutes=60))
@@ -2343,7 +2365,9 @@ def test_merge_policy_reports_all_conditions(reading, merge_report, database, fa
     (post,) = fake_github.posts('/issues/12/comments')
     assert_merge_section(review_body(post), {})
     (saved,) = rows(database, 'read_threads')
-    (effect,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    (effect,) = [
+        effect_row for effect_row in rows(database, 'effects') if effect_row['dedupe_key'] == 'read:review:comment'
+    ]
     assert json.loads(saved['result']) == result()
     assert effect['state'] == 'accepted' and post['states'][effect['id']] == 'inflight'
     assert MERGE_SECTION not in json.loads(effect['payload'])['body']
@@ -2984,7 +3008,7 @@ def test_merge_policy_reports_rejected_conditions(
     assert counts['failed'] == dict(
         zip(('ci', 'review', 'guardrails', 'suppressions', 'base'), (int(i in reasons) for i in range(5)), strict=True)
     )
-    comparisons = [c for c in fake_github.calls[before:] if c['suffix'] == MERGE_COMPARE]
+    comparisons = [call for call in fake_github.calls[before:] if call['suffix'] == MERGE_COMPARE]
     assert len(comparisons) == (1 if scenario == 'no_list' else 2)
 
 
@@ -3056,13 +3080,13 @@ def test_merge_policy_query_failure_keeps_result_and_comment_pending(
     assert len(cycle['tasks_failed']) == 1 and cycle['reviews_failed'] == 0
     (saved,) = rows(database, 'read_threads')
     assert saved['state'] == 'completed' and json.loads(saved['result']) == value
-    effects = {e['dedupe_key']: e for e in rows(database, 'effects')}
+    effects = {effect['dedupe_key']: effect for effect in rows(database, 'effects')}
     assert effects['review:tell']['state'] == 'accepted'
     assert effects['read:review:comment']['state'] == 'pending'
     assert fake_github.posts('/issues/12/comments') == []
 
     fake_github.failures['GET', MERGE_COMPARE] = success
-    assert settle(config, database, at=CYCLE + timedelta(minutes=31))['tasks_failed'] == []
+    assert settle(config, database, moment=CYCLE + timedelta(minutes=31))['tasks_failed'] == []
     (post,) = fake_github.posts('/issues/12/comments')
     assert_merge_section(review_body(post), {1: 'veredito `changes`, 1 achado'})
     assert rows(database, 'read_threads') == [saved]
@@ -3072,7 +3096,9 @@ def test_merge_policy_query_failure_keeps_result_and_comment_pending(
 def review_comment_deadline(reading, merge_report, database, fake_bb):
     response(fake_bb, reading)
     assert dispatch(merge_report, database, clock=lambda: CYCLE)['reviews_completed'] == 1
-    (effect,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    (effect,) = [
+        effect_row for effect_row in rows(database, 'effects') if effect_row['dedupe_key'] == 'read:review:comment'
+    ]
     return datetime.fromisoformat(effect['created_at']) + timedelta(minutes=merge_report.stale_minutes)
 
 
@@ -3087,12 +3113,12 @@ def test_merge_policy_publishes_failure_at_deadline(
 
     cycle = dispatch(config, database, clock=lambda: before_deadline)
     assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
-    (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    (pending,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == 'read:review:comment']
     assert (pending['state'], pending['error']) == ('pending', redacted)
     assert fake_github.posts('/issues/12/comments') == []
     assert merge_counts(config, database)['not_evaluated'] == 0
 
-    cycle = settle(config, database, at=review_comment_deadline)
+    cycle = settle(config, database, moment=review_comment_deadline)
     assert [failure['error'] for failure in cycle['tasks_failed']] == [redacted]
     (post,) = fake_github.posts('/issues/12/comments')
     review_text, section = review_body(post).split(MERGE_SECTION)
@@ -3101,9 +3127,9 @@ def test_merge_policy_publishes_failure_at_deadline(
         section
         == f'O núcleo não avaliou as condições: a consulta ao GitHub falhou ({redacted}). O merge fica com uma pessoa.'
     )
-    effects = {e['id']: e for e in rows(database, 'effects')}
+    effects = {effect['id']: effect for effect in rows(database, 'effects')}
     assert effects[pending['id']]['state'] == 'accepted' and post['states'][pending['id']] == 'inflight'
-    assert all(e['kind'] != 'merge' for e in effects.values())
+    assert all(effect['kind'] != 'merge' for effect in effects.values())
     counts = merge_counts(config, database)
     assert (counts['evaluations'], counts['not_evaluated']) == (0, 1)
 
@@ -3119,7 +3145,7 @@ def test_merge_policy_registers_merge_after_deadline(review_comment_deadline, me
         '',
         'Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.',
     ]
-    (merge,) = [e for e in rows(database, 'effects') if e['kind'] == 'merge']
+    (merge,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
     assert merge['state'] == 'pending' and post['states'][merge['depends_on']] == 'inflight'
 
 
@@ -3132,8 +3158,8 @@ def test_merge_policy_waits_for_rate_limit_after_deadline(review_comment_deadlin
     dispatch(merge_report, database, clock=lambda: after_deadline)
     fake_github.failures['GET', MERGE_COMPARE] = success
     dispatch(merge_report, database, clock=lambda: after_deadline + timedelta(seconds=119))
-    assert [c['suffix'] for c in fake_github.calls[before:] if c['suffix'] == MERGE_COMPARE] == [MERGE_COMPARE]
-    (pending,) = [e for e in rows(database, 'effects') if e['dedupe_key'] == 'read:review:comment']
+    assert [call['suffix'] for call in fake_github.calls[before:] if call['suffix'] == MERGE_COMPARE] == [MERGE_COMPARE]
+    (pending,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == 'read:review:comment']
     assert pending['state'] == 'pending'
     assert fake_github.posts('/issues/12/comments') == []
 
@@ -3206,7 +3232,7 @@ def test_unowned_review_includes_guardrails(config, database, fake_bb, fake_gith
     rules, payload = fake_bb.calls(['thread', 'spawn'])[0]['stdin'].split('Dados (JSON):\n')
     assert 'quando o contrato do PR não exigir a mudança' in rules
     assert 'verificação do repositório sem o contrato do PR exigir.' in rules
-    assert [c['suffix'] for c in fake_github.calls if c['suffix'].startswith('/compare/')] == [
+    assert [call['suffix'] for call in fake_github.calls if call['suffix'].startswith('/compare/')] == [
         f'/compare/serie/base...{HEAD}',
         comparison,
     ]
@@ -3259,14 +3285,18 @@ def test_unowned_review_reuses_then_archives(config, database, fake_bb, fake_git
     publish()
     run_cycle(comments=[dict(command, id=2)], selected_config=config)
     dispatch(config, database, clock=lambda: CYCLE)
-    (second,) = [r for r in rows(database, 'read_threads') if r['previous_id'] == first['effect_id']]
+    (second,) = [
+        read_thread
+        for read_thread in rows(database, 'read_threads')
+        if read_thread['previous_id'] == first['effect_id']
+    ]
     assert second['thread_id'] == first['thread_id']
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     (sent,) = fake_bb.calls(['thread', 'tell'])
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
     assert data['previous'] == {'head': HEAD, 'findings': [finding()]}
     assert data['head'] == pr['head']['sha']
-    assert [c['args'][8:] for c in fake_bb.calls(['terminal', 'run'])] == [
+    assert [call['args'][8:] for call in fake_bb.calls(['terminal', 'run'])] == [
         ['git', 'fetch', 'origin'],
         ['git', 'checkout', '--detach', data['head']],
     ]
@@ -3281,7 +3311,7 @@ def test_unowned_review_reuses_then_archives(config, database, fake_bb, fake_git
         sync(database)
     (archived,) = fake_bb.calls(['thread', 'archive'])
     assert first['thread_id'] in archived['args']
-    assert all(r['thread_archived_at'] for r in rows(database, 'read_threads'))
+    assert all(read_thread['thread_archived_at'] for read_thread in rows(database, 'read_threads'))
     run_cycle(comments=[dict(command, id=3)], selected_config=config)
     settle(config, database)
     assert fake_github.comments[-1]['body'].splitlines()[0] == 'Não foi iniciada a revisão: o PR está fechado.'

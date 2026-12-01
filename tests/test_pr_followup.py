@@ -132,7 +132,7 @@ def test_review_filter_dedupe_and_edit(delivered, database, poll, feed, fake_bb)
     for _ in range(3):
         poll()
         dispatch(delivered, database)
-    triggers = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
+    triggers = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'review']
     assert len(triggers) == len(fake_bb.calls(['thread', 'tell'])) == 1
     assert triggers[0]['external_id'] == 601
     feed.reviews[12][-1]['body'] = 'Corpo editado'
@@ -147,15 +147,17 @@ def test_inline_pagination_overlap_and_location(delivered, database, poll, feed,
         result = poll(CYCLE + timedelta(days=day + 1))
         assert result['inserted'] == (101 if day == 0 else 0)
         dispatch(delivered, database)
-    calls = [r for r in feed.calls if r.url.path.endswith('/pulls/comments')]
+    calls = [call for call in feed.calls if call.url.path.endswith('/pulls/comments')]
     assert len(calls) == 6
-    assert [r.url.params.get('page', '1') for r in calls] == ['1', '2'] * 3
-    assert [r.url.params['since'] for r in calls[::2]] == [
+    assert [call.url.params.get('page', '1') for call in calls] == ['1', '2'] * 3
+    assert [call.url.params['since'] for call in calls[::2]] == [
         (CYCLE + timedelta(days=day) - timedelta(seconds=60)).isoformat() for day in range(3)
     ]
     assert all(
-        r.url.params['sort'] == 'updated' and r.url.params['direction'] == 'asc' and r.url.params['per_page'] == '100'
-        for r in calls
+        call.url.params['sort'] == 'updated'
+        and call.url.params['direction'] == 'asc'
+        and call.url.params['per_page'] == '100'
+        for call in calls
     )
     (tell,) = fake_bb.calls(['thread', 'tell'])
     payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
@@ -197,7 +199,7 @@ def test_unowned_pr_keeps_policy(database, config, poll, feed, fake_bb, mention,
 def test_ci_conditions(delivered, database, poll, feed, fake_bb, checks, expected):
     feed.checks['a' * 40] = checks
     poll()
-    triggers = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    triggers = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']
     assert len(triggers) == expected
     dispatch(delivered, database)
     tells = fake_bb.calls(['thread', 'tell'])
@@ -222,7 +224,7 @@ def test_ci_dedupe_per_commit(delivered, database, poll, feed, fake_bb):
         feed.checks['a' * 40][0]['name'] = f'pytest tentativa {i}'
         poll(CYCLE + timedelta(days=i + 1))
         dispatch(delivered, database)
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == 1
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']) == 1
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
     fake_bb.configure(commit='b' * 40)
     next_completed(fake_bb)
@@ -232,9 +234,9 @@ def test_ci_dedupe_per_commit(delivered, database, poll, feed, fake_bb):
     before = len(feed.calls)
     poll()
     dispatch(delivered, database)
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == 2
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']) == 2
     assert len(fake_bb.calls(['thread', 'tell'])) == 2
-    paths = [r.url.path for r in feed.calls[before:] if '/commits/' in r.url.path]
+    paths = [call.url.path for call in feed.calls[before:] if '/commits/' in call.url.path]
     assert paths == [f"/repos/owner/project/commits/{'b' * 40}/check-runs"]
 
 
@@ -270,7 +272,7 @@ def test_ci_log_tail_and_redirect(delivered, database, poll, feed, fake_bb, loca
     text = 'x' * (length - 10) + 'ERRO FINAL'
     feed.checks['a' * 40] = [actions_check(feed, text=text, location=location)]
     assert poll()['tasks_failed'] == []
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     (failure,) = json.loads(trigger['body'])
     marker = '[início do log cortado]\n'
     expected = text if length <= 3000 else marker + text[-(3000 - len(marker)) :]
@@ -306,7 +308,7 @@ def test_ci_log_ends_at_first_error(delivered, database, poll, feed, prefix_leng
     before_error = 'x' * prefix_length + failure_lines
     feed.checks['a' * 40] = [actions_check(feed, text=before_error + after_error)]
     assert poll()['tasks_failed'] == []
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     (failure,) = json.loads(trigger['body'])
     marker = '[início do log cortado]\n'
     expected = before_error if len(before_error) <= 3000 else marker + before_error[-(3000 - len(marker)) :]
@@ -376,7 +378,7 @@ def test_ci_unavailable_download_keeps_notice(delivered, database, poll, feed, f
     feed.checks['a' * 40] = [actions_check(feed)]
     feed.downloads['https://logs.example/job.txt'] = response
     assert poll()['tasks_failed'] == []
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     assert 'log_tail' not in json.loads(trigger['body'])[0]
     dispatch(delivered, database)
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
@@ -400,7 +402,7 @@ def test_ci_unavailable_log_endpoint_keeps_notice(delivered, database, poll, fee
     feed.checks['a' * 40] = [actions_check(feed)]
     feed.failures['/actions/jobs/9001/logs'] = response
     assert poll()['tasks_failed'] == []
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     assert 'log_tail' not in json.loads(trigger['body'])[0]
     assert not any(call.url.host == 'logs.example' for call in feed.calls)
     dispatch(delivered, database)
@@ -422,7 +424,7 @@ def test_ci_skips_unresolvable_job(delivered, database, poll, feed, changes):
     item.update(changes)
     feed.checks['a' * 40] = [item]
     assert poll()['tasks_failed'] == []
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     assert 'log_tail' not in json.loads(trigger['body'])[0]
     assert not any('/actions/jobs/' in path for path in feed.paths())
 
@@ -456,7 +458,7 @@ def test_ci_log_rate_limit_preserves_deadline(
     deadline = (CYCLE + timedelta(days=1, seconds=120)).isoformat()
     assert result == {'status': 'rate_limited', 'next_poll_at': deadline}
     assert '/pulls/13' not in feed.paths()
-    assert not any(t['kind'] == 'ci_failure' for t in rows(database, 'triggers'))
+    assert not any(trigger['kind'] == 'ci_failure' for trigger in rows(database, 'triggers'))
     (state,) = rows(database, 'source_state')
     assert state['cursor'] == before and state['next_poll_at'] == deadline
     calls = len(feed.calls)
@@ -469,7 +471,7 @@ def test_ci_log_changes_do_not_change_identity(delivered, database, poll, feed, 
         feed.checks['a' * 40] = [actions_check(feed, text=text)]
         poll()
         dispatch(delivered, database)
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == 1
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']) == 1
     assert len(fake_bb.calls(['thread', 'tell'])) == 1
 
 
@@ -480,7 +482,7 @@ def test_ci_persisted_failure_skips_log_on_next_cycle(delivered, database, poll,
     assert feed.paths().count(f"/commits/{'a' * 40}/check-runs") == 2
     assert feed.paths().count('/actions/jobs/9001/logs') == 1
     assert len([call for call in feed.calls if call.url.host == 'logs.example']) == 1
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     assert json.loads(trigger['body'])[0]['log_tail'] == 'AssertionError: esperado 2, recebido 1\n'
 
     dispatch(delivered, database)
@@ -492,7 +494,7 @@ def test_ci_persisted_failure_skips_log_on_next_cycle(delivered, database, poll,
     assert feed.paths().count(f"/commits/{'b' * 40}/check-runs") == 1
     assert feed.paths().count('/actions/jobs/9001/logs') == 2
     assert len([call for call in feed.calls if call.url.host == 'logs.example']) == 2
-    triggers = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    triggers = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'ci_failure']
     assert len(triggers) == 2
     assert json.loads(triggers[-1]['body'])[0]['log_tail'] == 'Erro no novo commit'
 
@@ -542,7 +544,7 @@ def test_tell_retry_keeps_decision(delivered, database, poll, feed, fake_bb, ini
     dispatch(delivered, database)
     tells = fake_bb.calls(['thread', 'tell'])
     assert len(tells) == 2
-    assert all(('--plan' not in t['args']) == initial_direct for t in tells)
+    assert all(('--plan' not in tell['args']) == initial_direct for tell in tells)
     assert tells[0]['stdin'] == tells[1]['stdin']
     assert len(fake_bb.calls(['thread', 'stop'])) == before
     assert effects(database, 'tell')[0]['state'] == 'accepted'
@@ -604,7 +606,9 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
     assert task['closed_at'] == (CYCLE + timedelta(days=1)).isoformat()
     assert task['closed_reason'] == ('merged' if merged else 'closed')
     assert {
-        (t['external_id'], t['reason']) for t in rows(database, 'triggers') if t['external_id'] in (800, 801, 802)
+        (trigger['external_id'], trigger['reason'])
+        for trigger in rows(database, 'triggers')
+        if trigger['external_id'] in (800, 801, 802)
     } == {(800, 'closed'), (801, 'closed'), (802, 'closed')}
     before_api, before_bb = len(feed.calls), fake_bb.calls()
     feed.states[12] = {'state': 'open', 'merged': False}
@@ -612,7 +616,9 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
     feed.inline = [inline(id=902)]
     poll()
     assert {
-        (t['external_id'], t['reason']) for t in rows(database, 'triggers') if t['external_id'] in (900, 901, 902)
+        (trigger['external_id'], trigger['reason'])
+        for trigger in rows(database, 'triggers')
+        if trigger['external_id'] in (900, 901, 902)
     } == {(900, 'closed'), (901, 'closed'), (902, 'closed')}
     assert feed.paths()[before_api:] == ['/issues', '/issues/comments', '/pulls/comments']
     assert dispatch(delivered, database)['tasks_failed'] == []
@@ -799,16 +805,16 @@ def test_reviews_and_checks_paginate(delivered, database, poll, feed, fake_bb):
         check(status='in_progress', conclusion=None)
     ]
     poll()
-    assert [t['kind'] for t in rows(database, 'triggers')] == ['issue', 'review']
+    assert [trigger['kind'] for trigger in rows(database, 'triggers')] == ['issue', 'review']
     feed.checks['a' * 40][-1] = check()
     assert poll()['inserted'] == 1
     for suffix in ('/pulls/12/reviews', f"/commits/{'a' * 40}/check-runs"):
-        calls = [r for r in feed.calls if r.url.path.endswith(suffix)]
-        assert [r.url.params.get('page', '1') for r in calls] == ['1', '2', '1', '2']
-        assert all(r.url.params['per_page'] == '100' for r in calls)
+        calls = [call for call in feed.calls if call.url.path.endswith(suffix)]
+        assert [call.url.params.get('page', '1') for call in calls] == ['1', '2', '1', '2']
+        assert all(call.url.params['per_page'] == '100' for call in calls)
     dispatch(delivered, database)
     (tell,) = fake_bb.calls(['thread', 'tell'])
-    assert {t['kind'] for t in json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])} == {
+    assert {event['kind'] for event in json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])} == {
         'review',
         'ci_failure',
     }
@@ -982,7 +988,7 @@ def test_outdated_inline_does_not_repeat_after_push(delivered, database, poll, f
     ]
     assert poll(now)['inserted'] == 1
     dispatch(delivered, database)
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'review_comment']
     (tell,) = fake_bb.calls(['thread', 'tell'])
     payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert payload[0]['line'] == line
@@ -995,9 +1001,11 @@ def test_outdated_inline_does_not_repeat_after_push(delivered, database, poll, f
     assert {key for key in before if before[key] != feed.inline[0][key]} == {'line'}
     assert poll(now + timedelta(seconds=20))['inserted'] == 0
     dispatch(delivered, database)
-    assert [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment'] == [trigger]
+    assert [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'review_comment'] == [
+        trigger
+    ]
     assert fake_bb.calls(['thread', 'tell']) == [tell]
-    request = [r for r in feed.calls if r.url.path.endswith('/pulls/comments')][-1]
+    request = [call for call in feed.calls if call.url.path.endswith('/pulls/comments')][-1]
     since = datetime.fromisoformat(request.url.params['since'])
     assert since == now - timedelta(seconds=60)
     assert since < datetime.fromisoformat(feed.inline[0]['updated_at']) < now
@@ -1015,7 +1023,7 @@ def test_outdated_inline_uses_original_line(delivered, database, poll, feed, fak
     payload = json.loads(tell['stdin'].split('Dados dos eventos (JSON):\n')[1])
     assert payload[0]['path'] == 'calculadora/media.py'
     assert payload[0]['line'] == 42
-    (trigger,) = [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment']
+    (trigger,) = [trigger_row for trigger_row in rows(database, 'triggers') if trigger_row['kind'] == 'review_comment']
     assert trigger['line'] == 42
 
 
@@ -1028,8 +1036,8 @@ def test_inline_body_edit_creates_new_trigger(delivered, database, poll, feed, f
     feed.inline[0]['body'] = 'Corrija também a entrada vazia.'
     assert poll()['inserted'] == 1
     dispatch(delivered, database)
-    triggers = [t for t in rows(database, 'triggers') if t['kind'] == 'review_comment']
-    assert len(triggers) == 2 and len({t['identity'] for t in triggers}) == 2
+    triggers = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'review_comment']
+    assert len(triggers) == 2 and len({trigger['identity'] for trigger in triggers}) == 2
     tells = fake_bb.calls(['thread', 'tell'])
     assert len(tells) == 2
     payload = json.loads(tells[-1]['stdin'].split('Dados dos eventos (JSON):\n')[1])
@@ -1086,7 +1094,7 @@ def test_ci_attempt_limit_across_restarts(
             dispatch(Config.load(config_file), database)
         assert len(fake_bb.calls(['thread', 'tell'])) == min(index + 1, limit)
     assert len(fake_github.posts('/issues/7/comments')) == initial_comments + limit + 3
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == limit + 2
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']) == limit + 2
     with sqlite3.connect(database) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
