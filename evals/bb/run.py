@@ -504,6 +504,10 @@ class Rehearsal:
         return self.cleanup_errors
 
 
+def rehearsal_calls_bb_without_sender_thread():
+    os.environ.pop('BB_THREAD_ID', None)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Confere manualmente os contratos do Superagent com o BB real.')
     parser.add_argument('--project', required=True)
@@ -512,8 +516,7 @@ def main(argv=None):
     parser.add_argument('--model', required=True)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args(argv)
-    # O núcleo chama o BB sem uma thread remetente. O BB antepõe o remetente ao texto quando recebe esse ID.
-    os.environ.pop('BB_THREAD_ID', None)
+    rehearsal_calls_bb_without_sender_thread()
     rehearsal = Rehearsal(BBConfig(args.project, args.machine, args.provider, args.model))
     try:
         version = subprocess.run(
