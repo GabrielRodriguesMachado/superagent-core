@@ -7,13 +7,10 @@
   "tests/test_guardrails_properties.py": 5,
   "tests/test_ingest.py": 5,
   "tests/test_issue_closure.py": 5,
-  "tests/test_memory.py": 32,
   "tests/test_metrics.py": 9,
   "tests/test_notes.py": 7,
   "tests/test_page.py": 10,
   "tests/test_portrait.py": 18,
-  "tests/test_pr_followup.py": 33,
-  "tests/test_read_threads.py": 72,
   "tests/test_recall.py": 6,
   "tests/test_router.py": 1,
   "tests/test_router_agent.py": 4,
@@ -26,6 +23,5 @@
   "tests/test_watchdog.py": 9,
   "tests/test_watchdog_pr_head.py": 1,
   "tests/test_watchdog_reminders.py": 3,
-  "tests/test_webhook.py": 24,
   "tests/test_worker_summary.py": 1
 }

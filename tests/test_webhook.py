@@ -322,10 +322,18 @@ def test_malformed_delivery_isolated_and_never_reprocessed(config, database):
     result = poll(config, database)
     assert result['deliveries_processed'] == 2
     assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': 'normalize_delivery: ValueError'}]
-    assert [t['body'] for t in rows(database, 'triggers')] == ['@robot Primeiro', '@robot Último']
-    assert [d['state'] for d in rows(database, 'webhook_deliveries')] == ['processed', 'failed', 'processed']
-    assert all(d['payload'] is None for d in rows(database, 'webhook_deliveries'))
-    assert [d['error'] for d in rows(database, 'webhook_deliveries')] == [None, 'normalize_delivery: ValueError', None]
+    assert [trigger['body'] for trigger in rows(database, 'triggers')] == ['@robot Primeiro', '@robot Último']
+    assert [delivery['state'] for delivery in rows(database, 'webhook_deliveries')] == [
+        'processed',
+        'failed',
+        'processed',
+    ]
+    assert all(delivery['payload'] is None for delivery in rows(database, 'webhook_deliveries'))
+    assert [delivery['error'] for delivery in rows(database, 'webhook_deliveries')] == [
+        None,
+        'normalize_delivery: ValueError',
+        None,
+    ]
     assert TOKEN not in json.dumps(result)
     result = poll(config, database)
     assert result['deliveries_processed'] == 0 and result['deliveries_failed'] == []
@@ -483,7 +491,7 @@ def test_api_failure_preserves_delivery_report_and_api_atomicity(config, databas
         poll(config, database, feed)
     assert failure.value.ingest_result['deliveries_processed'] == 1
     assert failure.value.ingest_result['reconciled'] is True
-    assert [t['external_id'] for t in rows(database, 'triggers')] == [123]
+    assert [trigger['external_id'] for trigger in rows(database, 'triggers')] == [123]
     assert rows(database, 'source_state')[0]['cursor'] == BASELINE.isoformat()
 
 
@@ -603,7 +611,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         db.execute(
             "INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('task', 'url', 'trigger', 'now')"
         )
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table}').fetchall() for table in tables}
         before['conversations'] = [(*row, 'github') for row in before['conversations']]
     db = store.connect(path)
@@ -611,7 +619,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
         assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         for table in tables:
-            assert [tuple(r) for r in db.execute(f'SELECT * FROM {table}')] == [
+            assert [tuple(row) for row in db.execute(f'SELECT * FROM {table}')] == [
                 (*row, 0, None, '[]', None, None, None, *UNRECORDED_TOKENS.values())
                 if table == 'tasks'
                 else (*row, '[]')
@@ -671,8 +679,8 @@ def test_delivery_order_controls_closure_and_comments(config, database):
         comment=comment(body='Depois do fechamento'),
     )
     result = poll(config, database)
-    comments = [t for t in rows(database, 'triggers') if t['kind'] == 'comment']
-    assert [(t['body'], t['decision'], t['reason']) for t in comments] == [
+    comments = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'comment']
+    assert [(trigger['body'], trigger['decision'], trigger['reason']) for trigger in comments] == [
         ('Antes do fechamento', 'candidate', None),
         ('Depois do fechamento', 'ignored', 'closed'),
     ]
@@ -757,21 +765,21 @@ def test_completed_ci_marks_delivered_commit_and_reads_log(config, database, kin
     result = poll(config, database, feed, schedule)
     assert result['deliveries_processed'] == 1 and result['tasks_read'] == 0
     assert feed.calls == []
-    assert {t['id'] for t in rows(database, 'tasks') if t['pr_read_pending']} == {'task-7'}
+    assert {task_row['id'] for task_row in rows(database, 'tasks') if task_row['pr_read_pending']} == {'task-7'}
     feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
     feed.checks['a' * 40] = [actions_check(feed, text='AssertionError: CI falhou\n')]
     feed.reviews[12] = [review()]
     result = poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))
     assert result['tasks_read'] == 1 and result['tasks_failed'] == []
     assert '/pulls/13' not in feed.paths() and '/issues' not in feed.paths()
-    notices = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    notices = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']
     assert len(notices) == 1 and notices[0]['task_id'] == 'task-7'
     assert json.loads(notices[0]['body'])[0]['log_tail'] == 'AssertionError: CI falhou\n'
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'review']) == 1
-    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'review']) == 1
+    assert not any(task_row['pr_read_pending'] for task_row in rows(database, 'tasks'))
     enqueue(database, kind, delivery='again', action='completed', **{kind: {'head_sha': 'a' * 40}})
     assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=2))['tasks_read'] == 1
-    assert [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure'] == notices
+    assert [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure'] == notices
     assert feed.paths().count('/actions/jobs/9001/logs') == 1
 
 
@@ -792,7 +800,7 @@ def test_ci_without_matching_task_is_processed_without_reads(config, database, k
     result = poll(config, database, feed, Reconciliation(600, CYCLE))
     assert result['deliveries_processed'] == 1 and result['tasks_read'] == 0
     assert feed.calls == []
-    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+    assert not any(task_row['pr_read_pending'] for task_row in rows(database, 'tasks'))
 
 
 @pytest.mark.parametrize(
@@ -828,7 +836,7 @@ def test_conflict_deliveries_mark_only_open_repository_prs(config, database, kin
     enqueue(database, kind, **payload)
     schedule = Reconciliation(600, CYCLE)
     assert poll(config, database, schedule=schedule)['deliveries_processed'] == 1
-    assert {t['id'] for t in rows(database, 'tasks') if t['pr_read_pending']} == marked
+    assert {task_row['id'] for task_row in rows(database, 'tasks') if task_row['pr_read_pending']} == marked
     feed = PRFeed()
     for number in (12, 13):
         feed.states[number] = {'state': 'open', 'merged': False, 'mergeable': True}
@@ -836,7 +844,7 @@ def test_conflict_deliveries_mark_only_open_repository_prs(config, database, kin
     assert result['tasks_read'] == len(marked)
     assert ('/pulls/12' in feed.paths()) == ('task-7' in marked)
     assert ('/pulls/13' in feed.paths()) == ('task-8' in marked)
-    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+    assert not any(task_row['pr_read_pending'] for task_row in rows(database, 'tasks'))
 
 
 def test_opened_before_pr_number_is_saved_waits_for_reconciliation(config, database):
@@ -873,7 +881,7 @@ def test_unknown_merge_is_read_again_until_known(config, database, mergeable, in
     feed.states[12].update(mergeable=mergeable, head={'sha': 'a' * 40}, base={'sha': 'b' * 40})
     assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=2))['tasks_read'] == 1
     assert rows(database, 'tasks')[0]['pr_read_pending'] == 0
-    conflicts = [t for t in rows(database, 'triggers') if t['kind'] == 'pr_conflict']
+    conflicts = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'pr_conflict']
     assert len(conflicts) == (0 if mergeable else 1)
     feed.calls.clear()
     assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=3))['tasks_read'] == 0
@@ -920,13 +928,13 @@ def test_directed_failure_keeps_mark_and_reads_other_task(config, database):
     result = poll(config, database, feed, schedule)
     assert result['tasks_read'] == 1
     assert [failure['task_id'] for failure in result['tasks_failed']] == ['task-7']
-    assert [t['pr_read_pending'] for t in rows(database, 'tasks')] == [1, 0]
+    assert [task_row['pr_read_pending'] for task_row in rows(database, 'tasks')] == [1, 0]
     assert '/pulls/13/reviews' in feed.paths()
     feed.failures.clear()
     feed.calls.clear()
     assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))['tasks_read'] == 1
     assert '/pulls/12' in feed.paths() and '/pulls/13' not in feed.paths()
-    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+    assert not any(task_row['pr_read_pending'] for task_row in rows(database, 'tasks'))
 
 
 def test_directed_rate_limit_keeps_all_marks_and_api_atomicity(config, database):
@@ -943,7 +951,7 @@ def test_directed_rate_limit_keeps_all_marks_and_api_atomicity(config, database)
     result = poll(config, database, feed, Reconciliation(600, CYCLE))
     assert result['status'] == 'rate_limited' and result['tasks_read'] == 1
     assert result['deliveries_processed'] == 1
-    assert [t['pr_read_pending'] for t in rows(database, 'tasks')] == [1, 1]
+    assert [task_row['pr_read_pending'] for task_row in rows(database, 'tasks')] == [1, 1]
     assert rows(database, 'triggers') == before
     assert rows(database, 'source_state')[0]['cursor'] == BASELINE.isoformat()
 
@@ -958,7 +966,7 @@ def test_reconciliation_reads_marked_and_unmarked_tasks(config, database):
     assert result['reconciled'] is True and result['tasks_read'] == 2
     assert '/pulls/12/reviews' in feed.paths() and '/pulls/13/reviews' in feed.paths()
     assert '/issues' in feed.paths()
-    assert not any(t['pr_read_pending'] for t in rows(database, 'tasks'))
+    assert not any(task_row['pr_read_pending'] for task_row in rows(database, 'tasks'))
 
 
 def test_without_webhook_reads_every_cycle_without_marking(config, database):
@@ -993,7 +1001,10 @@ def test_malformed_marking_delivery_does_not_block_next(config, database, kind, 
     enqueue(database, 'check_run', delivery='valid', action='completed', check_run={'head_sha': 'a' * 40})
     result = poll(config, database, schedule=Reconciliation(600, CYCLE))
     assert result['deliveries_failed'] == [{'delivery_id': 'broken', 'error': f'mark_task_reads: {error_class}'}]
-    assert [d['error'] for d in rows(database, 'webhook_deliveries')] == [f'mark_task_reads: {error_class}', None]
+    assert [delivery['error'] for delivery in rows(database, 'webhook_deliveries')] == [
+        f'mark_task_reads: {error_class}',
+        None,
+    ]
     assert result['deliveries_processed'] == result['tasks_read'] == 1
     assert rows(database, 'tasks')[0]['pr_read_pending'] == 1
 
@@ -1023,7 +1034,7 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
                 ('failed', None, 'failed'),
             ],
         )
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
         before['conversations'] = [(*row, 'github') for row in before['conversations']]
     for _ in range(2):
