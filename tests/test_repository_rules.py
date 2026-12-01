@@ -142,6 +142,7 @@ def test_basedpyright_checks_core_in_standard_mode():
             'superagent/memory',
             'superagent/watchdog',
             'superagent/plans',
+            'superagent/triage',
         ],
     }
 

@@ -1,17 +1,22 @@
 import fcntl
 import json
 import sqlite3
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 from uuid import uuid4
 
-from ..adapters import PublicationAPI, RateLimited
+from ..adapters import PublicationAPI, RateLimited, Transport
 from ..common import (
     AgentResult,
     Config,
     InvalidRouterOutput,
+    JSONObject,
+    JSONValue,
+    RouterConfig,
     SuperagentError,
     agent_result,
     connect,
@@ -20,16 +25,37 @@ from ..common import (
 )
 from ..delivery import SummaryResult, route_summaries
 from ..memory import RepositoryObjects, repository_notes, route_memory
-from ._conversation import route_messages
+from ._conversation import DecideMessage, route_messages
+
+if TYPE_CHECKING:
+    from ..router_model import MemoryContext, RouterContext
+
+type _Decide = Callable[[str, RouterContext], AgentResult | JSONValue]
+type _Remember = Callable[[str, MemoryContext], AgentResult | JSONValue]
 
 REASON_LIMIT = 500
 QUESTION_LIMIT = 2000
 ACTIONS = ("start_task", "ask", "ignore")
 
 
-def validate_decision(value):
+class _ConversationContext(TypedDict):
+    objects: RepositoryObjects
+    conversation: JSONObject
+    events: list[JSONObject]
+    decisions: list[JSONObject]
+    open_tasks: list[JSONObject]
+    notes: list[JSONObject]
+    requeue: NotRequired[JSONObject]
+
+
+_MarkResult = TypedDict("_MarkResult", {"ok": bool, "decision_id": str})
+_RequeueResult = TypedDict("_RequeueResult", {"ok": bool, "conversation_url": str, "event_ids": list[str]})
+
+
+def validate_decision(value: object) -> tuple[str, str, str | None]:
     if not isinstance(value, dict):
         raise InvalidRouterOutput("Objeto de decisão do router inválido.")
+    value = cast(JSONObject, value)
     action, reason, question = value.get("action"), value.get("reason"), value.get("question")
     if action not in ACTIONS:
         raise InvalidRouterOutput("Ação do router inválida.")
@@ -45,13 +71,13 @@ def validate_decision(value):
     else:
         question = None
     if action == "start_task":
-        memory = value.get('memory', [])
+        memory: JSONValue = value.get('memory', [])
         if not isinstance(memory, list) or any(not isinstance(id, str) for id in memory):
             raise InvalidRouterOutput("Memória do router deve ser uma lista de textos.")
     return action, reason, question.strip() if question is not None else None
 
 
-def conversation_context(db, conversation_url, config):
+def conversation_context(db: sqlite3.Connection, conversation_url: str, config: Config) -> _ConversationContext:
     repository = config.repository.casefold()
     conversation = dict(db.execute("SELECT * FROM conversations WHERE url = ?", (conversation_url,)).fetchone())
     events = [
@@ -83,7 +109,7 @@ def conversation_context(db, conversation_url, config):
             (repository,),
         )
     ]
-    context = {
+    context: _ConversationContext = {
         "conversation": conversation,
         "events": events,
         "decisions": decisions,
@@ -106,10 +132,12 @@ def conversation_context(db, conversation_url, config):
     return context
 
 
-def mark_error(config, database, number, expected, note, requester):
+def mark_error(
+    config: Config, database: Path, number: int, expected: list[str], note: str | None, requester: str
+) -> _MarkResult:
     if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError("Solicitante não está em allowed_authors.")
-    mark = {"expected": expected}
+    mark: dict[str, list[str] | str] = {"expected": expected}
     if note is not None:
         mark["note"] = note
     with closing(connect(database)) as db, db:
@@ -128,7 +156,14 @@ def mark_error(config, database, number, expected, note, requester):
     return {"ok": True, "decision_id": decision["decision_id"]}
 
 
-def requeue(config: Config, database: Path, number: int, requester: str, *, clock=lambda: datetime.now(UTC)):
+def requeue(
+    config: Config,
+    database: Path,
+    number: int,
+    requester: str,
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> _RequeueResult:
     if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError("Solicitante não está em allowed_authors.")
     if config.policy != "router":
@@ -175,10 +210,10 @@ def requeue(config: Config, database: Path, number: int, requester: str, *, cloc
         db.close()
 
 
-def require_router_dependencies():
+def require_router_dependencies() -> None:
     try:
-        import deepagents  # noqa: F401, PLC0415 - SDK opcional do router.
-        import langchain_anthropic  # noqa: F401, PLC0415 - SDK opcional do router.
+        import deepagents as deepagents  # noqa: PLC0415 - SDK opcional do router.
+        import langchain_anthropic as langchain_anthropic  # noqa: PLC0415 - SDK opcional do router.
     except ModuleNotFoundError as error:
         if error.name not in ("deepagents", "langchain_anthropic"):
             raise
@@ -195,19 +230,25 @@ class _RouteResult(SummaryResult):
     notes_written: int
     notes_evicted: int
     memory_failed: list[dict[str, str]]
+    status: NotRequired[Literal["rate_limited"]]
+    next_poll_at: NotRequired[str]
+
+
+class _DisabledRoute(TypedDict):
+    status: Literal["disabled"]
 
 
 def route(
     config: Config,
     database: Path,
     *,
-    decide=None,
-    decide_message=None,
-    summarize=None,
-    remember=None,
-    clock=lambda: datetime.now(UTC),
-    transport=None,
-):
+    decide: _Decide | None = None,
+    decide_message: DecideMessage | None = None,
+    summarize: Callable[[str, Mapping[str, str]], AgentResult | JSONValue] | None = None,
+    remember: _Remember | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    transport: Transport | None = None,
+) -> _RouteResult | _DisabledRoute:
     if config.policy != "router":
         return {"status": "disabled"}
     if decide is None:
@@ -246,7 +287,14 @@ def route(
         db.close()
 
 
-def _route_conversations(db, config, result, repository, decide, clock):
+def _route_conversations(
+    db: sqlite3.Connection,
+    config: Config,
+    result: _RouteResult,
+    repository: str,
+    decide: _Decide,
+    clock: Callable[[], datetime],
+) -> int:
     pending = db.execute(
         """
                 SELECT triggers.* FROM triggers JOIN conversations ON conversation_url = url
@@ -254,15 +302,16 @@ def _route_conversations(db, config, result, repository, decide, clock):
             """,
         (repository,),
     ).fetchall()
-    groups = {}
+    groups: dict[str, list[str]] = {}
     for event in pending:
         groups.setdefault(event["conversation_url"], []).append(event["identity"])
+    router = cast(RouterConfig, config.router)
     calls = 0
     for url, event_ids in groups.items():
         now = clock().astimezone(UTC)
         day = now.date().isoformat()
         daily = daily_calls(db, repository, day)
-        if daily >= config.router.daily_event_limit:
+        if daily >= router.daily_event_limit:
             result["limit_reached"] = "daily"
             break
         failures, last_failure = db.execute(
@@ -277,7 +326,7 @@ def _route_conversations(db, config, result, repository, decide, clock):
             minutes=min(2 ** min(failures - 1, 6), 60)
         ):
             continue
-        if calls >= config.router.cycle_event_limit:
+        if calls >= router.cycle_event_limit:
             result["limit_reached"] = "cycle"
             break
         _route_conversation(db, config, result, decide, clock, url, event_ids, failures=failures)
@@ -296,15 +345,26 @@ class _RouterDecision:
     response: AgentResult | None
 
 
-def _route_conversation(db, config, result, decide, clock, url, event_ids, *, failures):
-    context = conversation_context(db, url, config)
-    context["pending_event_ids"] = event_ids
+def _route_conversation(
+    db: sqlite3.Connection,
+    config: Config,
+    result: _RouteResult,
+    decide: _Decide,
+    clock: Callable[[], datetime],
+    url: str,
+    event_ids: list[str],
+    *,
+    failures: int,
+) -> None:
+    router = cast(RouterConfig, config.router)
+    context: RouterContext = {**conversation_context(db, url, config), "pending_event_ids": event_ids}
     saved_context = json.dumps(context | {"objects": {}}, ensure_ascii=False)
-    response = None
-    error = None
-    input_tokens = output_tokens = None
+    response: AgentResult | None = None
+    error: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
     try:
-        response = agent_result(decide(config.router.model, context))
+        response = agent_result(decide(router.model, context))
         input_tokens, output_tokens = response.input_tokens, response.output_tokens
         action, reason, question = validate_decision(response.value)
     except InvalidRouterOutput as invalid:
@@ -326,7 +386,7 @@ def _route_conversation(db, config, result, decide, clock, url, event_ids, *, fa
                     (
                         str(uuid4()),
                         url,
-                        config.router.model,
+                        router.model,
                         clock().astimezone(UTC).isoformat(),
                         error,
                         *tokens,
@@ -350,8 +410,19 @@ def _route_conversation(db, config, result, decide, clock, url, event_ids, *, fa
     _save_router_decision(db, config, result, clock, url, event_ids, saved_context, decision=decision)
 
 
-def _save_router_decision(db, config, result, clock, url, event_ids, saved_context, *, decision):
+def _save_router_decision(
+    db: sqlite3.Connection,
+    config: Config,
+    result: _RouteResult,
+    clock: Callable[[], datetime],
+    url: str,
+    event_ids: list[str],
+    saved_context: str,
+    *,
+    decision: _RouterDecision,
+) -> None:
     action = decision.action
+    router = cast(RouterConfig, config.router)
     decision_id = str(uuid4())
     try:
         with db:
@@ -366,13 +437,17 @@ def _save_router_decision(db, config, result, clock, url, event_ids, saved_conte
                     action,
                     decision.reason,
                     decision.question,
-                    config.router.model,
+                    router.model,
                     clock().astimezone(UTC).isoformat(),
                     decision.error,
                     action in ("ask", "invalid"),
                     decision.input_tokens,
                     decision.output_tokens,
-                    json.dumps(decision.response.value.get("memory", []) if action == "start_task" else []),
+                    json.dumps(
+                        cast(JSONObject, cast(AgentResult, decision.response).value).get("memory", [])
+                        if action == "start_task"
+                        else []
+                    ),
                 ),
             )
             db.execute(
@@ -399,7 +474,16 @@ def _save_router_decision(db, config, result, clock, url, event_ids, saved_conte
         result["conversations_failed"].append({"conversation_url": url, "error": decision.error})
 
 
-def _publish_router_comments(db, config, result, repository, api):
+type _Notice = Literal["invalid_notices_published", "failure_notices_published", "questions_published"]
+
+
+def _publish_router_comments(
+    db: sqlite3.Connection,
+    config: Config,
+    result: _RouteResult,
+    repository: str,
+    api: PublicationAPI,
+) -> None:
     publications = db.execute(
         """SELECT router_decisions.*, conversations.number FROM router_decisions
                                       JOIN conversations ON conversation_url = url
@@ -442,7 +526,7 @@ def _publish_router_comments(db, config, result, repository, api):
                     f"UPDATE {table} SET receipt = ?, publication_error = NULL WHERE id = ?",
                     (json.dumps(receipt), decision["id"]),
                 )
-            counter = {
+            counter: dict[str, _Notice] = {
                 "invalid": "invalid_notices_published",
                 "failure": "failure_notices_published",
                 "ask": "questions_published",

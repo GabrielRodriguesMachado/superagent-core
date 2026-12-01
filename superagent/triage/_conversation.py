@@ -1,13 +1,24 @@
 import json
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from uuid import uuid4
 
 from ..adapters import Event, linear
-from ..common import agent_result, bounded_text, daily_calls, save_event
+from ..common import (
+    AgentResult,
+    Config,
+    JSONObject,
+    JSONValue,
+    RouterConfig,
+    agent_result,
+    bounded_text,
+    daily_calls,
+    save_event,
+)
 from ..memory import RepositoryObjects
 from ..tasks import search_tasks, task_documents, task_items
 from ._message_router import validate_message_decision
@@ -15,11 +26,19 @@ from ._message_router import validate_message_decision
 if TYPE_CHECKING:
     from ..router_model import MessageContext
 
+type DecideMessage = Callable[[str, MessageContext], AgentResult | JSONValue]
+
+
+class MessageResult(TypedDict):
+    limit_reached: Literal['daily', 'cycle'] | None
+    messages_failed: list[dict[str, str]]
+
+
 FAILURE_NOTICE = 'Não consegui decidir o que fazer com esta mensagem. Envie de novo, com mais detalhes.'
 
 
 class MessageObjects(RepositoryObjects):
-    def search_tasks(self, query):
+    def search_tasks(self, query: str) -> list[JSONObject]:
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             documents = [
@@ -31,14 +50,14 @@ class MessageObjects(RepositoryObjects):
 
 
 class MessageHistory:
-    def __init__(self, database, login, message_position, message_time):
+    def __init__(self, database: str, login: str, message_position: int, message_time: str) -> None:
         self.database = Path(database)
         self.login = login
         self.message_position = message_position
         self.message_time = message_time
-        self.before = (None, None)
+        self.before: tuple[str | None, int | None] = (None, None)
 
-    def previous(self):
+    def previous(self) -> list[dict[str, str]]:
         # Ferramentas do modelo usam threads; cada leitura abre sua própria conexão.
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -54,7 +73,7 @@ class MessageHistory:
         return [{'speaker': item['speaker'], 'text': item['text']} for item in reversed(items)]
 
 
-def respond(db, message, text, state, now):
+def respond(db: sqlite3.Connection, message: sqlite3.Row, text: str, state: str, now: str) -> None:
     db.execute(
         '''INSERT INTO conversation_messages (id, login, speaker, text, created_at, state, response_to)
            VALUES (?, ?, 'agent', ?, ?, ?, ?)''',
@@ -62,7 +81,7 @@ def respond(db, message, text, state, now):
     )
 
 
-def fail(db, message, now):
+def fail(db: sqlite3.Connection, message: sqlite3.Row, now: str) -> None:
     with db:
         db.execute(
             "UPDATE conversation_messages SET state = 'failed' WHERE id = ?",
@@ -71,7 +90,7 @@ def fail(db, message, now):
         respond(db, message, FAILURE_NOTICE, 'failed', now)
 
 
-def apply_decision(db, message, decision, now):
+def apply_decision(db: sqlite3.Connection, message: sqlite3.Row, decision: JSONObject, now: str) -> None:
     action = decision['action']
     if action == 'new':
         for item in decision['tasks']:
@@ -136,9 +155,17 @@ def apply_decision(db, message, decision, now):
     )
 
 
-def route_messages(db, config, result, calls, decide, clock):
+def route_messages(
+    db: sqlite3.Connection,
+    config: Config,
+    result: MessageResult,
+    calls: int,
+    decide: DecideMessage | None,
+    clock: Callable[[], datetime],
+) -> int:
     if config.repository.casefold() != config.repository_names[0]:
         return calls
+    router = cast(RouterConfig, config.router)
     for message in db.execute("SELECT * FROM conversation_messages WHERE state = 'running'").fetchall():
         fail(db, message, clock().astimezone(UTC).isoformat())
         result['messages_failed'].append(
@@ -149,10 +176,10 @@ def route_messages(db, config, result, calls, decide, clock):
     ).fetchall()
     for message in pending:
         now = clock().astimezone(UTC)
-        if daily_calls(db, config.repository.casefold(), now.date().isoformat()) >= config.router.daily_event_limit:
+        if daily_calls(db, config.repository.casefold(), now.date().isoformat()) >= router.daily_event_limit:
             result['limit_reached'] = 'daily'
             break
-        if calls >= config.router.cycle_event_limit:
+        if calls >= router.cycle_event_limit:
             result['limit_reached'] = 'cycle'
             break
         with db:
@@ -204,7 +231,7 @@ def route_messages(db, config, result, calls, decide, clock):
                 from ..router_model import decide_message  # noqa: PLC0415 - SDK opcional do router.
 
                 decide = decide_message
-            response = agent_result(decide(config.router.model, context))
+            response = agent_result(decide(router.model, context))
             decision = validate_message_decision(response.value, context)
             with db:
                 db.execute('BEGIN IMMEDIATE')
@@ -217,7 +244,9 @@ def route_messages(db, config, result, calls, decide, clock):
     return calls
 
 
-def read_conversation(db, login, repositories, router):
+def read_conversation(
+    db: sqlite3.Connection, login: str, repositories: list[str] | tuple[str, ...], router: RouterConfig | None
+) -> JSONObject:
     messages = db.execute(
         '''SELECT conversation_messages.*, COALESCE(parent.decision, conversation_messages.decision) AS result
            FROM conversation_messages LEFT JOIN conversation_messages AS parent ON parent.id = conversation_messages.response_to
@@ -225,7 +254,7 @@ def read_conversation(db, login, repositories, router):
            ORDER BY conversation_messages.created_at DESC, conversation_messages.rowid DESC LIMIT 100''',
         (login.casefold(),),
     ).fetchall()
-    items = []
+    items: list[JSONObject] = []
     for message in reversed(messages):
         item = {key: message[key] for key in ('id', 'speaker', 'text', 'created_at', 'state')}
         if message['speaker'] == 'person' and linear.enabled():
@@ -236,7 +265,8 @@ def read_conversation(db, login, repositories, router):
             if decision['action'] == 'ask' and 'options' in decision:
                 item['options'] = decision['options']
             if decision['action'] in ('new', 'join', 'follow'):
-                item['tasks'] = []
+                linked: list[JSONObject] = []
+                item['tasks'] = linked
                 for link in db.execute(
                     '''SELECT conversation_links.task_id, triggers.title, conversations.repository,
                               (SELECT id FROM tasks WHERE tasks.trigger_id = conversation_links.trigger_id) AS dispatched_id
@@ -249,9 +279,9 @@ def read_conversation(db, login, repositories, router):
                     if task_id:
                         tasks = task_items(db, repositories, task_id)
                         if tasks:
-                            item['tasks'].append({key: tasks[0][key] for key in ('id', 'title', 'repository', 'stage')})
+                            linked.append({key: tasks[0][key] for key in ('id', 'title', 'repository', 'stage')})
                     elif link['repository'] in repositories:
-                        item['tasks'].append(
+                        linked.append(
                             {'id': None, 'title': link['title'], 'repository': link['repository'], 'stage': 'queued'}
                         )
         items.append(item)
