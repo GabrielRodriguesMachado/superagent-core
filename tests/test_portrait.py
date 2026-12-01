@@ -23,9 +23,9 @@ import superagent.improvement._portrait_query as portrait_query
 import superagent.memory._notes as notes
 from evals.triagem.run import validate_case
 from superagent import cli
-from superagent.adapters import PublicationAPI
 from superagent.adapters import _bb as bb
 from superagent.adapters._github import normalize, pr_event
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._schema import SCHEMA_VERSION
 from superagent.common._store import connect, save_event
