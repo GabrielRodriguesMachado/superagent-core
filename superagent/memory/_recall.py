@@ -166,7 +166,6 @@ class RepositoryObjects:
         )
         if match is None:
             return None
-        # O SDK executa ferramentas em threads; cada consulta usa sua própria conexão somente leitura.
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             if match[1]:
