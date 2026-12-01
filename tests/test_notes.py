@@ -1324,9 +1324,9 @@ def test_requested_part_waits_for_round(reading, requested_part, config, databas
     [('DELETE', '/memory/records/owner/project/1'), ('PUT', '/memory/other/owner/project/1')],
 )
 def test_write_route_without_subject_or_record_is_not_found(reading, database, memory_api, method, path):
-    before = rows(database, 'repository_notes')
+    before = {table: rows(database, table) for table in ('task_records', 'subject_versions')}
     assert memory_api(method, path, record() if method == 'PUT' else None)[0] == 404
-    assert rows(database, 'repository_notes') == before
+    assert {table: rows(database, table) for table in before} == before
     assert memory_api('PUT', '/memory/records/owner/project/1', record())[0] == 200
 
 
