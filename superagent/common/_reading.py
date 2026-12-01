@@ -9,17 +9,17 @@ from ._config import BBConfig, Config, NotesConfig, PortraitConfig, ReviewConfig
 
 FOLLOW_UP_REVIEW_PREFIX = 'read:review:follow-up:spawn:'
 
-type _Section = NotesConfig | PortraitConfig | ReviewConfig | None
+type ReadSection = NotesConfig | PortraitConfig | ReviewConfig | None
 type ReadingRow = Row | Mapping[str, Any]
 type _Result = dict[str, Any] | str | None
 type ReadPR = dict[str, Any]
 
 
-class _ReadAPI(Protocol):
+class ReadAPI(Protocol):
     def local_pr(self, number: int) -> tuple[ReadPR | None, str | None]: ...
     def default_branch(self) -> str: ...
     def review_diff(self, pr: ReadPR) -> tuple[dict[str, str], str]: ...
-    def request(self, method: str, suffix: str) -> tuple[Any, Mapping[str, Mapping[str, str]]]: ...
+    def request(self, method: str, suffix: str) -> tuple[Any, Mapping[str | None, Mapping[str, str]]]: ...
     def comparison_patch(self, base: str, head: str) -> str | None: ...
 
 
@@ -29,7 +29,7 @@ class ReadRequest:
     title: str
     head: str | None
     base: str
-    base_branch: str | None
+    base_branch: str
     target: str | None
     environment: str | None = None
     write_token: str | None = None
@@ -37,11 +37,11 @@ class ReadRequest:
 
 class ReadType(ABC):
     @abstractmethod
-    def dispatch_options(self, config: Config) -> tuple[_Section, tuple[str, bool] | None]:
+    def dispatch_options(self, config: Config) -> tuple[ReadSection, tuple[str, bool] | None]:
         """Devolve a seção de configuração e um filtro SQL opcional com seu parâmetro."""
 
     def preflight(
-        self, db: Connection, reading: ReadingRow, api: _ReadAPI, clock: Callable[[], datetime], section: _Section
+        self, db: Connection, reading: ReadingRow, api: ReadAPI, clock: Callable[[], datetime], section: ReadSection
     ) -> tuple[bool, ReadPR | None]:
         return section is not None, None
 
@@ -51,7 +51,7 @@ class ReadType(ABC):
         db: Connection,
         reading: ReadingRow,
         config: Config,
-        api: _ReadAPI,
+        api: ReadAPI,
         *,
         settings: BBConfig,
         payload: dict[str, Any],

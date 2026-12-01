@@ -1,16 +1,31 @@
 import json
 import re
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from sqlite3 import Connection
 from typing import cast
 
-from ..adapters import bb
-from ..common import FOLLOW_UP_REVIEW_PREFIX, BBConfig, SuperagentError, bounded_text, redact
+from ..adapters import Event, PublicationAPI, bb
+from ..common import (
+    FOLLOW_UP_REVIEW_PREFIX,
+    BBConfig,
+    Config,
+    JSONObject,
+    ReadingRow,
+    ReadRequest,
+    ReadSection,
+    ReadType,
+    ReviewConfig,
+    SuperagentError,
+    bounded_text,
+    redact,
+)
 from ..delivery import effects, publication
 from ..improvement import InvestigationReading, PortraitReading, investigation
 from ..memory import NotesReading
 from ._review import ReviewReading, follow_up_count, refuse_pr_review
 
-_READ_TYPES = {
+_READ_TYPES: dict[str, type[ReadType]] = {
     'review': ReviewReading,
     'notes': NotesReading,
     'portrait': PortraitReading,
@@ -18,13 +33,13 @@ _READ_TYPES = {
 }
 
 
-def review_command(body, login, *, owned=False):
+def review_command(body: str, login: str, *, owned: bool = False) -> re.Match[str] | None:
     mention = rf'@(?i:{re.escape(login)})\s+'
     prefix = f'(?:{mention})?' if owned else mention
     return re.fullmatch(prefix + r'/revisar(?:\s+(?P<focus>.*))?', body.strip(), re.DOTALL)
 
 
-def request_review(db, config, event, task, focus):
+def request_review(db: Connection, config: Config, event: Event, task: ReadingRow | None, focus: str | None) -> None:
     task_id = task['id'] if task is not None else None
     commit = task['last_delivered_commit'] if task is not None else None
     repository = None if task is not None else event.repository.casefold()
@@ -60,7 +75,8 @@ def request_review(db, config, event, task, focus):
             )
     else:
         focus = bounded_text((focus or '').strip(), 2000) or None
-        settings = publication.read_payload(config, config.review)
+        review = cast(ReviewConfig, config.review)
+        settings = publication.read_payload(config, review)
         if active is None:
             effect_id = reserve(
                 db,
@@ -84,8 +100,18 @@ def request_review(db, config, event, task, focus):
 
 
 def reserve(
-    db, task_id, kind, payload, pr_number, *, repository=None, requester=None, focus=None, key=None, previous_id=None
-):
+    db: Connection,
+    task_id: str | None,
+    kind: str,
+    payload: JSONObject,
+    pr_number: int | None,
+    *,
+    repository: str | None = None,
+    requester: str | None = None,
+    focus: str | None = None,
+    key: str | None = None,
+    previous_id: str | None = None,
+) -> str:
     if previous_id is None:
         previous = db.execute(
             """SELECT effect_id FROM read_threads WHERE (task_id = ? OR (task_id IS NULL AND repository = ? AND pr_number = ?))
@@ -112,14 +138,15 @@ def reserve(
     return effect_id
 
 
-def reserve_review(db, effect, receipt):
+def reserve_review(db: Connection, effect: ReadingRow, receipt: effects.EffectReceipt) -> None:
     payload = json.loads(effect["payload"])
     if "review" in payload:
-        number = receipt["number"] if effect["kind"] == "pr" else payload["pr_number"]
+        number = cast(dict[str, int], receipt)["number"] if effect["kind"] == "pr" else payload["pr_number"]
         reserve(db, effect["task_id"], "review", payload, number)
 
 
-def reserve_follow_up(db, effect, _receipt, *, config):
+def reserve_follow_up(db: Connection, effect: ReadingRow, _receipt: effects.EffectReceipt, *, config: Config) -> None:
+    review = cast(ReviewConfig, config.review)
     payload = json.loads(effect['payload'])
     commit = payload.get('commit')
     if not commit:
@@ -141,22 +168,23 @@ def reserve_follow_up(db, effect, _receipt, *, config):
            ORDER BY review.rowid DESC LIMIT 1""",
         (task_id, FOLLOW_UP_REVIEW_PREFIX, effect['depends_on']),
     ).fetchone()
-    if previous and previous['commit_sha'] != commit and follow_up_count(db, task_id) < config.review.follow_up_limit:
+    if previous and previous['commit_sha'] != commit and follow_up_count(db, task_id) < review.follow_up_limit:
         reserve(
             db,
             task_id,
             'review',
-            {'commit': commit, 'review': publication.read_payload(config, config.review)},
+            {'commit': commit, 'review': publication.read_payload(config, review)},
             previous['pr_number'],
             key=FOLLOW_UP_REVIEW_PREFIX + effect['id'],
             previous_id=previous['effect_id'],
         )
 
 
-def set_read_thread(db, effect, receipt):
+def set_read_thread(db: Connection, effect: ReadingRow, receipt: effects.EffectReceipt) -> None:
+    thread_id = cast(str, receipt)
     db.execute(
         "UPDATE read_threads SET thread_id = ?, stop_pending = (state = 'failed') WHERE effect_id = ?",
-        (receipt, effect["id"]),
+        (thread_id, effect["id"]),
     )
 
 
@@ -165,7 +193,14 @@ _READ_EFFECT_REACTIONS: dict[str, effects.EffectReactions] = {
 }
 
 
-def finish(db, reading, config, *, result=None, error=None):
+def finish(
+    db: Connection,
+    reading: ReadingRow,
+    config: Config,
+    *,
+    result: JSONObject | str | None = None,
+    error: str | None = None,
+) -> str | None:
     with db:
         changed = db.execute(
             '''UPDATE read_threads SET state = ?, result = ?, error = ?, stop_pending = (thread_id IS NOT NULL AND ? IS NOT NULL)
@@ -183,14 +218,14 @@ def finish(db, reading, config, *, result=None, error=None):
             return 'failed' if error else 'completed'
 
 
-def _read_type(kind):
+def _read_type(kind: str) -> ReadType:
     handler = _READ_TYPES.get(kind)
     if handler is None:
         raise SuperagentError('Tipo de thread de leitura desconhecido.')
     return handler()
 
 
-def collect(db, reading, config, now):
+def collect(db: Connection, reading: ReadingRow, config: Config, now: datetime) -> str | None:
     read_type = _read_type(reading['type'])
     if reading['state'] == 'failed':
         stop(db, reading)
@@ -212,14 +247,22 @@ def collect(db, reading, config, now):
     return finish(db, reading, config, result=None, error=error)
 
 
-def _collect_turn(db, reading, config, now, deadline, thread_id, read_type):
+def _collect_turn(
+    db: Connection,
+    reading: ReadingRow,
+    config: Config,
+    now: datetime,
+    deadline: datetime,
+    thread_id: str,
+    read_type: ReadType,
+) -> str | None:
     conclude = False
     result = error = None
     reused = thread_id == reading['previous_thread_id']
     for completed, final, effect_ids in bb.turn_events(thread_id):
         if reused and effect_ids[0] != reading['effect_id']:
             continue
-        event = cast(dict, completed)  # Sem include_active, o BB só devolve eventos de conclusão.
+        event = cast(JSONObject, completed)  # Sem include_active, o BB só devolve eventos de conclusão.
         if event['data'].get('status') != 'completed':
             error = 'O turno da revisão não concluiu com sucesso.'
         elif not isinstance(event.get('createdAt'), (int, float)):
@@ -235,7 +278,7 @@ def _collect_turn(db, reading, config, now, deadline, thread_id, read_type):
         return finish(db, reading, config, error='Prazo da revisão vencido.')
 
 
-def stop(db, reading):
+def stop(db: Connection, reading: ReadingRow) -> None:
     thread_id = reading['thread_id']
     if bb.show_thread(thread_id)['thread']['status'] != 'idle' or bb.pending_interactions(thread_id):
         bb.stop(thread_id)
@@ -243,7 +286,7 @@ def stop(db, reading):
         db.execute('UPDATE read_threads SET stop_pending = 0 WHERE effect_id = ?', (reading['effect_id'],))
 
 
-def _pending_ci_review(reading, config):
+def _pending_ci_review(reading: ReadingRow, config: Config) -> bool:
     return (
         config.review is not None
         and config.review.wait_for_ci
@@ -254,7 +297,9 @@ def _pending_ci_review(reading, config):
     )
 
 
-def _readings(db, config, options):
+def _readings(
+    db: Connection, config: Config, options: Mapping[str, tuple[ReadSection, tuple[str, bool] | None]]
+) -> list[ReadingRow]:
     filters = dict(sql_filter for _, sql_filter in options.values() if sql_filter is not None)
     sql_filters = '\n                              '.join(filters)
     return db.execute(
@@ -279,12 +324,18 @@ def _readings(db, config, options):
     ).fetchall()
 
 
-def dispatch(db, config, api, clock, failures):
+def dispatch(
+    db: Connection,
+    config: Config,
+    api: PublicationAPI,
+    clock: Callable[[], datetime],
+    failures: list[JSONObject],
+) -> dict[str, dict[str, int]]:
     options = {kind: handler().dispatch_options(config) for kind, handler in _READ_TYPES.items()}
     counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in options}
-    processed = set()
+    processed: set[str] = set()
     if config.portrait is not None:
-        ci_waiting = set()
+        ci_waiting: set[str] = set()
         if config.review is not None and config.review.wait_for_ci:
             for reading in _readings(db, config, options):
                 if not _pending_ci_review(reading, config):
@@ -303,7 +354,17 @@ def dispatch(db, config, api, clock, failures):
     return counts
 
 
-def _dispatch_reading(db, reading, config, api, clock, failures, totals, *, section):
+def _dispatch_reading(
+    db: Connection,
+    reading: ReadingRow,
+    config: Config,
+    api: PublicationAPI,
+    clock: Callable[[], datetime],
+    failures: list[JSONObject],
+    totals: dict[str, int],
+    *,
+    section: ReadSection,
+) -> bool | None:
     read_type = _read_type(reading['type'])
     try:
         if reading['state'] in ('running', 'failed'):
@@ -324,7 +385,17 @@ def _dispatch_reading(db, reading, config, api, clock, failures, totals, *, sect
         )
 
 
-def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_type):
+def _dispatch_pending(
+    db: Connection,
+    reading: ReadingRow,
+    config: Config,
+    api: PublicationAPI,
+    clock: Callable[[], datetime],
+    totals: dict[str, int],
+    section: ReadSection,
+    *,
+    read_type: ReadType,
+) -> bool | None:
     if api.blocked_until():
         return
     proceed, pr = read_type.preflight(db, reading, api, clock, section)
@@ -352,7 +423,16 @@ def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_
         _send_read(db, reading, config, totals, settings, prepared, read_type=read_type)
 
 
-def _claim_read(db, reading, clock, payload, prepared, read_type, *, expected_commit):
+def _claim_read(
+    db: Connection,
+    reading: ReadingRow,
+    clock: Callable[[], datetime],
+    payload: JSONObject,
+    prepared: ReadRequest,
+    read_type: ReadType,
+    *,
+    expected_commit: str | None,
+) -> bool:
     with db:
         claimed = effects.claim_read(
             db,
@@ -372,7 +452,16 @@ def _claim_read(db, reading, clock, payload, prepared, read_type, *, expected_co
     return True
 
 
-def _send_read(db, reading, config, totals, settings, prepared, *, read_type):
+def _send_read(
+    db: Connection,
+    reading: ReadingRow,
+    config: Config,
+    totals: dict[str, int],
+    settings: BBConfig,
+    prepared: ReadRequest,
+    *,
+    read_type: ReadType,
+) -> None:
     totals['dispatched'] += 1
     effect = db.execute('SELECT * FROM effects WHERE id = ?', (reading['effect_id'],)).fetchone()
     try:
@@ -380,7 +469,7 @@ def _send_read(db, reading, config, totals, settings, prepared, *, read_type):
             if prepared.environment is None:
                 raise bb.BBError('Thread da revisão anterior indisponível para o envio.')
             bb.terminal(prepared.environment, ['git', 'fetch', 'origin'])
-            bb.terminal(prepared.environment, ['git', 'checkout', '--detach', prepared.head])
+            bb.terminal(prepared.environment, ['git', 'checkout', '--detach', cast(str, prepared.head)])
             bb.tell(
                 prepared.target,
                 prepared.text,

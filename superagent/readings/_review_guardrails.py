@@ -5,9 +5,9 @@ from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from io import StringIO
 from pathlib import PurePosixPath
-from typing import cast
+from typing import TypedDict, cast
 
-from ..common import SuperagentError
+from ..common import JSONObject, SuperagentError
 
 PYTHON_SUPPRESSION = re.compile(
     r'#\s*(?:(?i:(?:ruff:\s*)?noqa)\b|type:\s*ignore\b|pyright:\s*(?:ignore|basic)\b)'
@@ -27,13 +27,25 @@ ENTRY_LIMIT = 50
 EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
 
 
-def _matches(path, pattern):
+class _GuardrailsCore(TypedDict):
+    touched: list[str]
+    new_suppressions: list[JSONObject]
+
+
+class GuardrailsReport(_GuardrailsCore, total=False):
+    omitted_touched: int
+    omitted_suppressions: int
+    incomplete: bool
+    incomplete_files: list[str]
+
+
+def _matches(path: str, pattern: str) -> bool:
     if any(wildcard in pattern for wildcard in '*?['):
         return fnmatchcase(path, pattern)
     return path == pattern or path.startswith(pattern.rstrip('/') + '/')
 
 
-def _git_path(value):
+def _git_path(value: str) -> str:
     value = value.removesuffix('\t')
     if value.startswith('"') and value.endswith('"'):
         decoded = cast(bytes, escape_decode(value[1:-1].encode())[0])
@@ -41,7 +53,7 @@ def _git_path(value):
     return value
 
 
-def _file_paths(header, metadata):
+def _file_paths(header: str, metadata: str) -> tuple[str | None, str | None]:
     paths = {kind: _git_path(path) for kind, path in PATH_HEADERS.findall(metadata)}
     if 'rename from ' in paths and 'rename to ' in paths:
         return paths['rename from '], paths['rename to ']
@@ -55,7 +67,7 @@ def _file_paths(header, metadata):
     return None, path.removeprefix('b/') if path.startswith('b/') else None
 
 
-def _missing_text(metadata):
+def _missing_text(metadata: str) -> bool:
     if not metadata:
         return True
     for line in metadata.split('\n'):
@@ -72,7 +84,7 @@ def _missing_text(metadata):
 
 def _marks_in_python_strings(line: str, first: re.Match[str], matches: Iterator[re.Match[str]]) -> bool:
     mark: re.Match[str] | None = first
-    openers = []
+    openers: list[str] = []
     closers = {')': '(', ']': '['}
     try:
         for token in tokenize.generate_tokens(StringIO(line + '\n').readline):
@@ -106,7 +118,7 @@ def _has_suppression(line: str, pattern: re.Pattern[str], previous_line: str | N
     return not _marks_in_python_strings(line, first, matches)
 
 
-def _hunk_suppressions(hunk, pattern):
+def _hunk_suppressions(hunk: str, pattern: re.Pattern[str] | None) -> tuple[list[tuple[int, str]], bool]:
     header, _, body = hunk.partition('\n')
     match = HUNK_HEADER.match(header)
     if match is None:
@@ -115,7 +127,7 @@ def _hunk_suppressions(hunk, pattern):
     old_left = int(removed_or_context or '1')
     new_left = int(added_or_context or '1')
     number = int(new_start)
-    found = []
+    found: list[tuple[int, str]] = []
     previous_line = None
     for line in body.split('\n'):
         if line.startswith('+') and pattern is not None:
@@ -131,9 +143,9 @@ def _hunk_suppressions(hunk, pattern):
     return found, old_left == new_left == 0
 
 
-def _file_suppressions(hunks, path):
+def _file_suppressions(hunks: list[str], path: str | None) -> tuple[list[tuple[int, str]], bool]:
     pattern = SUPPRESSIONS.get(PurePosixPath(path).suffix) if path else None
-    found = []
+    found: list[tuple[int, str]] = []
     complete = True
     for hunk in hunks:
         entries, valid = _hunk_suppressions(hunk, pattern)
@@ -142,11 +154,11 @@ def _file_suppressions(hunks, path):
     return found, complete
 
 
-def guardrails_report(diff, patterns):
-    touched = set()
-    suppressions = []
+def guardrails_report(diff: str | None, patterns: tuple[str, ...]) -> GuardrailsReport:
+    touched: set[str] = set()
+    suppressions: list[JSONObject] = []
     omitted = 0
-    incomplete_files = set()
+    incomplete_files: set[str] = set()
     incomplete = diff is None
     if diff:
         if not diff.startswith(FILE_HEADER):
@@ -165,11 +177,12 @@ def guardrails_report(diff, patterns):
                 incomplete = True
                 if path := new or old:
                     incomplete_files.add(path)
-    report: dict[str, list | int | bool] = {'touched': sorted(touched)[:ENTRY_LIMIT], 'new_suppressions': suppressions}
+    report: GuardrailsReport = {'touched': sorted(touched)[:ENTRY_LIMIT], 'new_suppressions': suppressions}
     if len(touched) > ENTRY_LIMIT:
         report['omitted_touched'] = len(touched) - ENTRY_LIMIT
     if omitted:
         report['omitted_suppressions'] = omitted
     if incomplete:
-        report.update(incomplete=True, incomplete_files=sorted(incomplete_files)[:ENTRY_LIMIT])
+        report['incomplete'] = True
+        report['incomplete_files'] = sorted(incomplete_files)[:ENTRY_LIMIT]
     return report
