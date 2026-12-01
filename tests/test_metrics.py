@@ -14,7 +14,7 @@ from superagent.dispatch._cycle import dispatch
 DAY = '2026-11-18'
 
 
-def at(time):
+def moment(time):
     return f'{DAY}T{time}:00+00:00'
 
 
@@ -122,12 +122,21 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
             )
 
         for task, repository, number, pr, created, closed, reason, worker in (
-            ('a', 'Owner/Project', 1, 71, at('00:00'), at('06:00'), 'merged', worker_a),
-            ('b', 'owner/project', 2, None, '2026-11-17T23:00:00+00:00', at('03:00'), 'merged', worker_a),
-            ('legacy', 'owner/project', 3, None, '2026-11-17T23:59:59.999999Z', at('04:00'), 'issue_closed', no_worker),
-            ('c', 'owner/project', 4, 72, at('02:00'), at('05:00'), 'merged', worker_b),
-            ('outside', 'owner/project', 5, 73, at('04:00'), '2026-11-19T00:00:00+00:00', 'merged', worker_a),
-            ('other', 'owner/other', 6, 71, at('01:00'), at('02:00'), 'closed', worker_b),
+            ('a', 'Owner/Project', 1, 71, moment('00:00'), moment('06:00'), 'merged', worker_a),
+            ('b', 'owner/project', 2, None, '2026-11-17T23:00:00+00:00', moment('03:00'), 'merged', worker_a),
+            (
+                'legacy',
+                'owner/project',
+                3,
+                None,
+                '2026-11-17T23:59:59.999999Z',
+                moment('04:00'),
+                'issue_closed',
+                no_worker,
+            ),
+            ('c', 'owner/project', 4, 72, moment('02:00'), moment('05:00'), 'merged', worker_b),
+            ('outside', 'owner/project', 5, 73, moment('04:00'), '2026-11-19T00:00:00+00:00', 'merged', worker_a),
+            ('other', 'owner/other', 6, 71, moment('01:00'), moment('02:00'), 'closed', worker_b),
         ):
             db.execute(
                 'INSERT INTO conversations (url, repository, number) VALUES (?, ?, ?)', (task, repository, number)
@@ -150,59 +159,59 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
             db.execute(
                 """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, dedupe_key)
                    VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)""",
-                (effect_id, task, kind, state, at('00:00'), time, json.dumps(payload), key),
+                (effect_id, task, kind, state, moment('00:00'), time, json.dumps(payload), key),
             )
             return effect_id
 
         for task, revision, approval in (
-            ('a', 1, at('00:25')),
-            ('a', 2, at('01:00')),
+            ('a', 1, moment('00:25')),
+            ('a', 2, moment('01:00')),
             ('b', 1, '2026-11-17T23:20:00Z'),
-            ('c', 1, at('03:00')),
+            ('c', 1, moment('03:00')),
             ('legacy', 1, None),
-            ('outside', 1, at('04:30')),
+            ('outside', 1, moment('04:30')),
         ):
             db.execute(
                 """INSERT INTO plan_revisions (task_id, revision, interaction_id, plan, approval_state, approval_requested_at)
                    VALUES (?, ?, ?, 'Plano', ?, ?)""",
                 (task, revision, f'interaction:{task}:{revision}', 'accepted' if approval else None, approval),
             )
-        effect('a', 'plan:1', at('00:10'), state='pending')
-        effect('a', 'plan:1:destination:71', at('00:20'))
-        effect('a', 'plan:2', at('00:55'))
+        effect('a', 'plan:1', moment('00:10'), state='pending')
+        effect('a', 'plan:1:destination:71', moment('00:20'))
+        effect('a', 'plan:2', moment('00:55'))
         effect('b', 'plan:1', '2026-11-17T23:10:00Z')
-        effect('c', 'plan:1', at('02:40'))
-        effect('legacy', 'plan:1', at('00:10'), state='pending')
-        effect('outside', 'plan:1', at('04:20'))
+        effect('c', 'plan:1', moment('02:40'))
+        effect('legacy', 'plan:1', moment('00:10'), state='pending')
+        effect('outside', 'plan:1', moment('04:20'))
 
-        effect('a', 'pr:alpha', at('01:15'), kind='pr', payload={'commit': 'alpha', 'revision': 2})
-        effect('a', 'turn:9', at('01:31'), payload={'commit': 'alpha', 'revision': 2})
-        effect('a', 'turn:9:destination:71', at('01:30'), payload={'commit': 'alpha', 'revision': 2})
-        effect('a', 'turn:10', at('03:00'), payload={'commit': 'beta', 'revision': 2})
-        effect('a', 'turn:11', at('03:30'), payload={'body': 'Sem alteração'})
-        effect('a', 'turn:12', at('04:00'), state='uncertain', payload={'commit': 'gamma', 'revision': 2})
-        effect('b', 'delivery:1', at('01:00'), payload={'commit': 'epsilon', 'revision': 1})
-        effect('c', 'delivery:1', at('03:50'), payload={'commit': 'delta', 'revision': 1})
+        effect('a', 'pr:alpha', moment('01:15'), kind='pr', payload={'commit': 'alpha', 'revision': 2})
+        effect('a', 'turn:9', moment('01:31'), payload={'commit': 'alpha', 'revision': 2})
+        effect('a', 'turn:9:destination:71', moment('01:30'), payload={'commit': 'alpha', 'revision': 2})
+        effect('a', 'turn:10', moment('03:00'), payload={'commit': 'beta', 'revision': 2})
+        effect('a', 'turn:11', moment('03:30'), payload={'body': 'Sem alteração'})
+        effect('a', 'turn:12', moment('04:00'), state='uncertain', payload={'commit': 'gamma', 'revision': 2})
+        effect('b', 'delivery:1', moment('01:00'), payload={'commit': 'epsilon', 'revision': 1})
+        effect('c', 'delivery:1', moment('03:50'), payload={'commit': 'delta', 'revision': 1})
 
         for url, repository in (('pr-a', 'owner/project'), ('pr-other', 'owner/other')):
             db.execute(
                 'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 71, 1)',
                 (url, repository),
             )
-        trigger('before', 'comment', 'a', at('01:29'))
+        trigger('before', 'comment', 'a', moment('01:29'))
         for version in ('original', 'first-edit', 'second-edit'):
             trigger(f'between-destinations:{version}', 'comment', 'a', f'{DAY}T01:30:30+00:00', external_id=42)
-        trigger('review-on-pr', 'review', 'pr-a', at('02:00'), external_id=42)
-        trigger('page-message', 'page_message', 'a', at('03:00'), external_id=0)
-        trigger('second-page-message', 'page_message', 'a', at('03:05'), external_id=0)
-        trigger('agent', 'pr_comment', 'pr-a', at('02:10'), author='ROBOT')
-        trigger('ignored', 'review_comment', 'pr-a', at('03:15'), ignored='author')
-        trigger('after-close', 'comment', 'a', at('06:01'))
-        trigger('other-comment', 'comment', 'pr-other', at('02:00'))
-        trigger('ci-a', 'ci_failure', 'pr-a', at('02:30'), task='a')
-        trigger('ci-a-again', 'ci_failure', 'pr-a', at('03:30'), task='a')
-        trigger('conflict-a', 'pr_conflict', 'pr-a', at('02:30'), task='a')
-        trigger('ci-other', 'ci_failure', 'pr-other', at('01:30'), task='other')
+        trigger('review-on-pr', 'review', 'pr-a', moment('02:00'), external_id=42)
+        trigger('page-message', 'page_message', 'a', moment('03:00'), external_id=0)
+        trigger('second-page-message', 'page_message', 'a', moment('03:05'), external_id=0)
+        trigger('agent', 'pr_comment', 'pr-a', moment('02:10'), author='ROBOT')
+        trigger('ignored', 'review_comment', 'pr-a', moment('03:15'), ignored='author')
+        trigger('after-close', 'comment', 'a', moment('06:01'))
+        trigger('other-comment', 'comment', 'pr-other', moment('02:00'))
+        trigger('ci-a', 'ci_failure', 'pr-a', moment('02:30'), task='a')
+        trigger('ci-a-again', 'ci_failure', 'pr-a', moment('03:30'), task='a')
+        trigger('conflict-a', 'pr_conflict', 'pr-a', moment('02:30'), task='a')
+        trigger('ci-other', 'ci_failure', 'pr-other', moment('01:30'), task='other')
 
         for task, key, requester, state, verdict, findings in (
             ('a', 'manual', 'Alice', 'completed', 'approve', ()),
@@ -219,7 +228,7 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
             ('c', 'auto', None, 'completed', 'approve', ()),
             ('outside', 'auto', None, 'completed', 'approve', ()),
         ):
-            effect_id = effect(task, f'read:{key}:spawn', at('02:00'), kind='read_spawn')
+            effect_id = effect(task, f'read:{key}:spawn', moment('02:00'), kind='read_spawn')
             result = {'verdict': verdict, 'findings': [{'class': entry} for entry in findings], 'suggestions': []}
             db.execute(
                 """INSERT INTO read_threads (effect_id, type, task_id, commit_sha, pr_number, state, requester, result)
@@ -237,26 +246,26 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
             ),
         )
 
-        effect('a', 'push:rejected', at('05:00'), kind='push', state='rejected')
-        effect('outside', 'tell:inflight', at('04:20'), kind='tell', state='inflight')
+        effect('a', 'push:rejected', moment('05:00'), kind='push', state='rejected')
+        effect('outside', 'tell:inflight', moment('04:20'), kind='tell', state='inflight')
         effect('outside', 'tell:uncertain', '2026-11-19T00:00:00+00:00', kind='tell', state='uncertain')
         effect(
             None,
             '/issues/6/reactions',
-            at('01:10'),
+            moment('01:10'),
             kind='reaction',
             state='rejected',
             payload={'repository': 'owner/other'},
         )
-        warning = effect('a', 'watchdog:pending_plan', at('04:10'))
-        thread_warning = effect('b', 'watchdog:thread_error', at('02:50'))
+        warning = effect('a', 'watchdog:pending_plan', moment('04:10'))
+        thread_warning = effect('b', 'watchdog:thread_error', moment('02:50'))
         db.executemany(
             'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, effect_id) VALUES (?, ?, ?, ?, ?)',
             (
-                ('outside', 'thread_error', at('04:10'), '{}', None),
-                ('b', 'thread_error', at('02:30'), '{}', thread_warning),
+                ('outside', 'thread_error', moment('04:10'), '{}', None),
+                ('b', 'thread_error', moment('02:30'), '{}', thread_warning),
                 ('a', 'pending_plan', '2026-11-17T23:50:00+00:00', '{}', warning),
-                ('other', 'pending_plan', at('01:20'), '{}', None),
+                ('other', 'pending_plan', moment('01:20'), '{}', None),
             ),
         )
 
@@ -265,17 +274,17 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
                                              input_tokens, output_tokens)
                VALUES (?, ?, ?, 'model', ?, ?, ?, ?, ?, ?)""",
             (
-                ('start', 'a', 'start_task', at('00:20'), 'Pedido', None, None, 4004, 500),
-                ('invalid', 'b', 'invalid', at('01:00'), None, None, 'Saída inválida', None, 200),
-                ('ignore', 'a', 'ignore', at('01:00'), 'Duplicado', None, None, 2004, None),
-                ('ask', 'other', 'ask', at('01:00'), 'Ambíguo', 'Qual?', None, 100, 40),
+                ('start', 'a', 'start_task', moment('00:20'), 'Pedido', None, None, 4004, 500),
+                ('invalid', 'b', 'invalid', moment('01:00'), None, None, 'Saída inválida', None, 200),
+                ('ignore', 'a', 'ignore', moment('01:00'), 'Duplicado', None, None, 2004, None),
+                ('ask', 'other', 'ask', moment('01:00'), 'Ambíguo', 'Qual?', None, 100, 40),
                 ('end', 'a', 'ignore', '2026-11-19T00:00:00Z', 'Depois', None, None, 3000, 400),
             ),
         )
         db.execute(
             """INSERT INTO router_failures (id, conversation_url, model, created_at, error, input_tokens, output_tokens)
                VALUES ('fail', 'a', 'model', ?, 'Falha de execução', 1000, 20)""",
-            (at('01:00'),),
+            (moment('01:00'),),
         )
 
     args = [
@@ -333,11 +342,13 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
         (no_worker, expected_group(1, (1, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (0, None, 0, 0))),
     ):
         assert workers[worker] == dict(zip(('provider', 'model', 'reasoning_level'), worker, strict=True)) | expected
-    assert {k: v for k, v in main['health']['watchdog_by_reason'].items() if any(v.values())} == {
+    assert {
+        reason: counts for reason, counts in main['health']['watchdog_by_reason'].items() if any(counts.values())
+    } == {
         'thread_error': {'occurrences': 2, 'warnings': 1},
     }
     assert {
-        state: {k: v for k, v in kinds.items() if v}
+        state: {kind: count for kind, count in kinds.items() if count}
         for state, kinds in main['health']['effects_by_state_and_kind'].items()
     } == {'uncertain': {'comment': 1}, 'rejected': {'push': 1}}
     assert main['router'] == {
@@ -356,11 +367,13 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
         'portrait': expected_group(0, (None, 0), (None, None, None), (0, 0, 0, (0, 0, 0, 0)), (None, None, None, None)),
         'by_worker': [{'provider': 'claude-code', 'model': 'model-two', 'reasoning_level': None, **other_total}],
     }
-    assert {k: v for k, v in other['health']['watchdog_by_reason'].items() if any(v.values())} == {
+    assert {
+        reason: counts for reason, counts in other['health']['watchdog_by_reason'].items() if any(counts.values())
+    } == {
         'pending_plan': {'occurrences': 1, 'warnings': 0},
     }
     assert {
-        state: {k: v for k, v in kinds.items() if v}
+        state: {kind: count for kind, count in kinds.items() if count}
         for state, kinds in other['health']['effects_by_state_and_kind'].items()
     } == {'uncertain': {}, 'rejected': {'reaction': 1}}
     assert other['router'] == {
@@ -376,11 +389,11 @@ def test_metrics_counts_period_per_repository_and_worker(database, router_file, 
 
 def test_metrics_counts_weakened_guardrail(pending_task, config_file, capsys):
     with closing(connect(pending_task)) as db, db:
-        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged', pr_number = 71", (at('06:00'),))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged', pr_number = 71", (moment('06:00'),))
         db.execute(
             """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
                SELECT 'review', id, 'read_spawn', 'accepted', '', ?, ? FROM tasks""",
-            (at('01:00'), at('02:00')),
+            (moment('01:00'), moment('02:00')),
         )
         result = {'verdict': 'changes', 'findings': [{'class': 'weakened_guardrail'}], 'suggestions': []}
         db.execute(
@@ -491,15 +504,15 @@ def test_metrics_counts_merge_events_by_repository_and_state_timestamp(database,
             )
 
         comments = [
-            ('all', 'main', 'accepted', at('00:00'), []),
-            ('mixed', 'main', 'accepted', at('01:00'), ['review', 'base']),
-            ('failed', 'main', 'accepted', at('02:00'), 'not_evaluated'),
-            ('uncertain', 'main', 'uncertain', at('04:00'), ['ci']),
-            ('legacy', 'main', 'accepted', at('04:00'), None),
+            ('all', 'main', 'accepted', moment('00:00'), []),
+            ('mixed', 'main', 'accepted', moment('01:00'), ['review', 'base']),
+            ('failed', 'main', 'accepted', moment('02:00'), 'not_evaluated'),
+            ('uncertain', 'main', 'uncertain', moment('04:00'), ['ci']),
+            ('legacy', 'main', 'accepted', moment('04:00'), None),
             ('later-merge-review', 'main', 'accepted', created, []),
             ('later-refusal-review', 'main', 'accepted', created, []),
-            ('later-failure', 'main', 'accepted', at('07:00'), 'not_evaluated'),
-            ('other', 'other', 'accepted', at('02:00'), ['ci', 'guardrails', 'suppressions']),
+            ('later-failure', 'main', 'accepted', moment('07:00'), 'not_evaluated'),
+            ('other', 'other', 'accepted', moment('02:00'), ['ci', 'guardrails', 'suppressions']),
         ]
         db.executemany(
             """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, dedupe_key)
@@ -525,10 +538,10 @@ def test_metrics_counts_merge_events_by_repository_and_state_timestamp(database,
             """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, payload, depends_on)
                VALUES (?, 'main', 'merge', ?, '', ?, ?, '{}', ?)""",
             [
-                ('merge', 'accepted', at('00:00'), at('03:00'), 'all'),
-                ('later-merge', 'accepted', created, at('06:00'), 'later-merge-review'),
-                ('later-refusal', 'rejected', created, at('06:00'), 'later-refusal-review'),
-                ('uncertain-merge', 'uncertain', created, at('02:00'), 'later-merge-review'),
+                ('merge', 'accepted', moment('00:00'), moment('03:00'), 'all'),
+                ('later-merge', 'accepted', created, moment('06:00'), 'later-merge-review'),
+                ('later-refusal', 'rejected', created, moment('06:00'), 'later-refusal-review'),
+                ('uncertain-merge', 'uncertain', created, moment('02:00'), 'later-merge-review'),
             ],
         )
 
@@ -536,7 +549,7 @@ def test_metrics_counts_merge_events_by_repository_and_state_timestamp(database,
     args = ['metrics', '--config', str(config_file), '--database', str(database)]
 
     def measure(since, until, *extra):
-        assert cli.main([*args, '--since', at(since), '--until', at(until), *extra]) == 0
+        assert cli.main([*args, '--since', moment(since), '--until', moment(until), *extra]) == 0
         return {name: report['merge'] for name, report in json.loads(capsys.readouterr().out).items()}
 
     zero = {

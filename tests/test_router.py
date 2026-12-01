@@ -434,7 +434,7 @@ def test_ask_once_and_author_reply(pending, router_config, run_cycle, fake_githu
         ],
         selected_config=router_config,
     )
-    assert [(e['decision'], e['reason']) for e in rows(pending, 'triggers')[1:]] == [
+    assert [(trigger['decision'], trigger['reason']) for trigger in rows(pending, 'triggers')[1:]] == [
         ('ignored', 'self'),
         ('router_pending', None),
     ]

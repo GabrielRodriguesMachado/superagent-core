@@ -48,7 +48,7 @@ def test_two_model_messages_saved(pending, router_config, monkeypatch, first, se
             tokens(message, *counts) if counts else message for message, counts in zip(messages, (first, second))
         ]
     )
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_config, pending)
     (saved,) = rows(pending, 'router_decisions')
     assert (saved['input_tokens'], saved['output_tokens']) == expected
@@ -72,7 +72,7 @@ def test_two_model_messages_saved(pending, router_config, monkeypatch, first, se
 )
 def test_bad_metadata_does_not_fail_call(pending, router_config, monkeypatch, metadata):
     message = output().model_copy(update={'usage_metadata': metadata})
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: ScriptedModel(responses=[message]))
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: ScriptedModel(responses=[message]))
     result = route(router_config, pending)
     (saved,) = rows(pending, 'router_decisions')
     assert saved['input_tokens'] is saved['output_tokens'] is None
@@ -163,7 +163,7 @@ def test_agent_usage_on_success_and_failure(router_worker, database, fake_bb, ru
             raise TimeoutError('falha simulada')
 
     model = (TimeoutModel if outcome == 'execution' else ScriptedModel)(responses=[tokens(message, 321, 45)])
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_worker, database)
     table = {'triage': 'router_decisions', 'summary': 'worker_summaries', 'memory': 'memory_calls'}[kind]
     saved = rows(database, table)
@@ -342,7 +342,7 @@ def test_limits_count_calls_not_tokens(pending, router_config, run_cycle, limit,
 
     result = route(config, pending, decide=respond, clock=lambda: CYCLE)
     assert len(calls) == 2 and result['limit_reached'] == limit
-    assert [r['decision'] for r in rows(pending, 'triggers')] == ['ignored', 'ignored', 'router_pending']
+    assert [trigger['decision'] for trigger in rows(pending, 'triggers')] == ['ignored', 'ignored', 'router_pending']
     result = route(config, pending, decide=respond, clock=lambda: CYCLE)
     assert len(calls) == (2 if limit == 'daily' else 3)
 
@@ -355,13 +355,13 @@ def test_evaluation_records_usage_including_rejected_output(tmp_path):
         TimeoutError('falha'),
     ]
     results, summary, _ = execute(tmp_path, [case()], responses, repetitions=4)
-    assert [(r['input_tokens'], r['output_tokens']) for r in results] == [
+    assert [(result['input_tokens'], result['output_tokens']) for result in results] == [
         (4400, 380),
         (100, 10),
         (None, None),
         (None, None),
     ]
-    assert [r['result'] for r in results] == ['ask', 'invalid', 'ignore', 'failed']
+    assert [result['result'] for result in results] == ['ask', 'invalid', 'ignore', 'failed']
     assert (summary['input_tokens'], summary['output_tokens'], summary['calls_without_usage']) == (4500, 390, 2)
     assert 'estimated_cost_usd' not in summary
 
@@ -374,9 +374,10 @@ def test_v16_migration_preserves_populated_v15(usage_data, database):
             db.execute(f'ALTER TABLE {table} DROP COLUMN output_tokens')
         db.execute('DROP TABLE page_comments')
         db.execute('PRAGMA user_version = 15')
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
-            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+            table: ', '.join(['rowid', *(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
         }
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
         roots = db.execute("SELECT name, rootpage FROM sqlite_master WHERE type = 'table'").fetchall()
@@ -391,11 +392,15 @@ def test_v16_migration_preserves_populated_v15(usage_data, database):
     try:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 16
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-        assert [tuple(r) for r in db.execute("SELECT name, rootpage FROM sqlite_master WHERE type = 'table'")] == roots
+        assert [
+            tuple(row) for row in db.execute("SELECT name, rootpage FROM sqlite_master WHERE type = 'table'")
+        ] == roots
         for table in tables:
-            assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
+            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table}')] == before[table]
         for table in tables_with_usage:
-            assert all(tuple(r) == (None, None) for r in db.execute(f'SELECT input_tokens, output_tokens FROM {table}'))
+            assert all(
+                tuple(row) == (None, None) for row in db.execute(f'SELECT input_tokens, output_tokens FROM {table}')
+            )
     finally:
         db.close()
 

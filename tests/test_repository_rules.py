@@ -20,7 +20,7 @@ CODED_NOQA = re.compile(r'^# noqa:[ \t]*[A-Z]+[0-9]+(?:[ \t]*,[ \t]*[A-Z]+[0-9]+
 COMMENT_LIMITS_PATH = Path('tests/comment_limits.json')
 MAX_TOTAL_COMMENTS = 0
 SHORT_NAME_LIMITS_PATH = Path('tests/short_name_limits.json')
-MAX_TOTAL_SHORT_NAMES = 125
+MAX_TOTAL_SHORT_NAMES = 0
 ALLOWED_SHORT_NAMES = {'db', 'pr', 'id', 'bb', 'ci', 'i', 'st'}
 
 
@@ -492,10 +492,10 @@ def test_short_name_limit_detection():
     ]
 
 
-def test_total_short_name_limit_rejects_more_than_125():
-    _assert_total_short_name_limit({'tests/file.py': 124, 'evals/file.py': 1})
-    with pytest.raises(AssertionError, match='A soma dos tetos é 126'):
-        _assert_total_short_name_limit({'tests/file.py': 125, 'evals/file.py': 1})
+def test_total_short_name_limit_rejects_any_entry():
+    _assert_total_short_name_limit({})
+    with pytest.raises(AssertionError, match='A soma dos tetos é 1'):
+        _assert_total_short_name_limit({'tests/file.py': 1})
 
 
 CONTAINER_TESTS_PATH = Path('tests/container_tests.txt')

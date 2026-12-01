@@ -512,7 +512,8 @@ def test_v12_migration_preserves_records_from_core_paths(router_worker, database
         db.execute('PRAGMA user_version = 11')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         columns = {
-            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+            table: ', '.join(['rowid', *(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
         }
         before = {table: db.execute(f'SELECT {columns[table]} FROM {table}').fetchall() for table in tables}
     db = store.connect(database)

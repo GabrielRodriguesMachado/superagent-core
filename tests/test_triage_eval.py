@@ -553,9 +553,9 @@ def test_search_and_recall_through_evaluation(tmp_path, monkeypatch, with_object
     source = save_cases(tmp_path, [item])
     evaluation.run(source, MODEL, 1, tmp_path / 'output')
     replies = {
-        m.name: json.loads(m.content) if isinstance(m.content, str) else m.content
-        for m in model.received[-1]
-        if isinstance(m, ToolMessage)
+        message.name: json.loads(message.content) if isinstance(message.content, str) else message.content
+        for message in model.received[-1]
+        if isinstance(message, ToolMessage)
     }
     assert replies['memory_index'] == []
     assert replies['search_tasks'] == (

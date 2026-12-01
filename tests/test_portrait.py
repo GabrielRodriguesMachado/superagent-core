@@ -76,7 +76,7 @@ def closed_task(database):
     return add
 
 
-def finish_round(database, fake_bb, at, result=EMPTY_RESULT, *, extra=''):
+def finish_round(database, fake_bb, moment, result=EMPTY_RESULT, *, extra=''):
     reading = rows(database, 'read_threads')[-1]
     final = f'```json\n{json.dumps(result)}\n```{extra}'
     fake_bb.configure(
@@ -87,7 +87,7 @@ def finish_round(database, fake_bb, at, result=EMPTY_RESULT, *, extra=''):
                 {
                     'seq': 3,
                     'type': 'turn/completed',
-                    'createdAt': at.timestamp() * 1000,
+                    'createdAt': moment.timestamp() * 1000,
                     'data': {'status': 'completed'},
                 },
             ]
@@ -221,14 +221,14 @@ def test_trigger_after_failure_waits_for_new_closure_and_keeps_cases(
     assert [task['issue_number'] for task in retried['tasks']] == [3, 2, 1]
 
 
-def add_observations(database, task, *, at=CYCLE, comments=1):
-    before_delivery = at - 6 * MINUTE
-    delivered = at - 5 * MINUTE
-    after_delivery = at - 4 * MINUTE
+def add_observations(database, task, *, moment=CYCLE, comments=1):
+    before_delivery = moment - 6 * MINUTE
+    delivered = moment - 5 * MINUTE
+    after_delivery = moment - 4 * MINUTE
     evidence = 'Evidência ' + 'á' * 400
     body = 'Comentário ' + '"' * 400
     with connect(database) as db:
-        for key, at, kind, payload in (
+        for key, moment, kind, payload in (
             ('delivery', delivered, 'comment', {'commit': 'delivered'}),
             ('auto', delivered, 'read_spawn', {}),
             ('next-review', after_delivery, 'read_spawn', {}),
@@ -236,7 +236,7 @@ def add_observations(database, task, *, at=CYCLE, comments=1):
             db.execute(
                 """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at, dedupe_key, payload)
                    VALUES (?, ?, ?, 'accepted', 'machine', ?, ?, ?, ?)""",
-                (key, task, kind, at.isoformat(), at.isoformat(), key, json.dumps(payload)),
+                (key, task, kind, moment.isoformat(), moment.isoformat(), key, json.dumps(payload)),
             )
         for eid, verdict, findings in (
             ('auto', 'changes', [{'class': 'bug', 'title': 'Um erro', 'evidence': evidence}]),
@@ -264,8 +264,8 @@ def add_observations(database, task, *, at=CYCLE, comments=1):
                                      decision, task_id)
                VALUES (?, ?, ?, ?, ?, '', ?, ?, 'candidate', ?)""",
             (
-                (eid, kind, number, task, author, text, at.isoformat(), task)
-                for eid, kind, number, author, text, at in events
+                (eid, kind, number, task, author, text, moment.isoformat(), task)
+                for eid, kind, number, author, text, moment in events
             ),
         )
     return evidence[:300], body[:300]
@@ -286,7 +286,7 @@ def test_period_and_request_use_completed_snapshot(database, enabled, closed_tas
 
     finish_at = CYCLE + 10 * MINUTE
     task_id = closed_task(4, closed=CYCLE + 2 * MINUTE, body='P' * 1100, reason='closed')
-    evidence, _ = add_observations(database, task_id, at=CYCLE + 5 * MINUTE)
+    evidence, _ = add_observations(database, task_id, moment=CYCLE + 5 * MINUTE)
     with connect(database) as db:
         db.executemany(
             """INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body,
@@ -1022,7 +1022,9 @@ def test_only_candidate_merges_record_changes(database, enabled, closed_task, fa
     complete_portrait(database, enabled, closed_task, fake_bb, [proposal, candidate('rule')])
     dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
     dispatch(enabled, database, clock=lambda: CYCLE + 3 * MINUTE)
-    changed, refused = [row['task_id'] for row in sorted(rows(database, 'portrait_items'), key=lambda r: r['position'])]
+    changed, refused = [
+        row['task_id'] for row in sorted(rows(database, 'portrait_items'), key=lambda row: row['position'])
+    ]
     ordinary = closed_task(3)
     end = CYCLE + 4 * MINUTE
     with connect(database) as db:
@@ -1141,7 +1143,7 @@ def test_portrait_compares_only_ready_changes_once(database, enabled, closed_tas
     assert sent_data(fake_bb)['changes'] == []
 
 
-def reserve_portrait_changes(database, config, at, descriptions):
+def reserve_portrait_changes(database, config, moment, descriptions):
     with closing(connect(database)) as db:
         with db:
             for index, description in enumerate(descriptions):
@@ -1153,7 +1155,7 @@ def reserve_portrait_changes(database, config, at, descriptions):
                     (CYCLE - index * MINUTE).isoformat(),
                     description,
                 )
-        portrait.reserve(db, config, at)
+        portrait.reserve(db, config, moment)
     return rows(database, 'read_threads')[-1]
 
 
@@ -1167,7 +1169,7 @@ def test_portrait_sends_oldest_fitting_changes_and_checks_each_once(
     config = replace(enabled, portrait=replace(enabled.portrait, every_closed_tasks=21))
     for number in range(1, 22):
         closed_task(number, closed=CYCLE + number * MINUTE, body='Pedido ' * 143)
-    add_observations(database, 'owner/project#21', at=CYCLE + 22 * MINUTE, comments=40)
+    add_observations(database, 'owner/project#21', moment=CYCLE + 22 * MINUTE, comments=40)
     first = CYCLE + 22 * MINUTE
     reading = reserve_portrait_changes(database, config, first, ['Medição "antes"\n' * 200] * 5)
     data = json.loads(reading['request_data'])
@@ -1230,9 +1232,9 @@ def test_portrait_sends_oldest_fitting_changes_and_checks_each_once(
 def test_portrait_change_budget_boundaries(database, enabled, closed_task, fake_bb, monkeypatch, case):
     closed_task(1, closed=CYCLE + MINUTE, body='Medição "depois"\n' * 55)
     closed_task(2, closed=CYCLE + 2 * MINUTE, body='Medição "antes"\n' * 60)
-    at = CYCLE + 3 * MINUTE
+    moment = CYCLE + 3 * MINUTE
     descriptions = ['Medição "antes"\n' * 500, 'Medição "depois"\n' * (10 if case == 'skip-oversized' else 470)]
-    reading = reserve_portrait_changes(database, enabled, at, descriptions)
+    reading = reserve_portrait_changes(database, enabled, moment, descriptions)
     data = json.loads(reading['request_data'])
     ready = data['changes']
     if case == 'all-fit':
@@ -1247,7 +1249,7 @@ def test_portrait_change_budget_boundaries(database, enabled, closed_task, fake_
         expected = data | {'changes': [], 'tasks': []}
     limit = len(portrait_text(expected)) - (case == 'base-too-large')
     monkeypatch.setattr(portrait, 'WORKER_REQUEST_LIMIT', limit)
-    result = dispatch(enabled, database, clock=lambda: at)
+    result = dispatch(enabled, database, clock=lambda: moment)
     stored = rows(database, 'read_threads')[-1]
     if case == 'base-too-large':
         assert result['portraits_failed'] == 1
@@ -1255,7 +1257,7 @@ def test_portrait_change_budget_boundaries(database, enabled, closed_task, fake_
         assert fake_bb.calls(['thread', 'spawn']) == []
         assert stored['state'] == 'failed'
 
-        next_cycle = at + (enabled.portrait.pending_minutes + 1) * MINUTE
+        next_cycle = moment + (enabled.portrait.pending_minutes + 1) * MINUTE
         dispatch(enabled, database, clock=lambda: next_cycle)
         effect = next(row for row in rows(database, 'effects') if row['id'] == stored['effect_id'])
         assert (effect['state'], effect['error']) == ('rejected', stored['error'])
@@ -1585,8 +1587,8 @@ def queue_comment(database, opened, item, delivery_id=None):
     )
 
 
-def poll_proposals(config, database, fake_github, at):
-    result = ingest(config, database, transport=fake_github.transport, clock=lambda: at)
+def poll_proposals(config, database, fake_github, moment):
+    result = ingest(config, database, transport=fake_github.transport, clock=lambda: moment)
     assert not result.get('deliveries_failed')
     assert not result.get('tasks_failed')
 
@@ -1661,16 +1663,16 @@ def test_approval_appends_lesson_and_notes_and_cli_preserve_it(
     portrait_id = complete_portrait(database, enabled, closed_task, fake_bb, [result])
     dispatch(enabled, database, clock=lambda: CYCLE + 2 * MINUTE)
     (opened,) = fake_github.issues['owner/project']
-    at = CYCLE + 4 * MINUTE
+    moment = CYCLE + 4 * MINUTE
     poll_proposals(enabled, database, fake_github, CYCLE + 2 * MINUTE)
     approval = proposal_comment(opened, 801, body='/Aprovar\n<!-- texto oculto -->')
     queue_comment(database, opened, approval)
     queue_comment(database, opened, approval, delivery_id='duplicate')
-    poll_proposals(enabled, database, fake_github, at)
+    poll_proposals(enabled, database, fake_github, moment)
     for _ in range(2):
-        dispatch(enabled, database, clock=lambda: at)
+        dispatch(enabled, database, clock=lambda: moment)
     versions = rows(database, 'subject_versions')
-    lessons = [prior, {'text': result['proposal'], 'date': at.isoformat(), 'issue_url': opened['html_url']}]
+    lessons = [prior, {'text': result['proposal'], 'date': moment.isoformat(), 'issue_url': opened['html_url']}]
     assert len(versions) == 2
     assert versions[-1]['author'] == 'Alice'
     assert json.loads(versions[-1]['data'])['lessons'] == lessons
@@ -1695,7 +1697,7 @@ def test_approval_appends_lesson_and_notes_and_cli_preserve_it(
         db.execute(
             '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
                VALUES ('notes-later', 'read_spawn', 'accepted', 'dev-mac', ?, ?)''',
-            (at.isoformat(), at.isoformat()),
+            (moment.isoformat(), moment.isoformat()),
         )
         db.execute(
             '''INSERT INTO read_threads (effect_id, type, state, repository, request_data)
@@ -1913,8 +1915,8 @@ def test_proposal_migration_preserves_v52_rows(tmp_path):
 
 def test_investigation_sends_check_instructions(database, enabled, fake_bb):
     for offset in range(3, 0, -1):
-        at = CYCLE - offset * MINUTE
-        record_heartbeat(database, ('owner/project',), 'ingest', at.isoformat(), {'error': 'Falha na leitura'})
+        moment = CYCLE - offset * MINUTE
+        record_heartbeat(database, ('owner/project',), 'ingest', moment.isoformat(), {'error': 'Falha na leitura'})
 
     dispatch(enabled, database, clock=lambda: CYCLE)
     (spawn,) = fake_bb.calls(['thread', 'spawn'])
@@ -1986,12 +1988,12 @@ def test_investigation_uncertain_signal_uses_time_in_state(database, enabled, cl
 
 def test_investigation_read_signal_checks_latest_readings(database, enabled, fake_bb):
     def reading(number, state, repository='owner/project'):
-        at = (CYCLE + (number - 5) * MINUTE).isoformat()
+        moment = (CYCLE + (number - 5) * MINUTE).isoformat()
         with connect(database) as db:
             db.execute(
                 """INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
                    VALUES (?, 'read_spawn', 'accepted', 'dev-mac', ?, ?)""",
-                (str(number), at, at),
+                (str(number), moment, moment),
             )
             db.execute(
                 """INSERT INTO read_threads (effect_id, type, state, repository, requester, pr_number, error)
@@ -2020,7 +2022,7 @@ def test_investigation_watchdog_signal_counts_published_warnings_in_24h(
     now = datetime.now(UTC) + MINUTE
     tasks = [closed_task(number, closed=now - MINUTE) for number in range(1, 5)]
     for index, task in enumerate(tasks):
-        at = (now - MINUTE).isoformat()
+        moment = (now - MINUTE).isoformat()
         state = {0: 'inflight', 3: 'pending'}.get(index, 'accepted')
         with connect(database) as db:
             db.execute(
@@ -2031,8 +2033,8 @@ def test_investigation_watchdog_signal_counts_published_warnings_in_24h(
                     f'warning-{index}',
                     task,
                     state,
-                    at,
-                    at,
+                    moment,
+                    moment,
                     json.dumps({'id': 100 + index}) if state == 'accepted' else None,
                     '{"number":7,"body":"Thread em erro"}',
                     f'watchdog:{index}',
@@ -2041,7 +2043,7 @@ def test_investigation_watchdog_signal_counts_published_warnings_in_24h(
             db.execute(
                 """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, effect_id)
                    VALUES (?, 'thread_error', ?, '{}', ?)""",
-                (task, at, f'warning-{index}'),
+                (task, moment, f'warning-{index}'),
             )
     old_publication = (now - DAY - MINUTE).isoformat()
     fake_github.comments.append(
@@ -2072,7 +2074,7 @@ def test_investigation_ci_signal_counts_distinct_tasks_in_seven_days(database, e
     tasks = {number: closed_task(number) for number in range(1, 4)}
     check_url = 'https://github.com/owner/project/actions/runs/123'
 
-    def failure(number, version, at):
+    def failure(number, version, moment):
         task = tasks[number]
         body = json.dumps(
             [
@@ -2081,7 +2083,7 @@ def test_investigation_ci_signal_counts_distinct_tasks_in_seven_days(database, e
                 {'omitted_checks': 1},
             ]
         )
-        event = pr_event('ci_failure', 'owner/project', 100 + number, task, [version], body, at.isoformat())
+        event = pr_event('ci_failure', 'owner/project', 100 + number, task, [version], body, moment.isoformat())
         with connect(database) as db:
             save_event(db, event, 'ignored', 'closed', task)
 
@@ -2107,12 +2109,12 @@ def test_investigation_summary_signal_counts_attempts_across_clean_cycles(databa
     task = closed_task(1)
 
     def summary(turn, *, attempted=True, error='Falha no resumo', text=None):
-        at = (CYCLE + (turn - 5) * MINUTE).isoformat()
+        moment = (CYCLE + (turn - 5) * MINUTE).isoformat()
         with connect(database) as db:
             db.execute(
                 """INSERT INTO effects (id, task_id, kind, state, machine, created_at, updated_at)
                    VALUES (?, ?, 'comment', 'accepted', '', ?, ?)""",
-                (f'summary-{turn}', task, at, at),
+                (f'summary-{turn}', task, moment, moment),
             )
             db.execute(
                 """INSERT INTO worker_summaries (task_id, turn_seq, effect_id, state, model, attempted_at, summary, error)
@@ -2122,20 +2124,20 @@ def test_investigation_summary_signal_counts_attempts_across_clean_cycles(databa
                     turn,
                     f'summary-{turn}',
                     'router-model' if attempted else None,
-                    at if attempted else None,
+                    moment if attempted else None,
                     text,
                     error,
                 ),
             )
-        return at
+        return moment
 
     first = summary(1)
     second = summary(2)
-    for at in (first, second):
+    for moment in (first, second):
         record_heartbeat(
-            database, ('owner/project',), 'route', at, {'result': {'summaries_failed': ['Falha no resumo']}}
+            database, ('owner/project',), 'route', moment, {'result': {'summaries_failed': ['Falha no resumo']}}
         )
-        clean = datetime.fromisoformat(at) + MINUTE / 2
+        clean = datetime.fromisoformat(moment) + MINUTE / 2
         record_heartbeat(database, ('owner/project',), 'route', clean.isoformat(), {'result': {}})
     summary(3, attempted=False, error='Tarefa encerrada antes do resumo.')
     with connect(database) as db:
@@ -2215,10 +2217,10 @@ def test_investigation_pending_signal_uses_creation_or_retry(database, enabled, 
         later = CYCLE + 26 * MINUTE
         effects.set_pending_error_with_timestamp(db, 'retried-tell', 'Máquina ausente', later.isoformat())
         tells = [
-            (row['id'], at)
+            (row['id'], moment)
             for signal, evidence, times in investigation.signals(db, 'owner/project', enabled.portrait, later)
             if signal == 'pending:tell'
-            for row, at in zip(evidence, times, strict=True)
+            for row, moment in zip(evidence, times, strict=True)
         ]
         assert tells == [('recent-tell', recent), ('retried-tell', retried)]
 
@@ -2311,11 +2313,11 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
         if new_evidence:
             opened.update(state='open', closed_at=None)
 
-    def close_task(at):
+    def close_task(moment):
         with connect(database) as db:
             db.execute(
                 'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = ?',
-                (at.isoformat(), outcome, task['id']),
+                (moment.isoformat(), outcome, task['id']),
             )
 
     if outcome == 'merged':
@@ -2440,17 +2442,17 @@ def test_removed_repository_releases_investigation_slot(database, enabled, fake_
 
 def test_investigation_migration_preserves_v53_data(tmp_path):
     database = tmp_path / 'before-investigations.sqlite3'
-    at = CYCLE.isoformat()
+    moment = CYCLE.isoformat()
     with sqlite3.connect(database) as db:
         db.executescript(schema.SCHEMA_V1)
         for version in range(2, 54):
             db.executescript(getattr(schema, f'MIGRATION_V{version}'))
-        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'ingest', ?, 4)", (at,))
-        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'dispatch', ?, 0)", (at,))
+        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'ingest', ?, 4)", (moment,))
+        db.execute("INSERT INTO loop_heartbeats VALUES ('owner/project', 'dispatch', ?, 0)", (moment,))
         db.execute(
             """INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
                VALUES ('legacy', 'read_spawn', 'uncertain', 'dev-mac', ?, ?)""",
-            (at, at),
+            (moment, moment),
         )
         db.execute(
             """INSERT INTO read_threads (rowid, effect_id, type, state, repository, request_data)
@@ -2465,12 +2467,12 @@ def test_investigation_migration_preserves_v53_data(tmp_path):
         assert db.execute('SELECT rowid FROM read_threads').fetchone()[0] == 8
     before['read_threads'][0].update(UNRECORDED_TOKENS)
     assert {table: rows(database, table) for table in tables} == before
-    assert rows(database, 'uncertain_effects') == [{'effect_id': 'legacy', 'since': at}]
+    assert rows(database, 'uncertain_effects') == [{'effect_id': 'legacy', 'since': moment}]
     assert rows(database, 'loop_heartbeats') == [
         {
             'repository': 'owner/project',
             'step': 'ingest',
-            'finished_at': at,
+            'finished_at': moment,
             'failures': 4,
             'consecutive_failures': 1,
             'error': None,
@@ -2478,7 +2480,7 @@ def test_investigation_migration_preserves_v53_data(tmp_path):
         {
             'repository': 'owner/project',
             'step': 'dispatch',
-            'finished_at': at,
+            'finished_at': moment,
             'failures': 0,
             'consecutive_failures': 0,
             'error': None,

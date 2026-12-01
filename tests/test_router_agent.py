@@ -402,7 +402,7 @@ def test_native_strategy_for_triage_summary_and_memory(monkeypatch):
         ]
     )
     monkeypatch.setattr(router_agent, 'create_deep_agent', capture)
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     assert router_agent.decide(MODEL, {'conversation': {'number': 7}, 'pending_event_ids': []}).value == decision()
     assert router_agent.summarize(MODEL, {}).value == {'summary': 'Resumo'}
     assert router_agent.remember(MODEL, {}).value == []
@@ -439,7 +439,7 @@ def test_native_response_keeps_core_validation_and_usage(pending, router_config,
         }
     )
     model = ScriptedModel(responses=[message])
-    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     result = route(router_config, pending)
     (saved,) = rows(pending, 'router_decisions')
     assert saved['error'] == error

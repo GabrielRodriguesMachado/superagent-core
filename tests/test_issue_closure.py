@@ -162,8 +162,8 @@ def test_same_calls_without_tasks_and_with_two_tasks(config, database, run_cycle
     result, after = run_cycle([closure(first), data[1]], now=cycle_at(second))
     assert len(before) == len(after) == 3
     assert (
-        [r.url.path for r in before]
-        == [r.url.path for r in after]
+        [request.url.path for request in before]
+        == [request.url.path for request in after]
         == [
             '/repos/owner/project/issues',
             '/repos/owner/project/issues/comments',
@@ -242,7 +242,7 @@ def test_closed_task_suppresses_work_and_closes_watchdog(
         assert len(fake_bb.calls(['thread', 'tell'])) == 1
         assert any(effect['kind'] == 'push' for effect in rows(database, 'effects'))
         assert len(rows(database, 'worker_summaries')) == len(summaries) == 1
-        assert any((e['dedupe_key'] or '').startswith('watchdog:') for e in rows(database, 'effects'))
+        assert any((effect['dedupe_key'] or '').startswith('watchdog:') for effect in rows(database, 'effects'))
     assert rows(database, 'watchdog_occurrences')[0]['closed_at'] is not None
 
 
@@ -411,7 +411,9 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
             db.execute("UPDATE tasks SET closed_reason = 'issue_closed' WHERE id = 'task-2'")
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         referencing = {
-            table for table in tables if any(fk[2] == 'tasks' for fk in db.execute(f'PRAGMA foreign_key_list({table})'))
+            table
+            for table in tables
+            if any(foreign_key[2] == 'tasks' for foreign_key in db.execute(f'PRAGMA foreign_key_list({table})'))
         }
         assert referencing == {
             'triggers',
@@ -426,7 +428,8 @@ def test_v14_migration_preserves_all_task_references(tmp_path):
         }
         assert all(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] > 0 for table in referencing)
         columns = {
-            table: ', '.join(['rowid', *(r[1] for r in db.execute(f'PRAGMA table_info({table})'))]) for table in tables
+            table: ', '.join(['rowid', *(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table})'))])
+            for table in tables
         }
         before = {
             table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables

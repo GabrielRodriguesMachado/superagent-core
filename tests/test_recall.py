@@ -353,7 +353,7 @@ def test_search_live_repository_and_recall_without_writes(
     model = ScriptedModel(responses=[search_calls('percentil'), recall_calls('task:percentil'), output()])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     assert router_agent.decide(MODEL, context).value == decision()
-    replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
+    replies = [json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)]
     assert sorted(replies[0], key=lambda task: task['number']) == [
         {
             'id': 'task:percentil',
@@ -399,9 +399,9 @@ def test_search_five_results_and_title_limit(objects, database, monkeypatch, len
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     router_agent.decide(MODEL, context)
     replies = [
-        json.loads(m.content) if isinstance(m.content, str) else m.content
-        for m in model.received[-1]
-        if isinstance(m, ToolMessage)
+        json.loads(message.content) if isinstance(message.content, str) else message.content
+        for message in model.received[-1]
+        if isinstance(message, ToolMessage)
     ]
     assert {task['id'] for task in replies[0]} == {f'task:{number}' for number in range(100, 105)}
     title = 't' * 8000 if length == 8000 else 't' * (8000 - len(MARKER)) + MARKER
@@ -454,9 +454,9 @@ def test_seven_recalls_and_three_searches_in_same_decision(objects, monkeypatch)
         monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
         assert router_agent.decide(MODEL, context).value == decision()
         replies = [
-            json.loads(m.content) if isinstance(m.content, str) else m.content
-            for m in model.received[-1]
-            if isinstance(m, ToolMessage)
+            json.loads(message.content) if isinstance(message.content, str) else message.content
+            for message in model.received[-1]
+            if isinstance(message, ToolMessage)
         ]
         assert replies[0] == replies[1] and replies[1][0]['id'] == 'task:percentil'
         assert replies[2] == replies[0]
@@ -474,9 +474,9 @@ def test_search_parallel_empty_calls_all_reach_database(objects, monkeypatch):
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     router_agent.decide(MODEL, context)
     replies = [
-        json.loads(m.content) if isinstance(m.content, str) else m.content
-        for m in model.received[-1]
-        if isinstance(m, ToolMessage)
+        json.loads(message.content) if isinstance(message.content, str) else message.content
+        for message in model.received[-1]
+        if isinstance(message, ToolMessage)
     ]
     assert replies == [[]] * 10
     assert query.search_tasks.call_count == 10
@@ -536,7 +536,7 @@ def test_recall_seventh_and_later_calls_read_objects(monkeypatch):
         )
         monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
         assert router_agent.decide(MODEL, context).value == decision()
-        replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
+        replies = [json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)]
         assert query.calls[:6] == ['conversation:47'] * 5 + ['conversation:6']
         assert set(query.calls[6:]) == {'conversation:7', 'conversation:8'}
         assert replies[:5] == [{'id': 'conversation:47', 'type': 'conversation'}] * 5
@@ -553,7 +553,7 @@ def test_recall_parallel_missing_objects_all_reach_database(monkeypatch):
     model = ScriptedModel(responses=[recall_calls(*['conversation:99'] * 10), output()])
     monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
     router_agent.decide(MODEL, context)
-    replies = [json.loads(m.content) for m in model.received[-1] if isinstance(m, ToolMessage)]
+    replies = [json.loads(message.content) for message in model.received[-1] if isinstance(message, ToolMessage)]
     assert query.get.call_count == 10
     assert replies == [{'id': 'conversation:99', 'error': 'not_found'}] * 10
 

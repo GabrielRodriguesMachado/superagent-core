@@ -157,7 +157,7 @@ elif args[:2] in (["thread", "show"], ["terminal", "run"]):
         else:
             response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
     else:
-        assert args[3] in {"env_test"} | {e["id"] for e in state.get("environments", {}).values()}
+        assert args[3] in {"env_test"} | {environment["id"] for environment in state.get("environments", {}).values()}
         command = args[args.index("--") + 1 :]
         assert args[:8] == ["terminal", "run", "--environment", args[3], "--timeout", "120s", "--json", "--"]
         if command == ["git", "rev-parse", "HEAD"]:

@@ -12,7 +12,7 @@ from fake_github import Crash
 from helpers import UNRECORDED_TOKENS, completed, drop_worker_columns, interaction, issue
 from test_message_plans import finish
 from test_page_channel import page_event
-from test_watchdog import at, failed, warnings
+from test_watchdog import failed, moment, warnings
 
 import superagent.common._schema as schema
 import superagent.common._store as store
@@ -30,11 +30,11 @@ from superagent.triage._route import route
 @pytest.fixture(autouse=True)
 def advance(monkeypatch):
     class Clock(datetime):
-        instant = at()
+        instant = moment()
 
         @classmethod
-        def now(cls, tz=None):
-            return cls.instant.astimezone(tz)
+        def now(cls, tzinfo=None):
+            return cls.instant.astimezone(tzinfo)
 
     for name in (
         'delivery._effects',
@@ -47,7 +47,7 @@ def advance(monkeypatch):
         monkeypatch.setattr(importlib.import_module(f'superagent.{name}'), 'datetime', Clock)
 
     def move(minutes):
-        Clock.instant = at(minutes)
+        Clock.instant = moment(minutes)
 
     return move
 
@@ -116,7 +116,7 @@ def test_new_revision_restarts_plan_deadline(
         finish(fake_bb, request_effect=effect_id)
     assert sync(database)['revisions_created'] == 1
     dispatch(config, database)
-    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(revision_at).isoformat()
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == moment(revision_at).isoformat()
     advance(revision_at + 29.999)
     dispatch(config, database)
     assert len(warnings(database)) == notice_count
@@ -125,7 +125,7 @@ def test_new_revision_restarts_plan_deadline(
     assert len(warnings(database)) == notice_count + 1
     assert 'revisão 2' in fake_github.comments[-1]['body']
     second = rows(database, 'watchdog_occurrences')[-1]
-    assert second['id'] != first['id'] and second['first_seen_at'] == at(revision_at).isoformat()
+    assert second['id'] != first['id'] and second['first_seen_at'] == moment(revision_at).isoformat()
 
 
 def test_requested_approval_stops_plan_reminder(published_plan, config, database, fake_bb, advance):
@@ -133,25 +133,25 @@ def test_requested_approval_stops_plan_reminder(published_plan, config, database
     if published_plan['interaction_id']:
         fake_bb.configure(approve={'raw': 'resposta perdida'})
     approve(config, database, published_plan['task_id'], 1, 'alice')
-    assert rows(database, 'plan_revisions')[0]['approval_requested_at'] == at(10).isoformat()
+    assert rows(database, 'plan_revisions')[0]['approval_requested_at'] == moment(10).isoformat()
     advance(60)
     dispatch(config, database)
     assert warnings(database) == []
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['closed_at'] == at(60).isoformat()
+    assert occurrence['closed_at'] == moment(60).isoformat()
 
 
 def test_plan_deadline_starts_when_publication_is_confirmed(worker, config, database, fake_bb, advance):
     fake_bb.configure(interactions=[interaction()])
     sync(database)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(60).isoformat(),))
     advance(40)
     dispatch(config, database)
     assert not rows(database, 'watchdog_occurrences')
     advance(60)
     dispatch(config, database)
-    assert rows(database, 'watchdog_occurrences')[0]['first_seen_at'] == at(60).isoformat()
+    assert rows(database, 'watchdog_occurrences')[0]['first_seen_at'] == moment(60).isoformat()
     advance(89.999)
     dispatch(config, database)
     assert not warnings(database)
@@ -162,18 +162,18 @@ def test_plan_deadline_starts_when_publication_is_confirmed(worker, config, data
 
 def test_queued_plan_notice_is_not_sent_after_task_closes(published_plan, config, database, advance):
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(60).isoformat(),))
     advance(30)
     dispatch(config, database)
     (notice,) = warnings(database)
     assert notice['state'] == 'pending'
     advance(40)
     with sqlite3.connect(database) as db:
-        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(40).isoformat(),))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(40).isoformat(),))
     advance(61)
     dispatch(config, database)
     assert warnings(database)[0]['state'] == 'rejected'
-    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(61).isoformat()
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == moment(61).isoformat()
 
 
 @pytest.mark.parametrize('value', ['0', '-1', 'true', '1.5', '"texto"'])
@@ -214,8 +214,8 @@ def test_pr_deadline_and_notice_do_not_restart_inactivity(pr_task, database, fak
     assert fake_github.comments[-1]['issue_url'].endswith('/7')
     assert json.loads(notice['receipt'])['id'] == fake_github.comments[-1]['id']
     run_cycle(
-        comments=[comment(**fake_github.comments[-1], created_at=at(20).isoformat())],
-        now=at(21),
+        comments=[comment(**fake_github.comments[-1], created_at=moment(20).isoformat())],
+        now=moment(21),
         selected_config=pr_task,
     )
     for minute in (21, 40, 100):
@@ -223,7 +223,7 @@ def test_pr_deadline_and_notice_do_not_restart_inactivity(pr_task, database, fak
         dispatch(pr_task, database)
     assert len(warnings(database)) == 1
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['closed_at'] is None and occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['closed_at'] is None and occurrence['first_seen_at'] == moment().isoformat()
 
 
 @pytest.mark.parametrize('activity', ['issue_event', 'pr_event', 'effect', 'edited_event'])
@@ -239,16 +239,16 @@ def test_activity_closes_occurrence_and_next_idle_period_warns(
             enqueue(db, rows(database, 'tasks')[0]['id'], 'comment', 'activity', {'number': 7, 'body': 'Atualização'})
         db.close()
     else:
-        event = comment(id=999, user={'login': 'observer'}, body='Atividade nova', created_at=at(25).isoformat())
+        event = comment(id=999, user={'login': 'observer'}, body='Atividade nova', created_at=moment(25).isoformat())
         if activity == 'pr_event':
             event['issue_url'] = 'https://api.github.com/repos/owner/project/issues/12'
         if activity == 'edited_event':
-            event['created_at'] = at(-60).isoformat()
-        run_cycle(comments=[event], now=at(25), selected_config=pr_task)
+            event['created_at'] = moment(-60).isoformat()
+        run_cycle(comments=[event], now=moment(25), selected_config=pr_task)
     dispatch(pr_task, database)
     first, second = rows(database, 'watchdog_occurrences')
-    assert first['closed_at'] == at(25).isoformat()
-    assert second['first_seen_at'] == at(25).isoformat() and second['effect_id'] is None
+    assert first['closed_at'] == moment(25).isoformat()
+    assert second['first_seen_at'] == moment(25).isoformat() and second['effect_id'] is None
     advance(44.999)
     dispatch(pr_task, database)
     assert len(warnings(database)) == 1
@@ -263,12 +263,12 @@ def test_activity_closes_occurrence_and_next_idle_period_warns(
 @pytest.mark.parametrize('merged', [False, True])
 def test_closed_pr_never_warns(pr_task, database, fake_github, run_cycle, advance, merged):
     fake_github.failures[('GET', '/pulls/12')] = httpx.Response(200, json={'state': 'closed', 'merged': merged})
-    run_cycle(now=at(10), selected_config=pr_task)
+    run_cycle(now=moment(10), selected_config=pr_task)
     assert rows(database, 'tasks')[0]['closed_reason'] == ('merged' if merged else 'closed')
     advance(30)
     dispatch(pr_task, database)
     assert not warnings(database)
-    assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
+    assert all(occurrence['closed_at'] is not None for occurrence in rows(database, 'watchdog_occurrences'))
 
 
 @pytest.mark.parametrize(
@@ -296,7 +296,7 @@ def test_awaiting_reply_deadline_and_single_notice(
             author='alice',
             title='Pedido da página',
             body='Confira o resultado.',
-            created_at=at().isoformat(),
+            created_at=moment().isoformat(),
             channel='page',
         )
         with closing(store.connect(database)) as db, db:
@@ -313,14 +313,14 @@ def test_awaiting_reply_deadline_and_single_notice(
     fake_bb.configure(commit_count=0)
     completed(fake_bb)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(10).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(10).isoformat(),))
     advance(2)
     dispatch(config, database)
     assert all(row['closed_at'] is not None for row in rows(database, 'watchdog_occurrences'))
     advance(10)
     dispatch(config, database)
     (occurrence,) = [row for row in rows(database, 'watchdog_occurrences') if row['closed_at'] is None]
-    assert occurrence['reason'] == 'awaiting_reply' and occurrence['first_seen_at'] == at(10).isoformat()
+    assert occurrence['reason'] == 'awaiting_reply' and occurrence['first_seen_at'] == moment(10).isoformat()
     (delivery,) = [row for row in rows(database, 'effects') if (row['dedupe_key'] or '').startswith('delivery:')]
     assert json.loads(occurrence['details']) == {'effect_id': delivery['id']}
 
@@ -328,7 +328,7 @@ def test_awaiting_reply_deadline_and_single_notice(
     dispatch(config, database)
     assert warnings(database) == []
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(42).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(42).isoformat(),))
     advance(40)
     dispatch(config, database)
     (notice,) = warnings(database)
@@ -365,16 +365,16 @@ def test_awaiting_reply_worker_message_and_next_turn(router_worker, database, ru
     (first,) = rows(database, 'watchdog_occurrences')
 
     advance(10)
-    run_cycle(comments=[comment(user={'login': 'bob'})], now=at(10), selected_config=router_worker)
+    run_cycle(comments=[comment(user={'login': 'bob'})], now=moment(10), selected_config=router_worker)
     dispatch(router_worker, database)
     assert rows(database, 'watchdog_occurrences') == [first]
     assert not any(row['kind'] == 'tell' for row in rows(database, 'effects'))
 
     advance(30)
-    run_cycle(comments=[comment(id=457)], now=at(30), selected_config=router_worker)
+    run_cycle(comments=[comment(id=457)], now=moment(30), selected_config=router_worker)
     dispatch(router_worker, database)
     (closed,) = rows(database, 'watchdog_occurrences')
-    assert closed == {**first, 'closed_at': at(30).isoformat()}
+    assert closed == {**first, 'closed_at': moment(30).isoformat()}
     assert warnings(database) == []
 
     (tell,) = [row for row in rows(database, 'effects') if row['kind'] == 'tell']
@@ -386,13 +386,13 @@ def test_awaiting_reply_worker_message_and_next_turn(router_worker, database, ru
     dispatch(router_worker, database)
     _, second = rows(database, 'watchdog_occurrences')
     assert second['reason'] == 'awaiting_reply' and second['closed_at'] is None
-    assert second['first_seen_at'] == at(31).isoformat() and second['details'] != first['details']
+    assert second['first_seen_at'] == moment(31).isoformat() and second['details'] != first['details']
     assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == completed_seq
 
 
 def test_awaiting_reply_uses_receipt_time_when_first_observed_later(router_worker, database):
     (task,) = rows(database, 'tasks')
-    receipt_at = at(10).isoformat()
+    receipt_at = moment(10).isoformat()
     payload = {'number': 7, 'body': 'A execução terminou sem alteração.'}
     with closing(store.connect(database)) as db:
         with db:
@@ -400,7 +400,7 @@ def test_awaiting_reply_uses_receipt_time_when_first_observed_later(router_worke
             effect_id = enqueue(db, task['id'], 'comment', 'turn:1', payload)
             assert claim(db, effect_id, receipt_at, json.dumps(payload, ensure_ascii=False)) == 1
             assert mark_accepted(db, effect_id, '{"id": 1}', receipt_at) == 1
-        watchdog.evaluate(db, router_worker.stale_minutes, at(20), repository=router_worker.repository)
+        watchdog.evaluate(db, router_worker.stale_minutes, moment(20), repository=router_worker.repository)
     (occurrence,) = rows(database, 'watchdog_occurrences')
     assert occurrence['reason'] == 'awaiting_reply'
     assert occurrence['first_seen_at'] == receipt_at
@@ -433,7 +433,7 @@ def github_waiting_for_reply(router_worker, database, fake_bb, fake_github):
     route(config, database, decide=lambda *_: pytest.fail('A espera não consulta o modelo'))
     dispatch(config, database)
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['reason'] == 'awaiting_reply' and occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['reason'] == 'awaiting_reply' and occurrence['first_seen_at'] == moment().isoformat()
     return config
 
 
@@ -490,10 +490,10 @@ def test_closes_inactive_github_pr_and_issue(pr_task, database, fake_github, run
         )
     run_cycle(
         comments=[
-            comment(**notice, created_at=at(minute).isoformat())
+            comment(**notice, created_at=moment(minute).isoformat())
             for notice, minute in zip(notices, (40, 65), strict=True)
         ],
-        now=at(66),
+        now=moment(66),
         selected_config=config,
     )
     advance(84.999)
@@ -529,7 +529,7 @@ def test_closes_inactive_github_pr_and_issue(pr_task, database, fake_github, run
     assert rows(database, 'tasks')[0]['closed_at'] is None
 
     advance(87)
-    run_cycle(now=at(87), selected_config=config)
+    run_cycle(now=moment(87), selected_config=config)
     assert rows(database, 'tasks')[0]['closed_reason'] == 'closed'
     fake_github.failures['GET', '/issues/12'] = httpx.Response(503)
     dispatch(config, database)
@@ -559,7 +559,7 @@ def test_activity_cancels_inactive_pr_closure_and_restarts_deadline(pr_task, dat
 
     advance(60)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(65).isoformat(),))
     dispatch(config, database)
     queued = closure_effects(database)[2:]
     assert [effect['state'] for effect in queued] == ['pending'] * 4
@@ -574,21 +574,21 @@ def test_activity_cancels_inactive_pr_closure_and_restarts_deadline(pr_task, dat
                 user={'login': 'observer'},
                 issue_url='https://api.github.com/repos/owner/project/issues/12',
                 body='Atividade nova',
-                created_at=at(61).isoformat(),
+                created_at=moment(61).isoformat(),
             )
         ],
-        now=at(61),
+        now=moment(61),
         selected_config=config,
     )
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(65).isoformat(),))
     dispatch(config, database)
     assert closure_effects(database)[:2] == notices
     for before, after in zip(queued, closure_effects(database)[2:], strict=True):
         assert after['id'] == before['id'] and after['state'] == 'rejected'
         assert after['error'] == 'Encerramento cancelado: a ocorrência foi encerrada.'
     first, second = rows(database, 'watchdog_occurrences')
-    assert first['closed_at'] == second['first_seen_at'] == at(61).isoformat()
+    assert first['closed_at'] == second['first_seen_at'] == moment(61).isoformat()
     assert second['closed_at'] is None
     assert rows(database, 'tasks')[0]['closed_at'] is None
 
@@ -626,7 +626,7 @@ def test_commit_delivered_in_same_dispatch_cancels_inactive_pr_closure(
         ('rejected', 'Encerramento cancelado: o PR recebeu atividade.')
     ] * 4
     first, second = rows(database, 'watchdog_occurrences')
-    assert first['closed_at'] == second['first_seen_at'] == at(60).isoformat()
+    assert first['closed_at'] == second['first_seen_at'] == moment(60).isoformat()
     assert second['closed_at'] is None
 
 
@@ -649,7 +649,7 @@ def test_inactive_pr_closure_skips_adopted_pr(config, database, fake_github, run
 
 def test_closes_inactive_page_pr(config, database, fake_bb, fake_github, run_cycle, advance):
     config = replace(config, approval='at_pr', pr_stale_minutes=20, close_stale_pr_minutes=60, close_notice_minutes=20)
-    page_event(database, created_at=at().isoformat())
+    page_event(database, created_at=moment().isoformat())
     dispatch(config, database)
     completed(fake_bb)
     dispatch(config, database)
@@ -676,7 +676,7 @@ def test_closes_inactive_page_pr(config, database, fake_bb, fake_github, run_cyc
     (patch,) = [call for call in fake_github.calls if call['method'] == 'PATCH']
     assert patch['suffix'] == '/issues/12'
     assert rows(database, 'tasks')[0]['closed_at'] is None
-    run_cycle(now=at(61), selected_config=config)
+    run_cycle(now=moment(61), selected_config=config)
     assert rows(database, 'tasks')[0]['closed_reason'] == 'closed'
 
 
@@ -726,8 +726,8 @@ def test_closes_github_issue_after_notice(
     assert closed_issue['state'] == 'closed'
     assert rows(database, 'tasks')[0]['closed_at'] is None
 
-    closed_issue.update(closed_at=at(closes_at).isoformat(), updated_at=at(closes_at).isoformat())
-    run_cycle([closed_issue], now=at(closes_at + 1), selected_config=config)
+    closed_issue.update(closed_at=moment(closes_at).isoformat(), updated_at=moment(closes_at).isoformat())
+    run_cycle([closed_issue], now=moment(closes_at + 1), selected_config=config)
     assert rows(database, 'tasks')[0]['closed_reason'] == 'issue_closed'
     dispatch(config, database)
     assert closure_effects(database) == [notice, final, close_issue]
@@ -741,7 +741,7 @@ def test_late_notice_gives_full_lead_time(github_waiting_for_reply, database, fa
     if queued:
         advance(40)
         with sqlite3.connect(database) as db:
-            db.execute('UPDATE source_state SET next_poll_at = ?', (at(90).isoformat(),))
+            db.execute('UPDATE source_state SET next_poll_at = ?', (moment(90).isoformat(),))
         dispatch(config, database)
         (pending,) = closure_effects(database)
         assert pending['state'] == 'pending'
@@ -750,7 +750,7 @@ def test_late_notice_gives_full_lead_time(github_waiting_for_reply, database, fa
     dispatch(config, database)
     (notice,) = closure_effects(database)
     assert notice['state'] == 'accepted'
-    assert json.loads(notice['payload'])['deadline'] == at(110).isoformat()
+    assert json.loads(notice['payload'])['deadline'] == moment(110).isoformat()
     assert 'fecha esta issue em 02/01/2026 às 01:50 UTC.' in fake_github.comments[-1]['body']
     assert len(fake_github.comments) == 2
 
@@ -776,7 +776,7 @@ def test_removing_deadline_rejects_pending_closure(
 
     advance(pending_at)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(65).isoformat(),))
     dispatch(config, database)
     before = closure_effects(database)
     pending = [row['kind'] for row in before if row['state'] == 'pending']
@@ -847,7 +847,7 @@ def test_removed_deadline_waits_for_uncertain_final_receipt(github_waiting_for_r
 
     advance(61)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(65).isoformat(),))
     dispatch(github_waiting_for_reply, database)
     _, uncertain_final, pending_close = closure_effects(database)
     assert uncertain_final['state'] == 'uncertain' and pending_close == close_issue
@@ -872,7 +872,7 @@ def test_response_rejects_queued_github_closure_and_starts_a_new_wait(
 
     advance(60)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(65).isoformat(),))
     dispatch(config, database)
     _, final, close_issue = closure_effects(database)
     assert final['state'] == close_issue['state'] == 'pending'
@@ -881,9 +881,9 @@ def test_response_rejects_queued_github_closure_and_starts_a_new_wait(
     advance(61)
     with sqlite3.connect(database) as db:
         db.execute('UPDATE source_state SET next_poll_at = NULL')
-    run_cycle(comments=[comment()], now=at(61), selected_config=config)
+    run_cycle(comments=[comment()], now=moment(61), selected_config=config)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(65).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(65).isoformat(),))
     dispatch(config, database)
     assert [row['id'] for row in closure_effects(database)] == [notice['id'], final['id'], close_issue['id']]
     for effect in closure_effects(database)[1:]:
@@ -901,8 +901,8 @@ def test_response_rejects_queued_github_closure_and_starts_a_new_wait(
     route(config, database, decide=lambda *_: pytest.fail('A espera não consulta o modelo'))
     dispatch(config, database)
     first, second = rows(database, 'watchdog_occurrences')
-    assert first['closed_at'] == at(61).isoformat()
-    assert second['first_seen_at'] == at(65).isoformat() and second['closed_at'] is None
+    assert first['closed_at'] == moment(61).isoformat()
+    assert second['first_seen_at'] == moment(65).isoformat() and second['closed_at'] is None
     advance(104.999)
     dispatch(config, database)
     assert len(closure_effects(database)) == 3
@@ -920,13 +920,13 @@ def test_closes_page_waiting_for_plan_after_local_comment(
     config, database, fake_bb, fake_github, advance, monkeypatch, interrupted
 ):
     config = replace(config, stale_minutes=180, close_pending_plan_minutes=60, close_notice_minutes=20)
-    page_event(database, created_at=at().isoformat())
+    page_event(database, created_at=moment().isoformat())
     dispatch(config, database)
     fake_bb.configure(interactions=[interaction()])
     assert sync(database)['revisions_created'] == 1
     dispatch(config, database)
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['reason'] == 'pending_plan' and occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['reason'] == 'pending_plan' and occurrence['first_seen_at'] == moment().isoformat()
 
     advance(39.999)
     dispatch(config, database)
@@ -964,7 +964,7 @@ def test_closes_page_waiting_for_plan_after_local_comment(
         'Para retomar, faça um novo pedido na Conversa.'
     )
     (task,) = rows(database, 'tasks')
-    assert task['closed_at'] == at(60).isoformat() and task['closed_reason'] == 'closed'
+    assert task['closed_at'] == moment(60).isoformat() and task['closed_reason'] == 'closed'
     assert not any(call['suffix'].startswith('/issues') for call in fake_github.calls)
     assert sync(database)['threads_archived'] == 0
     assert len(fake_bb.calls(['thread', 'stop'])) == 1
@@ -1018,7 +1018,7 @@ def test_long_turn_warns_once_at_deadline(channel, router_config, database, run_
         f"Confira a thread {task['thread_id']} no BB. Se o worker estiver travado, "
         'envie uma mensagem à thread ou pare o turno.'
     )
-    assert occurrence['reason'] == 'long_turn' and occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['reason'] == 'long_turn' and occurrence['first_seen_at'] == moment().isoformat()
     assert occurrence['effect_id'] == notice['id'] and notice['state'] == 'accepted'
     if channel == 'github':
         (published,) = fake_github.comments
@@ -1034,7 +1034,7 @@ def test_long_turn_warns_once_at_deadline(channel, router_config, database, run_
     assert warnings(database) == [notice]
     advance(12)
     dispatch(replace(config, turn_minutes=None), database)
-    assert rows(database, 'watchdog_occurrences') == [{**occurrence, 'closed_at': at(12).isoformat()}]
+    assert rows(database, 'watchdog_occurrences') == [{**occurrence, 'closed_at': moment(12).isoformat()}]
 
 
 @pytest.mark.parametrize('legacy', [False, True])
@@ -1046,7 +1046,7 @@ def test_plan_response_tracks_each_queued_tell(worker, router_config, database, 
     dispatch(config, database)
     for minute in (1, 2):
         advance(minute)
-        run_cycle(comments=[comment(id=456 + minute, updated_at=at(minute).isoformat())], now=at(minute))
+        run_cycle(comments=[comment(id=456 + minute, updated_at=moment(minute).isoformat())], now=moment(minute))
         dispatch(config, database)
     first_send, second_send = [effect for effect in rows(database, 'effects') if effect['kind'] == 'tell']
     assert [json.loads(effect['receipt'])['delivery'] for effect in (first_send, second_send)] == ['queued', 'queued']
@@ -1054,7 +1054,7 @@ def test_plan_response_tracks_each_queued_tell(worker, router_config, database, 
     advance(11.5)
     dispatch(config, database)
     (first,) = [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn']
-    assert first['first_seen_at'] == at(1).isoformat()
+    assert first['first_seen_at'] == moment(1).isoformat()
     assert json.loads(first['details'])['send_id'] == first_send['id']
 
     advance(12)
@@ -1069,7 +1069,7 @@ def test_plan_response_tracks_each_queued_tell(worker, router_config, database, 
                 (response['id'],),
             )
     dispatch(config, database)
-    first = {**first, 'closed_at': at(12).isoformat()}
+    first = {**first, 'closed_at': moment(12).isoformat()}
     assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn'] == [first]
 
     advance(12.5)
@@ -1080,7 +1080,7 @@ def test_plan_response_tracks_each_queued_tell(worker, router_config, database, 
     else:
         previous, second = occurrences
         assert previous == first and second['closed_at'] is None
-        assert second['first_seen_at'] == at(2).isoformat()
+        assert second['first_seen_at'] == moment(2).isoformat()
         assert json.loads(second['details'])['send_id'] == second_send['id']
         assert [warning['id'] for warning in warnings(database)] == [first['effect_id'], second['effect_id']]
 
@@ -1096,7 +1096,7 @@ def test_turn_response_closes_before_publication(router_worker, database, fake_b
     fake_bb.configure(commit_count=0)
     seq = finish(fake_bb)
     dispatch(config, database)
-    assert rows(database, 'watchdog_occurrences') == [{**occurrence, 'closed_at': at(12).isoformat()}]
+    assert rows(database, 'watchdog_occurrences') == [{**occurrence, 'closed_at': moment(12).isoformat()}]
     (response,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == f'turn:{seq}']
     assert response['state'] == 'pending'
     (notice,) = warnings(database)
@@ -1121,13 +1121,13 @@ def test_accepted_recovery_replaces_spawn_for_long_turn(router_worker, database,
     fake_bb.configure(thread_status='idle', commit_count=0)
     sync(database)
     dispatch(config, database)
-    original = {**original, 'closed_at': at(11).isoformat()}
+    original = {**original, 'closed_at': moment(11).isoformat()}
     assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn'] == [original]
 
     advance(22)
     dispatch(config, database)
     (recovered,) = [row for row in rows(database, 'watchdog_occurrences') if row['closed_at'] is None]
-    assert recovered['reason'] == 'long_turn' and recovered['first_seen_at'] == at(11).isoformat()
+    assert recovered['reason'] == 'long_turn' and recovered['first_seen_at'] == moment(11).isoformat()
     assert json.loads(recovered['details'])['send_id'] == recovery['id']
 
     advance(23)
@@ -1139,7 +1139,7 @@ def test_accepted_recovery_replaces_spawn_for_long_turn(router_worker, database,
     dispatch(config, database)
     assert [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'long_turn'] == [
         original,
-        {**recovered, 'closed_at': at(23).isoformat()},
+        {**recovered, 'closed_at': moment(23).isoformat()},
     ]
     assert [effect['id'] for effect in warnings(database)] == [original['effect_id'], recovered['effect_id']]
 
@@ -1167,8 +1167,8 @@ def test_v59_preserves_watchdog_occurrences_and_index(worker, database):
             db.executemany(
                 "INSERT INTO watchdog_occurrences VALUES (?, ?, 'awaiting_reply', ?, ?, ?, ?)",
                 [
-                    (7, worker['id'], at().isoformat(), at(10).isoformat(), '{"effect_id": "old"}', effect_id),
-                    (12, worker['id'], at(15).isoformat(), None, '{"effect_id": "current"}', None),
+                    (7, worker['id'], moment().isoformat(), moment(10).isoformat(), '{"effect_id": "old"}', effect_id),
+                    (12, worker['id'], moment(15).isoformat(), None, '{"effect_id": "current"}', None),
                 ],
             )
         before = db.execute('SELECT * FROM watchdog_occurrences ORDER BY id').fetchall()
@@ -1183,10 +1183,10 @@ def test_v59_preserves_watchdog_occurrences_and_index(worker, database):
         assert db.execute(index_sql).fetchone()[0] == index
         insert = """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details, closed_at)
                     VALUES (?, 'long_turn', ?, '{}', ?)"""
-        db.execute(insert, (worker['id'], at().isoformat(), at(10).isoformat()))
-        db.execute(insert, (worker['id'], at(15).isoformat(), None))
+        db.execute(insert, (worker['id'], moment().isoformat(), moment(10).isoformat()))
+        db.execute(insert, (worker['id'], moment(15).isoformat(), None))
         with pytest.raises(sqlite3.IntegrityError, match='UNIQUE constraint failed'):
-            db.execute(insert, (worker['id'], at(20).isoformat(), None))
+            db.execute(insert, (worker['id'], moment(20).isoformat(), None))
 
 
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
@@ -1201,11 +1201,11 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         db.executescript(schema.MIGRATION_V11)
         db.execute(
             "INSERT INTO watchdog_occurrences VALUES (7, ?, 'thread_error', ?, ?, '{}', ?)",
-            (worker['id'], at().isoformat(), at(30).isoformat(), warnings(database)[0]['id']),
+            (worker['id'], moment().isoformat(), moment(30).isoformat(), warnings(database)[0]['id']),
         )
         db.execute(
             "INSERT INTO watchdog_occurrences VALUES (12, ?, 'pending_command', ?, NULL, '{}', NULL)",
-            (worker['id'], at(30).isoformat()),
+            (worker['id'], moment(30).isoformat()),
         )
         db.execute("DROP TABLE router_failures")
         db.execute('ALTER TABLE memory_calls DROP COLUMN evicted')
@@ -1227,7 +1227,7 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         db.execute('DROP TABLE memory_requests')
         drop_worker_columns(db)
         db.execute('PRAGMA user_version = 18')
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
     db = store.connect(database)
     try:
@@ -1245,12 +1245,12 @@ def test_v19_migration_preserves_occurrences_and_constraints(worker, config, dat
         for reason in ('pending_plan', 'stale_pr'):
             db.execute(
                 'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                (worker['id'], reason, at(30).isoformat(), '{}'),
+                (worker['id'], reason, moment(30).isoformat(), '{}'),
             )
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute(
                     'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                    (worker['id'], reason, at(30).isoformat(), '{}'),
+                    (worker['id'], reason, moment(30).isoformat(), '{}'),
                 )
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(
@@ -1271,8 +1271,16 @@ def test_v58_migration_preserves_occurrences_and_index(worker, database):
         db.executemany(
             'INSERT INTO watchdog_occurrences VALUES (?, ?, ?, ?, ?, ?, ?)',
             [
-                (7, worker['id'], 'pending_plan', at().isoformat(), at(10).isoformat(), '{"revision":1}', effect_id),
-                (12, worker['id'], 'pending_command', at(10).isoformat(), None, '{"command":"git diff"}', None),
+                (
+                    7,
+                    worker['id'],
+                    'pending_plan',
+                    moment().isoformat(),
+                    moment(10).isoformat(),
+                    '{"revision":1}',
+                    effect_id,
+                ),
+                (12, worker['id'], 'pending_command', moment(10).isoformat(), None, '{"command":"git diff"}', None),
             ],
         )
     before = rows(database, 'watchdog_occurrences')
@@ -1281,11 +1289,11 @@ def test_v58_migration_preserves_occurrences_and_index(worker, database):
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert rows(database, 'watchdog_occurrences') == before
         insert = 'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)'
-        awaiting_reply = (worker['id'], 'awaiting_reply', at(30).isoformat(), '{}')
+        awaiting_reply = (worker['id'], 'awaiting_reply', moment(30).isoformat(), '{}')
         db.execute(insert, awaiting_reply)
         with pytest.raises(sqlite3.IntegrityError, match='UNIQUE'):
             db.execute(insert, awaiting_reply)
         with pytest.raises(sqlite3.IntegrityError, match='CHECK'):
-            db.execute(insert, (worker['id'], 'unknown', at(30).isoformat(), '{}'))
-        uncertain_effect = (worker['id'], 'uncertain_effect', at(30).isoformat(), '[]')
+            db.execute(insert, (worker['id'], 'unknown', moment(30).isoformat(), '{}'))
+        uncertain_effect = (worker['id'], 'uncertain_effect', moment(30).isoformat(), '[]')
         db.executemany(insert, [uncertain_effect, uncertain_effect])

@@ -237,8 +237,12 @@ def test_five_per_cycle_oldest_first(closed_tasks, database, fake_bb):
         db.execute('UPDATE tasks SET closed_at = ? WHERE id = ?', ('2026-01-02T00:00:00+00:00', tasks[-1]['id']))
     assert sync(database)['threads_archived'] == 5
     expected = [tasks[-1], *tasks[:4]]
-    assert [call['args'][2] for call in fake_bb.calls(['thread', 'archive'])] == [t['thread_id'] for t in expected]
-    assert {t['id'] for t in rows(database, 'tasks') if t['thread_archived_at']} == {t['id'] for t in expected}
+    assert [call['args'][2] for call in fake_bb.calls(['thread', 'archive'])] == [
+        task['thread_id'] for task in expected
+    ]
+    assert {task['id'] for task in rows(database, 'tasks') if task['thread_archived_at']} == {
+        task['id'] for task in expected
+    }
     assert sync(database)['threads_archived'] == 2
     before = fake_bb.calls()
     assert sync(database)['threads_archived'] == 0

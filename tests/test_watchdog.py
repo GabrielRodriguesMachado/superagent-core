@@ -21,7 +21,7 @@ from superagent.dispatch._effects import retry_effect
 from superagent.plans._sync import sync
 
 
-def at(minutes=0):
+def moment(minutes=0):
     return CYCLE + timedelta(minutes=minutes)
 
 
@@ -30,8 +30,8 @@ def warnings(database):
 
 
 def cycle(config, database, minutes):
-    sync(database, clock=lambda: at(minutes))
-    return dispatch(config, database, clock=lambda: at(minutes))
+    sync(database, clock=lambda: moment(minutes))
+    return dispatch(config, database, clock=lambda: moment(minutes))
 
 
 def failed(fake_bb, *, started=False, detail='Falha ao preparar a worktree'):
@@ -139,7 +139,7 @@ def test_error_deadline_and_unique_notice(worker, config, database, fake_bb, fak
     cycle(config, database, 29.999)
     assert warnings(database) == []
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['first_seen_at'] == moment().isoformat()
     cycle(config, database, 30)
     (notice,) = warnings(database)
     assert notice['state'] == 'accepted'
@@ -185,7 +185,7 @@ def test_disappearance_closes_and_reappearance_restarts(worker, config, database
     fake_bb.configure(thread_status='idle')
     cycle(config, database, 31)
     (first,) = rows(database, 'watchdog_occurrences')
-    assert first['closed_at'] == at(31).isoformat()
+    assert first['closed_at'] == moment(31).isoformat()
     cycle(config, database, 70)
     assert len(fake_github.comments) == int(after_notice)
     failed(fake_bb)
@@ -195,7 +195,7 @@ def test_disappearance_closes_and_reappearance_restarts(worker, config, database
     cycle(config, database, 110)
     assert len(fake_github.comments) == int(after_notice) + 1
     first, second = rows(database, 'watchdog_occurrences')
-    assert second['first_seen_at'] == at(80).isoformat()
+    assert second['first_seen_at'] == moment(80).isoformat()
     assert first['id'] != second['id'] and second['closed_at'] is None
 
 
@@ -230,9 +230,9 @@ def test_two_tasks_keep_their_reason_clock_and_destination(worker, config, datab
     assert len(fake_github.comments) == 2
     assert fake_github.comments[1]['issue_url'].endswith('/8')
     reasons = rows(database, 'watchdog_occurrences')
-    assert [(r['task_id'], r['reason'], r['first_seen_at']) for r in reasons] == [
-        (first['id'], 'thread_error', at().isoformat()),
-        (second['id'], 'pending_command', at(10).isoformat()),
+    assert [(occurrence['task_id'], occurrence['reason'], occurrence['first_seen_at']) for occurrence in reasons] == [
+        (first['id'], 'thread_error', moment().isoformat()),
+        (second['id'], 'pending_command', moment(10).isoformat()),
     ]
 
 
@@ -242,12 +242,12 @@ def test_closed_task_never_warns(worker, config, database, fake_bb, fake_github,
     if observed:
         cycle(config, database, 0)
     with sqlite3.connect(database) as db:
-        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(1).isoformat(),))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(1).isoformat(),))
     before = fake_bb.calls()
     cycle(config, database, 31)
     assert not warnings(database) and not fake_github.comments
     assert len(rows(database, 'watchdog_occurrences')) == int(observed)
-    assert all(r['closed_at'] is not None for r in rows(database, 'watchdog_occurrences'))
+    assert all(occurrence['closed_at'] is not None for occurrence in rows(database, 'watchdog_occurrences'))
     assert [call['args'] for call in fake_bb.calls()[len(before) :]] == [
         ['thread', 'show', worker['thread_id'], '--json'],
         ['thread', 'interactions', 'list', worker['thread_id'], '--json'],
@@ -259,8 +259,8 @@ def test_closed_task_never_warns(worker, config, database, fake_bb, fake_github,
 def uncertain_tell(config, database, run_cycle, fake_bb):
     run_cycle(comments=[comment(body='Faça a correção')])
     fake_bb.configure(tell={'raw': 'resposta perdida', 'deliver': False})
-    dispatch(config, database, clock=lambda: at())
-    (effect,) = [e for e in rows(database, 'effects') if e['kind'] == 'tell']
+    dispatch(config, database, clock=lambda: moment())
+    (effect,) = [effect_row for effect_row in rows(database, 'effects') if effect_row['kind'] == 'tell']
     assert effect['state'] == 'uncertain'
     return effect
 
@@ -268,7 +268,7 @@ def uncertain_tell(config, database, run_cycle, fake_bb):
 def test_uncertain_effect_needs_human_retry(worker, config, database, run_cycle, fake_bb, fake_github):
     effect = uncertain_tell(config, database, run_cycle, fake_bb)
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['first_seen_at'] == moment().isoformat()
     cycle(config, database, 0)
     cycle(config, database, 29)
     assert not warnings(database)
@@ -285,7 +285,7 @@ def test_uncertain_effect_needs_human_retry(worker, config, database, run_cycle,
     fake_bb.configure(tell={})
     cycle(config, database, 61)
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['closed_at'] == at(61).isoformat()
+    assert occurrence['closed_at'] == moment(61).isoformat()
 
 
 def uncertain_comment(database, task_id, key):
@@ -371,11 +371,11 @@ def test_closed_task_does_not_send_uncertain_notice(worker, config, database, fa
     uncertain_comment(database, worker['id'], 'first')
     cycle(config, database, 0)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(60).isoformat(),))
     cycle(config, database, close_at - 1)
     assert len(warnings(database)) == int(close_at == 31)
     with sqlite3.connect(database) as db:
-        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(close_at).isoformat(),))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(close_at).isoformat(),))
     cycle(config, database, 61)
     assert not fake_github.comments
     assert all(row['closed_at'] is not None for row in rows(database, 'watchdog_occurrences'))
@@ -391,12 +391,12 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         db.execute(
             """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, closed_at, details)
                       VALUES (?, 'thread_error', ?, ?, '{}')""",
-            (worker['id'], at().isoformat(), at(1).isoformat()),
+            (worker['id'], moment().isoformat(), moment(1).isoformat()),
         )
         db.execute(
             """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
                       VALUES (?, 'pending_command', ?, '{"command": "ls"}')""",
-            (worker['id'], at().isoformat()),
+            (worker['id'], moment().isoformat()),
         )
         db.execute('DROP INDEX one_open_watchdog_reason')
         db.execute(
@@ -440,18 +440,18 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
         db.execute(
             """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
                       VALUES (?, 'uncertain_effect', ?, '[]')""",
-            (worker['id'], at(31).isoformat()),
+            (worker['id'], moment(31).isoformat()),
         )
         for reason in ('thread_error', 'pending_plan', 'stale_pr'):
             db.execute(
                 'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                (worker['id'], reason, at(31).isoformat(), '{}'),
+                (worker['id'], reason, moment(31).isoformat(), '{}'),
             )
         for reason in ('thread_error', 'pending_command', 'pending_plan', 'stale_pr'):
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute(
                     'INSERT INTO watchdog_occurrences(task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                    (worker['id'], reason, at(31).isoformat(), '{}'),
+                    (worker['id'], reason, moment(31).isoformat(), '{}'),
                 )
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(
@@ -471,7 +471,7 @@ def test_uncertain_notice_does_not_warn_about_itself(worker, config, database, f
     for minutes in (31, 61, 100):
         cycle(config, database, minutes)
     assert len(warnings(database)) == 1
-    assert {r['reason'] for r in rows(database, 'watchdog_occurrences')} == {'thread_error'}
+    assert {occurrence['reason'] for occurrence in rows(database, 'watchdog_occurrences')} == {'thread_error'}
     assert len(fake_github.posts('/issues/7/comments')) == 1
 
 
@@ -524,7 +524,7 @@ def test_tasks_lists_open_reasons_read_only(worker, config, database, fake_bb, c
     before = database.read_bytes()
     assert cli.main(['tasks', '--database', str(database)]) == 0
     (task,) = json.loads(capsys.readouterr().out)
-    assert task['stalled_reasons'] == [{'reason': 'thread_error', 'first_seen_at': at().isoformat()}]
+    assert task['stalled_reasons'] == [{'reason': 'thread_error', 'first_seen_at': moment().isoformat()}]
     assert database.read_bytes() == before
     fake_bb.configure(thread_status='idle')
     cycle(config, database, 1)
@@ -533,7 +533,9 @@ def test_tasks_lists_open_reasons_read_only(worker, config, database, fake_bb, c
 
 def test_healthy_cycle_only_reads_message_plan_log(worker, config, database, fake_bb, fake_github, monkeypatch):
     def calls():
-        return [call['args'] for call in fake_bb.calls()], [(c['method'], c['suffix']) for c in fake_github.calls]
+        return [call['args'] for call in fake_bb.calls()], [
+            (call['method'], call['suffix']) for call in fake_github.calls
+        ]
 
     before_bb, before_gh = calls()
     cycle(config, database, 0)
@@ -566,10 +568,10 @@ def test_run_observes_each_cycle_with_advancing_clock(
 
     def synced(path):
         observed.append(minutes[0])
-        return sync(path, clock=lambda: at(minutes[0]))
+        return sync(path, clock=lambda: moment(minutes[0]))
 
     monkeypatch.setattr(cli, 'sync', synced)
-    monkeypatch.setattr(cli, 'dispatch', lambda cfg, path: dispatch(cfg, path, clock=lambda: at(minutes[0])))
+    monkeypatch.setattr(cli, 'dispatch', lambda cfg, path: dispatch(cfg, path, clock=lambda: moment(minutes[0])))
     assert cli.main(['run', '--config', str(config_file), '--database', str(database), '--interval', '60']) == 0
     assert observed == [0, 31]
     assert len(fake_github.comments) == 1
@@ -651,10 +653,10 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
     from superagent.triage._route import route
 
     fake_bb.configure(interactions=[interaction()])
-    sync(database, clock=lambda: at())
+    sync(database, clock=lambda: moment())
     approve(config, database, worker['id'], 1, 'alice')
     fake_bb.configure(interactions=[interaction('files', kind='file_change', text='edição')])
-    sync(database, clock=lambda: at())
+    sync(database, clock=lambda: moment())
     router_config = replace(config, policy='router', router=RouterConfig(MODEL, 10, 10, 0.10, 0.50))
     run_cycle(
         [
@@ -664,7 +666,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         ],
         selected_config=router_config,
     )
-    route(router_config, database, decide=ask, clock=lambda: at())
+    route(router_config, database, decide=ask, clock=lambda: moment())
     with sqlite3.connect(database) as db:
         db.execute('DROP TABLE worker_summaries')
         db.execute('ALTER TABLE router_decisions DROP COLUMN input_tokens')
@@ -700,8 +702,11 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('DROP TABLE bb_health')
         drop_worker_columns(db)
         db.execute('PRAGMA user_version = 10')
-        tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        columns = {table: ', '.join(r[1] for r in db.execute(f'PRAGMA table_info({table})')) for table in tables}
+        tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        columns = {
+            table: ', '.join(column_info[1] for column_info in db.execute(f'PRAGMA table_info({table})'))
+            for table in tables
+        }
         before = {
             table: db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid').fetchall() for table in tables
         }
@@ -711,7 +716,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         assert db.execute('SELECT * FROM watchdog_occurrences').fetchall() == []
         for table, records in before.items():
-            assert [tuple(r) for r in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == records
+            assert [tuple(row) for row in db.execute(f'SELECT {columns[table]} FROM {table} ORDER BY rowid')] == records
         assert all(before[table] for table in tables)
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(
@@ -729,7 +734,7 @@ def test_bb_failure_preserves_occurrence_and_other_task_advances(
     failed(fake_bb)
     cycle(config, database, 0)
     run_cycle([issue(id=888, number=8, url='https://api.github.com/repos/owner/project/issues/8')])
-    dispatch(config, database, clock=lambda: at())
+    dispatch(config, database, clock=lambda: moment())
     first, second = rows(database, 'tasks')
     fake_bb.configure(
         thread_status='idle', interactions=[interaction('cmd', kind='command', text='ls', threadId=second['thread_id'])]
@@ -742,7 +747,7 @@ def test_bb_failure_preserves_occurrence_and_other_task_advances(
         return original(thread_id)
 
     monkeypatch.setattr(bb, 'show_thread', show)
-    result = sync(database, clock=lambda: at(10))
+    result = sync(database, clock=lambda: moment(10))
     assert result['tasks_failed'] == [
         {'task_id': first['id'], 'thread_id': first['thread_id'], 'error': 'Consulta indisponível'}
     ]
@@ -750,19 +755,19 @@ def test_bb_failure_preserves_occurrence_and_other_task_advances(
     assert len(fake_github.comments) == 2
     assert {row['task_id'] for row in warnings(database)} == {first['id'], second['id']}
     first_reason = rows(database, 'watchdog_occurrences')[0]
-    assert first_reason['first_seen_at'] == at().isoformat() and first_reason['closed_at'] is None
+    assert first_reason['first_seen_at'] == moment().isoformat() and first_reason['closed_at'] is None
 
 
 def test_queued_notice_is_not_sent_after_task_closes(worker, config, database, fake_bb, fake_github):
     failed(fake_bb)
     cycle(config, database, 0)
     with sqlite3.connect(database) as db:
-        db.execute('UPDATE source_state SET next_poll_at = ?', (at(60).isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', (moment(60).isoformat(),))
     cycle(config, database, 30)
     (notice,) = warnings(database)
     assert notice['state'] == 'pending' and not fake_github.comments
     with sqlite3.connect(database) as db:
-        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (at(31).isoformat(),))
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(31).isoformat(),))
     cycle(config, database, 61)
     assert not fake_github.comments
     assert warnings(database)[0]['state'] == 'rejected'
@@ -790,12 +795,12 @@ def test_notice_failure_does_not_block_worker_delivery(worker, config, database,
 def test_uncertain_spawn_without_thread_is_observed(config, database, run_cycle, fake_bb, fake_github):
     run_cycle([issue()])
     fake_bb.configure(spawn={'create': False, 'raw': 'resposta perdida'})
-    dispatch(config, database, clock=lambda: at())
+    dispatch(config, database, clock=lambda: moment())
     (task,) = rows(database, 'tasks')
     (effect,) = dispatch_effects(database)
     assert task['thread_id'] is None and effect['state'] == 'uncertain'
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['first_seen_at'] == moment().isoformat()
     cycle(config, database, 29)
     assert not warnings(database)
     cycle(config, database, 30)
@@ -808,10 +813,10 @@ def test_uncertain_spawn_without_thread_is_observed(config, database, run_cycle,
 def test_error_observed_even_when_log_fails(worker, config, database, fake_bb, fake_github, log_recovers):
     failed(fake_bb)
     fake_bb.configure(log={'raw': 'log indisponível'})
-    result = sync(database, clock=lambda: at())
+    result = sync(database, clock=lambda: moment())
     assert 'JSON' in result['tasks_failed'][0]['error']
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['first_seen_at'] == moment().isoformat()
     assert json.loads(occurrence['details'])['started'] is None
     if log_recovers:
         fake_bb.configure(log={})

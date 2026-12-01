@@ -47,7 +47,7 @@ def test_adopts_before_recording_and_reports_new_ci(delivered, database, fake_bb
     assert terminal_calls[terminal_calls.index(advance) - 1]['args'][8:] == ['git', 'fetch', 'origin']
     assert task['last_delivered_commit'] == fake_bb.state()['commit'] == UPDATED
     assert rows(database, 'watchdog_occurrences') == []
-    (failure,) = [t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    (failure,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']
     assert json.loads(failure['body'])[0]['log_tail'] == 'AssertionError: esperado 2, recebido 1\n'
     assert f'/commits/{UPDATED}/check-runs' in update_feed.paths()
     assert dispatch(delivered, database)['tasks_failed'] == []
@@ -144,7 +144,7 @@ def test_git_failure_does_not_adopt_and_other_tasks_continue(
     assert rows(database, 'tasks')[0] == first
     assert fake_bb.state().get('commit', DELIVERED) == DELIVERED
     assert f'/commits/{UPDATED}/check-runs' not in update_feed.paths()
-    (event,) = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
+    (event,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'review']
     assert event['task_id'] == second['id']
 
 
@@ -172,14 +172,14 @@ def test_new_api_reads_preserve_error_policy(delivered, database, fake_bb, updat
         assert result['status'] == 'rate_limited'
         assert result['next_poll_at'] == (CYCLE + timedelta(days=1, seconds=120)).isoformat()
         assert '/pulls/13' not in update_feed.paths()
-        assert all(t['pr_read_pending'] for t in rows(database, 'tasks'))
+        assert all(task['pr_read_pending'] for task in rows(database, 'tasks'))
         assert rows(database, 'source_state')[0]['cursor'] == cursor
         count = len(update_feed.calls)
         assert poll(delivered, database, update_feed, schedule, seconds=1)['status'] == 'rate_limited'
         assert len(update_feed.calls) == count
     else:
         assert [item['task_id'] for item in result['tasks_failed']] == [first['id']]
-        (event,) = [t for t in rows(database, 'triggers') if t['kind'] == 'review']
+        (event,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'review']
         assert event['task_id'] == second['id']
         assert rows(database, 'tasks')[0]['pr_read_pending'] == 1
 
@@ -203,7 +203,7 @@ def test_adoption_survives_later_api_failure(delivered, database, fake_bb, updat
     update_feed.checks[UPDATED] = [actions_check(update_feed)]
     assert poll(delivered, database, update_feed, schedule, seconds=1)['tasks_failed'] == []
     assert commands(fake_bb).count(['git', 'merge', '--ff-only', UPDATED]) == 1
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == 1
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']) == 1
     assert rows(database, 'tasks')[0]['pr_read_pending'] == 0
 
 
@@ -214,18 +214,20 @@ def test_new_commit_gets_log_even_if_previous_ci_was_reported(delivered, databas
     update_feed.states[12]['head']['sha'] = UPDATED
     update_feed.checks[UPDATED] = [actions_check(update_feed, text='new failure\n')]
     poll(delivered, database, update_feed, seconds=1)
-    failures = [json.loads(t['body']) for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']
+    failures = [
+        json.loads(trigger['body']) for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure'
+    ]
     assert len(failures) == 2
     assert failures[-1][0]['log_tail'] == 'new failure\n'
     poll(delivered, database, update_feed, seconds=2)
-    assert len([t for t in rows(database, 'triggers') if t['kind'] == 'ci_failure']) == 2
+    assert len([trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'ci_failure']) == 2
     assert update_feed.paths().count('/actions/jobs/9001/logs') == 2
 
 
 def test_adoption_keeps_conflict_detection(delivered, database, update_feed):
     update_feed.states[12]['mergeable'] = False
     assert poll(delivered, database, update_feed)['tasks_failed'] == []
-    (conflict,) = [t for t in rows(database, 'triggers') if t['kind'] == 'pr_conflict']
+    (conflict,) = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] == 'pr_conflict']
     assert json.loads(conflict['body']) == {'head_sha': UPDATED, 'base_sha': BASE}
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
 
