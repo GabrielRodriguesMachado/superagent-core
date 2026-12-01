@@ -24,8 +24,9 @@ Se houver uma interação de plano pendente, esse caminho tem prioridade. Captur
 Sem interação de plano pendente, o núcleo procura turnos de plano concluídos ainda sem revisão.
 O núcleo reconhece o primeiro turno do spawn `before_code` ou o marcador do `tell_plan` que iniciou o turno.
 O pedido de plano usa `--mode queue --plan`. Se houver uma interação de plano pendente, o núcleo para o turno antes do envio.
-Se a revisão mais recente veio de interação, o núcleo não captura revisões por mensagem, mesmo depois da aprovação.
-Nos demais casos, a captura continua depois do último `turn_seq` registrado, qualquer que seja o estado da aprovação.
+Um turno entra como revisão por mensagem quando a tarefa é `before_code`, o turno foi pedido como plano, terminou como `completed` com texto final e nenhuma revisão por cartão nasceu dele. Isso vale também quando a revisão mais recente veio de cartão.
+Um cartão nasceu de um turno quando o comentário de plano desse cartão guarda um pedido do turno em `request_effect_ids`.
+A captura continua depois do último `turn_seq` registrado.
 Um novo turno de `tell_plan` cria uma revisão sem aprovação, inclusive após uma entrega ou enquanto uma aprovação anterior está em curso.
 Os turnos do tell de aprovação e dos tells diretos não viram revisões. A entrega exige que a revisão mais recente esteja `accepted`.
 O plano é o último `agentMessage` antes do `turn/completed` com status `completed`. Sem resposta final, o núcleo não cria revisão.
@@ -187,6 +188,8 @@ Só autores de `allowed_authors` aprovam.
 - O núcleo nunca aprova nem nega comandos pendentes: essa decisão é humana, no BB.
 - Uma aprovação com falha de envio fica `uncertain` e exige conferência ou `retry`; o núcleo não cria outra mensagem.
 - Em `at_pr`, não há revisões nem comentários de plano.
+- Um cartão cujo comentário de plano não tem `request_effect_ids`, como os gravados por versões antigas, faz a tarefa não capturar plano por mensagem.
+- Um cartão criado e resolvido entre dois `sync` não fica pendente para o núcleo. Se o turno dele terminar com texto e tiver pedido de plano, esse texto vira revisão por mensagem.
 
 ## Onde está no código
 
