@@ -262,7 +262,7 @@ def _collect_turn(
     for completed, final, effect_ids in bb.turn_events(thread_id):
         if reused and effect_ids[0] != reading['effect_id']:
             continue
-        event = cast(JSONObject, completed)  # Sem include_active, o BB só devolve eventos de conclusão.
+        event = cast(JSONObject, completed)
         if event['data'].get('status') != 'completed':
             error = 'O turno da revisão não concluiu com sucesso.'
         elif not isinstance(event.get('createdAt'), (int, float)):
