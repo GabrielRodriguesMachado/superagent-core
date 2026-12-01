@@ -80,6 +80,22 @@ def interaction(identifier="plan-1", *, kind="plan", text="Implementar o pedido"
     }
 
 
+def question_interaction(identifier="question-1", *, questions=(("toolu_1:q1", True),), **changes):
+    return {
+        "id": identifier,
+        "threadId": "thr_test_1",
+        "status": "pending",
+        "payload": {
+            "kind": "user_question",
+            "questions": [
+                {"id": question_id, "prompt": "Qual cor?", "allowFreeText": free_text, "required": True}
+                for question_id, free_text in questions
+            ],
+        },
+        **changes,
+    }
+
+
 def decision(action='start_task', **changes):
     return {'action': action, 'reason': 'Pedido claro.', 'question': None, **changes}
 

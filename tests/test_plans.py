@@ -7,14 +7,14 @@ from datetime import datetime
 
 import pytest
 from conftest import rows
-from helpers import interaction, issue
+from helpers import interaction, issue, question_interaction
 
 from superagent import cli
 from superagent.adapters import _bb as bb
 from superagent.common._schema import MIGRATION_V2, SCHEMA_V1
 from superagent.common._store import list_plans
 from superagent.dispatch._cycle import dispatch
-from superagent.plans._sync import approve, sync
+from superagent.plans._sync import TASK_QUESTION_TEXT, approve, sync
 
 
 def calls(fake_bb, action):
@@ -28,6 +28,7 @@ def test_sync_records_first_revision_once(worker, database, fake_bb):
         "approvals_accepted": 0,
         "approvals_uncertain": 0,
         "file_changes_approved": 0,
+        "questions_answered": 0,
         "threads_archived": 0,
         "tasks_failed": [],
     }
@@ -408,6 +409,7 @@ def test_sync_reports_missing_thread_and_continues_plans_and_approvals(
         "approvals_accepted": 1,
         "approvals_uncertain": 0,
         "file_changes_approved": 0,
+        "questions_answered": 0,
         "threads_archived": 0,
         "tasks_failed": [
             {
@@ -452,3 +454,60 @@ def test_approve_response_status_and_minimal_receipt(plan, database, config, fak
         assert result["receipt"] is None
         assert "estado inesperado" in result["error"]
     assert len(calls(fake_bb, "approve")) == 1
+
+
+def answers(fake_bb):
+    return [call["args"] for call in fake_bb.calls(["thread", "interactions"]) if call["args"][2] == "answer"]
+
+
+def test_sync_answers_question_card_once_with_free_text(worker, database, fake_bb):
+    questions = (("toolu_1:q1", True), ("toolu_1:q2", True))
+    fake_bb.configure(interactions=[question_interaction(questions=questions)])
+    assert sync(database)["questions_answered"] == 1
+    assert answers(fake_bb) == [
+        [
+            "thread",
+            "interactions",
+            "answer",
+            "question-1",
+            "thr_test_1",
+            "--text",
+            f"toolu_1:q1={TASK_QUESTION_TEXT}",
+            "--text",
+            f"toolu_1:q2={TASK_QUESTION_TEXT}",
+            "--json",
+        ]
+    ]
+    assert sync(database)["questions_answered"] == 0
+    assert len(answers(fake_bb)) == 1
+
+
+def test_sync_does_not_answer_approval_card_in_same_thread(worker, database, fake_bb):
+    fake_bb.configure(interactions=[question_interaction(), interaction()])
+    sync(database)
+    assert [args[3] for args in answers(fake_bb)] == ["question-1"]
+
+
+def test_sync_reports_failed_answer_and_retries_next_cycle(worker, database, fake_bb):
+    rejected = {"ok": False, "error": {"code": "exemplo", "message": "falha ao responder"}}
+    fake_bb.configure(interactions=[question_interaction()], answer={"resolve": False, "response": rejected})
+    failed = sync(database)
+    assert failed["questions_answered"] == 0
+    assert failed["tasks_failed"] == [
+        {"task_id": worker["id"], "thread_id": "thr_test_1", "error": "BB exemplo: falha ao responder"}
+    ]
+    fake_bb.configure(answer={})
+    assert sync(database)["questions_answered"] == 1
+    assert sync(database)["tasks_failed"] == []
+
+
+def test_sync_reports_question_without_free_text_and_answers_when_allowed(worker, database, fake_bb):
+    fake_bb.configure(interactions=[question_interaction(questions=(("toolu_1:q1", False),))])
+    blocked = sync(database)
+    assert answers(fake_bb) == []
+    assert blocked["questions_answered"] == 0
+    assert blocked["tasks_failed"][0]["error"] == (
+        "Cartão de pergunta question-1 não aceita texto livre; o núcleo não o respondeu."
+    )
+    fake_bb.configure(interactions=[question_interaction(questions=(("toolu_1:q1", True),))])
+    assert sync(database)["questions_answered"] == 1

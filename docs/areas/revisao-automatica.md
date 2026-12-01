@@ -351,7 +351,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
   `memory_index` primeiro. Depois, remove os eventos mais antigos, preserva a issue e o evento de origem
   e conta as remoções em `issue.omitted_events`. Os planos aprovados e `guardrails` ficam inteiros. Se o pedido ainda
   exceder o limite, o núcleo registra a falha da revisão e continua o despacho.
-- **Causas de falha.** Erro da thread, interação pendente, término sem resultado válido ou nenhum turno concluído
+- **Causas de falha.** Erro da thread, interação pendente (cartão de pergunta com texto livre não conta), término sem resultado válido ou nenhum turno concluído
   até `watchdog.stale_minutes` depois do disparo encerram a revisão com falha, sem nova tentativa.
   O núcleo registra a causa, pede a parada da thread quando preciso e comenta no PR que a revisão não foi concluída
   e que o PR segue para revisão humana.

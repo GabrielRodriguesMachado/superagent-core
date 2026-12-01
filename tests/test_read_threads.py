@@ -9,7 +9,16 @@ import httpx
 import pytest
 from conftest import comment, rows
 from fake_github import Crash
-from helpers import CYCLE, MEMORY_READ_INSTRUCTION, TOKEN, UNRECORDED_TOKENS, close, interaction, issue
+from helpers import (
+    CYCLE,
+    MEMORY_READ_INSTRUCTION,
+    TOKEN,
+    UNRECORDED_TOKENS,
+    close,
+    interaction,
+    issue,
+    question_interaction,
+)
 from test_worker_summary import route_summary
 
 import superagent.common._schema as schema
@@ -22,7 +31,7 @@ from superagent.dispatch._effects import retry_effect
 from superagent.improvement._metrics import metrics
 from superagent.intake._reactions import send_pending
 from superagent.plans._sync import approve, sync
-from superagent.readings._cycle import reserve, reserve_follow_up
+from superagent.readings._cycle import READING_QUESTION_TEXT, reserve, reserve_follow_up
 from superagent.readings._review import REVIEW_RULES, prompt, review_environment
 from superagent.watchdog._status import status
 
@@ -121,6 +130,60 @@ def check_requests(fake_github, after=0):
 @pytest.fixture
 def follow_up_config(config):
     return replace(config, review=replace(config.review, deliver_findings=True, follow_up_limit=1))
+
+
+def question_answers(fake_bb):
+    return [call['args'] for call in fake_bb.calls(['thread', 'interactions']) if call['args'][2] == 'answer']
+
+
+def test_reading_answers_question_card_and_waits_for_turn(reading, config, database, fake_bb):
+    thread = reading['thread_id']
+    fake_bb.configure(interactions=[question_interaction(threadId=thread)])
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert question_answers(fake_bb) == [
+        [
+            'thread',
+            'interactions',
+            'answer',
+            'question-1',
+            thread,
+            '--text',
+            f'toolu_1:q1={READING_QUESTION_TEXT}',
+            '--json',
+        ]
+    ]
+    assert rows(database, 'read_threads')[0]['state'] == 'running'
+    response(fake_bb, reading)
+    assert settle(config, database)['reviews_completed'] == 1
+    assert rows(database, 'read_threads')[0]['state'] == 'completed'
+
+
+def test_reading_keeps_error_when_question_shares_thread_with_other_card(reading, config, database, fake_bb):
+    thread = reading['thread_id']
+    other = interaction('approval-1', kind='file_change', threadId=thread)
+    fake_bb.configure(interactions=[question_interaction(threadId=thread), other])
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert question_answers(fake_bb) == []
+    saved = rows(database, 'read_threads')[0]
+    assert saved['state'] == 'failed' and saved['error'] == 'Thread de leitura com interação pendente.'
+
+
+def test_reading_answer_failure_retries_until_deadline(reading, config, database, fake_bb):
+    thread = reading['thread_id']
+    rejected = {'ok': False, 'error': {'code': 'exemplo', 'message': 'falha ao responder'}}
+    fake_bb.configure(
+        interactions=[question_interaction(threadId=thread)], answer={'resolve': False, 'response': rejected}
+    )
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['tasks_failed'] == [
+        {'task_id': reading['task_id'], 'thread_id': thread, 'error': 'BB exemplo: falha ao responder'}
+    ]
+    assert rows(database, 'read_threads')[0]['state'] == 'running'
+    dispatch(config, database, clock=lambda: CYCLE + timedelta(days=1))
+    saved = rows(database, 'read_threads')[0]
+    assert saved['state'] == 'failed' and saved['error'] == 'Thread de leitura com interação pendente.'
+    assert len(question_answers(fake_bb)) == 1
+    assert len(fake_bb.calls(['thread', 'stop'])) == 1
 
 
 def test_follow_up_review_after_mixed_reply(reading, follow_up_config, database, fake_bb, fake_github, run_cycle):

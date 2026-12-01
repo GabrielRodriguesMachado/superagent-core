@@ -50,10 +50,15 @@ elif args[:2] == ["thread", "interactions"]:
             response = [item for item in interactions if item["threadId"] == args[3] and item["status"] == "pending"]
         else:
             response = {"ok": False, "error": {"code": "thread_not_found", "message": "HTTP 404: Thread not found"}}
-    elif action in ("show", "approve"):
+    elif action in ("show", "approve", "answer"):
         response = next(item for item in interactions if item["id"] == args[3] and item["threadId"] == args[4])
         if action == "approve" and behavior.get("resolve", True):
             response.update(status="resolving", resolution=None)
+            state_path.write_text(json.dumps(state))
+        if action == "answer" and behavior.get("resolve", True):
+            texts = [args[position + 1] for position, arg in enumerate(args) if arg == "--text"]
+            answers = {text.split("=", 1)[0]: {"selected": [], "freeText": text.split("=", 1)[1]} for text in texts}
+            response.update(status="resolving", resolution={"kind": "user_answer", "answers": answers})
             state_path.write_text(json.dumps(state))
     else:
         raise SystemExit(f"Ação inesperada: {action}")

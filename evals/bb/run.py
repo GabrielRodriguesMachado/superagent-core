@@ -12,6 +12,7 @@ from superagent.common._config import BBConfig
 from superagent.common._text import redact
 
 TURN_TIMEOUT = 120
+EVAL_QUESTION_TEXT = 'Resposta do ensaio. Escreva ensaio-bb-pergunta na resposta final.'
 
 
 class Mismatch(Exception):
@@ -105,6 +106,11 @@ class Rehearsal:
             ),
             ('tokens', 'Seis números inteiros após o turno.', self.tokens),
             ('plano', 'Plano legível pelo caminho de captura do núcleo.', self.plan),
+            (
+                'pergunta',
+                'Cartão de pergunta respondido com texto livre, ou turno concluído sem cartão.',
+                self.question,
+            ),
             ('limpeza', 'A pasta existe antes da limpeza e desaparece depois.', self.storage),
             (
                 'arquivamento',
@@ -377,6 +383,45 @@ class Rehearsal:
         return checked(
             isinstance(plan, str) and 'ensaio-bb-plano' in plan and linked,
             {'source': source, 'linked': linked, 'plan': output_text(plan) if isinstance(plan, str) else None},
+        )
+
+    def question(self):
+        thread_id = self.thread()
+        cursor = self.idle_cursor(thread_id)
+        effect = str(uuid4())
+        bb.tell(
+            thread_id,
+            f'superagent-effect: {effect}\nUse a ferramenta de pergunta ao usuário com uma pergunta de duas opções: '
+            'azul ou verde. Depois da resposta, escreva ensaio-bb-pergunta na resposta final.',
+            plan=False,
+        )
+
+        def capture():
+            for interaction in bb.pending_interactions(thread_id):
+                if interaction['payload'].get('kind') == 'user_question':
+                    return 'cartão', interaction
+            seq, final, effects = bb.next_completed_turn(thread_id, cursor)
+            if seq is not None and effects[0] == effect:
+                return 'turno', final
+            return None
+
+        source, found = wait_for('pergunta do agente ou turno sem cartão', capture)
+        if source == 'turno':
+            return {'cartao': False, 'resposta final': output_text(found)}
+        free_text = bb.accepts_free_text(found)
+        checked(free_text, {'cartao': True, 'texto livre': free_text})
+        receipt = bb.answer_questions(found, thread_id, EVAL_QUESTION_TEXT)
+
+        def final_answer():
+            seq, final, effects = bb.next_completed_turn(thread_id, cursor)
+            if seq is not None and effects[0] == effect:
+                return (final,)
+            return None
+
+        (final,) = wait_for('resposta final após a pergunta', final_answer)
+        return checked(
+            'ensaio-bb-pergunta' in (final or ''),
+            {'cartao': True, 'recibo': receipt['status'], 'resposta final': output_text(final)},
         )
 
     def quiesce(self, thread_id, status):
