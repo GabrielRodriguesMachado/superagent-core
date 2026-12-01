@@ -30,6 +30,9 @@ class _Card(TypedDict):
     labels: list[str]
 
 
+type Card = _Card
+
+
 def enabled() -> bool:
     return bool(os.environ.get('SUPERAGENT_LINEAR_API_KEY'))
 

@@ -7,8 +7,8 @@ from sqlite3 import Connection
 from typing import cast
 from uuid import uuid4
 
-from ..adapters import PublicationAPI, RateLimited, bb, linear, pr_event
-from ..common import Config, SuperagentError, connect, redact, save_event
+from ..adapters import PublicationAPI, RateLimited, Transport, bb, linear, pr_event
+from ..common import Config, JSONObject, ReadingRow, SuperagentError, connect, redact, save_event
 from ..delivery import effects, publication
 from ..improvement import portrait
 from ..memory import notes
@@ -28,10 +28,13 @@ class _DispatchCycle:
     config: Config
     api: PublicationAPI
     clock: Callable[[], datetime]
-    failures: list[dict] = field(default_factory=list)
+    failures: list[JSONObject] = field(default_factory=list)
     connected: set[str] | None = None
     base_branch: str | None = None
     base_error: str | None = None
+
+
+type _Summary = dict[str, int | list[JSONObject] | dict[str, dict[str, int]]]
 
 
 def _prepare_dispatch(cycle: _DispatchCycle) -> int:
@@ -51,7 +54,7 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     return created
 
 
-def _publication_ready(cycle: _DispatchCycle, effect) -> bool:
+def _publication_ready(cycle: _DispatchCycle, effect: ReadingRow) -> bool:
     db, config, api = cycle.db, cycle.config, cycle.api
     if (
         config.policy == "router"
@@ -71,7 +74,9 @@ def _publication_ready(cycle: _DispatchCycle, effect) -> bool:
     return True
 
 
-def _prepare_spawn(cycle: _DispatchCycle, effect):
+def _prepare_spawn(
+    cycle: _DispatchCycle, effect: ReadingRow
+) -> tuple[str, JSONObject | None, tuple[str, JSONObject] | None] | None:
     db, config, api, failures = cycle.db, cycle.config, cycle.api, cycle.failures
     if effect["machine"] not in config.machines:
         with db:
@@ -120,7 +125,12 @@ def _prepare_spawn(cycle: _DispatchCycle, effect):
     return permission_mode, adopted_pr, pr_snapshot
 
 
-def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=None) -> int:
+def _claim_effect(
+    cycle: _DispatchCycle,
+    effect: ReadingRow,
+    adopted_pr: JSONObject | None = None,
+    pr_snapshot: tuple[str, JSONObject] | None = None,
+) -> int:
     db, config = cycle.db, cycle.config
     with db:
         claimed = effects.claim(db, effect["id"], datetime.now(UTC).isoformat(), effect["payload"])
@@ -131,7 +141,7 @@ def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=No
                 (config.bb.provider, config.bb.model, config.bb.reasoning_level, effect["task_id"]),
             )
         if claimed and pr_snapshot is not None:
-            snapshot_payload = cast(dict, adopted_pr)
+            snapshot_payload = cast(JSONObject, adopted_pr)
             snapshot_payload["start_commit"], pr_context = pr_snapshot
             snapshot_payload["context"] = pr_context
             snapshot_payload.pop("pr_conflict", None)
@@ -141,7 +151,7 @@ def _claim_effect(cycle: _DispatchCycle, effect, adopted_pr=None, pr_snapshot=No
     return claimed
 
 
-def _send_publication(cycle: _DispatchCycle, effect, *, comment_suffix):
+def _send_publication(cycle: _DispatchCycle, effect: ReadingRow, *, comment_suffix: str) -> None:
     db, api = cycle.db, cycle.api
     try:
         receipt = publication.send(db, api, effect, comment_suffix=comment_suffix)
@@ -169,7 +179,7 @@ def _send_publication(cycle: _DispatchCycle, effect, *, comment_suffix):
         accept_effect(db, effect, receipt, api.config)
 
 
-def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr):
+def _send_spawn(cycle: _DispatchCycle, effect: ReadingRow, permission_mode: str, adopted_pr: JSONObject | None) -> None:
     db, config = cycle.db, cycle.config
     message, removed = task_prompt(db, config, effect, effect["task_id"], permission_mode, adopted_pr=adopted_pr)
     try:
@@ -187,7 +197,7 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
         effects.record_failure(db, effect, state, str(failure), EFFECT_REACTIONS)
     else:
 
-        def enqueue_notice(db, spawn, _receipt):
+        def enqueue_notice(db: Connection, spawn: ReadingRow, _receipt: effects.EffectReceipt) -> None:
             enqueue_issue_truncation(db, spawn["task_id"], spawn["number"], removed)
 
         effects.accept(
@@ -195,7 +205,7 @@ def _send_spawn(cycle: _DispatchCycle, effect, permission_mode: str, adopted_pr)
         )
 
 
-def _dispatch_publication(cycle: _DispatchCycle, effect):
+def _dispatch_publication(cycle: _DispatchCycle, effect: ReadingRow) -> None:
     kind = effect["kind"]
     if kind in ("merge", "update_branch"):
         if (
@@ -241,7 +251,7 @@ def _dispatch_publication(cycle: _DispatchCycle, effect):
         _send_publication(cycle, effect, comment_suffix=comment_suffix)
 
 
-def _dispatch_pending(cycle: _DispatchCycle):
+def _dispatch_pending(cycle: _DispatchCycle) -> None:
     db, config = cycle.db, cycle.config
     pending = db.execute(
         """
@@ -282,7 +292,7 @@ def _dispatch_pending(cycle: _DispatchCycle):
             cycle.failures.append({"task_id": effect["task_id"], "thread_id": effect["thread_id"], "error": failure})
 
 
-def _dispatch_readings(cycle: _DispatchCycle):
+def _dispatch_readings(cycle: _DispatchCycle) -> dict[str, dict[str, int]]:
     db, config, api, clock, failures = cycle.db, cycle.config, cycle.api, cycle.clock, cycle.failures
     reconcile(db, config.bb.project, api, readings=True)
     notes.reserve(db, config, clock())
@@ -295,7 +305,7 @@ def _dispatch_readings(cycle: _DispatchCycle):
     return readings
 
 
-def _dispatch_summary(cycle: _DispatchCycle, created: int, readings) -> dict:
+def _dispatch_summary(cycle: _DispatchCycle, created: int, readings: dict[str, dict[str, int]]) -> _Summary:
     db, config, failures = cycle.db, cycle.config, cycle.failures
     totals = db.execute(
         """
@@ -310,7 +320,7 @@ def _dispatch_summary(cycle: _DispatchCycle, created: int, readings) -> dict:
     """,
         (config.repository.casefold(),),
     ).fetchall()
-    counts = {}
+    counts: dict[str, int] = {}
     for _, state, count in totals:
         counts[state] = counts.get(state, 0) + count
     by_kind = {}
@@ -334,7 +344,13 @@ def _dispatch_summary(cycle: _DispatchCycle, created: int, readings) -> dict:
     }
 
 
-def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: datetime.now(UTC)) -> dict:
+def dispatch(
+    config: Config,
+    database: Path,
+    *,
+    transport: Transport | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> _Summary:
     db = connect(database)
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
@@ -349,7 +365,7 @@ def dispatch(config: Config, database: Path, *, transport=None, clock=lambda: da
         db.close()
 
 
-def recover(config: Config, database: Path, task_id: str, requester: str) -> dict:
+def recover(config: Config, database: Path, task_id: str, requester: str) -> JSONObject:
     if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError("Solicitante não está em allowed_authors.")
     db = connect(database)

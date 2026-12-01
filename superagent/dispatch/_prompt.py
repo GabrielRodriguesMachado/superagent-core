@@ -1,8 +1,11 @@
 import json
 import os
+from collections.abc import Sequence
+from sqlite3 import Connection
+from typing import TypedDict, cast
 
 from ..adapters import WORKER_CUT, WORKER_REQUEST_LIMIT, linear
-from ..common import bounded_text
+from ..common import Config, JSONList, JSONObject, ReadingRow, bounded_text
 from ..memory import MEMORY_READ_RULE, memory_document, worker_memory_index
 from ..tasks import related_query, search_tasks, task_documents, worker_request
 
@@ -16,7 +19,24 @@ PLAN_RULES = (
 )
 
 
-def related_tasks(db, task_id, repository, text):
+type _Cards = list[linear.Card] | tuple[()]
+type _Documents = list[JSONObject] | tuple[()]
+
+
+class _WorkerRequest(TypedDict, total=False):
+    url: str
+    title: str
+    body: str
+    events: list[JSONObject]
+    omitted_events: int
+    cards: list[linear.Card]
+    memory: list[JSONObject]
+    related: list[JSONObject]
+    memory_index: list[JSONObject]
+    pr_context: JSONObject
+
+
+def related_tasks(db: Connection, task_id: str, repository: str, text: str) -> list[JSONObject]:
     documents = [
         document
         for document in task_documents(db, repository)
@@ -34,13 +54,13 @@ def related_tasks(db, task_id, repository, text):
     ]
 
 
-def worker_memory(db, task, repositories):
+def worker_memory(db: Connection, task: ReadingRow, repositories: Sequence[str]) -> list[JSONObject]:
     return [
         document for id in json.loads(task['memory']) if (document := memory_document(db, repositories, id)) is not None
     ]
 
 
-def shrink_cards(cards):
+def shrink_cards(cards: list[linear.Card]) -> None:
     card = max(cards, key=lambda card: len(card['description']))
     text = card['description'].removesuffix(WORKER_CUT)
     if text:
@@ -49,7 +69,9 @@ def shrink_cards(cards):
         cards.pop()
 
 
-def _worker_rules(effect, permission_mode: str, network: bool, *, cards, adopted_pr) -> str:
+def _worker_rules(
+    effect: ReadingRow, permission_mode: str, network: bool, *, cards: _Cards, adopted_pr: JSONObject | None
+) -> str:
     approval_instruction = (
         "Apresente um plano antes de alterar qualquer arquivo.\n"
         "Depois da aprovação do plano, implemente o plano e faça commit na branch atual.\n" + PLAN_RULES
@@ -90,17 +112,28 @@ def _worker_rules(effect, permission_mode: str, network: bool, *, cards, adopted
     return rules
 
 
-def _worker_payload(effect, events, *, cards, memory, related, memory_index):
+def _worker_payload(
+    effect: ReadingRow,
+    events: list[JSONObject],
+    *,
+    cards: _Cards,
+    memory: _Documents,
+    related: list[JSONObject],
+    memory_index: _Documents,
+) -> tuple[_WorkerRequest, JSONObject | None]:
     origin = next(event for event in events if event["origin"])
-    request = {
-        **(
-            {"url": f"https://github.com/{effect['repository']}/issues/{effect['number']}"}
-            if effect['number'] is not None
-            else {}
-        ),
-        "title": origin["title"],
-        "body": origin["body"],
-    }
+    request = cast(
+        _WorkerRequest,
+        {
+            **(
+                {"url": f"https://github.com/{effect['repository']}/issues/{effect['number']}"}
+                if effect['number'] is not None
+                else {}
+            ),
+            "title": origin["title"],
+            "body": origin["body"],
+        },
+    )
     original_issue = None
     if len(events) > 1 or origin["kind"] != "issue":
         request["events"] = list(events)
@@ -117,11 +150,11 @@ def _worker_payload(effect, events, *, cards, memory, related, memory_index):
     return request, original_issue
 
 
-def _add_pr_context(request, pr_context, rules: str, prompt_limit: int):
+def _add_pr_context(request: _WorkerRequest, pr_context: JSONObject, rules: str, prompt_limit: int) -> None:
     context = request["pr_context"] = dict(pr_context)
     reviews = context["reviews"]
     # Calcule o espaço de cada entrada uma vez, incluindo o separador da lista JSON.
-    context["reviews"] = []
+    context["reviews"] = cast(JSONList, [])
     size = len(rules + json.dumps(request, ensure_ascii=False))
     for review in reversed(reviews):
         size += len(json.dumps(review, ensure_ascii=False)) + (2 if context["reviews"] else 0)
@@ -132,17 +165,17 @@ def _add_pr_context(request, pr_context, rules: str, prompt_limit: int):
 
 
 def worker_prompt(
-    effect,
+    effect: ReadingRow,
     permission_mode: str,
-    events,
+    events: list[JSONObject],
     network: bool,
-    related,
-    memory=(),
-    memory_index=(),
+    related: list[JSONObject],
+    memory: _Documents = (),
+    memory_index: _Documents = (),
     *,
-    cards=(),
-    adopted_pr=None,
-    issue_cuts=None,
+    cards: _Cards = (),
+    adopted_pr: JSONObject | None = None,
+    issue_cuts: dict[int, int] | None = None,
 ) -> str:
     rules = _worker_rules(effect, permission_mode, network, cards=cards, adopted_pr=adopted_pr)
     related_rule = (
@@ -195,14 +228,22 @@ def worker_prompt(
             removed = request["events"].pop(request["events"].index(oldest))
             if issue_cuts:
                 issue_cuts.pop(id(removed), None)
-            request["omitted_events"] += 1
+            cast(dict[str, int], request)["omitted_events"] += 1
     while cards and len(rules + json.dumps(request, ensure_ascii=False)) > prompt_limit:
         shrink_cards(cards)
     return rules + json.dumps(request, ensure_ascii=False)
 
 
-def task_prompt(db, config, task, task_id, permission_mode, *, adopted_pr):
-    issue_cuts = {}
+def task_prompt(
+    db: Connection,
+    config: Config,
+    task: ReadingRow,
+    task_id: str,
+    permission_mode: str,
+    *,
+    adopted_pr: JSONObject | None,
+) -> tuple[str, int]:
+    issue_cuts: dict[int, int] = {}
     message = worker_prompt(
         task,
         permission_mode,

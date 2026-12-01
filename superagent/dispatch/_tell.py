@@ -1,12 +1,14 @@
 import json
+from sqlite3 import Connection
 
 from ..adapters import WORKER_REQUEST_LIMIT, bb, linear
+from ..common import ReadingRow
 from ..delivery import effects
 from ._effects import EFFECT_REACTIONS
 from ._prompt import PLAN_RULES, shrink_cards
 
 
-def tell_message(db, effect) -> str:
+def tell_message(db: Connection, effect: ReadingRow) -> str:
     if effect["payload"] is not None:
         return json.loads(effect["payload"])["message"]
     triggers = db.execute(
@@ -66,7 +68,7 @@ def tell_message(db, effect) -> str:
     return header + json.dumps(events, ensure_ascii=False)
 
 
-def plan_turn_active(db, effect):
+def plan_turn_active(db: Connection, effect: ReadingRow) -> bool:
     plan_requests = {
         row[0]
         for row in db.execute(
@@ -81,7 +83,7 @@ def plan_turn_active(db, effect):
     )
 
 
-def send_tell(db, effect):
+def send_tell(db: Connection, effect: ReadingRow) -> str | None:
     try:
         if (
             effect["payload"] is None

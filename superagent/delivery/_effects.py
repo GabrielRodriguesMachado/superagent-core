@@ -9,7 +9,7 @@ from ..common import ReadingRow, SuperagentError
 
 type EffectTransitions = dict[str, tuple[tuple[str | None, ...], tuple[str, ...]]]
 type _FailureState = Literal['pending', 'uncertain', 'rejected']
-type PublicationReceipt = dict[str, str] | dict[str, str | int | None]
+type PublicationReceipt = dict[str, str] | dict[str, str | int | None] | dict[str, int]
 type EffectReceipt = str | PublicationReceipt | bb.TellReceipt
 
 
