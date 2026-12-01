@@ -16,8 +16,6 @@
   "superagent/tasks/_request.py": 1,
   "superagent/triage/_conversation.py": 1,
   "superagent/triage/_route.py": 2,
-  "superagent/watchdog/_closure.py": 2,
-  "superagent/watchdog/_rules.py": 3,
   "tests/conftest.py": 1,
   "tests/test_comment_approval.py": 2,
   "tests/test_docker_cleanup.py": 1,

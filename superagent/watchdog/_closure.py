@@ -223,7 +223,6 @@ def ready_effect(db: Connection, config: Config, now: datetime, effect: ReadingR
     stale_pr = row['reason'] == 'stale_pr'
     close = effect['kind'] == 'close_issue'
     if stale_pr and close and effect['dedupe_key'].endswith(':issue'):
-        # O PR pode ter encerrado a tarefa antes de o recibo chegar.
         return _ready_origin_close(db, effect, now)
     reason = _cancellation(db, row)
     if reason is None and stale_pr:
@@ -231,7 +230,6 @@ def ready_effect(db: Connection, config: Config, now: datetime, effect: ReadingR
     if reason is None:
         finals = (row['final_state'], row['pr_final_state']) if stale_pr else (row['final_state'],)
         if close and all(state in _SENT_STATES for state in finals):
-            # A dependência aguarda a reconciliação se o comentário puder ter sido publicado.
             return effect if not stale_pr or all(state == 'accepted' for state in finals) else None
         deadline = _deadline(config, row)
         if deadline is not None:
