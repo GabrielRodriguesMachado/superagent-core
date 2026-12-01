@@ -100,6 +100,11 @@ class Rehearsal:
             ('terminal', 'Saída, código de erro, argumento com espaço e diretório sob plugins/.', self.terminal),
             ('turno', 'Pedido sem marcador, início, conclusão, resposta final e efeito inicial.', self.turn),
             (
+                'modo-de-servico',
+                'Os dois pedidos registram o modo solicitado. Sem opção, apenas observa os modos.',
+                self.service_tier,
+            ),
+            (
                 'mensagem-em-turno',
                 'queue recebe queued com ID e inicia outro turno. auto recebe sent e entra no turno ativo.',
                 self.active_message,
@@ -307,6 +312,39 @@ class Rehearsal:
             and effects == [effect],
             observed,
         )
+
+    def service_tier(self):
+        thread_id = self.thread()
+        self.wait_idle(thread_id)
+        events = list(bb.log_events(thread_id))
+        spawned = next((event for event in events if event['type'] == 'client/turn/requested'), None)
+        checked(spawned is not None, 'Pedido inicial ausente no log da thread.')
+        cursor = events[-1]['seq']
+        marker = f'superagent-effect: {uuid4()}'
+        bb.tell(thread_id, f'{marker}\nResponda apenas BB_OK.', plan=False)
+
+        def requested():
+            return next(
+                (
+                    event
+                    for event in bb.log_events(thread_id, cursor)
+                    if event['type'] == 'client/turn/requested'
+                    and bb.text_contains_marker(event['data'].get('input') or [], marker)
+                ),
+                None,
+            )
+
+        sent = wait_for('segundo pedido no log da thread', requested)
+        observed = {}
+        modes = []
+        for name, event in (('spawn', spawned), ('tell', sent)):
+            execution = event['data'].get('execution')
+            value = execution.get('serviceTier') if isinstance(execution, dict) else None
+            mode = value if isinstance(value, str) else None
+            modes.append(mode)
+            observed[name] = {'request_seq': event['seq'], 'service_tier': output_text(mode)}
+        expected = self.settings.service_tier
+        return checked(expected is None or modes == [expected, expected], observed)
 
     def active_message(self):
         thread_id = self.thread()
@@ -516,10 +554,13 @@ def main(argv=None):
     parser.add_argument('--machine', required=True)
     parser.add_argument('--provider', required=True)
     parser.add_argument('--model', required=True)
+    parser.add_argument('--service-tier')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args(argv)
     rehearsal_calls_bb_without_sender_thread()
-    rehearsal = Rehearsal(BBConfig(args.project, args.machine, args.provider, args.model))
+    rehearsal = Rehearsal(
+        BBConfig(args.project, args.machine, args.provider, args.model, service_tier=args.service_tier)
+    )
     try:
         version = subprocess.run(
             ['bb', '--version'], capture_output=True, text=True, check=True, timeout=bb.CALL_TIMEOUT

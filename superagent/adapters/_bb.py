@@ -135,6 +135,7 @@ def spawn(
             "--model",
             config.model,
             *(["--reasoning-level", config.reasoning_level] if config.reasoning_level is not None else []),
+            *(["--service-tier", config.service_tier] if config.service_tier is not None else []),
             "--permission-mode",
             permission_mode,
             *(["--plan"] if plan else []),

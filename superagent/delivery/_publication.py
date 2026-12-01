@@ -1,6 +1,6 @@
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from sqlite3 import Connection, Row
 from typing import Protocol, cast
@@ -26,14 +26,13 @@ class _ReadSection(Protocol):
 
 
 def read_payload(config: Config, section: _ReadSection) -> JSONObject:
-    return asdict(
-        replace(
-            config.bb,
-            provider=section.provider,
-            model=section.model,
-            reasoning_level=section.reasoning_level,
-        )
-    )
+    return {
+        'project': config.bb.project,
+        'machine': config.bb.machine,
+        'provider': section.provider,
+        'model': section.model,
+        'reasoning_level': section.reasoning_level,
+    }
 
 
 def enqueue(

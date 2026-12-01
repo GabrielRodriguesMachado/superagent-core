@@ -922,6 +922,20 @@ def test_review_effort_optional(ready, config, database, fake_bb, level):
         assert args[args.index('--reasoning-level') + 1] == level
 
 
+def test_review_does_not_inherit_worker_service_tier(ready, config, database, fake_bb):
+    config = replace(config, bb=replace(config.bb, service_tier='fast'))
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    _, review_spawn = fake_bb.calls(['thread', 'spawn'])
+    assert '--service-tier' not in review_spawn['args']
+
+    (reading,) = rows(database, 'read_threads')
+    effect = next(row for row in rows(database, 'effects') if row['id'] == reading['effect_id'])
+    assert reading['type'] == 'review' and reading['thread_id'] != ready['thread_id']
+    assert effect['receipt'] == reading['thread_id']
+    assert reading['effect_id'] in review_spawn['args'][review_spawn['args'].index('--title') + 1]
+    assert 'service_tier' not in json.loads(effect['payload'])
+
+
 def test_lost_spawn_receipt_reconciles_once(ready, config, database, fake_bb):
     fake_bb.configure(spawn={'raw': 'lost'})
     dispatch(config, database, clock=lambda: CYCLE)

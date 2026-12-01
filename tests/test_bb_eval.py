@@ -6,6 +6,7 @@ from helpers import question_interaction
 
 from evals.bb.run import EVAL_QUESTION_TEXT, Mismatch, Rehearsal, run
 from superagent.adapters import _bb as bb
+from superagent.common._config import BBConfig
 
 
 def test_runs_independent_contracts_and_cleans_up_after_failure(tmp_path, capsys, monkeypatch):
@@ -148,3 +149,62 @@ def test_question_contract_observes_turn_without_card(monkeypatch):
     observed = question_rehearsal().question()
     assert observed == {'cartao': False, 'resposta final': 'Sem ferramenta de pergunta.'}
     assert not any(args[1:4] == ['thread', 'interactions', 'answer'] for args in calls)
+
+
+@pytest.mark.parametrize(
+    'expected,initial,following,passed',
+    [
+        ('fast', 'fast', 'fast', True),
+        ('fast', 'default', 'fast', False),
+        ('fast', 'fast', 'default', False),
+        (None, 'default', None, True),
+    ],
+)
+def test_service_tier_contract(tmp_path, monkeypatch, expected, initial, following, passed):
+    events = []
+    calls = []
+
+    def request(sequence, mode, prompt):
+        return {
+            'seq': sequence,
+            'type': 'client/turn/requested',
+            'data': {
+                'input': [{'type': 'text', 'text': prompt}],
+                'execution': {'serviceTier': mode} if mode is not None else None,
+            },
+        }
+
+    def run_cli(args, **kwargs):
+        calls.append(args[1:])
+        if args[1:3] == ['thread', 'spawn']:
+            events.extend([request(1, initial, kwargs['input']), {'seq': 2, 'type': 'turn/completed', 'data': {}}])
+            response = {'id': 'thr_test_1'}
+        elif args[1:3] == ['thread', 'show']:
+            response = {'thread': {'id': 'thr_test_1', 'status': 'idle'}}
+        elif args[1:3] == ['thread', 'tell']:
+            events.append(request(3, following, kwargs['input']))
+            response = {'ok': True, 'delivery': 'sent', 'seq': 3}
+        elif args[1:3] == ['thread', 'log']:
+            after = int(args[args.index('--after-seq') + 1])
+            response = [event for event in events if event['seq'] > after]
+        else:
+            raise AssertionError(f'Chamada inesperada ao BB: {args}')
+        return CompletedProcess(args, 0, json.dumps(response), '')
+
+    monkeypatch.setattr(bb.subprocess, 'run', run_cli)
+    rehearsal = Rehearsal(BBConfig('project', 'machine', 'codex', 'model', service_tier=expected))
+    rehearsal.thread_id = rehearsal.spawn('origin/main')
+    (contract,) = [contract for contract in rehearsal.contracts() if contract[0] == 'modo-de-servico']
+    assert run(tmp_path, '0.50.1', [contract], lambda: []) == int(not passed)
+    spawn = calls[0]
+    assert ('--service-tier' in spawn) == (expected is not None)
+    if expected is not None:
+        assert spawn[spawn.index('--service-tier') + 1] == expected
+    (tell,) = [args for args in calls if args[:2] == ['thread', 'tell']]
+    assert '--service-tier' not in tell
+    (result,) = json.loads((tmp_path / 'report.json').read_text())['contracts']
+    assert result['passed'] is passed
+    assert result['observed'] == {
+        'spawn': {'request_seq': 1, 'service_tier': initial},
+        'tell': {'request_seq': 3, 'service_tier': following},
+    }

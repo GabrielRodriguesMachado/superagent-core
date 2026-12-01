@@ -173,6 +173,7 @@ every_merged_tasks = 2
     assert report['models'] == {
         'worker': 'claude-haiku-5-5',
         'reasoning_level': 'high',
+        'service_tier': None,
         'router': 'anthropic:claude-haiku-5-5',
         'review': 'review-model',
         'notes': 'notes-model',
@@ -219,6 +220,18 @@ every_merged_tasks = 2
     assert 'dispatch: sem batida' in other and 'Uso do router hoje (UTC): 0/100' in other
     assert (database.read_bytes(), database.stat().st_mtime_ns) == before
     assert (fake_bb.calls(), fake_github.calls) == calls
+
+
+def test_status_shows_worker_service_tier(config_file, database, capsys):
+    config_file.write_text(config_file.read_text().replace('[bb]', '[bb]\nservice_tier = "fast"'))
+    options = ['status', '--config', str(config_file), '--database', str(database)]
+
+    assert cli.main([*options, '--json']) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['models']['service_tier'] == 'fast'
+
+    assert cli.main(options) == 0
+    assert 'Worker: claude-haiku-5-5 (esforço: padrão, modo: fast)' in capsys.readouterr().out.splitlines()
 
 
 def test_status_interval(config_file, database, monkeypatch, capsys):

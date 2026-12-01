@@ -25,7 +25,7 @@ INVALID_CONFIG = (
     "watchdog.close_stale_pr_minutes e watchdog.close_notice_minutes "
     "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento; "
     "close_stale_pr_minutes exige pr_stale_minutes). "
-    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes, watchdog.machine_offline_minutes e watchdog.bb_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
+    "Configuração TOML inválida; confira repository, agent_login, allowed_authors, github.policy, github.ci_fix_attempts (inteiro maior que zero), bb, bb.reasoning_level e bb.service_tier (texto não vazio, sem espaços), approval, machines, watchdog.stale_minutes, watchdog.pr_stale_minutes, watchdog.turn_minutes, watchdog.machine_offline_minutes e watchdog.bb_offline_minutes (inteiros maiores que zero) e router (model, daily_event_limit, cycle_event_limit, input_price_per_mtok e output_price_per_mtok; preços numéricos finitos maiores ou iguais a zero)."
 )
 
 DEFAULT_CLOSE_NOTICE_MINUTES = 1440
@@ -74,6 +74,7 @@ class BBConfig:
     provider: str
     model: str
     reasoning_level: str | None = None
+    service_tier: str | None = None
 
 
 @dataclass(frozen=True)
@@ -336,9 +337,9 @@ class Config:
                 and type(ci_fix_attempts) is int
                 and ci_fix_attempts > 0
                 and isinstance(bb, dict)
-                and set(bb) - {"reasoning_level"} == {"project", "machine", "provider", "model"}
+                and set(bb) - {"reasoning_level", "service_tier"} == {"project", "machine", "provider", "model"}
                 and all(isinstance(value, str) and value.strip() for value in bb.values())
-                and ("reasoning_level" not in bb or re.fullmatch(r"\S+", bb["reasoning_level"]))
+                and all(key not in bb or re.fullmatch(r"\S+", bb[key]) for key in ("reasoning_level", "service_tier"))
                 and approval in ("before_code", "at_pr")
                 and isinstance(machines, dict)
                 and bb["machine"] in machines

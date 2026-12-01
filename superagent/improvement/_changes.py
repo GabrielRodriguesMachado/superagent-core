@@ -28,6 +28,7 @@ CONFIG_FIELDS: dict[str, Callable[[Config], JSONValue]] = {
     'bb.provider': lambda config: config.bb.provider,
     'bb.model': lambda config: config.bb.model,
     'bb.reasoning_level': lambda config: config.bb.reasoning_level,
+    'bb.service_tier': lambda config: config.bb.service_tier,
     'review.provider': lambda config: getattr(config.review, 'provider', None),
     'review.model': lambda config: getattr(config.review, 'model', None),
     'review.reasoning_level': lambda config: getattr(config.review, 'reasoning_level', None),
@@ -64,6 +65,7 @@ def record_config(database: Path, config: Config, now: datetime, *, source: str)
         previous = db.execute('SELECT values_json FROM observed_config WHERE id = 1').fetchone()
         if previous is not None:
             before = json.loads(previous['values_json'])
+            before.setdefault('bb.service_tier', None)
             for key, after in current.items():
                 if before[key] != after:
                     values = config_values(before[key], after)

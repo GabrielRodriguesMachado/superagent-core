@@ -318,6 +318,18 @@ def test_unset(config_file, capsys):
     assert config_file.read_bytes() == before
 
 
+def test_set_and_unset_service_tier(config_file, capsys):
+    options = ["--config", str(config_file)]
+    key = "bb.service_tier"
+    assert main(["config", "set", *options, key, "fast"]) == 0
+    assert json.loads(capsys.readouterr().out) == {key: {"antes": None, "depois": "fast"}}
+    assert Config.load(config_file).bb.service_tier == "fast"
+
+    assert main(["config", "unset", *options, key]) == 0
+    assert json.loads(capsys.readouterr().out) == {"antes": "fast", "depois": None}
+    assert "service_tier" not in tomllib.loads(config_file.read_text())["bb"]
+
+
 def test_unset_turn_minutes(config_file, capsys):
     config_file.write_text(
         config_file.read_text().replace("stale_minutes = 30", "stale_minutes = 30\nturn_minutes = 60")
