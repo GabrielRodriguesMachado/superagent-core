@@ -266,7 +266,7 @@ def reserve(db, api, now, failures, *, ci_waiting):
         if rows:
             reserved_at = utc_datetime(rows[0]['reserved_at'])
             if (now - reserved_at).total_seconds() < interval or not any(
-                utc_datetime(at) > reserved_at for at in evidence_times
+                utc_datetime(evidence_time) > reserved_at for evidence_time in evidence_times
             ):
                 continue
         previous = closed_history(rows, api, failures)

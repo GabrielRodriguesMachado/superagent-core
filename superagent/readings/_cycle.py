@@ -333,7 +333,7 @@ def _dispatch_pending(db, reading, config, api, clock, totals, section, *, read_
     payload = json.loads(reading['payload'])
     target = payload.pop('reuse_thread_id', None)
     settings = BBConfig(**payload)
-    if not any(m['name'] == settings.machine and m['status'] == 'connected' for m in bb.machines()):
+    if not any(machine['name'] == settings.machine and machine['status'] == 'connected' for machine in bb.machines()):
         return
     expected_commit = None
     if _pending_ci_review(reading, config):
