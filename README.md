@@ -61,6 +61,7 @@ Para instalar em um servidor, veja [deploy/vps/README.md](deploy/vps/README.md).
 | [docs/areas/](docs/areas/) | Um arquivo por área do sistema, com o comportamento de hoje. |
 | [deploy/vps/README.md](deploy/vps/README.md) | Implantação na VPS. |
 | [AGENTS.md](AGENTS.md) | Regras para agentes que alteram este repositório. |
+| [CLAUDE.md](CLAUDE.md) | Faz o Claude Code ler o `AGENTS.md`. |
 | [evals/](evals/) | Avaliações da triagem e da busca de tarefas relacionadas. |
 
 A documentação descreve o estado atual. O histórico das mudanças está nos pull requests.
