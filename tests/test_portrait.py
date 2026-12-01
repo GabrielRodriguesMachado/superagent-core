@@ -25,6 +25,7 @@ from evals.triagem.run import validate_case
 from superagent import cli
 from superagent.adapters import _bb as bb
 from superagent.adapters._github import normalize, pr_event
+from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._config import Config, PortraitConfig, SuperagentError
 from superagent.common._schema import SCHEMA_VERSION
 from superagent.common._store import connect, save_event
@@ -2364,6 +2365,57 @@ def test_investigation_reserves_one_and_publishes_through_portrait(
     if proposals:
         closed_task(2, closed=repeat_at)
         assert dispatch(config, database, clock=lambda: repeat_at + MINUTE)['portraits_dispatched'] == 1
+
+
+@pytest.mark.parametrize('other_run', [False, True])
+def test_investigation_rechecks_reservation_after_github_query(database, enabled, fake_github, other_run):
+    earlier_at = CYCLE - 2 * DAY
+    with connect(database) as db:
+        portrait.reserve_reading(
+            db, enabled, earlier_at, 'investigation', {'signal': 'loop:ingest', 'evidence': [], 'previous': []}
+        )
+    (earlier,) = rows(database, 'read_threads')
+    with connect(database) as db:
+        db.execute("UPDATE read_threads SET state = 'completed' WHERE effect_id = ?", (earlier['effect_id'],))
+        db.execute(
+            """INSERT INTO effects (id, kind, state, machine, created_at, updated_at, dedupe_key, payload, receipt)
+               VALUES ('issue-7', 'issue', 'accepted', 'dev-mac', ?, ?, 'portrait:issue-7:0', ?, '{"number": 7}')""",
+            (earlier_at.isoformat(), earlier_at.isoformat(), '{"repository": "owner/project"}'),
+        )
+        db.execute(
+            'INSERT INTO portrait_items (portrait_id, position, issue_effect_id) VALUES (?, 0, ?)',
+            (earlier['effect_id'], 'issue-7'),
+        )
+    fake_github.issues['owner/project'] = [issue(number=7, state='closed', closed_at=CYCLE.isoformat())]
+    for offset in range(3, 0, -1):
+        record_heartbeat(
+            database, enabled.repository_names, 'ingest', (CYCLE - offset * MINUTE).isoformat(), {'error': 'Falha'}
+        )
+
+    gets = []
+
+    def github(request):
+        if request.method == 'GET':
+            gets.append(request.url.path)
+            if other_run:
+                with connect(database) as other:
+                    portrait.reserve_reading(
+                        other,
+                        enabled,
+                        CYCLE,
+                        'investigation',
+                        {'signal': 'loop:ingest', 'evidence': [], 'previous': [], 'writer': 'outra execução'},
+                    )
+        return fake_github.respond(request)
+
+    with connect(database) as db:
+        api = PublicationAPI(db, enabled, transport=httpx.MockTransport(github), clock=lambda: CYCLE)
+        investigation.reserve(db, api, CYCLE, [], ci_waiting=())
+
+    assert gets == ['/repos/owner/project/issues/7']
+    reservations = [row for row in rows(database, 'read_threads') if row['type'] == 'investigation']
+    assert len(reservations) == 2
+    assert ('writer' in json.loads(reservations[-1]['request_data'])) is other_run
 
 
 def test_removed_repository_releases_investigation_slot(database, enabled, fake_bb):

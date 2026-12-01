@@ -74,4 +74,4 @@ uv run --frozen --all-groups ruff check .
 uv run --frozen --all-groups ruff format --check .
 ```
 
-Os três comandos têm de passar antes de um commit. Mudança de comportamento atualiza o arquivo da área em `docs/areas/`.
+Antes de um commit, rode os checks descritos em [AGENTS.md](AGENTS.md). Mudança de comportamento atualiza o arquivo da área em `docs/areas/`.

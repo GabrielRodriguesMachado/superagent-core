@@ -25,12 +25,19 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 ## Comandos
 
 - Dependências: `uv sync --frozen --all-groups`.
-- Testes: `uv run --frozen --all-groups python -m pytest -q`. Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, conforme o número de núcleos detectados.
+- Testes: `uv run --frozen --all-groups python -m pytest -q`. Para rodar só alguns arquivos, use `uv run --frozen --all-groups python -m pytest -q CAMINHOS`. Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, conforme o número de núcleos detectados.
 - Linter: `uv run --frozen --all-groups ruff check .`.
 - Formatação: `uv run --frozen --all-groups ruff format --check .`.
 - Ciclos de imports: `uv run --frozen --all-groups lint-imports`.
 - Verificação de tipos: `uv run --frozen --all-groups basedpyright`.
-- Os cinco checks Python têm de passar antes do commit.
+- Antes do commit, têm de passar o linter, a formatação, os ciclos de imports, a verificação de tipos e os testes da área alterada.
+  - Os testes da área alterada são estes:
+    - os arquivos de teste que o diff cria ou altera;
+    - os arquivos de teste que exercitam os módulos alterados;
+    - sempre `tests/test_repository_rules.py` e `tests/test_docs.py`.
+- Não rode a suíte inteira antes do commit. O CI roda a suíte inteira no commit entregue. O merge exige esse check verde.
+- No relato final, liste os arquivos de teste que você rodou.
+- Se a issue pedir a suíte inteira antes do commit, rode a suíte inteira.
 - Front (Node 24, na pasta `web/`): `npm ci`, `npm run typecheck`, `npm test` e `npm run build`.
 - Se alterar o front, os checks de tipos, testes e construção também têm de passar antes do commit.
 

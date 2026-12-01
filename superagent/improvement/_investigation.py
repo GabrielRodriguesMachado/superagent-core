@@ -300,7 +300,6 @@ def reserve(
         data = {'signal': signal, 'evidence': evidence, 'previous': previous}
         with db:
             db.execute('BEGIN IMMEDIATE')
-            # Outra execução pode reservar uma investigação enquanto a consulta ao GitHub está em andamento.
             if active(db, repositories) or history(db, repository, signal) != rows:
                 return
             portrait.reserve_reading(db, config, api.clock(), 'investigation', data)
