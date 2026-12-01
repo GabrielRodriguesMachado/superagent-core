@@ -2,13 +2,13 @@ import json
 import sqlite3
 from datetime import datetime
 
-from ..adapters import PublicationAPI, issue_state
-from ..common import SuperagentError, config_cli, visible_text
+from ..adapters import Event, PublicationAPI, issue_state
+from ..common import Config, DecodedJSON, JSONObject, ReadingRow, SuperagentError, config_cli, visible_text
 from ..delivery import publication
 from . import _changes as changes
 
 
-def refuse_proposal(db, url, closed_at):
+def refuse_proposal(db: sqlite3.Connection, url: str, closed_at: str) -> None:
     db.execute(
         '''UPDATE portrait_proposals SET outcome = 'refused', refused_at = ?
            WHERE outcome IN ('pending', 'failed') AND (portrait_id, position) = (
@@ -18,7 +18,7 @@ def refuse_proposal(db, url, closed_at):
     )
 
 
-def proposal_event(db, config, event):
+def proposal_event(db: sqlite3.Connection, config: Config, event: Event) -> int | None:
     item = db.execute(
         '''SELECT issue_effect_id, outcome FROM portrait_items JOIN portrait_proposals USING (portrait_id, position)
            WHERE conversation_url = ?''',
@@ -41,7 +41,9 @@ def proposal_event(db, config, event):
     return 0
 
 
-def apply_lesson(db, candidate, repository, author, issue_url, now):
+def apply_lesson(
+    db: sqlite3.Connection, candidate: DecodedJSON, repository: str, author: str, issue_url: str, now: datetime
+) -> str:
     slug = candidate['target']
     part = db.execute(
         'SELECT data FROM subject_versions WHERE repository = ? AND slug = ? ORDER BY rowid DESC LIMIT 1',
@@ -64,7 +66,7 @@ def apply_lesson(db, candidate, repository, author, issue_url, now):
     return f"Lição gravada em `{slug}`.\n\n{lesson['text']}"
 
 
-def process_approvals(db, api, failures):
+def process_approvals(db: sqlite3.Connection, api: PublicationAPI, failures: list[JSONObject]) -> None:
     config = api.config
     repository = config.repository.casefold()
     authors = {author.casefold() for author in config.allowed_authors} - {config.agent_login.casefold()}
@@ -123,7 +125,9 @@ def process_approvals(db, api, failures):
                 publication.enqueue(db, None, 'close_issue', key + ':close', destination, comment)
 
 
-def _apply_approval(db, config, repository, row, receipt, now):
+def _apply_approval(
+    db: sqlite3.Connection, config: Config, repository: str, row: ReadingRow, receipt: JSONObject, now: datetime
+) -> tuple[str, str]:
     candidate = json.loads(row['candidate'])
     target = candidate['target']
     db.execute('SAVEPOINT proposal_application')
@@ -151,7 +155,7 @@ def _apply_approval(db, config, repository, row, receipt, now):
     return outcome, body
 
 
-def collect_refusals(db, api, failures):
+def collect_refusals(db: sqlite3.Connection, api: PublicationAPI, failures: list[JSONObject]) -> None:
     config = api.config
     for row in db.execute(
         """SELECT candidates.portrait_id, candidates.position, candidates.task_id,

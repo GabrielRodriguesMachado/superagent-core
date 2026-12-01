@@ -1,11 +1,14 @@
 import json
 import sqlite3
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
+from datetime import datetime
+from pathlib import Path
 
-from ..common import SuperagentError, connect
+from ..common import Config, JSONList, JSONObject, JSONValue, ReadingRow, SuperagentError, connect
 
 
-def record_merge(db, task_id):
+def record_merge(db: sqlite3.Connection, task_id: str) -> None:
     db.execute(
         """INSERT INTO changes (repository, type, title, description, target, applied_at, measure, task_id)
            SELECT lower(COALESCE(json_extract(candidate.value, '$.repository'), read_threads.repository)),
@@ -21,7 +24,7 @@ def record_merge(db, task_id):
     )
 
 
-CONFIG_FIELDS = {
+CONFIG_FIELDS: dict[str, Callable[[Config], JSONValue]] = {
     'bb.provider': lambda config: config.bb.provider,
     'bb.model': lambda config: config.bb.model,
     'bb.reasoning_level': lambda config: config.bb.reasoning_level,
@@ -35,15 +38,17 @@ CONFIG_FIELDS = {
 }
 
 
-def observed_values(config):
+def observed_values(config: Config) -> dict[str, JSONValue]:
     return {key: read(config) for key, read in CONFIG_FIELDS.items()}
 
 
-def config_values(before, after):
+def config_values(before: JSONValue, after: JSONValue) -> str:
     return json.dumps({'before': before, 'after': after}, ensure_ascii=False)
 
 
-def insert_config(db, repository, key, values, applied_at, description):
+def insert_config(
+    db: sqlite3.Connection, repository: str, key: str, values: str, applied_at: str, description: str
+) -> ReadingRow:
     return db.execute(
         """INSERT INTO changes (repository, type, title, description, target, config_values, applied_at)
            VALUES (?, 'config', ?, ?, ?, ?, ?) RETURNING *""",
@@ -51,7 +56,7 @@ def insert_config(db, repository, key, values, applied_at, description):
     ).fetchone()
 
 
-def record_config(database, config, now, *, source):
+def record_config(database: Path, config: Config, now: datetime, *, source: str) -> None:
     current = observed_values(config)
     applied_at = now.isoformat()
     with closing(connect(database)) as db, db:
@@ -71,10 +76,17 @@ def record_config(database, config, now, *, source):
         )
 
 
-def add_config(database, repositories, key, before, after, instant):
+def add_config(
+    database: Path,
+    repositories: Iterable[str],
+    key: str,
+    before: JSONValue,
+    after: JSONValue,
+    instant: datetime,
+) -> list[JSONObject]:
     values = config_values(before, after)
     applied_at = instant.isoformat()
-    created = []
+    created: list[JSONObject] = []
     with closing(connect(database)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         for repository in repositories:
@@ -89,7 +101,7 @@ def add_config(database, repositories, key, before, after, instant):
     return created
 
 
-def record(row):
+def record(row: ReadingRow) -> JSONObject:
     return {
         **{
             key: row[key]
@@ -109,13 +121,13 @@ def record(row):
     }
 
 
-def _discarded_record(row, discarded_at):
+def _discarded_record(row: ReadingRow, discarded_at: str) -> JSONObject:
     return record(row) | {'state': 'discarded', 'discarded_at': discarded_at, 'verdict': None}
 
 
-def discard(database, ids, now):
+def discard(database: Path, ids: Iterable[int], now: datetime) -> list[JSONObject]:
     discarded_at = now.isoformat()
-    discarded = []
+    discarded: list[JSONObject] = []
     with closing(connect(database)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         for change_id in dict.fromkeys(ids):
@@ -134,7 +146,7 @@ def discard(database, ids, now):
     return discarded
 
 
-def pending(db, repository):
+def pending(db: sqlite3.Connection, repository: str) -> Iterator[JSONObject]:
     for row in db.execute(
         '''SELECT * FROM changes WHERE repository = ?
            AND checked_portrait_id IS NULL AND discarded_at IS NULL ORDER BY id''',
@@ -143,7 +155,7 @@ def pending(db, repository):
         yield record(row)
 
 
-def mark_checked(db, portrait_id, verdicts):
+def mark_checked(db: sqlite3.Connection, portrait_id: str, verdicts: JSONList) -> None:
     db.executemany(
         '''UPDATE changes SET checked_portrait_id = ?
            WHERE id = ? AND checked_portrait_id IS NULL AND discarded_at IS NULL''',
@@ -151,7 +163,7 @@ def mark_checked(db, portrait_id, verdicts):
     )
 
 
-def read(database, repositories):
+def read(database: Path, repositories: Iterable[str]) -> list[JSONObject]:
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         return [

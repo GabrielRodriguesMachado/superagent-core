@@ -1,10 +1,12 @@
 import json
+import sqlite3
 from bisect import bisect_left, bisect_right
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT
-from ..common import SuperagentError
+from ..common import Config, DecodedJSON, JSONObject, PortraitConfig, ReadingRow, SuperagentError
 from ..delivery import effects, publication
 from ..memory import current_subjects
 from . import _changes as changes
@@ -85,7 +87,7 @@ Dados (JSON):
 '''
 
 
-def comparisons(db, config, repository, now):
+def comparisons(db: sqlite3.Connection, config: Config, repository: str, now: datetime) -> list[JSONObject]:
     pending = list(changes.pending(db, repository))
     if not pending:
         return []
@@ -98,8 +100,8 @@ def comparisons(db, config, repository, now):
         )
         if (closed_at := utc_datetime(timestamp)) < now
     )
-    count = config.portrait.every_closed_tasks
-    result = []
+    count = cast(PortraitConfig, config.portrait).every_closed_tasks
+    result: list[JSONObject] = []
     for change in pending:
         applied_at = utc_datetime(change['applied_at'])
         after = bisect_right(closures, applied_at, key=lambda closure: closure[0])
@@ -120,7 +122,7 @@ def comparisons(db, config, repository, now):
     return result
 
 
-def router_clues(db, repository, since, until):
+def router_clues(db: sqlite3.Connection, repository: str, since: datetime, until: datetime) -> list[JSONObject]:
     rows = db.execute(
         """SELECT decision.id, decision.action, decision.reason, details.context, details.error_mark,
                   conversations.number, conversations.is_pull_request,
@@ -164,9 +166,9 @@ def router_clues(db, repository, since, until):
            ORDER BY decision.created_at DESC, decision.rowid DESC""",
         (repository, since.isoformat(), until.isoformat(), repository),
     )
-    clues = []
+    clues: list[JSONObject] = []
     for row in rows:
-        mark = json.loads(row['error_mark']) if row['error_mark'] is not None else {}
+        mark: DecodedJSON = json.loads(row['error_mark']) if row['error_mark'] is not None else {}
         tags = ['marked'] if mark else []
         tags.extend(tag for tag in ('requeued', 'repeated', 'closed_unmerged') if row[tag])
         if not tags:
@@ -195,8 +197,8 @@ def router_clues(db, repository, since, until):
     return clues
 
 
-def reserve(db, config, now):
-    settings = config.portrait
+def reserve(db: sqlite3.Connection, config: Config, now: datetime) -> None:
+    settings = cast(PortraitConfig, config.portrait)
     repository = config.repository.casefold()
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -297,7 +299,7 @@ def reserve(db, config, now):
         reserve_reading(db, config, now, 'portrait', data)
 
 
-def reserve_reading(db, config, now, kind, data):
+def reserve_reading(db: sqlite3.Connection, config: Config, now: datetime, kind: str, data: JSONObject) -> None:
     effect_id = str(uuid4())
     effects.create_read_spawn(
         db,
@@ -305,7 +307,7 @@ def reserve_reading(db, config, now, kind, data):
         config.bb.machine,
         now.isoformat(),
         now.isoformat(),
-        json.dumps(publication.read_payload(config, config.portrait)),
+        json.dumps(publication.read_payload(config, cast(PortraitConfig, config.portrait))),
         f'read:{kind}:{effect_id}',
     )
     db.execute(
@@ -315,7 +317,7 @@ def reserve_reading(db, config, now, kind, data):
     )
 
 
-def task_data(db, repository, task, observations):
+def task_data(db: sqlite3.Connection, repository: str, task: ReadingRow, observations: JSONObject) -> JSONObject:
     origin = db.execute(
         """SELECT conversations.number, conversations.is_pull_request,
                   COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
@@ -357,12 +359,12 @@ def task_data(db, repository, task, observations):
     }
 
 
-def _render(data):
+def _render(data: JSONObject) -> str:
     return RULES + json.dumps(data, ensure_ascii=False)
 
 
-def _shorten_tasks(tasks, limit):
-    shortened = []
+def _shorten_tasks(tasks: list[JSONObject], limit: int) -> list[JSONObject]:
+    shortened: list[JSONObject] = []
     for task in tasks:
         review = task['first_automatic_review']
         shortened.append(
@@ -378,7 +380,7 @@ def _shorten_tasks(tasks, limit):
     return shortened
 
 
-def _fitting_changes(data):
+def _fitting_changes(data: JSONObject) -> list[JSONObject]:
     without_tasks = data | {'tasks': []}
     if len(_render(without_tasks)) <= WORKER_REQUEST_LIMIT:
         return data['changes']
@@ -386,8 +388,8 @@ def _fitting_changes(data):
     room = WORKER_REQUEST_LIMIT - len(_render(without_tasks | {'changes': []}))
     tasks = _shorten_tasks(data['tasks'][:10], 0)
     remaining = room - (len(json.dumps(tasks, ensure_ascii=False)) - len('[]'))
-    selected = []
-    first_fitting = []
+    selected: list[JSONObject] = []
+    first_fitting: list[JSONObject] = []
     for change in data['changes']:
         size = len(json.dumps(change, ensure_ascii=False))
         if not first_fitting and size <= room:
@@ -399,7 +401,7 @@ def _fitting_changes(data):
     return selected or first_fitting
 
 
-def prompt(reading):
+def prompt(reading: ReadingRow) -> str:
     data = json.loads(reading['request_data'])
     if data.get('changes'):
         data['changes'] = _fitting_changes(data)
@@ -408,7 +410,7 @@ def prompt(reading):
         return request
     tasks = data.pop('tasks')
 
-    def render(limit, count):
+    def render(limit: int, count: int) -> str:
         return _render(data | {'tasks': _shorten_tasks(tasks[:count], limit)})
 
     if len(render(0, 0)) > WORKER_REQUEST_LIMIT:

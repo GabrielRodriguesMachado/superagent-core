@@ -1,9 +1,10 @@
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 
 from ..adapters import normalize
-from ..common import SuperagentError, config_cli, save_event
+from ..common import Config, DecodedJSON, JSONObject, JSONValue, ReadingRow, SuperagentError, config_cli, save_event
 from ..delivery import publication
 from ..memory import current_subjects
 from ..triage import ACTIONS
@@ -26,17 +27,17 @@ docker run --rm -e ANTHROPIC_API_KEY \
 ```'''
 
 
-def eval_case_line(db, clue, proposal):
+def eval_case_line(db: sqlite3.Connection, clue: JSONObject | None, proposal: str) -> str | None:
     if clue is None:
         return None
     try:
-        proposed = json.loads(proposal)
+        proposed: JSONValue = json.loads(proposal)
     except ValueError:
         return None
     if not isinstance(proposed, dict):
         return None
-    acceptable = proposed.get('acceptable')
-    note = proposed.get('note')
+    acceptable: JSONValue = proposed.get('acceptable')
+    note: JSONValue = proposed.get('note')
     if (
         not isinstance(acceptable, list)
         or not acceptable
@@ -64,11 +65,11 @@ class _CandidateContext:
     portrait_id: str
     source: str
     origin: str
-    clues: dict
+    clues: dict[DecodedJSON, JSONObject]
     reading_type: str
 
 
-def record_candidates(db, reading, result, config):
+def record_candidates(db: sqlite3.Connection, reading: ReadingRow, result: JSONObject, config: Config) -> None:
     portrait_id = reading['effect_id']
     source = reading['repository']
     data = json.loads(reading['request_data'])
@@ -113,7 +114,9 @@ def record_candidates(db, reading, result, config):
     record_item(db, portrait_id, -1, effect_id)
 
 
-def _record_candidate(db, config, context, position, candidate):
+def _record_candidate(
+    db: sqlite3.Connection, config: Config, context: _CandidateContext, position: int, candidate: JSONObject
+) -> None:
     kind = candidate['type']
     target = candidate['target']
     repository = candidate.get('repository')
@@ -201,7 +204,9 @@ def _record_candidate(db, config, context, position, candidate):
     record_item(db, context.portrait_id, position, effect_id, outcome)
 
 
-def record_item(db, portrait_id, position, effect_id, outcome=None):
+def record_item(
+    db: sqlite3.Connection, portrait_id: str, position: int, effect_id: str | None, outcome: str | None = None
+) -> None:
     db.execute(
         'INSERT INTO portrait_items (portrait_id, position, issue_effect_id) VALUES (?, ?, ?)',
         (portrait_id, position, effect_id),
@@ -213,7 +218,7 @@ def record_item(db, portrait_id, position, effect_id, outcome=None):
         )
 
 
-def admit_issue(db, effect, receipt):
+def admit_issue(db: sqlite3.Connection, effect: ReadingRow, receipt: JSONObject) -> None:
     item = db.execute(
         'UPDATE portrait_items SET conversation_url = ? WHERE issue_effect_id = ? RETURNING portrait_id, position',
         (receipt['url'], effect['id']),
@@ -252,7 +257,7 @@ def admit_issue(db, effect, receipt):
     )
 
 
-def observe_issue(db, config, url, author, body):
+def observe_issue(db: sqlite3.Connection, config: Config, url: str, author: str | None, body: str | None) -> None:
     if not isinstance(author, str) or author.casefold() != config.agent_login.casefold() or not isinstance(body, str):
         return
     if match := re.search(r'<!-- superagent-effect: ([0-9a-f-]{36}) -->\Z', body):

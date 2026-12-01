@@ -1,13 +1,16 @@
 import json
 import re
 from math import isfinite
+from typing import cast
+
+from ..common import JSONList, JSONObject, JSONValue, ReadingRow
 
 CANDIDATE_TYPES = ('rule', 'fix', 'lesson', 'config', 'eval_case')
 ISSUE_TYPES = ('rule', 'fix', 'eval_case')
 PROPOSAL_TYPES = ('lesson', 'config')
 
 
-def validate(result, reading):
+def validate(result: JSONValue, reading: ReadingRow) -> JSONObject:
     investigation = reading['type'] == 'investigation'
     required = {'summary', 'candidates'}
     allowed = required if investigation else required | {'verdicts'}
@@ -24,11 +27,13 @@ def validate(result, reading):
             item['change']['id']: item['change'].get('type')
             for item in json.loads(reading['request_data']).get('changes', [])
         }
-        validate_verdicts(result.get('verdicts', []), expected, len(result['candidates']))
+        candidates = cast(JSONList, result['candidates'])
+        verdicts: JSONValue = result.get('verdicts', [])
+        validate_verdicts(verdicts, expected, len(candidates))
     return result
 
 
-def valid_candidate(candidate, investigation_repository=None):
+def valid_candidate(candidate: JSONValue, investigation_repository: str | None = None) -> bool:
     fields = {'type', 'title', 'evidence', 'target', 'proposal', 'measure'}
     types = CANDIDATE_TYPES if investigation_repository is None else ISSUE_TYPES
     if (
@@ -46,10 +51,10 @@ def valid_candidate(candidate, investigation_repository=None):
     )
 
 
-def validate_verdicts(verdicts, expected, candidate_count):
+def validate_verdicts(verdicts: JSONValue, expected: dict[JSONValue, JSONValue], candidate_count: int) -> None:
     if not isinstance(verdicts, list) or len(verdicts) != len(expected):
         raise ValueError('O retrato deve dar um veredito por mudança recebida.')
-    reversals = set()
+    reversals: set[int] = set()
     fields = {'change_id', 'verdict', 'reason', 'numbers'}
     for verdict in verdicts:
         if (
@@ -73,7 +78,8 @@ def validate_verdicts(verdicts, expected, candidate_count):
             raise ValueError('Apenas o veredito remove de uma mudança que não seja lesson indica uma reversão.')
 
 
-def valid_numbers(numbers):
+def valid_numbers(numbers: JSONValue) -> bool:
+    entries: list[tuple[str, JSONValue]] = list(numbers.items()) if isinstance(numbers, dict) else []
     return (
         isinstance(numbers, dict)
         and bool(numbers)
@@ -85,6 +91,6 @@ def valid_numbers(numbers):
                 value is None or type(value) is int or isinstance(value, float) and isfinite(value)
                 for value in values.values()
             )
-            for name, values in numbers.items()
+            for name, values in entries
         )
     )
