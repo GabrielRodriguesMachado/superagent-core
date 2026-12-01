@@ -539,7 +539,7 @@ def test_healthy_cycle_only_reads_message_plan_log(worker, config, database, fak
     cycle(config, database, 0)
     after_bb, after_gh = calls()
     actual = (after_bb[len(before_bb) :], after_gh[len(before_gh) :])
-    monkeypatch.setattr(watchdog, 'observe', lambda *args: None)
+    monkeypatch.setattr(watchdog, 'observe_in_write_transaction', lambda *args: None)
     monkeypatch.setattr(watchdog, 'evaluate', lambda *args, **kwargs: None)
     cycle(config, database, 31)
     plain_bb, plain_gh = calls()

@@ -13,8 +13,9 @@ def code_block(text: str) -> str:
     return f"{fence}\n{text}\n{fence}"
 
 
-def observe(db: Connection, task_id: str, reason: str, details: JSONObject | None, now: datetime) -> None:
-    # O chamador deve manter uma transação de escrita durante a observação.
+def observe_in_write_transaction(
+    db: Connection, task_id: str, reason: str, details: JSONObject | None, now: datetime
+) -> None:
     if db.execute("SELECT closed_at FROM tasks WHERE id = ?", (task_id,)).fetchone()[0] is not None:
         return
     current = db.execute(
@@ -46,7 +47,7 @@ def observe_pr_head(db: Connection, task: ReadingRow, pr: ReadPR, updated_head: 
         (task["id"],),
     ).fetchone()
     if head and (head == delivered or push and json.loads(push["payload"])["commit"] == head):
-        observe(db, task["id"], "pr_head_diverged", None, now)
+        observe_in_write_transaction(db, task["id"], "pr_head_diverged", None, now)
         return
     if not head or not delivered:
         return
@@ -56,8 +57,8 @@ def observe_pr_head(db: Connection, task: ReadingRow, pr: ReadPR, updated_head: 
         (task["id"],),
     ).fetchone()
     if current and json.loads(current["details"])["head"] != head:
-        observe(db, task["id"], "pr_head_diverged", None, now)
-    observe(
+        observe_in_write_transaction(db, task["id"], "pr_head_diverged", None, now)
+    observe_in_write_transaction(
         db,
         task["id"],
         "pr_head_diverged",
@@ -144,12 +145,11 @@ def observe_reminder(
     if current:
         if json.loads(current["details"]) == details:
             return
-        observe(db, task_id, reason, None, now)
-        # Eventos editados mantêm a data de criação da fonte, mas representam atividade nova.
+        observe_in_write_transaction(db, task_id, reason, None, now)
         if reason == "stale_pr" and since <= datetime.fromisoformat(current["first_seen_at"]):
             since = now
     if details is not None:
-        observe(db, task_id, reason, details, since)
+        observe_in_write_transaction(db, task_id, reason, details, since)
 
 
 def observe_reminders(db: Connection, task_id: str, now: datetime, pr_stale_minutes: int | None) -> None:
@@ -415,7 +415,6 @@ def evaluate(
                                             WHERE task_id = ? AND closed_at IS NULL AND effect_id IS NULL""",
                 (task["id"],),
             ).fetchall():
-                # observe_reminders encerra a ocorrência de PR se o prazo estiver desativado.
                 minutes = cast(int, pr_stale_minutes) if occurrence["reason"] == "stale_pr" else stale_minutes
                 if now - datetime.fromisoformat(occurrence["first_seen_at"]) < timedelta(minutes=minutes):
                     continue
