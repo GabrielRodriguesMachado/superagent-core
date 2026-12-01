@@ -58,7 +58,6 @@ class MessageHistory:
         self.before: tuple[str | None, int | None] = (None, None)
 
     def previous(self) -> list[dict[str, str]]:
-        # Ferramentas do modelo usam threads; cada leitura abre sua própria conexão.
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             items = db.execute(
