@@ -67,7 +67,7 @@ def test_comment_identity_edit_and_parent_pr(run_cycle, database):
     (conversation,) = rows(database, "conversations")
     assert conversation["number"] == 7
     assert conversation["is_pull_request"] == 1
-    assert all(t["conversation_url"] == conversation["url"] for t in list_triggers(database))
+    assert all(trigger["conversation_url"] == conversation["url"] for trigger in list_triggers(database))
 
 
 def test_comment_without_issue_keeps_unknown_pr_type(run_cycle, database):
@@ -82,7 +82,7 @@ def test_self_and_disallowed_authors_for_both_types(run_cycle, database, author,
     run_cycle([issue(user={"login": author})], [comment(user={"login": author})])
     triggers = list_triggers(database)
     assert len(triggers) == 2
-    assert {(t["decision"], t["reason"]) for t in triggers} == {("ignored", reason)}
+    assert {(trigger["decision"], trigger["reason"]) for trigger in triggers} == {("ignored", reason)}
 
 
 @pytest.mark.parametrize(
@@ -163,8 +163,10 @@ def test_foreign_repository_rejected_before_other_rules(run_cycle, database):
     )
     triggers = list_triggers(database)
     assert len(triggers) == 2
-    assert all(t["decision"] == "ignored" and t["reason"] == "repository" for t in triggers)
-    assert all(t["conversation_url"] == "https://api.github.com/repos/other/repo/issues/7" for t in triggers)
+    assert all(trigger["decision"] == "ignored" and trigger["reason"] == "repository" for trigger in triggers)
+    assert all(
+        trigger["conversation_url"] == "https://api.github.com/repos/other/repo/issues/7" for trigger in triggers
+    )
 
 
 @pytest.mark.parametrize(
@@ -331,7 +333,7 @@ def test_malformed_payload_rolls_back(run_cycle, database):
 def test_database_has_only_slice_tables_and_explicit_version(database):
     with sqlite3.connect(database) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
+        assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
             "triggers",
             "conversations",
             "source_state",

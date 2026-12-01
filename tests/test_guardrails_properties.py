@@ -67,20 +67,20 @@ def test_guardrails_report_matches_diff_model(files):
         old_start = new_start = 1
         for hunk in hunks:
             lines = []
-            for op, mark, width in hunk:
+            for prefix, mark, width in hunk:
                 line = 'x' * width + marks[mark]
-                lines.append((op, mark, repr(line) if mark == 'string' else line))
-            old_count = sum(op != '+' for op, _, _ in lines)
-            new_lines = [(op, mark, line) for op, mark, line in lines if op != '-']
+                lines.append((prefix, mark, repr(line) if mark == 'string' else line))
+            old_count = sum(prefix != '+' for prefix, _, _ in lines)
+            new_lines = [(prefix, mark, line) for prefix, mark, line in lines if prefix != '-']
             new_count = len(new_lines)
             diff.append(
                 f'@@ -{old_start - (old_count == 0)},{old_count} +{new_start - (new_count == 0)},{new_count} @@'
             )
-            diff.extend(op + line for op, _, line in lines)
+            diff.extend(prefix + line for prefix, _, line in lines)
             suppressions.extend(
                 {'file': path, 'line': number, 'text': line[:200]}
-                for number, (op, mark, line) in enumerate(new_lines, new_start)
-                if op == '+'
+                for number, (prefix, mark, line) in enumerate(new_lines, new_start)
+                if prefix == '+'
                 and matching
                 and (mark == 'matching' or mark == 'string' and (not python or number == new_start))
             )

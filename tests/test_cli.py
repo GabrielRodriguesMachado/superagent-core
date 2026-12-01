@@ -33,22 +33,22 @@ def test_changes_add_records_history_for_selected_repositories_once(config_file,
         '60',
     ]
     key = ['--key', 'watchdog.pr_stale_minutes']
-    at = ['--at', '2026-01-01T21:00:00-03:00']
-    assert cli.main([*command, *key, *at, '--repository', 'ACME/OUTRO']) == 0
+    moment_option = ['--at', '2026-01-01T21:00:00-03:00']
+    assert cli.main([*command, *key, *moment_option, '--repository', 'ACME/OUTRO']) == 0
     (selected,) = json.loads(capsys.readouterr().out)
     assert selected['repository'] == 'acme/outro'
     assert selected['type'] == 'config' and selected['target'] == 'watchdog.pr_stale_minutes'
     assert selected['applied_at'] == CYCLE.isoformat()
     assert selected['config_values'] == {'before': None, 'after': 60}
 
-    assert cli.main([*command, *key, *at]) == 0
+    assert cli.main([*command, *key, *moment_option]) == 0
     (remaining,) = json.loads(capsys.readouterr().out)
     assert remaining == selected | {'id': remaining['id'], 'repository': 'owner/project'}
-    assert cli.main([*command, *key, *at]) == 0
+    assert cli.main([*command, *key, *moment_option]) == 0
     assert json.loads(capsys.readouterr().out) == []
 
     with pytest.raises(SystemExit) as error:
-        cli.main([*command, '--key', 'github.policy', *at])
+        cli.main([*command, '--key', 'github.policy', *moment_option])
     assert error.value.code == 2
     assert 'github.policy' in capsys.readouterr().err
     assert cli.main([*command, *key, '--at', '9999-01-01T00:00:00Z']) == 1
@@ -106,7 +106,7 @@ def test_config_and_entrypoint(config_file, config, tmp_path):
 
 class StatusClock:
     @staticmethod
-    def now(tz):
+    def now(tzinfo):
         return CYCLE
 
 
@@ -318,8 +318,13 @@ def test_cli_database_errors_do_not_disclose_token_or_create_file(tmp_path, caps
 
 def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatch, capsys, fake_bb, fake_github):
     issues = [
-        issue(id=n, number=n, url=f'https://api.github.com/repos/owner/project/issues/{n}', title=f'Pedido {n}')
-        for n in (7, 8, 9)
+        issue(
+            id=number,
+            number=number,
+            url=f'https://api.github.com/repos/owner/project/issues/{number}',
+            title=f'Pedido {number}',
+        )
+        for number in (7, 8, 9)
     ]
     run_cycle(issues)
     db = connect(database)
@@ -352,7 +357,7 @@ def test_cli_tasks_text_groups_read_only(database, config, run_cycle, monkeypatc
 
     class Clock(datetime):
         @classmethod
-        def now(cls, tz=None):
+        def now(cls, tzinfo=None):
             return CYCLE
 
     def forbidden(*args, **kwargs):

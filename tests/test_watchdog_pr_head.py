@@ -16,7 +16,7 @@ from superagent.dispatch._cycle import dispatch
 from superagent.intake._ingest import Reconciliation
 
 
-def at(seconds=0):
+def moment(seconds=0):
     return CYCLE + timedelta(days=1, seconds=seconds)
 
 
@@ -25,7 +25,7 @@ def notices(database):
 
 
 def send(config, database, seconds):
-    return dispatch(config, database, clock=lambda: at(seconds))
+    return dispatch(config, database, clock=lambda: moment(seconds))
 
 
 @pytest.mark.parametrize('webhook', [False, True])
@@ -61,7 +61,7 @@ def test_deadline_cause_and_single_publication(delivered, database, fake_bb, fak
     assert notices(database) == [notice]
     assert len(fake_github.posts('/issues/7/comments')) == before + 1
     (occurrence,) = rows(database, 'watchdog_occurrences')
-    assert occurrence['first_seen_at'] == at().isoformat()
+    assert occurrence['first_seen_at'] == moment().isoformat()
 
 
 @pytest.mark.parametrize('later_api_failure', [False, True])
@@ -78,7 +78,7 @@ def test_adoption_within_deadline_closes_before_later_api_read(
     result = poll(delivered, database, update_feed, seconds=60)
     assert len(result['tasks_failed']) == int(later_api_failure)
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == UPDATED
-    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(60).isoformat()
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == moment(60).isoformat()
     send(delivered, database, 2000)
     assert notices(database) == []
 
@@ -116,7 +116,7 @@ def test_accepted_push_with_uncertain_delivery_does_not_warn(
         divergence = [row for row in rows(database, 'watchdog_occurrences') if row['reason'] == 'pr_head_diverged']
         if existing_occurrence:
             (closed,) = divergence
-            assert closed['id'] == occurrence['id'] and closed['closed_at'] == at(2).isoformat()
+            assert closed['id'] == occurrence['id'] and closed['closed_at'] == moment(2).isoformat()
         else:
             assert divergence == []
     (warning,) = fake_github.comments[before:]
@@ -164,7 +164,7 @@ def test_unaccepted_push_does_not_suppress_divergence(delivered, database, updat
     assert poll(delivered, database, update_feed)['tasks_failed'] == []
     db = store.connect(database)
     try:
-        watchdog.evaluate(db, 30, at(1801), repository=delivered.repository)
+        watchdog.evaluate(db, 30, moment(1801), repository=delivered.repository)
     finally:
         db.close()
     (notice,) = notices(database)
@@ -205,7 +205,7 @@ def test_new_head_restarts_deadline(delivered, database, update_feed):
     update_feed.commits[other] = [UPDATED]
     poll(delivered, database, update_feed, seconds=60)
     first, second = rows(database, 'watchdog_occurrences')
-    assert first['closed_at'] == second['first_seen_at'] == at(60).isoformat()
+    assert first['closed_at'] == second['first_seen_at'] == moment(60).isoformat()
     send(delivered, database, 1801)
     assert notices(database) == []
     send(delivered, database, 1861)
@@ -241,11 +241,13 @@ def test_task_closure_prevents_queued_notice(delivered, database, fake_github, u
     before = len(fake_github.comments)
     db = store.connect(database)
     try:
-        watchdog.evaluate(db, 30, at(1801), repository=delivered.repository)
+        watchdog.evaluate(db, 30, moment(1801), repository=delivered.repository)
         assert notices(database)[0]['state'] == 'pending'
         if close_reason == 'issue_closed':
             with db:
-                db.execute('UPDATE tasks SET closed_at = ?, closed_reason = ?', (at(1802).isoformat(), close_reason))
+                db.execute(
+                    'UPDATE tasks SET closed_at = ?, closed_reason = ?', (moment(1802).isoformat(), close_reason)
+                )
     finally:
         db.close()
     if close_reason != 'issue_closed':
@@ -255,7 +257,7 @@ def test_task_closure_prevents_queued_notice(delivered, database, fake_github, u
     assert rows(database, 'watchdog_occurrences')[0]['closed_at'] is None
     send(delivered, database, 1803)
     assert len(fake_github.comments) == before
-    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == at(1803).isoformat()
+    assert rows(database, 'watchdog_occurrences')[0]['closed_at'] == moment(1803).isoformat()
 
 
 @pytest.mark.parametrize('endpoint', ['/pulls/12', f'/commits/{UPDATED}', '/pulls/12/reviews'])
@@ -318,12 +320,12 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
         effect = db.execute("SELECT id FROM effects WHERE kind = 'comment'").fetchone()[0]
         db.execute(
             "INSERT INTO watchdog_occurrences VALUES (7, ?, 'thread_error', ?, ?, '{}', ?)",
-            (task, at().isoformat(), at(30).isoformat(), effect),
+            (task, moment().isoformat(), moment(30).isoformat(), effect),
         )
         for reason in ('pending_command', 'uncertain_effect', 'uncertain_effect', 'pending_plan', 'stale_pr'):
             db.execute(
                 'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)',
-                (task, reason, at().isoformat(), '{}'),
+                (task, reason, moment().isoformat(), '{}'),
             )
         db.execute('ALTER TABLE tasks DROP COLUMN memory')
         db.execute('ALTER TABLE router_decisions DROP COLUMN memory')
@@ -356,13 +358,13 @@ def test_v29_migration_preserves_data_and_constraints(delivered, database):
                 for row in records
             ]
         insert = 'INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details) VALUES (?, ?, ?, ?)'
-        db.execute(insert, (task, 'pr_head_diverged', at().isoformat(), '{}'))
-        db.execute(insert, (task, 'uncertain_effect', at().isoformat(), '[]'))
+        db.execute(insert, (task, 'pr_head_diverged', moment().isoformat(), '{}'))
+        db.execute(insert, (task, 'uncertain_effect', moment().isoformat(), '[]'))
         for reason in ('pr_head_diverged', 'pending_command', 'pending_plan', 'stale_pr', 'invalid'):
             with pytest.raises(sqlite3.IntegrityError):
-                db.execute(insert, (task, reason, at().isoformat(), '{}'))
+                db.execute(insert, (task, reason, moment().isoformat(), '{}'))
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute(insert, ('missing-task', 'pr_head_diverged', at().isoformat(), '{}'))
+            db.execute(insert, ('missing-task', 'pr_head_diverged', moment().isoformat(), '{}'))
         with pytest.raises(sqlite3.IntegrityError):
             db.execute("UPDATE watchdog_occurrences SET effect_id = 'missing-effect' WHERE reason = 'pr_head_diverged'")
     finally:

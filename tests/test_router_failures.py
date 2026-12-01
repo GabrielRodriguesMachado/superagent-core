@@ -110,7 +110,7 @@ def test_sdk_failure_preserves_usage_from_completed_model_call(pending, router_c
 
     for attempt in range(2):
         model = TimeoutAfterTools(responses=[read_tools().model_copy(update={'usage_metadata': metadata})])
-        monkeypatch.setattr(router_agent, 'init_chat_model', lambda *a, **k: model)
+        monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
         result = route(router_config, pending, clock=lambda: CYCLE + timedelta(minutes=attempt))
         saved = rows(pending, 'router_failures')[-1]
         assert (saved['input_tokens'], saved['output_tokens']) == expected

@@ -678,12 +678,12 @@ def test_dispatch_rejects_failed_readings_only_in_selected_repository(multi_conf
     second = multi_config.for_repository('acme/other')
     first_error = 'O retrato excede o limite do pedido à thread de leitura.'
     second_error = 'Falha na preparação do outro retrato.'
-    at = CYCLE.isoformat()
+    moment = CYCLE.isoformat()
     with closing(connect(database)) as db, db:
         for config, error in ((first, first_error), (second, second_error)):
             repository = config.repository
             effect_writes.create_read_spawn(
-                db, repository, config.bb.machine, at, at, '{}', f'read:portrait:{repository}'
+                db, repository, config.bb.machine, moment, moment, '{}', f'read:portrait:{repository}'
             )
             db.execute(
                 """INSERT INTO read_threads (effect_id, type, state, repository, request_data, error)

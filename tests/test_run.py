@@ -623,7 +623,7 @@ def test_run_steps_and_reconciliation_per_repository(router_file, database, monk
                 expected_beats[repo, step] = (line['time'], failures)
         assert len(snapshot_rows) == len(expected_beats) == 8
         assert {
-            (r['repository'], r['step']): (r['finished_at'], r['failures']) for r in snapshot_rows
+            (row['repository'], row['step']): (row['finished_at'], row['failures']) for row in snapshot_rows
         } == expected_beats
 
 
@@ -698,8 +698,8 @@ def test_reload_updates_spawn_and_http(config_file, database, run_cycle, fake_bb
     monkeypatch.setattr(cli, 'Event', lambda: cycles)
 
     def ingest_issue(config, path, **kwargs):
-        n = 7 + len(statuses)
-        event = issue(id=n, number=n, url=f'https://api.github.com/repos/owner/project/issues/{n}')
+        number = 7 + len(statuses)
+        event = issue(id=number, number=number, url=f'https://api.github.com/repos/owner/project/issues/{number}')
         return run_cycle([event], selected_config=config)[0]
 
     monkeypatch.setattr(cli, 'ingest', ingest_issue)

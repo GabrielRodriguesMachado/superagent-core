@@ -217,7 +217,7 @@ def test_comment_type_is_resolved_once(policy_config, database, metadata):
     feed.comments = [comment(id=i, issue_url=PR_URL, body='corrija') for i in (456, 457)]
     ingest(policy_config, database, clock=lambda: CYCLE, transport=feed.transport)
     assert len(rows(database, 'triggers')) == (3 if metadata == 'batch' else 2)
-    assert {t['reason'] for t in rows(database, 'triggers')} == {'unowned_pr'}
+    assert {trigger['reason'] for trigger in rows(database, 'triggers')} == {'unowned_pr'}
     assert feed.paths().count('/issues/12') == int(metadata == 'lookup')
 
 
@@ -235,7 +235,7 @@ def test_owned_events_still_reach_worker(delivered, policy_config, database, fee
         feed.checks['a' * 40] = [check()]
     ingest(policy_config, database, clock=lambda: CYCLE + timedelta(days=1), transport=feed.transport)
     (task,) = rows(database, 'tasks')
-    (trigger,) = [t for t in rows(database, 'triggers') if t['task_id'] == task['id']]
+    (trigger,) = [row for row in rows(database, 'triggers') if row['task_id'] == task['id']]
     assert (trigger['decision'], trigger['reason']) == ('candidate', None)
     assert dispatch(policy_config, database)['tasks_created'] == 0
     (tell,) = fake_bb.calls(['thread', 'tell'])
@@ -327,7 +327,7 @@ def test_regular_issue_admission_is_unchanged(policy_config, database, run_cycle
     run_cycle([issue(body='corrija')], [comment(body='ajuste')], selected_config=policy_config)
     expected = ('router_pending', None) if policy_config.policy == 'router' else ('ignored', 'mention')
     assert len(rows(database, 'triggers')) == 2
-    assert {(t['decision'], t['reason']) for t in rows(database, 'triggers')} == {expected}
+    assert {(trigger['decision'], trigger['reason']) for trigger in rows(database, 'triggers')} == {expected}
 
 
 def test_unknown_regular_issue_comment_keeps_policy(policy_config, database, run_cycle, fake_github):
@@ -539,7 +539,8 @@ def test_adopted_pr_spawn_waits_for_known_conflict(config, database, run_cycle, 
 def test_adopted_pr_request_limit(config, database, run_cycle, fake_github, fake_bb, existing_pr):
     existing_pr(7)
     reviews = [
-        review(id=n, submitted_at=f'2026-01-01T12:{n:02}:00Z', body=f'revisão {n} ' + 'x' * 6000) for n in range(16)
+        review(id=number, submitted_at=f'2026-01-01T12:{number:02}:00Z', body=f'revisão {number} ' + 'x' * 6000)
+        for number in range(16)
     ]
     fake_github.failures['GET', '/pulls/7/reviews'] = httpx.Response(200, json=list(reversed(reviews)))
     run_cycle([issue(pull_request={})])

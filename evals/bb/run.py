@@ -353,7 +353,9 @@ class Rehearsal:
         thread_id = self.thread()
         self.wait_idle(thread_id)
         counters = bb.thread_token_usage(thread_id)
-        return checked(counters is not None and len(counters) == 6 and all(type(n) is int for n in counters), counters)
+        return checked(
+            counters is not None and len(counters) == 6 and all(type(count) is int for count in counters), counters
+        )
 
     def plan(self):
         thread_id = self.thread()

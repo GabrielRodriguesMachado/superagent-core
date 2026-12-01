@@ -113,7 +113,7 @@ def page_api(database, monkeypatch, router_config):
             'INSERT INTO conversations (url, repository, number, is_pull_request) VALUES (?, ?, 22, 1)',
             (pr_url, 'acme/other'),
         )
-        for identity, kind, number, url, author, title, body, at in (
+        for identity, kind, number, url, author, title, body, moment in (
             ('pr', 'pr_comment', 101, pr_url, 'Bob', 'PR', 'Revisão humana', '2026-01-03T12:00:00+00:00'),
             (
                 'person',
@@ -130,9 +130,9 @@ def page_api(database, monkeypatch, router_config):
                 '''INSERT INTO triggers
                    (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ignored', 'author')''',
-                (identity, kind, number, url, author, title, body, at),
+                (identity, kind, number, url, author, title, body, moment),
             )
-        for n, repository, state in (
+        for day, repository, state in (
             (2, 'owner/project', 'completed'),
             (1, 'owner/project', 'completed'),
             (3, 'owner/project', 'running'),
@@ -141,12 +141,12 @@ def page_api(database, monkeypatch, router_config):
             db.execute(
                 '''INSERT INTO effects (id, kind, state, machine, created_at, updated_at)
                    VALUES (?, 'read_spawn', 'accepted', 'test', ?, ?)''',
-                (f'n{n}', f'2026-03-0{n}T10:00:00+00:00', f'2026-03-0{n}T10:00:00+00:00'),
+                (f'n{day}', f'2026-03-0{day}T10:00:00+00:00', f'2026-03-0{day}T10:00:00+00:00'),
             )
             db.execute(
                 '''INSERT INTO read_threads (effect_id, type, state, repository, request_data, dispatched_at)
                    VALUES (?, 'notes', ?, ?, '{}', ?)''',
-                (f'n{n}', state, repository, f'2026-03-0{n}T12:00:00+00:00'),
+                (f'n{day}', state, repository, f'2026-03-0{day}T12:00:00+00:00'),
             )
         for repository, slug, effect_id, data in (
             ('owner/project', 'ci', 'n1', PAGE | {'state': 'Estado antigo'}),
@@ -1105,7 +1105,7 @@ def person_session(page_api, database):
     return create
 
 
-def thread_event(db, task_id, author, at, *, pr=False):
+def thread_event(db, task_id, author, moment, *, pr=False):
     task = db.execute(
         '''SELECT tasks.*, conversations.repository, conversations.channel FROM tasks
            JOIN conversations ON conversations.url = tasks.conversation_url WHERE tasks.id = ?''',
@@ -1123,7 +1123,7 @@ def thread_event(db, task_id, author, at, *, pr=False):
     db.execute(
         '''INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision, reason)
            VALUES (?, ?, 1000, ?, ?, '', 'Mensagem', ?, 'ignored', 'author')''',
-        (f'{task_id}:{kind}:{author}:{at}', kind, conversation, author, at),
+        (f'{task_id}:{kind}:{author}:{moment}', kind, conversation, author, moment),
     )
 
 
@@ -1212,12 +1212,12 @@ def test_thread_unseen(page_task, page_api, database, monkeypatch, fake_github, 
     assert request(path + '/seen', method='POST', data={})[0] == 200
     assert request(path)[1]['unseen'] is False
     with closing(connect(database)) as db, db:
-        at = datetime.now(UTC).isoformat()
+        moment = datetime.now(UTC).isoformat()
         if source == 'page_comment':
             effect_id = enqueue(db, task_id, 'comment', 'answer', {'number': None, 'body': 'Resposta'})
             db.execute(
                 '''INSERT INTO page_comments SELECT ?, conversation_url, 'robot', 'Resposta', ? FROM tasks WHERE id = ?''',
-                (effect_id, at, task_id),
+                (effect_id, moment, task_id),
             )
         elif source == 'plan':
             db.execute(
@@ -1226,7 +1226,7 @@ def test_thread_unseen(page_task, page_api, database, monkeypatch, fake_github, 
             )
             plan_comment(db, db.execute('SELECT * FROM plan_revisions WHERE task_id = ?', (task_id,)).fetchone())
         else:
-            thread_event(db, task_id, 'robot' if source == 'issue' else 'Bob', at, pr=source == 'pr')
+            thread_event(db, task_id, 'robot' if source == 'issue' else 'Bob', moment, pr=source == 'pr')
     assert request(path)[1]['unseen'] is True
     assert next(item for item in request('/api/tasks')[1] if item['id'] == task_id)['unseen'] is True
     effects = rows(database, 'effects')
@@ -1649,17 +1649,17 @@ def test_conversation_context(page_api, person_session, message_route, database)
     bob = person_session('Bob')
     now = datetime.now(UTC)
     with closing(connect(database)) as db, db:
-        for n in reversed(range(110)):
+        for sequence in reversed(range(110)):
             for login in ('alice', 'bob'):
                 db.execute(
                     '''INSERT INTO conversation_messages (id, login, speaker, text, created_at, state)
                        VALUES (?, ?, ?, ?, ?, 'decided')''',
                     (
-                        f'{login}-{n}',
+                        f'{login}-{sequence}',
                         login,
-                        'person' if n % 2 == 0 else 'agent',
-                        f'{login}-{n}',
-                        (now - timedelta(seconds=110 - n)).isoformat(),
+                        'person' if sequence % 2 == 0 else 'agent',
+                        f'{login}-{sequence}',
+                        (now - timedelta(seconds=110 - sequence)).isoformat(),
                     ),
                 )
     assert (
@@ -1674,9 +1674,13 @@ def test_conversation_context(page_api, person_session, message_route, database)
         if context['message'] == 'Agora':
             assert context['login'] == 'alice' and context['repository'] == 'acme/other'
             assert context['repositories'] == ('owner/project', 'acme/other')
-            assert [item['text'] for item in context['recent']] == [f'alice-{n}' for n in range(90, 110)]
-            assert [item['text'] for item in context['history'].previous()] == [f'alice-{n}' for n in range(70, 90)]
-            assert [item['text'] for item in context['history'].previous()] == [f'alice-{n}' for n in range(50, 70)]
+            assert [item['text'] for item in context['recent']] == [f'alice-{sequence}' for sequence in range(90, 110)]
+            assert [item['text'] for item in context['history'].previous()] == [
+                f'alice-{sequence}' for sequence in range(70, 90)
+            ]
+            assert [item['text'] for item in context['history'].previous()] == [
+                f'alice-{sequence}' for sequence in range(50, 70)
+            ]
             assert {item['id']: item['state'] for item in context['open_tasks']} == {
                 'task:t1': 'plan_pending',
                 'task:t2': 'pr_open',
@@ -1700,7 +1704,7 @@ def test_conversation_context(page_api, person_session, message_route, database)
     assert calls == ['Agora', 'Depois']
     data = request('/api/conversation')[1]['items']
     assert len(data) == 100
-    assert [item['text'] for item in data[:97]] == [f'alice-{n}' for n in range(13, 110)]
+    assert [item['text'] for item in data[:97]] == [f'alice-{sequence}' for sequence in range(13, 110)]
     assert [item['text'] for item in data[97:]] == ['Agora', 'Depois', 'Resposta anterior']
     assert all(item['text'].startswith('bob-') for item in request('/api/conversation', session=bob)[1]['items'])
 
@@ -2055,7 +2059,7 @@ def test_linear_failures(page_task, page_api, message_route, database, config, f
 def test_linear_limits(page_api, message_route, database, config, fake_bb, fake_linear):
     _, request = page_api
     fake_linear.description = 'x' * 10000
-    links = ' '.join(f'https://linear.app/equipe/issue/CORE-{n}/texto' for n in (1, 1, 2, 3, 4))
+    links = ' '.join(f'https://linear.app/equipe/issue/CORE-{number}/texto' for number in (1, 1, 2, 3, 4))
     assert request('/api/conversation/messages', method='POST', data={'body': links})[0] == 201
     message_route(
         {
