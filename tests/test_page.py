@@ -2,6 +2,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ from superagent.dispatch._prompt import related_tasks
 from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects
 from superagent.plans._sync import sync
+from superagent.triage._conversation import MessageHistory
 from superagent.triage._route import route
 
 PATHS = (
@@ -1702,6 +1704,22 @@ def test_conversation_context(page_api, person_session, message_route, database)
     assert [item['text'] for item in data[:97]] == [f'alice-{n}' for n in range(13, 110)]
     assert [item['text'] for item in data[97:]] == ['Agora', 'Depois', 'Resposta anterior']
     assert all(item['text'].startswith('bob-') for item in request('/api/conversation', session=bob)[1]['items'])
+
+
+def test_message_history_reads_from_each_worker_thread(database):
+    with closing(connect(database)) as db, db:
+        for index in range(25):
+            db.execute(
+                """INSERT INTO conversation_messages (id, login, speaker, text, created_at, state)
+                   VALUES (?, 'alice', 'person', ?, ?, 'decided')""",
+                (f'alice-{index}', f'alice-{index}', f'2026-12-01T10:00:{index:02d}+00:00'),
+            )
+    history = MessageHistory(str(database), 'alice', 1000000, '2026-12-01T11:00:00+00:00')
+    with ThreadPoolExecutor(max_workers=1) as first, ThreadPoolExecutor(max_workers=1) as second:
+        newest = first.submit(history.previous).result(5)
+        older = second.submit(history.previous).result(5)
+    assert [item['text'] for item in newest] == [f'alice-{index}' for index in range(5, 25)]
+    assert [item['text'] for item in older] == [f'alice-{index}' for index in range(5)]
 
 
 def test_old_request_route(page_api, database):

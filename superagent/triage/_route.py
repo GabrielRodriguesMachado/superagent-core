@@ -272,7 +272,6 @@ def route(
     }
     db = connect(database)
     try:
-        # Serializa route sem manter transação SQLite durante chamadas externas.
         with Path(str(database.resolve()) + ".router.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             repository = config.repository.casefold()
@@ -372,7 +371,6 @@ def _route_conversation(
             input_tokens, output_tokens = invalid.input_tokens, invalid.output_tokens
         action, reason, question, error = "invalid", None, None, str(invalid)
     except Exception as failure:
-        # Erros do SDK podem conter credenciais ou o corpo da requisição.
         error = f"Falha na execução do router: {type(failure).__name__}."
         result["conversations_failed"].append({"conversation_url": url, "error": error})
         tokens = [getattr(failure, key, None) for key in ('input_tokens', 'output_tokens')]

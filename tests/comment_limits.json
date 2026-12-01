@@ -14,8 +14,6 @@
   "superagent/readings/_review.py": 2,
   "superagent/readings/_review_guardrails.py": 3,
   "superagent/tasks/_request.py": 1,
-  "superagent/triage/_conversation.py": 1,
-  "superagent/triage/_route.py": 2,
   "tests/conftest.py": 1,
   "tests/test_comment_approval.py": 2,
   "tests/test_docker_cleanup.py": 1,
