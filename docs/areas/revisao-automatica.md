@@ -69,8 +69,8 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    A primeira linha do comentário é uma destas:
 
    - `deliver_findings` falso ou ausente: "Revisão automática em modo sombra. O worker não recebeu os achados."
-   - Mensagem registrada: "Revisão automática. O worker recebeu os achados que exigem resposta."
-   - Opção ativa e nenhum achado que exige resposta: "Revisão automática. Nenhum achado exige resposta do worker."
+   - Mensagem registrada: "Revisão automática. O worker recebeu os achados."
+   - Opção ativa e lista de achados vazia: "Revisão automática. Nenhum achado para enviar ao worker."
 
 ### Revisão de acompanhamento
 
@@ -148,12 +148,13 @@ Quando o PR fecha ou recebe merge, o núcleo arquiva cada thread uma vez, no lim
 
 ### Entrega dos achados ao worker
 
-Com `deliver_findings = true`, uma revisão válida com achados `bug`, `missing_test`, `unnecessary_code` ou `weakened_guardrail`
-registra uma mensagem ao worker, junto com o comentário do PR, na mesma transação.
+Com `deliver_findings = true`, o núcleo registra uma mensagem ao worker se a revisão da tarefa for válida e tiver achados.
+O núcleo registra a mensagem e o comentário do PR na mesma transação.
+A mensagem inclui todos os achados, inclusive quando a revisão só tem preferências.
 
 - Vale a configuração em vigor quando a revisão termina.
-- Preferências, sugestões e observações ficam no comentário do PR.
-- Revisão com falha, ou sem achados que exigem resposta, não gera mensagem.
+- Sugestões e observações ficam no comentário do PR.
+- Revisão com falha ou com lista de achados vazia não gera mensagem.
 - Há no máximo uma mensagem por revisão. Ela segue o caminho comum de `tell`: registro antes do envio,
   chave de deduplicação e recibo, sem pedir plano.
 
@@ -165,6 +166,7 @@ Um revisor automático analisou o seu pull request. Ele só leu o código e pode
 Para cada achado dos dados, confira a evidência no código e contra o pedido da issue.
 - Se o achado procede e está dentro do pedido da issue, corrija com a menor mudança e faça commit na branch atual.
 - Se o achado não procede, ou pede algo fora do pedido da issue, não mude o código e explique o motivo.
+- Um achado de classe preference é opcional. Aplique se ele melhora o código sem sair do pedido da issue. Se não, recuse com o motivo.
 Não faça mudança que nenhum achado pede. Não apresente plano.
 Na resposta final, liste cada achado pelo id, com "corrigido" ou "recusado" e o motivo em uma frase.
 O merge do pull request é decisão humana.
@@ -176,6 +178,8 @@ Achados (JSON):
 O núcleo não lê nem valida a resposta do worker. Na política `router`, a resposta aparece no resumo do turno,
 publicado no PR da tarefa. Nas outras políticas, ela não é publicada.
 Uma resposta com commit segue a regra de [revisão de acompanhamento](#revisão-de-acompanhamento).
+Se o revisor repetir uma preferência recusada no acompanhamento, ela mantém o ID e segue ao worker quando a entrega de achados está ativa.
+Uma recusa sem novo commit não dispara acompanhamento. Se a última revisão contém uma preferência, o merge fica com uma pessoa.
 
 ## Espera pelo CI
 
