@@ -5,15 +5,17 @@ import mimetypes
 import os
 import re
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
-from typing import cast
+from socket import socket
+from threading import Event, Thread
+from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from ..common import connect
+from ..common import Config, connect
 from ..memory import issue_record, memory_index, notes, subject_detail
 from ..page import PageHandler, auth
 from ..page import handle as handle_page
@@ -24,7 +26,7 @@ BODY_LIMIT = 5_000_000
 
 
 class WebhookServer(ThreadingHTTPServer):
-    def __init__(self, port, database, config, secret, wake):
+    def __init__(self, port: int, database: Path, config: Config, secret: str, wake: Event) -> None:
         self.database = database
         self.config = config
         self.secret = secret.encode()
@@ -37,26 +39,26 @@ class WebhookServer(ThreadingHTTPServer):
         db.close()
         super().__init__(("", port), WebhookHandler)
 
-    def get_request(self):
+    def get_request(self) -> tuple[socket, Any]:
         connection, address = super().get_request()
         connection.settimeout(30)
         return connection, address
 
-    def start(self):
+    def start(self) -> Thread:
         thread = Thread(target=self.serve_forever, daemon=True)
         thread.start()
         return thread
 
 
 class WebhookHandler(BaseHTTPRequestHandler):
-    def parse_request(self):
+    def parse_request(self) -> bool:
         self.config = cast(WebhookServer, self.server).config
         return super().parse_request()
 
-    def log_message(self, format, *args):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
-    def respond(self, status, *, headers=(), body=b''):
+    def respond(self, status: int, *, headers: Sequence[tuple[str, str]] = (), body: bytes = b'') -> None:
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         for name, value in headers:
@@ -65,11 +67,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
-    def send_error(self, code, message=None, explain=None):
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         # BaseHTTPRequestHandler despacha métodos desconhecidos por este caminho.
         self.respond((404 if self.path != "/github" else 405) if code == 501 else code)
 
-    def respond_json(self, status, data=None):
+    def respond_json(self, status: int, data: object = None) -> None:
         body = json.dumps(
             data if data is not None else {'error': self.responses[status][0]}, ensure_ascii=False
         ).encode()
@@ -79,7 +81,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         if self.path.startswith('/app/'):
             self.serve_web()
             return
@@ -129,7 +131,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 ]
         self.respond_json(404 if data is None else 200, data)
 
-    def serve_web(self):
+    def serve_web(self) -> None:
         server = cast(WebhookServer, self.server)
         if not server.web_dir:
             self.respond(404)
@@ -148,13 +150,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
         content_type = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
         self.respond(200, headers=(('Content-Type', content_type),), body=body)
 
-    def do_PUT(self):
+    def do_PUT(self) -> None:
         self.write_memory()
 
-    def do_DELETE(self):
+    def do_DELETE(self) -> None:
         self.write_memory()
 
-    def write_memory(self):
+    def write_memory(self) -> None:
         if self.path.startswith('/api/'):
             write_page(cast(PageHandler, self))
             return
@@ -212,7 +214,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
         self.respond_json(200, {'ok': True})
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if self.path.startswith('/api/'):
             write_page(cast(PageHandler, self))
             return

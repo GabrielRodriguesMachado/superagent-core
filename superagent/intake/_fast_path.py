@@ -1,6 +1,7 @@
 import re
 from datetime import datetime
 
+from ..adapters import Event
 from ..common import Config, visible_text
 
 
@@ -9,7 +10,7 @@ def has_mention(text: str, login: str) -> bool:
     return re.search(pattern, visible_text(text), re.IGNORECASE) is not None
 
 
-def decide(event, config: Config, baseline: datetime, *, has_task: bool) -> tuple[str, str | None]:
+def decide(event: Event, config: Config, baseline: datetime, *, has_task: bool) -> tuple[str, str | None]:
     if event.repository.casefold() != config.repository.casefold():
         return "ignored", "repository"
     if event.author.casefold() == config.agent_login.casefold():

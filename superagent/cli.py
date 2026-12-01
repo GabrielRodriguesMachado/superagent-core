@@ -321,7 +321,7 @@ def run(
         _backup_step(database, backup_dir, backup_interval, backup_keep, clock, before_migration=True)
         if webhook_port is not None:
             try:
-                server = WebhookServer(webhook_port, database, config, secret, wake)
+                server = WebhookServer(webhook_port, database, config, cast(str, secret), wake)
                 thread = server.start()
             except (OSError, sqlite3.Error):
                 raise SuperagentError("Falha ao iniciar o receptor de webhook.") from None

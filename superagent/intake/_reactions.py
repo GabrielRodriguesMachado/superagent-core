@@ -1,13 +1,16 @@
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
+from pathlib import Path
+from sqlite3 import Connection
 
-from ..adapters import PublicationAPI, RateLimited
-from ..common import SuperagentError, connect
+from ..adapters import Event, PublicationAPI, RateLimited
+from ..common import Config, SuperagentError, connect
 from ..delivery import effects as effect_writes
 from ..delivery import publication
 
 
-def enqueue(db, event):
+def enqueue(db: Connection, event: Event) -> None:
     if event.kind == 'issue' and not event.is_pull_request:
         target = f'/issues/{event.number}'
     elif event.kind in ('comment', 'pr_comment'):
@@ -25,7 +28,7 @@ def enqueue(db, event):
         publication.enqueue(db, None, 'reaction', target, {'repository': repository})
 
 
-def send_pending(config, database, *, stopping=lambda: False):
+def send_pending(config: Config, database: Path, *, stopping: Callable[[], bool] = lambda: False) -> None:
     if not database.is_file():
         return
     with closing(connect(database)) as db:
