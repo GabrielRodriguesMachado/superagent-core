@@ -260,7 +260,7 @@ class Config:
                 and isinstance(login, str)
                 and re.fullmatch(r"[A-Za-z0-9-]+", login)
                 and isinstance(authors, list)
-                and all(isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9-]+", a) for a in authors)
+                and all(isinstance(author, str) and re.fullmatch(r"[A-Za-z0-9-]+", author) for author in authors)
                 and policy in ("explicit", "candidate", "ignore", "router")
                 and set(data) - {"guardrails", "merge_policy"}
                 == (

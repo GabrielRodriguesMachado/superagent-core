@@ -142,7 +142,9 @@ def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
     if pr is None:
         task_id = reading['task_id']
         events = worker_request(db, task_id, config, through_latest=True)
-        issue = next((event for event in events if event['kind'] == 'issue'), next(e for e in events if e['origin']))
+        issue = next(
+            (event for event in events if event['kind'] == 'issue'), next(event for event in events if event['origin'])
+        )
         data['pr_number'] = reading['pr_number']
         data['issue'] = {'title': issue['title'], 'body': issue['body'], 'events': events, 'omitted_events': 0}
         plans = db.execute(
@@ -179,7 +181,7 @@ def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
             # Cada caractere pode ocupar até seis posições no JSON.
             data['pr']['body'] = body[: max(0, len(body) - (excess + 5) // 6)] + CUT_MARKER
             continue
-        oldest = next((e for e in data['issue']['events'] if not e['origin'] and e is not issue), None)
+        oldest = next((event for event in data['issue']['events'] if not event['origin'] and event is not issue), None)
         if oldest is None:
             raise SuperagentError(REQUEST_TOO_LARGE)
         data['issue']['events'].remove(oldest)
@@ -229,16 +231,17 @@ def comment(reading, model, result, error, heading, *, limit_reached=0):
         f"Veredito: {result['verdict']}",
     ]
     for title, preference in [('Achados que exigem resposta', False), ('Preferências', True)]:
-        findings = [f for f in result['findings'] if (f['class'] == 'preference') == preference]
+        findings = [finding for finding in result['findings'] if (finding['class'] == 'preference') == preference]
         if findings:
             parts.append(
                 '## '
                 + title
                 + '\n\n'
                 + '\n\n'.join(
-                    f"### {f['id']} — {f['title']} ({f['class']})\n"
-                    f"Arquivo: {f['file']}:{f['line']}\n\nEvidência: {f['evidence']}\n\nPedido: {f['request']}"
-                    for f in findings
+                    f"### {finding['id']} — {finding['title']} ({finding['class']})\n"
+                    f"Arquivo: {finding['file']}:{finding['line']}\n\n"
+                    f"Evidência: {finding['evidence']}\n\nPedido: {finding['request']}"
+                    for finding in findings
                 )
             )
     if result['suggestions']:

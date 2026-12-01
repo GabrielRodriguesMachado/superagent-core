@@ -19,6 +19,9 @@ TYPE_SUPPRESSION = re.compile(r'#\s*(?:type:\s*ignore|pyright:\s*(?:ignore|basic
 CODED_NOQA = re.compile(r'^# noqa:[ \t]*[A-Z]+[0-9]+(?:[ \t]*,[ \t]*[A-Z]+[0-9]+)*(?=$|[ \t])')
 COMMENT_LIMITS_PATH = Path('tests/comment_limits.json')
 MAX_TOTAL_COMMENTS = 71
+SHORT_NAME_LIMITS_PATH = Path('tests/short_name_limits.json')
+MAX_TOTAL_SHORT_NAMES = 286
+ALLOWED_SHORT_NAMES = {'db', 'pr', 'id', 'bb', 'ci', 'i', 'st'}
 
 
 def _effects_writes(path, source):
@@ -372,3 +375,132 @@ def test_total_comment_limit_rejects_more_than_71():
     _assert_total_comment_limit({'tests/a.py': 70, 'tests/b.py': 1})
     with pytest.raises(AssertionError, match='A soma dos tetos é 72'):
         _assert_total_comment_limit({'tests/a.py': 70, 'tests/b.py': 2})
+
+
+def _short_name_occurrences(source):
+    occurrences = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            name = node.id
+        elif isinstance(node, ast.arg):
+            name = node.arg
+        elif isinstance(node, (ast.ExceptHandler, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = node.name
+        elif isinstance(node, ast.alias):
+            name = node.asname
+        else:
+            continue
+        if name and len(name) < 3 and name.strip('_') and name not in ALLOWED_SHORT_NAMES:
+            occurrences.append((node.lineno, node.col_offset, name))
+    return [(line, name) for line, _, name in sorted(occurrences)]
+
+
+def _short_name_limit_violations(occurrences, limits):
+    for path in sorted(occurrences.keys() | limits.keys()):
+        names = occurrences.get(path, [])
+        count = len(names)
+        limit = 0 if path.startswith('superagent/') else limits.get(path, 0)
+        if count == 0 and path in limits:
+            yield f'{path}: remova a entrada de {SHORT_NAME_LIMITS_PATH}. O arquivo não tem nomes curtos ou foi removido.'
+        elif count > limit:
+            line, name = names[limit]
+            yield (
+                f'{path}:{line}: {name}: Use um nome que diga o que o valor é. '
+                'Nomes curtos aceitos: db, pr, id, bb, ci, i e st.'
+            )
+        elif count < limit:
+            yield f'{path}: atualize o teto de {limit} para {count} em {SHORT_NAME_LIMITS_PATH}.'
+
+
+def _assert_total_short_name_limit(limits):
+    total = sum(limits.values())
+    assert total <= MAX_TOTAL_SHORT_NAMES, f'A soma dos tetos é {total}. Reduza para até {MAX_TOTAL_SHORT_NAMES}.'
+
+
+@pytest.fixture
+def short_name_limits():
+    return json.loads((ROOT / SHORT_NAME_LIMITS_PATH).read_text(encoding='utf-8'))
+
+
+def test_python_files_stay_within_short_name_limits(short_name_limits):
+    occurrences = {
+        file.relative_to(ROOT).as_posix(): _short_name_occurrences(file.read_bytes())
+        for directory in ('superagent', 'tests', 'evals')
+        for file in (ROOT / directory).rglob('*.py')
+    }
+    violations = list(_short_name_limit_violations(occurrences, short_name_limits))
+    assert not violations, '\n'.join(violations)
+
+
+def test_total_short_name_limit(short_name_limits):
+    _assert_total_short_name_limit(short_name_limits)
+
+
+def test_short_name_detection_counts_only_nonexempt_created_names():
+    source = '''import re
+from pathlib import Path as pa
+x = 1
+for y in (x,):
+    values = [z for z in (y,)]
+with context() as w:
+    owner.h = w
+try:
+    run()
+except Exception as e:
+    pass
+def f(p):
+    pass
+async def af():
+    pass
+class C:
+    pass
+db = pr = id = bb = ci = i = st = _ = __ = 1
+'''
+    assert _short_name_occurrences(source) == [
+        (2, 'pa'),
+        (3, 'x'),
+        (4, 'y'),
+        (5, 'z'),
+        (6, 'w'),
+        (10, 'e'),
+        (12, 'f'),
+        (12, 'p'),
+        (14, 'af'),
+        (16, 'C'),
+    ]
+
+
+def test_short_name_limit_detection():
+    sources = {
+        'evals/new.py': 'h = 1\n',
+        'superagent/excess.py': 'h = 1\n',
+        'tests/excess.py': 'x = 1\nlong_name = 2\ny = 3\n',
+        'tests/fewer.py': 'x = 1\n',
+        'tests/unchanged.py': 'x = 1\n',
+        'tests/zero.py': 'long_name = 1\n',
+    }
+    occurrences = {path: _short_name_occurrences(source) for path, source in sources.items()}
+    limits = {
+        'superagent/excess.py': 1,
+        'tests/excess.py': 1,
+        'tests/fewer.py': 2,
+        'tests/missing.py': 1,
+        'tests/unchanged.py': 1,
+        'tests/zero.py': 1,
+    }
+    guidance = 'Use um nome que diga o que o valor é. Nomes curtos aceitos: db, pr, id, bb, ci, i e st.'
+    remove_entry = 'remova a entrada de tests/short_name_limits.json. O arquivo não tem nomes curtos ou foi removido.'
+    assert list(_short_name_limit_violations(occurrences, limits)) == [
+        f'evals/new.py:1: h: {guidance}',
+        f'superagent/excess.py:1: h: {guidance}',
+        f'tests/excess.py:3: y: {guidance}',
+        'tests/fewer.py: atualize o teto de 2 para 1 em tests/short_name_limits.json.',
+        f'tests/missing.py: {remove_entry}',
+        f'tests/zero.py: {remove_entry}',
+    ]
+
+
+def test_total_short_name_limit_rejects_more_than_286():
+    _assert_total_short_name_limit({'tests/file.py': 285, 'evals/file.py': 1})
+    with pytest.raises(AssertionError, match='A soma dos tetos é 287'):
+        _assert_total_short_name_limit({'tests/file.py': 286, 'evals/file.py': 1})
