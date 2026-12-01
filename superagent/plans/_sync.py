@@ -255,7 +255,6 @@ def archive_closed_threads(db: Connection, failures: list[_SyncFailure], clock: 
                     bb.clean_thread_storage(environment_id, thread_id)
                 except bb.BBError as failure:
                     failures.append({"task_id": task["id"], "thread_id": thread_id, "error": f"Limpeza: {failure}"})
-                # Uma chamada sem recibo também pode ter arquivado a thread no BB.
                 attempts += 1
                 bb.archive(thread_id)
                 archived += 1
