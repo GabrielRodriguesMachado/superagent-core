@@ -92,7 +92,6 @@ def connect(path: Path) -> sqlite3.Connection:  # noqa: C901, PLR0915 - migraç�
             db.executescript(MIGRATION_V4)
             version = 4
         if version == 4:
-            # effect_triggers referencia a tabela reconstruída; seus vínculos permanecem intactos.
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V5)
             db.execute("PRAGMA foreign_keys = ON")
@@ -104,7 +103,6 @@ def connect(path: Path) -> sqlite3.Connection:  # noqa: C901, PLR0915 - migraç�
             db.executescript(MIGRATION_V7)
             version = 7
         if version == 7:
-            # tasks e effect_triggers mantêm suas referências à tabela reconstruída.
             db.execute("PRAGMA foreign_keys = OFF")
             db.executescript(MIGRATION_V8)
             db.execute("PRAGMA foreign_keys = ON")
