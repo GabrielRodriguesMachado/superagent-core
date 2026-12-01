@@ -194,7 +194,6 @@ def create_tells(db: Connection, ci_fix_attempts: int, repository: str) -> None:
                     "SELECT id FROM effects WHERE task_id = ? AND dedupe_key = 'ci-limit'", (task["id"],)
                 ).fetchone()
                 if exhausted or attempts >= ci_fix_attempts:
-                    # Efeitos sem recibo reservam tentativas, mas não confirmam avisos recebidos.
                     if not exhausted and accepted >= ci_fix_attempts:
                         number = db.execute(
                             "SELECT number FROM conversations WHERE url = ?", (task["conversation_url"],)

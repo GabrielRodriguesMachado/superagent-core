@@ -300,7 +300,6 @@ def _dispatch_readings(cycle: _DispatchCycle) -> dict[str, dict[str, int]]:
     if config.portrait is not None:
         portrait.reserve(db, config, clock())
     readings = read_threads.dispatch(db, config, api, clock, failures)
-    # O envio pode ter acabado de tornar um efeito incerto.
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     return readings
 
