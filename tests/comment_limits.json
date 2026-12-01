@@ -1,6 +1,5 @@
 {
   "evals/bb/run.py": 1,
-  "superagent/delivery/_publication.py": 4,
   "superagent/dispatch/_cycle.py": 1,
   "superagent/dispatch/_prompt.py": 2,
   "superagent/dispatch/_tasks.py": 1,

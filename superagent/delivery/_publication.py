@@ -268,7 +268,6 @@ def _create_task_delivery(db: Connection, api: PublicationAPI, task: ReadingRow,
     if env is None or bb.pending_interactions(task["thread_id"]):
         return
     if turn is None:
-        # A primeira entrega do plano em interação consulta o turno depois do ambiente.
         turn_seq, request_effect_ids = bb.completed_turn_requests(
             task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
         )
@@ -320,7 +319,6 @@ def _message_delivery_turn(
     }
     selected = None
     request_effect_ids: list[str | None] = []
-    # HEAD inclui commits de turnos posteriores; examine todo o trecho antes de entregar.
     for seq, status, text, effect_ids in bb.turn_results(
         task["thread_id"], task["last_evaluated_turn_seq"], initial_effect_id=initial_effect_id
     ):
@@ -341,7 +339,6 @@ def _message_delivery_turn(
 def _record_delivery(db: Connection, api: PublicationAPI, task: ReadingRow, router: bool, delivery: _Delivery) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
-        # Outra execução pode ter criado a entrega durante as consultas externas.
         if task["approval"] == "before_code":
             current = db.execute(
                 "SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?", (task["id"],)
@@ -547,7 +544,6 @@ def send(db: Connection, api: PublicationAPI, effect: ReadingRow, *, comment_suf
             raise SuperagentError("O GitHub não confirmou o fechamento da issue.")
         return {"number": payload["number"]}
     if effect["kind"] == "push":
-        # HEAD é mutável entre a preparação e o envio; não publique outro commit como recibo deste efeito.
         if bb.head_commit(payload["environment"]) != payload["commit"]:
             raise bb.BBError("HEAD mudou desde a preparação da entrega.")
         if "pr_number" in payload:
