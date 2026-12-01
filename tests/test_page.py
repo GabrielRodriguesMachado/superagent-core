@@ -90,7 +90,6 @@ def page_api(database, monkeypatch, router_config):
                 (now + timedelta(days=1)).isoformat(),
             ),
         )
-        # Insere fora da ordem cronológica para conferir a ordenação das respostas.
         add_task(db, 5, 'acme/other', pr=25, closed='2026-02-01T12:00:00+00:00', reason='issue_closed')
         add_task(db, 2, 'acme/other', pr=22)
         add_task(db, 6, 'outside/project', closed='2026-02-03T12:00:00+00:00', reason='merged')
@@ -1984,7 +1983,6 @@ def test_linear_thread(page_task, page_api, message_route, database, config, fak
     assert events[0]['cards'][0]['identifier'] == 'CORE-123'
     assert events[0]['cards'][0]['description'] == 'Descrição do card.'
     assert len(fake_linear.calls) == 1
-    # A mensagem juntada mantém sua cópia, mesmo quando o Linear muda depois.
     assert request('/api/conversation/messages', method='POST', data={'body': body})[0] == 201
     message_route({'action': 'join', 'reason': 'Continua a tarefa.', 'task': 'task:' + page_task})
     fake_linear.description = 'Conteúdo posterior.'
@@ -2160,9 +2158,8 @@ def test_linear_secret(page_api, message_route, database, config, fake_bb, fake_
     assert fake_linear.key not in dump + str(result) + captured.out + captured.err + caplog.text + str(fake_bb.calls())
 
 
-def test_linear_reads(page_api, message_route, database, config, fake_linear):
+def test_linear_reads_after_migrating_existing_data(page_api, message_route, database, config, fake_linear):
     _, request = page_api
-    # Exercita a migração real com dados existentes antes de ler os cards.
     with closing(connect(database)) as db, db:
         db.execute('DROP TABLE linear_cards')
         drop_worker_columns(db)

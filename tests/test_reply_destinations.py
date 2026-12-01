@@ -197,7 +197,6 @@ def test_missing_origin_and_existing_payload_keep_issue(reply_task, database, fa
     finish(fake_bb, 'Resposta', request_effect=tell['id'] if legacy else 'unknown-request')
     fake_bb.configure(commit='b' * 40)
     if legacy:
-        # Simula um efeito preparado pela versão anterior, antes de receber o novo destino.
         from superagent.adapters._github_publication import PublicationAPI
         from superagent.common._store import connect
         from superagent.delivery._publication import create_deliveries

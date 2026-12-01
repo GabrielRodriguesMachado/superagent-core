@@ -100,9 +100,9 @@ def test_router_configuration(router_file, router_config):
 )
 def test_invalid_router_configuration(router_file, key, value):
     lines = router_file.read_text().splitlines()
-    # O model de [bb] continua válido; somente [router] muda.
     position = lines.index('[router]')
-    lines = lines[:position] + [
+    lines_before_router = lines[:position]
+    lines = lines_before_router + [
         line if not line.startswith(key + ' =') else '' if value is None else f'{key} = {value}'
         for line in lines[position:]
     ]

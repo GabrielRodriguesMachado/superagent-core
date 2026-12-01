@@ -231,10 +231,9 @@ def test_task_summary_prefers_pr_opening_turn(objects, database, reader, case):
     assert summary == (None if case == 'no_summary' else expected)
 
 
-def test_latest_twenty_order_and_author_filter(objects, database):
+def test_latest_twenty_reverse_inserts_ties_and_author_filter(objects, database):
     with sqlite3.connect(database) as db:
         url = db.execute('SELECT url FROM conversations WHERE number = 51').fetchone()[0]
-        # A ordem de inserção difere da cronologia, e há empate de data.
         for i in reversed(range(22)):
             add_event(db, url, 600 + i, body=str(i), created_at=f'2026-01-02T00:00:{i // 2:02d}+00:00')
         add_event(db, url, 999, author='mallory', body='não permitido', created_at='2026-01-03T00:00:00+00:00')
@@ -254,7 +253,7 @@ def test_latest_twenty_order_and_author_filter(objects, database):
     assert objects.get('conversation:51')['events'][-1]['author'] == 'RoBoT'
 
 
-def test_repository_scope_has_positive_control(objects, database, router_config):
+def test_repository_scope_with_duplicate_ids_and_positive_control(objects, database, router_config):
     with sqlite3.connect(database) as db:
         url = add_conversation(db, 90, repository='owner/other')
         event = add_event(db, url, 900, kind='issue')
@@ -262,7 +261,6 @@ def test_repository_scope_has_positive_control(objects, database, router_config)
             'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
             ('foreign', url, event, DATE),
         )
-        # Números e IDs de eventos também podem coincidir em repositórios distintos no banco.
         url = add_conversation(db, 47, repository='owner/other')
         add_event(db, url, 470, kind='issue', title='Outro repositório')
     assert [objects.get(id) for id in ('conversation:90', 'task:foreign', 'event:issue:900')] == [None] * 3

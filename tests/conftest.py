@@ -96,7 +96,6 @@ def config():
 @pytest.fixture
 def database(tmp_path, config, request, monkeypatch):
     if getattr(request, 'param', None) == 'before_reactions':
-        # A preparação deve produzir os efeitos das versões anteriores à reação.
         monkeypatch.setattr(reactions, 'enqueue', lambda *_: None)
     path = tmp_path / "state.sqlite3"
     assert ingest(config, path, clock=lambda: BASELINE)["status"] == "initialized"

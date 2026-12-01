@@ -484,8 +484,7 @@ def test_invalid_objects_before_any_call(tmp_path, capsys, value, cause):
     assert_invalid(tmp_path, capsys, [case(), invalid], cause)
 
 
-def test_object_keys_must_be_text():
-    # JSON só produz chaves textuais; validate_case também recebe objetos Python.
+def test_python_object_with_non_text_key_is_rejected():
     item = case()
     item['context']['objects'] = {1: {'id': 1, 'type': 'event'}}
     with pytest.raises(ValueError, match='context.objects exige chaves textuais'):
