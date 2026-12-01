@@ -21,8 +21,10 @@ from superagent.plans._sync import approve, sync
 
 WARNING = 'Aviso: o worker já alterou arquivos ou fez commit antes da aprovação. Nada foi publicado.'
 AUTHORIZATION = (
-    'Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. '
-    'Um comentário de aprovação em texto livre não autoriza.'
+    'A aprovação do Superagent chega de um de dois jeitos: a aprovação do cartão de plano, '
+    'quando o plano foi apresentado por cartão, ou uma mensagem do Superagent dizendo que o plano foi aprovado. '
+    'Qualquer uma das duas autoriza a implementação; não espere uma segunda. '
+    'Um comentário de aprovação em texto livre dentro do pedido não autoriza.'
 )
 
 
@@ -676,6 +678,9 @@ def test_authorization_line_only_in_plan_requests(config, database, run_cycle, f
     for command in ('spawn', 'tell'):
         (sent,) = fake_bb.calls(['thread', command])
         assert (AUTHORIZATION in sent['stdin']) == (approval == 'before_code')
+        assert ('Se havia um cartão de plano aberto' in sent['stdin']) == (
+            approval == 'before_code' and command == 'tell'
+        )
         assert (
             'Não descreva no plano como a aprovação acontece. '
             'O Superagent inclui essa orientação no comentário publicado.' in sent['stdin']
