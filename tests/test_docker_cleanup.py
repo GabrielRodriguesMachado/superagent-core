@@ -26,10 +26,10 @@ def run_teardown(tmp_path):
         tmp_path / 'usr/local/bin',
         tmp_path / 'opt/homebrew/bin',
     ]
-    # Redireciona apenas os caminhos absolutos para nunca acessar o Docker do host.
-    for original, isolated in zip(['/usr/local/bin', '/opt/homebrew/bin'], directories[2:]):
-        assert original in source
-        source = source.replace(original, f'"{isolated}"')
+    host_docker_paths = ['/usr/local/bin', '/opt/homebrew/bin']
+    for host_docker_path, isolated in zip(host_docker_paths, directories[2:]):
+        assert host_docker_path in source
+        source = source.replace(host_docker_path, f'"{isolated}"')
     script.write_text(source)
     script.chmod((ROOT / script.name).stat().st_mode & 0o777)
     for directory in directories:

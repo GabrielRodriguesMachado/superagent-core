@@ -467,8 +467,7 @@ def test_interrupted_model_call_is_not_retried(router_worker, database, fake_bb,
 
 
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
-def test_v12_migration_preserves_application_data(router_worker, database, fake_bb, run_cycle):
-    # Registros produzidos pelos caminhos reais do núcleo, com integrações simuladas.
+def test_v12_migration_preserves_records_from_core_paths(router_worker, database, fake_bb, run_cycle):
     config = replace(router_worker, policy='explicit', router=None)
     turns(fake_bb, 'Resultado')
     dispatch(config, database)

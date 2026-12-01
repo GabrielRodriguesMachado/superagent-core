@@ -426,13 +426,12 @@ def test_concurrent_requeues_return_events_once(pending, router_config, monkeypa
     assert rows(pending, 'triggers')[0]['decision'] == 'router_pending'
 
 
-@pytest.mark.parametrize("start_version", [13, 14])
-def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake_github, start_version):
-    # Constrói a versão anterior sem executar a migração em teste.
+@pytest.mark.parametrize("version_before_v15", [13, 14])
+def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake_github, version_before_v15):
     database.unlink()
     with sqlite3.connect(database) as db:
         db.executescript(schema.SCHEMA_V1)
-        for version in range(2, start_version + 1):
+        for version in range(2, version_before_v15 + 1):
             db.executescript(getattr(schema, f'MIGRATION_V{version}'))
         db.execute(
             "INSERT INTO source_state VALUES ('owner/project', ?, ?, NULL)", (CYCLE.isoformat(), CYCLE.isoformat())
@@ -458,7 +457,7 @@ def test_v15_preserves_links_and_skips_old_invalid(database, router_config, fake
                 ),
             )
             db.execute('INSERT INTO router_decision_events VALUES (?, ?)', (f'event-{number}', f'decision-{number}'))
-        assert db.execute('PRAGMA user_version').fetchone()[0] == start_version
+        assert db.execute('PRAGMA user_version').fetchone()[0] == version_before_v15
     before = {
         table: rows(database, table)
         for table in ('source_state', 'conversations', 'triggers', 'router_decision_events')

@@ -63,8 +63,8 @@ def test_file_change_requires_latest_accepted_plan(worker, database, config, fak
             approve(config, database, worker['id'], 1, 'alice')
             before = 1
     request = file_change()
-    # O pedido de arquivo precede o plano novo na mesma resposta do BB.
-    fake_bb.configure(interactions=[request, *([interaction('plan-2')] if approval == 'old_revision' else [])])
+    new_plan_after_request = [interaction('plan-2')] if approval == 'old_revision' else []
+    fake_bb.configure(interactions=[request, *new_plan_after_request])
     assert sync(database)['file_changes_approved'] == 0
     assert len(calls(fake_bb, 'approve')) == before
     assert list_tasks(database)[0]['pending_file_changes'] == [
