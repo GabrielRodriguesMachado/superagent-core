@@ -378,6 +378,24 @@ def test_pr_closure_owner_and_origin(config, database, merged, seconds):
     assert result['deliveries_processed'] == 1
 
 
+@pytest.mark.parametrize('pr_id', [True, '12'])
+def test_pr_closure_rejects_invalid_pr_id(config, database, pr_id):
+    task(database)
+    enqueue(
+        database,
+        'pull_request',
+        action='closed',
+        pull_request={
+            **issue(id=pr_id, state='closed', closed_at=CYCLE.isoformat()),
+            'issue_url': 'https://api.github.com/repos/owner/project/issues/12',
+            'merged': True,
+        },
+    )
+    result = poll(config, database)
+    assert result['deliveries_failed'] == [{'delivery_id': 'delivery-1', 'error': 'normalize_delivery: ValueError'}]
+    assert rows(database, 'tasks')[0]['closed_at'] is None
+
+
 @pytest.mark.parametrize('seconds', [-1, 0, 1])
 def test_issue_closure_keeps_date_rule(config, database, seconds):
     task(database, pr_number=None)
