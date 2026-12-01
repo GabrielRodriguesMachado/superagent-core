@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
+from sqlite3 import Connection, Row
 
+from ..common import Config, JSONObject, ReadingRow
 from ..delivery import effects, publication
 from ..tasks import close_page_task
 from ._rules import stale_pr_activity
@@ -37,7 +39,7 @@ _CONTEXT = """
 """
 
 
-def _open(db, config, *, page_only=False):
+def _open(db: Connection, config: Config, *, page_only: bool = False) -> list[Row]:
     return db.execute(
         _CONTEXT
         + """WHERE occurrence.closed_at IS NULL AND tasks.closed_at IS NULL AND lower(conversations.repository) = :repository
@@ -58,11 +60,11 @@ def _open(db, config, *, page_only=False):
     ).fetchall()
 
 
-def _minutes(config, reason):
+def _minutes(config: Config, reason: str) -> int | None:
     return getattr(config, f'close_{reason}_minutes')
 
 
-def _deadline(config, row):
+def _deadline(config: Config, row: Row) -> datetime | None:
     minutes = _minutes(config, row['reason'])
     if minutes is None:
         return None
@@ -74,7 +76,7 @@ def _deadline(config, row):
     return deadline
 
 
-def _cancellation(db, row):
+def _cancellation(db: Connection, row: Row) -> str | None:
     if row['task_closed_at'] is not None:
         return 'a tarefa foi encerrada'
     if row['reason'] == 'stale_pr':
@@ -117,7 +119,7 @@ def _cancellation(db, row):
     return None
 
 
-def _stale_pr_cancellation(db, config, row):
+def _stale_pr_cancellation(db: Connection, config: Config, row: Row) -> str | None:
     if row['closed_at'] is not None and config.pr_stale_minutes is not None:
         return 'a ocorrência foi encerrada'
     details, _ = stale_pr_activity(db, row['task_id'], row)
@@ -126,7 +128,7 @@ def _stale_pr_cancellation(db, config, row):
     return None
 
 
-def _notice(row, deadline):
+def _notice(row: Row, deadline: datetime) -> JSONObject:
     since = datetime.fromisoformat(row['first_seen_at']).astimezone(UTC)
     when = deadline.astimezone(UTC)
     if row['reason'] == 'stale_pr':
@@ -149,7 +151,7 @@ def _notice(row, deadline):
     }
 
 
-def _final_body(row):
+def _final_body(row: Row) -> str:
     since = datetime.fromisoformat(row['first_seen_at']).astimezone(UTC)
     if row['reason'] == 'stale_pr':
         return (
@@ -160,19 +162,21 @@ def _final_body(row):
     return f'Tarefa encerrada por falta de resposta desde {since:{_DATE}}. Para retomar, {resume}.'
 
 
-def _enqueue_comment(db, row, key, payload, depends_on=None):
+def _enqueue_comment(
+    db: Connection, row: Row, key: str, payload: JSONObject, depends_on: str | None = None
+) -> str | None:
     numbers = [row['number']]
     if row['reason'] == 'stale_pr':
         numbers.append(row['pr_number'])
     return publication.enqueue_comments(db, row['task_id'], key, payload, numbers, depends_on)
 
 
-def _enqueue_close(db, row, key, number, depends_on):
+def _enqueue_close(db: Connection, row: Row, key: str, number: int, depends_on: str | None) -> str:
     destination = {'repository': row['repository'], 'number': number}
     return publication.enqueue(db, None, 'close_issue', key, destination, depends_on)
 
 
-def _enqueue_final(db, row, key):
+def _enqueue_final(db: Connection, row: Row, key: str) -> None:
     final = _enqueue_comment(db, row, f'{key}:final', {'body': _final_body(row)}, row['notice_id'])
     if row['reason'] == 'stale_pr':
         final = _enqueue_close(db, row, f'{key}:pr', row['pr_number'], final)
@@ -180,7 +184,7 @@ def _enqueue_final(db, row, key):
         _enqueue_close(db, row, f'{key}:issue', row['number'], final)
 
 
-def reserve(db, config, now):
+def reserve(db: Connection, config: Config, now: datetime) -> None:
     if not any(_minutes(config, reason) is not None for reason in _REASONS):
         return
     with db:
@@ -200,18 +204,18 @@ def reserve(db, config, now):
                 _enqueue_final(db, row, key)
 
 
-def is_effect(effect):
+def is_effect(effect: ReadingRow) -> bool:
     return (effect['dedupe_key'] or '').startswith(_PREFIX)
 
 
-def _ready_origin_close(db, effect, now):
+def _ready_origin_close(db: Connection, effect: ReadingRow, now: datetime) -> ReadingRow | None:
     pr = db.execute('SELECT state, error FROM effects WHERE id = ?', (effect['depends_on'],)).fetchone()
     if pr['state'] == 'rejected':
         effects.reject_pending(db, effect['id'], pr['error'], now.isoformat())
     return effect if pr['state'] == 'accepted' else None
 
 
-def ready_effect(db, config, now, effect):
+def ready_effect(db: Connection, config: Config, now: datetime, effect: ReadingRow) -> ReadingRow | None:
     occurrence_id = effect['dedupe_key'].split(':')[2]
     row = db.execute(
         _CONTEXT + 'WHERE occurrence.id = :occurrence_id', {'prefix': _PREFIX, 'occurrence_id': occurrence_id}
@@ -237,7 +241,9 @@ def ready_effect(db, config, now, effect):
     return None
 
 
-def _prepare_comment(config, now, effect, row, deadline):
+def _prepare_comment(
+    config: Config, now: datetime, effect: ReadingRow, row: Row, deadline: datetime
+) -> ReadingRow | None:
     if effect['id'] not in (row['notice_id'], row['pr_notice_id']):
         return effect if now >= deadline else None
     lead = timedelta(minutes=config.close_notice_minutes)
@@ -249,7 +255,7 @@ def _prepare_comment(config, now, effect, row, deadline):
     return {**effect, 'payload': json.dumps(payload, ensure_ascii=False)}
 
 
-def finish_page_tasks(db, config, now):
+def finish_page_tasks(db: Connection, config: Config, now: datetime) -> None:
     with db:
         db.execute('BEGIN IMMEDIATE')
         for row in _open(db, config, page_only=True):

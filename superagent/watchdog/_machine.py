@@ -1,26 +1,30 @@
 from datetime import UTC, datetime
+from sqlite3 import Connection
+from typing import cast
 
+from ..adapters import PublicationAPI
+from ..common import JSONObject, JSONValue, ReadingRow
 from ..delivery import publication
 from ._notice import UTC_FORMAT, effect_exists, recover
 
 _PREFIX = 'machine-offline:'
 
 
-def is_notice(effect):
+def is_notice(effect: ReadingRow) -> bool:
     return (effect['dedupe_key'] or '').startswith(_PREFIX)
 
 
-def _offline_since(value, now):
-    if type(value) not in (int, float) or value <= 0:
+def _offline_since(value: JSONValue, now: datetime) -> datetime | None:
+    if type(value) not in (int, float) or (timestamp_ms := cast(int | float, value)) <= 0:
         return None
     try:
-        since = datetime.fromtimestamp(value / 1000, UTC)
+        since = datetime.fromtimestamp(timestamp_ms / 1000, UTC)
     except (OverflowError, OSError, ValueError):
         return None
     return since if since <= now else None
 
 
-def _enqueue_notice(db, repository, name, last_seen, since):
+def _enqueue_notice(db: Connection, repository: str, name: str, last_seen: int | float, since: datetime) -> None:
     key = f'{_PREFIX}{name}:{last_seen}'
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -43,7 +47,7 @@ def _enqueue_notice(db, repository, name, last_seen, since):
             )
 
 
-def _recover_notices(db, api, name, now, failures):
+def _recover_notices(db: Connection, api: PublicationAPI, name: str, now: datetime, failures: list[JSONObject]) -> None:
     repository = api.config.repository
     notices = db.execute(
         """SELECT notice.dedupe_key, json_extract(notice.receipt, '$.number') AS number
@@ -62,7 +66,14 @@ def _recover_notices(db, api, name, now, failures):
         recover(api, notice, body, failures)
 
 
-def observe(db, api, failures, machines, now, stable_since) -> None:
+def observe(
+    db: Connection,
+    api: PublicationAPI,
+    failures: list[JSONObject],
+    machines: list[JSONObject],
+    now: datetime,
+    stable_since: datetime | None,
+) -> None:
     config = api.config
     minutes = config.machine_offline_minutes
     if minutes is None:
@@ -84,4 +95,4 @@ def observe(db, api, failures, machines, now, stable_since) -> None:
     if (now - since).total_seconds() / 60 > minutes and (
         stable_since is None or (now - stable_since).total_seconds() / 60 >= minutes
     ):
-        _enqueue_notice(db, config.repository, name, last_seen, since)
+        _enqueue_notice(db, config.repository, name, cast(int | float, last_seen), since)
