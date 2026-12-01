@@ -163,6 +163,7 @@ Os resultados medem ação e destino, sem julgar a qualidade do texto nem acresc
 Execute a partir do repositório, com o CLI `bb` autenticado e a versão do BB que deseja conferir.
 Informe o ID de um projeto de ensaio com uma origem Git e uma máquina conectada com acesso ao clone.
 Use um provedor e um modelo disponíveis nessa máquina.
+Para conferir um modo de serviço específico, acrescente `--service-tier MODO`.
 
 ```sh
 python -m evals.bb.run --project PROJETO --machine MÁQUINA --provider PROVEDOR --model MODELO --output DIRETÓRIO
@@ -174,6 +175,7 @@ O ensaio roda manualmente, fora do pytest e do CI, e reutiliza uma thread para o
 - **Base inexistente.** Confere que o BB aceita o spawn para um SHA inexistente e que a thread termina em `error`, sem ambiente. O log deve registrar `invalid reference` com o SHA solicitado.
 - **Terminal.** Confere a saída dos comandos, o código do comando que falha, um argumento com espaço e o diretório inicial sob `<base>/plugins/`.
 - **Turno.** Confere a ordem do pedido inicial, do início e do término, além do status e da resposta final. O pedido de spawn vem sem marcador e `turn_events` atribui a ele o efeito inicial.
+- **Modo de serviço.** Com `--service-tier`, o ensaio confere o modo no pedido de criação e no pedido seguinte da mesma thread. O segundo envio omite a opção. Sem `--service-tier`, o ensaio registra os dois modos observados sem exigir um valor.
 - **Mensagem em turno.** Envia um segundo pedido durante um turno ativo. Exige o recibo `queued` com `queuedMessage.id` para `queue` e o recibo `sent` para `auto`. Confere no log que `queue` separa os pedidos em turnos e que `auto` reúne os pedidos no mesmo turno.
 - **Tokens.** Lê os seis contadores inteiros que `thread_token_usage` devolve depois de um turno.
 - **Plano.** Pede um plano curto e o lê na mensagem final do turno correspondente ou em uma interação pendente de plano. O Codex devolve o plano na mensagem final.

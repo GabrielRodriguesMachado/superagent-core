@@ -1,5 +1,5 @@
 import pytest
-from conftest import comment
+from conftest import comment, dispatch_effects
 from helpers import issue
 
 from superagent.common._config import Config, SuperagentError
@@ -59,11 +59,38 @@ def test_reasoning_level_only_changes_spawn(config_file, database, run_cycle, fa
     ]
 
 
+def test_service_tier_only_changes_worker_spawn(config_file, database, run_cycle, fake_bb):
+    config_file.write_text(config_file.read_text().replace('[bb]', '[bb]\nservice_tier = "fast"'))
+    config = Config.load(config_file)
+    run_cycle([issue()])
+    dispatch(config, database)
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    args = spawn['args']
+    assert '--service-tier' in args
+    assert args[args.index('--service-tier') + 1] == 'fast'
+
+    run_cycle(comments=[comment(body='Acrescente outro caso.')])
+    dispatch(config, database)
+    (tell,) = fake_bb.calls(['thread', 'tell'])
+    assert '--service-tier' not in tell['args']
+    receipts = {row['kind']: row['receipt'] for row in dispatch_effects(database) if row['state'] == 'accepted'}
+    assert receipts['spawn'] == tell['args'][2]
+    assert receipts['tell'] is not None
+
+
 @pytest.mark.parametrize(
     'value', ['""', '"high level"', '" high"', '"high "', '"high\\tlevel"', '2', 'true', '[]', '{}']
 )
 def test_invalid_reasoning_level(config_file, fake_bb, value):
     config_file.write_text(config_file.read_text().replace('[bb]', f'[bb]\nreasoning_level = {value}'))
     with pytest.raises(SuperagentError, match='Configuração TOML inválida.*bb.reasoning_level'):
+        Config.load(config_file)
+    assert fake_bb.calls() == []
+
+
+@pytest.mark.parametrize('value', ['""', '"fast mode"', '2'])
+def test_invalid_service_tier(config_file, fake_bb, value):
+    config_file.write_text(config_file.read_text().replace('[bb]', f'[bb]\nservice_tier = {value}'))
+    with pytest.raises(SuperagentError, match='Configuração TOML inválida.*bb.service_tier'):
         Config.load(config_file)
     assert fake_bb.calls() == []

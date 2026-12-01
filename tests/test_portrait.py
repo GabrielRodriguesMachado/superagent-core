@@ -1354,6 +1354,26 @@ def test_portrait_requires_verdict_and_keeps_removal_candidate(
     )
 
 
+def test_record_observed_service_tier_changes(database, config):
+    key = 'bb.service_tier'
+    saved = changes.observed_values(config)
+    saved.pop(key, None)
+    with connect(database) as db:
+        db.execute('INSERT INTO observed_config (id, values_json) VALUES (1, ?)', (json.dumps(saved),))
+
+    changes.record_config(database, config, CYCLE, source='na partida do núcleo')
+    assert rows(database, 'changes') == []
+
+    fast = replace(config, bb=replace(config.bb, service_tier='fast'))
+    changes.record_config(database, fast, CYCLE + MINUTE, source='na releitura da configuração')
+    changes.record_config(database, config, CYCLE + 2 * MINUTE, source='na releitura da configuração')
+    records = sorted(rows(database, 'changes'), key=lambda row: row['applied_at'])
+    assert [(row['type'], row['target'], json.loads(row['config_values'])) for row in records] == [
+        ('config', key, {'before': None, 'after': 'fast'}),
+        ('config', key, {'before': 'fast', 'after': None}),
+    ]
+
+
 def test_changes_cli_lists_state_and_verdict_without_writing(config_file, database, capsys):
     config_file.write_text(config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n')
     config = Config.load(config_file)

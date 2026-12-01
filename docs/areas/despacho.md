@@ -259,6 +259,9 @@ O total incerto também inclui efeitos `inflight` ainda sem recibo.
 O projeto do BB vem da entrada do repositório selecionado. A máquina, o provedor e o modelo do worker vêm de `[bb]`. O modo de permissão e a rede vêm de `[machines.<nome>]`.
 O modo de aprovação vem de `approval`. Essas chaves estão descritas em [configuração](../configuracao.md).
 
+Se `bb.service_tier` estiver preenchida, o núcleo envia `--service-tier` ao criar a thread do worker.
+Os pedidos seguintes usam o modo da thread. As threads de leitura usam o modo padrão do BB.
+
 ## Falhas e limites
 
 ### Recibos e falhas do disparo

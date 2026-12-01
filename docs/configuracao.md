@@ -33,7 +33,7 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 
 | Tipo | Chaves |
 | --- | --- |
-| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `router.model`, `machines.<nome>.permission_mode` |
+| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `bb.service_tier`, `router.model`, `machines.<nome>.permission_mode` |
 | Texto | `review.provider`, `review.model`, `review.reasoning_level`, `notes.provider`, `notes.model`, `notes.reasoning_level` |
 | Texto | `portrait.provider`, `portrait.model`, `portrait.reasoning_level` |
 | Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `watchdog.turn_minutes`, `watchdog.machine_offline_minutes`, `watchdog.bb_offline_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
@@ -101,7 +101,7 @@ O registro guarda a chave em `target`, os valores anterior e novo em `config_val
 Um valor opcional ausente aparece como `null`.
 O laço registra a mudança no banco e mantém o arquivo intacto. Consulte os registros com [`changes`](comandos.md) e a conferência no [retrato](areas/retrato.md#mudanças-em-teste).
 
-- `bb.provider`, `bb.model` e `bb.reasoning_level`.
+- `bb.provider`, `bb.model`, `bb.reasoning_level` e `bb.service_tier`.
 - `review.provider`, `review.model` e `review.reasoning_level`.
 - `router.model` e `github.ci_fix_attempts`.
 - `watchdog.stale_minutes` e `watchdog.pr_stale_minutes`.
@@ -177,6 +177,9 @@ A chave opcional `reasoning_level` aceita texto não vazio, sem espaços; por ex
 Não há nível padrão. Sem a chave, o spawn não envia a opção.
 Com a chave, o spawn envia `--reasoning-level <valor>`. Os tells não enviam essa opção.
 O nível vale para a thread inteira, inclusive os turnos seguintes.
+
+A chave opcional `service_tier` aceita texto não vazio, sem espaços. Por exemplo, `service_tier = "fast"`.
+O BB decide quais modos o modelo aceita. Sem a chave, o BB usa o modo padrão.
 
 ## Variáveis de ambiente
 

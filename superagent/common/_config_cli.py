@@ -33,6 +33,7 @@ SCALAR_TYPES = {
     "bb.provider": str,
     "bb.model": str,
     "bb.reasoning_level": str,
+    "bb.service_tier": str,
     "router.model": str,
     "router.daily_event_limit": int,
     "router.cycle_event_limit": int,
@@ -66,6 +67,7 @@ SCALAR_TYPES = {
 OPTIONAL = {
     "page_public_url",
     "bb.reasoning_level",
+    "bb.service_tier",
     "review.reasoning_level",
     "review.deliver_findings",
     "review.wait_for_ci",

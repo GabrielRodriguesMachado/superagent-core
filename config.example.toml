@@ -25,6 +25,7 @@ machine = "dev-linux"
 provider = "claude-code"
 model = "claude-haiku-5-5"
 # reasoning_level = "high"
+# service_tier = "fast"
 
 [machines.dev-linux]
 permission_mode = "full"

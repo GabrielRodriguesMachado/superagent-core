@@ -67,6 +67,7 @@ O comando `status` lê a configuração e abre o banco somente para leitura. Ele
 A saída padrão é texto. A opção `--json` apresenta os mesmos dados em JSON.
 
 - **Versão e modelos.** O comando mostra o commit de `SUPERAGENT_COMMIT`, o modelo e o esforço do worker e os modelos do router, revisor e agente de notas.
+  Quando `bb.service_tier` está preenchida, a linha do worker mostra `modo: VALOR`. Em JSON, `models.service_tier` contém o valor configurado ou `null`.
 - **Contagens do banco.** O comando conta tarefas abertas, efeitos pendentes e efeitos incertos. O total incerto inclui efeitos `inflight` sem recibo, como no despacho.
   O comando conta separadamente as revisões e as rodadas de notas nos estados `pending` e `running`.
   Se a tarefa ou o PR já encerrou, sua revisão sai da contagem.

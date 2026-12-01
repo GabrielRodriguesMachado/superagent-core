@@ -106,6 +106,7 @@ def status(config: Config, database: Path, interval: int | None, now: datetime) 
         'models': {
             'worker': config.bb.model,
             'reasoning_level': config.bb.reasoning_level,
+            'service_tier': config.bb.service_tier,
             'router': router.model if router else None,
             'review': config.review.model if config.review else None,
             'notes': config.notes.model if config.notes else None,
@@ -118,9 +119,11 @@ def status(config: Config, database: Path, interval: int | None, now: datetime) 
 def format_status(report: StatusReport) -> str:
     models = report['models']
     counts = report['counts']
+    service_tier = models['service_tier']
+    mode = f', modo: {service_tier}' if service_tier is not None else ''
     lines = [
         f"Commit: {report['commit'] or 'desconhecido'}",
-        f"Worker: {models['worker']} (esforço: {models['reasoning_level'] or 'padrão'})",
+        f"Worker: {models['worker']} (esforço: {models['reasoning_level'] or 'padrão'}{mode})",
         f"Router: {models['router'] or 'desativado'}",
         f"Revisor: {models['review'] or 'desativado'}",
         f"Notas: {models['notes'] or 'desativado'}",
