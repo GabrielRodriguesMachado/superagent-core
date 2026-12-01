@@ -1,8 +1,9 @@
 import json
 from datetime import UTC, datetime
+from sqlite3 import Connection
 
-from ..adapters import bb
-from ..common import redact
+from ..adapters import PublicationAPI, bb
+from ..common import Config, JSONObject, ReadingRow, redact
 from ..delivery import effects, publication
 from ._machine import observe as observe_machine
 from ._notice import UTC_FORMAT, effect_exists, recover
@@ -10,11 +11,11 @@ from ._notice import UTC_FORMAT, effect_exists, recover
 _PREFIX = 'bb-offline:'
 
 
-def is_notice(effect):
+def is_notice(effect: ReadingRow) -> bool:
     return (effect['dedupe_key'] or '').startswith(_PREFIX)
 
 
-def _record_failure(db, config, now, error):
+def _record_failure(db: Connection, config: Config, now: datetime, error: bb.BBError) -> None:
     minutes = config.bb_offline_minutes
     stamp = now.isoformat()
     with db:
@@ -54,7 +55,7 @@ def _record_failure(db, config, now, error):
             )
 
 
-def _record_success(db, minutes, now):
+def _record_success(db: Connection, minutes: int | None, now: datetime) -> datetime | None:
     with db:
         db.execute('BEGIN IMMEDIATE')
         state = db.execute('SELECT * FROM bb_health WHERE id = 1').fetchone()
@@ -81,7 +82,7 @@ def _record_success(db, minutes, now):
         return since
 
 
-def _recover_notices(db, api, failures):
+def _recover_notices(db: Connection, api: PublicationAPI, failures: list[JSONObject]) -> None:
     repository = api.config.repository
     notices = db.execute(
         """SELECT notice.dedupe_key, json_extract(notice.receipt, '$.number') AS number,
@@ -102,7 +103,7 @@ def _recover_notices(db, api, failures):
         recover(api, notice, body, failures)
 
 
-def observe(db, api, failures):
+def observe(db: Connection, api: PublicationAPI, failures: list[JSONObject]) -> None:
     config = api.config
     minutes = config.bb_offline_minutes
     if config.repository.casefold() != config.repository_names[0] or (

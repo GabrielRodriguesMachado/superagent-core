@@ -4,6 +4,7 @@ import os
 import signal
 import sqlite3
 import sys
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from typing import cast
 
 from .common import (
     Config,
+    DecodedJSON,
     SuperagentError,
     backup,
     config_cli,
@@ -30,7 +32,7 @@ from .intake import Reconciliation, WebhookServer, ingest, reactions
 from .memory import forget, list_notes
 from .plans import approve, sync
 from .triage import ACTIONS, mark_error, requeue, require_router_dependencies, route
-from .watchdog import format_status, record_heartbeat, status
+from .watchdog import HeartbeatOutcome, StatusReport, format_status, record_heartbeat, status
 
 _MISSING_INGEST_RESULT = object()
 
@@ -232,12 +234,12 @@ def _run_cycle(state, database, wake):
                 if step == "ingest" and reconciliations
                 else {}
             )
-            outcome: dict[str, object] = {"result": function(*args, **kwargs)}
+            outcome: HeartbeatOutcome = {"result": function(*args, **kwargs)}
         except SuperagentError as error:
             outcome = {"error": str(error)}
             ingest_result = getattr(error, "ingest_result", _MISSING_INGEST_RESULT)
             if ingest_result is not _MISSING_INGEST_RESULT:
-                outcome["result"] = ingest_result
+                outcome["result"] = cast(Mapping[str, DecodedJSON], ingest_result)
         if step == "ingest" and not state.stopped and config.policy != "ignore":
             _queue_reactions(state, args[0], database, outcome)
         finished_at = datetime.now(UTC).isoformat()
@@ -590,7 +592,7 @@ def _execute_command(args):
     try:
         result = _command_result(args)
         if args.command == "status" and not args.json:
-            print(format_status(result))
+            print(format_status(cast(StatusReport, result)))
             return 0
         if args.command == "tasks" and args.format == "text":
             print(format_tasks(result, datetime.now(UTC)))

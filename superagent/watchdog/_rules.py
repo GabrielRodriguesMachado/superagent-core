@@ -1,17 +1,19 @@
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from sqlite3 import Connection, Row
 from typing import cast
 
+from ..common import JSONObject, ReadingRow, ReadPR
 from ..delivery import enqueue
 
 
-def code_block(text):
+def code_block(text: str) -> str:
     fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", text)), default=0))
     return f"{fence}\n{text}\n{fence}"
 
 
-def observe(db, task_id, reason, details, now):
+def observe(db: Connection, task_id: str, reason: str, details: JSONObject | None, now: datetime) -> None:
     # O chamador deve manter uma transação de escrita durante a observação.
     if db.execute("SELECT closed_at FROM tasks WHERE id = ?", (task_id,)).fetchone()[0] is not None:
         return
@@ -35,8 +37,8 @@ def observe(db, task_id, reason, details, now):
             )
 
 
-def observe_pr_head(db, task, pr, updated_head, now):
-    head = (pr.get("head") or {}).get("sha")
+def observe_pr_head(db: Connection, task: ReadingRow, pr: ReadPR, updated_head: str | None, now: datetime) -> None:
+    head = (pr.get("head") or cast(JSONObject, {})).get("sha")
     delivered = task["last_delivered_commit"]
     push = db.execute(
         """SELECT payload FROM effects WHERE task_id = ? AND kind = 'push' AND state = 'accepted'
@@ -64,7 +66,7 @@ def observe_pr_head(db, task, pr, updated_head, now):
     )
 
 
-def warning(occurrence, thread_id, *, channel="github"):
+def warning(occurrence: ReadingRow, thread_id: str | None, *, channel: str = "github") -> str:
     details = json.loads(occurrence["details"])
     since = datetime.fromisoformat(occurrence["first_seen_at"]).astimezone(UTC).strftime("%d/%m/%Y às %H:%M UTC")
     if occurrence["reason"] == "long_turn":
@@ -131,7 +133,9 @@ def warning(occurrence, thread_id, *, channel="github"):
     )
 
 
-def observe_reminder(db, task_id, reason, details, since, now):
+def observe_reminder(
+    db: Connection, task_id: str, reason: str, details: JSONObject | None, since: datetime, now: datetime
+) -> None:
     current = db.execute(
         """SELECT * FROM watchdog_occurrences
                             WHERE task_id = ? AND reason = ? AND closed_at IS NULL""",
@@ -148,7 +152,7 @@ def observe_reminder(db, task_id, reason, details, since, now):
         observe(db, task_id, reason, details, since)
 
 
-def observe_reminders(db, task_id, now, pr_stale_minutes):
+def observe_reminders(db: Connection, task_id: str, now: datetime, pr_stale_minutes: int | None) -> None:
     task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
     plan = (
         db.execute(
@@ -178,7 +182,7 @@ def observe_reminders(db, task_id, now, pr_stale_minutes):
     observe_reminder(db, task_id, "stale_pr", details, since, now)
 
 
-def stale_pr_activity(db, task_id, task):
+def stale_pr_activity(db: Connection, task_id: str, task: ReadingRow) -> tuple[JSONObject, datetime]:
     events = db.execute(
         """
         SELECT rowid AS position, created_at AS at FROM triggers
@@ -222,7 +226,7 @@ def stale_pr_activity(db, task_id, task):
     return details, since
 
 
-def observe_awaiting_reply(db, task_id, now):
+def observe_awaiting_reply(db: Connection, task_id: str, now: datetime) -> None:
     comment = db.execute(
         """
         SELECT comment.id, comment.updated_at FROM tasks AS task
@@ -264,7 +268,7 @@ def observe_awaiting_reply(db, task_id, now):
     )
 
 
-def observe_uncertain(db, task_id, now):
+def observe_uncertain(db: Connection, task_id: str, now: datetime) -> None:
     uncertain = {
         row['id']: dict(row)
         for row in db.execute(
@@ -277,7 +281,7 @@ def observe_uncertain(db, task_id, now):
             (task_id,),
         )
     }
-    tracked = set()
+    tracked: set[str] = set()
     for occurrence in db.execute(
         """SELECT * FROM watchdog_occurrences
                                     WHERE task_id = ? AND reason = 'uncertain_effect' AND closed_at IS NULL""",
@@ -303,7 +307,7 @@ def observe_uncertain(db, task_id, now):
         )
 
 
-def _open_tasks(db, repository):
+def _open_tasks(db: Connection, repository: str) -> list[Row]:
     return db.execute(
         """SELECT tasks.id, tasks.thread_id, conversations.number, conversations.channel FROM tasks
                           JOIN conversations ON conversation_url = url
@@ -312,7 +316,7 @@ def _open_tasks(db, repository):
     ).fetchall()
 
 
-def _enqueue_warning(db, task, occurrence, key):
+def _enqueue_warning(db: Connection, task: Row, occurrence: Row, key: str) -> None:
     effect_id = enqueue(
         db,
         task["id"],
@@ -326,7 +330,7 @@ def _enqueue_warning(db, task, occurrence, key):
     db.execute("UPDATE watchdog_occurrences SET effect_id = ? WHERE id = ?", (effect_id, occurrence["id"]))
 
 
-def _oldest_unanswered_send(db, task_id):
+def _oldest_unanswered_send(db: Connection, task_id: str) -> Row | None:
     return db.execute(
         """
         SELECT send.id, send.updated_at FROM effects AS send
@@ -356,7 +360,7 @@ def _oldest_unanswered_send(db, task_id):
     ).fetchone()
 
 
-def _observe_long_turn(db, task, turn_minutes, now):
+def _observe_long_turn(db: Connection, task: Row, turn_minutes: int, now: datetime) -> None:
     send = _oldest_unanswered_send(db, task["id"])
     current = db.execute(
         """SELECT id, json_extract(details, '$.send_id') AS send_id FROM watchdog_occurrences
@@ -377,7 +381,7 @@ def _observe_long_turn(db, task, turn_minutes, now):
     _enqueue_warning(db, task, occurrence, f"watchdog:{occurrence['id']}")
 
 
-def evaluate_long_turn(db, turn_minutes, now, *, repository):
+def evaluate_long_turn(db: Connection, turn_minutes: int | None, now: datetime, *, repository: str) -> None:
     with db:
         if turn_minutes is None:
             db.execute(
@@ -392,7 +396,9 @@ def evaluate_long_turn(db, turn_minutes, now, *, repository):
             _observe_long_turn(db, task, turn_minutes, now)
 
 
-def evaluate(db, stale_minutes, now, pr_stale_minutes=None, *, repository):
+def evaluate(
+    db: Connection, stale_minutes: int, now: datetime, pr_stale_minutes: int | None = None, *, repository: str
+) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
