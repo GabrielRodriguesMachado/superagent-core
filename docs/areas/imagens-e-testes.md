@@ -58,9 +58,8 @@ O merge exige o check `pytest` verde no commit.
 
 ### Regras da suíte
 
-O basedpyright usa o modo estrito em `superagent/common`, `superagent/router_model`, `superagent/adapters`, `superagent/tasks`, `superagent/delivery`, `superagent/memory`, `superagent/watchdog`, `superagent/plans`, `superagent/triage`, `superagent/page`, `superagent/improvement`, `superagent/readings`, `superagent/dispatch` e `superagent/intake`.
-Os demais pacotes usam o modo `standard`.
-A lista de pacotes no modo estrito cresce de baixo para cima, um pacote por vez.
+O basedpyright usa o modo estrito em todo o pacote `superagent`.
+Um pacote novo entra no modo estrito sem mudar a configuração.
 
 O Ruff usa `TID251` para impedir imports de `httpx` e `subprocess` em `superagent/` fora de `superagent/adapters/`.
 O pytest verifica a lista de isenções e aponta imports de fixtures entre módulos de teste.

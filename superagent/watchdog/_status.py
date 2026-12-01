@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -11,7 +11,7 @@ from ..common import Config, DecodedJSON, JSONList, JSONObject, connect, daily_c
 
 class HeartbeatOutcome(TypedDict, total=False):
     error: str
-    result: Mapping[str, DecodedJSON]
+    result: dict[str, DecodedJSON]
 
 
 class _Beat(TypedDict):
