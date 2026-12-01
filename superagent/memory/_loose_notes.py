@@ -1,9 +1,39 @@
 import json
 import sqlite3
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from uuid import uuid4
 
-from ..common import InvalidMemoryOutput, SuperagentError, agent_result, bounded_text, connect, daily_calls
+from ..common import (
+    AgentResult,
+    Config,
+    InvalidMemoryOutput,
+    JSONObject,
+    JSONValue,
+    ReadingRow,
+    RouterConfig,
+    SuperagentError,
+    agent_result,
+    bounded_text,
+    connect,
+    daily_calls,
+)
+
+if TYPE_CHECKING:
+    from ..router_model import MemoryContext
+
+
+type _Remember = Callable[[str, MemoryContext], AgentResult | JSONValue]
+
+
+class _MemoryResult(TypedDict):
+    limit_reached: Literal['daily', 'cycle'] | None
+    notes_written: int
+    notes_evicted: int
+    memory_failed: list[dict[str, str]]
+
 
 NOTE_LIMIT = 500
 CALL_NOTE_LIMIT = 2
@@ -16,7 +46,7 @@ class MemoryContextTooLarge(RuntimeError):
     pass
 
 
-def repository_notes(db, repository):
+def repository_notes(db: sqlite3.Connection, repository: str) -> list[JSONObject]:
     return [
         dict(row)
         for row in db.execute(
@@ -26,7 +56,7 @@ def repository_notes(db, repository):
     ]
 
 
-def list_notes(database):
+def list_notes(database: Path) -> list[JSONObject]:
     db = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)
     try:
         db.row_factory = sqlite3.Row
@@ -35,7 +65,7 @@ def list_notes(database):
         db.close()
 
 
-def forget(config, database, note_id, requester):
+def forget(config: Config, database: Path, note_id: str, requester: str) -> dict[str, bool | str]:
     if requester.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError('Solicitante não está em allowed_authors.')
     db = connect(database)
@@ -58,7 +88,7 @@ def forget(config, database, note_id, requester):
         db.close()
 
 
-def memory_context(db, config, task):
+def memory_context(db: sqlite3.Connection, config: Config, task: ReadingRow) -> "MemoryContext":
     authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
     events = [
         dict(row)
@@ -97,7 +127,7 @@ def memory_context(db, config, task):
     for event in events:
         event['title'] = bounded_text(event['title'], EVENT_TEXT_LIMIT // 2)
         event['body'] = bounded_text(event['body'], EVENT_TEXT_LIMIT - len(event['title']))
-    context = {
+    context: MemoryContext = {
         'task_id': task['id'],
         'repository': config.repository,
         'closed_reason': task['closed_reason'],
@@ -115,7 +145,14 @@ def memory_context(db, config, task):
     return context
 
 
-def route_memory(db, config, result, calls, remember, clock):
+def route_memory(
+    db: sqlite3.Connection,
+    config: Config,
+    result: _MemoryResult,
+    calls: int,
+    remember: _Remember | None,
+    clock: Callable[[], datetime],
+) -> None:
     if config.notes is not None:
         return
     repository = config.repository.casefold()
@@ -138,11 +175,12 @@ def route_memory(db, config, result, calls, remember, clock):
     ).fetchall()
     for task in pending:
         now = clock().astimezone(UTC)
+        router = cast(RouterConfig, config.router)
         limit = (
             'daily'
-            if daily_calls(db, repository, now.date().isoformat()) >= config.router.daily_event_limit
+            if daily_calls(db, repository, now.date().isoformat()) >= router.daily_event_limit
             else 'cycle'
-            if calls >= config.router.cycle_event_limit
+            if calls >= router.cycle_event_limit
             else None
         )
         if limit:
@@ -152,9 +190,11 @@ def route_memory(db, config, result, calls, remember, clock):
         with db:
             db.execute(
                 "INSERT INTO memory_calls (id, task_id, model, attempted_at, state) VALUES (?, ?, ?, ?, 'running')",
-                (call_id, task['id'], config.router.model, now.isoformat()),
+                (call_id, task['id'], router.model, now.isoformat()),
             )
         calls += 1
+        accepted: list[dict[str, str]]
+        discarded: list[dict[str, str]]
         accepted, discarded, error, state = [], [], None, 'done'
         input_tokens = output_tokens = None
         try:
@@ -162,7 +202,7 @@ def route_memory(db, config, result, calls, remember, clock):
                 from ..router_model import remember as remember_with_model  # noqa: PLC0415 - SDK opcional do router.
 
                 remember = remember_with_model
-            response = agent_result(remember(config.router.model, memory_context(db, config, task)))
+            response = agent_result(remember(router.model, memory_context(db, config, task)))
             input_tokens, output_tokens = response.input_tokens, response.output_tokens
             _select_memory_notes(db, repository, response.value, accepted, discarded)
         except InvalidMemoryOutput as failure:
@@ -208,13 +248,19 @@ def route_memory(db, config, result, calls, remember, clock):
             result['memory_failed'].append({'task_id': task['id'], 'error': error})
 
 
-def _select_memory_notes(db, repository, value, accepted, discarded):
+def _select_memory_notes(
+    db: sqlite3.Connection,
+    repository: str,
+    value: object,
+    accepted: list[dict[str, str]],
+    discarded: list[dict[str, str]],
+) -> None:
     if not isinstance(value, list):
         raise InvalidMemoryOutput('Saída de memória inválida; esperada uma lista de textos.')
-    if any(not isinstance(note, str) for note in value):
+    if any(not isinstance(note, str) for note in cast(Sequence[object], value)):
         raise InvalidMemoryOutput('Lista de memória contém nota não textual.')
     known = {note['text'].strip().casefold() for note in repository_notes(db, repository)}
-    for index, raw in enumerate(value):
+    for index, raw in enumerate(cast(list[str], value)):
         note = bounded_text(raw.strip(), NOTE_LIMIT)
         reason = (
             'limite por chamada'

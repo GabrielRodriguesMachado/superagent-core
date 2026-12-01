@@ -21,6 +21,7 @@ import superagent.common._schema as schema
 import superagent.common._store as store
 import superagent.delivery._publication as publication
 import superagent.memory._notes as notes
+import superagent.memory._notes_reading as notes_reading
 from superagent.adapters import _bb as bb
 from superagent.common._config import Config, NotesConfig, ReviewConfig, SuperagentError
 from superagent.dispatch._cycle import dispatch
@@ -1193,7 +1194,7 @@ def test_v36_migration_preserves_subject_versions(reading, database):
 
 
 def test_overlapping_claim_keeps_sent_credential(ready, config, database, fake_bb, memory_api, monkeypatch):
-    original_prompt = notes.prompt
+    original_prompt = notes_reading.prompt
     tokens = []
 
     def prompt(db, reading, write_token):
@@ -1203,7 +1204,7 @@ def test_overlapping_claim_keeps_sent_credential(ready, config, database, fake_b
             assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
         return request
 
-    monkeypatch.setattr(notes, 'prompt', prompt)
+    monkeypatch.setattr(notes_reading, 'prompt', prompt)
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 0
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert len(tokens) == 2 and tokens[0] != tokens[1]

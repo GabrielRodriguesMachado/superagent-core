@@ -136,6 +136,7 @@ def test_basedpyright_checks_core_in_standard_mode():
             'superagent/adapters',
             'superagent/tasks',
             'superagent/delivery',
+            'superagent/memory',
         ],
     }
 
