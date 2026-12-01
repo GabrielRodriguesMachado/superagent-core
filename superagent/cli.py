@@ -4,18 +4,20 @@ import os
 import signal
 import sqlite3
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from time import monotonic
-from typing import cast
+from types import FrameType
+from typing import Any, Protocol, TypedDict, cast
 
 from .common import (
     Config,
     DecodedJSON,
+    JSONObject,
     SuperagentError,
     backup,
     config_cli,
@@ -37,7 +39,22 @@ from .watchdog import HeartbeatOutcome, StatusReport, format_status, record_hear
 _MISSING_INGEST_RESULT = object()
 
 
-def positive_interval(value):
+class _Commands(Protocol):
+    def add_parser(self, name: str, *, help: str) -> argparse.ArgumentParser: ...
+
+
+class _PathOption(TypedDict):
+    type: type[Path]
+    default: str | None
+    required: bool
+
+
+type _FileVersion = tuple[int, int, int, int] | None
+type _Handler = Callable[[int, FrameType | None], None] | int | signal.Handlers | None
+type _ConfigValue = str | bool | int | float | None
+
+
+def positive_interval(value: str) -> int:
     try:
         interval = int(value)
         if interval > 0:
@@ -47,27 +64,27 @@ def positive_interval(value):
     raise argparse.ArgumentTypeError("O valor deve ser um inteiro maior que zero.")
 
 
-def positive_port(value):
+def positive_port(value: str) -> int:
     port = positive_interval(value)
     if port > 65535:
         raise argparse.ArgumentTypeError("--webhook-port deve estar entre 1 e 65535.")
     return port
 
 
-def iso_datetime(value):
+def iso_datetime(value: str) -> datetime:
     try:
         return utc_datetime(value)
     except (ValueError, OverflowError):
         raise argparse.ArgumentTypeError('Informe uma data ou data e hora ISO 8601.') from None
 
 
-def config_change_value(key, text):
+def config_change_value(key: str, text: str) -> _ConfigValue:
     if text == 'null' and (key in config_cli.OPTIONAL or key in ('review.provider', 'review.model', 'router.model')):
         return None
     return config_cli.scalar_value(key, text, config_cli.SCALAR_TYPES[key])
 
 
-def format_tasks(tasks, now):
+def format_tasks(tasks: list[JSONObject], now: datetime) -> str:
     labels = {
         "thread_error": "thread em erro",
         "pending_command": "comando aguardando aprovação",
@@ -79,13 +96,13 @@ def format_tasks(tasks, now):
         "long_turn": "turno longo",
     }
 
-    def elapsed(since):
+    def elapsed(since: str) -> str:
         minutes = int((now - datetime.fromisoformat(since)).total_seconds() // 60)
         days, minutes = divmod(minutes, 1440)
         hours, minutes = divmod(minutes, 60)
         return " ".join([*([f"{days}d"] if days else []), *([f"{hours}h"] if hours else []), f"{minutes}min"])
 
-    groups = {"Em andamento": [], "Paradas ou aguardando": []}
+    groups: dict[str, list[str]] = {"Em andamento": [], "Paradas ou aguardando": []}
     for task in tasks:
         if task["closed_at"] is not None:
             continue
@@ -103,7 +120,7 @@ def format_tasks(tasks, now):
     return "\n\n".join(f"{heading}\n" + "\n".join(lines or ["Nenhuma tarefa."]) for heading, lines in groups.items())
 
 
-def file_version(path):
+def file_version(path: Path) -> _FileVersion:
     try:
         stat = path.stat()
     except OSError:
@@ -117,27 +134,40 @@ class _RunState:
     repository_configs: list[Config]
     reconciliations: dict[str, Reconciliation]
     reaction_pool: ThreadPoolExecutor
-    reaction_jobs: dict[str, list[Future]] = field(default_factory=dict)
+    reaction_jobs: dict[str, list[Future[None]]] = field(default_factory=dict)
     stopped: bool = False
 
-    def stop(self, signum, frame):
+    def stop(self, signum: int, frame: FrameType | None) -> None:
         self.stopped = True
 
-    def stopping(self):
+    def stopping(self) -> bool:
         return self.stopped
 
 
-def _cycle_repositories(config, previous, webhook_port, reconcile_interval):
+def _cycle_repositories(
+    config: Config,
+    previous: Mapping[str, Reconciliation],
+    webhook_port: int | None,
+    reconcile_interval: int | None,
+) -> tuple[list[Config], dict[str, Reconciliation]]:
     configs = [config.for_repository(name) for name, _ in config.repository_projects]
     reconciliations = {
-        name: previous.get(name) or Reconciliation(reconcile_interval)
+        name: previous.get(name) or Reconciliation(cast(int, reconcile_interval))
         for name in config.repository_names
         if webhook_port is not None
     }
     return configs, reconciliations
 
 
-def _backup_step(database, backup_dir, backup_interval, backup_keep, clock, *, before_migration=False):
+def _backup_step(
+    database: Path,
+    backup_dir: Path | None,
+    backup_interval: int,
+    backup_keep: int,
+    clock: Callable[[], datetime],
+    *,
+    before_migration: bool = False,
+) -> None:
     if backup_dir is None:
         return
     try:
@@ -157,7 +187,7 @@ def _backup_step(database, backup_dir, backup_interval, backup_keep, clock, *, b
     print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
 
 
-def _observe_config(database, config, instant, *, source):
+def _observe_config(database: Path, config: Config, instant: datetime, *, source: str) -> dict[str, str]:
     try:
         changes.record_config(database, config, instant, source=source)
     except (SuperagentError, OSError, sqlite3.Error):
@@ -165,7 +195,17 @@ def _observe_config(database, config, instant, *, source):
     return {}
 
 
-def _reload_config(state, config_path, version, database, *, webhook_port, reconcile_interval, server, clock):
+def _reload_config(
+    state: _RunState,
+    config_path: Path,
+    version: _FileVersion,
+    database: Path,
+    *,
+    webhook_port: int | None,
+    reconcile_interval: int | None,
+    server: WebhookServer | None,
+    clock: Callable[[], datetime],
+) -> _FileVersion:
     current = file_version(config_path)
     if current == version:
         return version
@@ -192,8 +232,8 @@ def _reload_config(state, config_path, version, database, *, webhook_port, recon
     return current
 
 
-def _finished_reaction_errors(jobs):
-    errors = []
+def _finished_reaction_errors(jobs: list[Future[None]]) -> list[str]:
+    errors: list[str] = []
     while jobs and jobs[0].done():
         job = jobs.pop(0)
         if not job.cancelled() and (error := job.exception()) is not None:
@@ -201,7 +241,7 @@ def _finished_reaction_errors(jobs):
     return errors
 
 
-def _queue_reactions(state, config, database, outcome):
+def _queue_reactions(state: _RunState, config: Config, database: Path, outcome: HeartbeatOutcome) -> None:
     jobs = state.reaction_jobs.setdefault(config.repository, [])
     errors = _finished_reaction_errors(jobs)
     if not jobs or jobs[-1].running() or jobs[-1].done():
@@ -213,12 +253,15 @@ def _queue_reactions(state, config, database, outcome):
         outcome.setdefault("result", {})["reactions_failed"] = errors
 
 
-def _run_cycle(state, database, wake):
+def _run_cycle(state: _RunState, database: Path, wake: Event) -> None:
     config = state.config
     configs = state.repository_configs
     reconciliations = state.reconciliations
     if reconciliations:
         wake.clear()
+    step: str
+    function: Callable[..., Any]
+    args: tuple[Any, ...]
     for step, function, args in (
         *(("ingest", ingest, (item, database)) for item in configs),
         *((("route", route, (item, database)) for item in configs) if config.policy == "router" else ()),
@@ -227,9 +270,9 @@ def _run_cycle(state, database, wake):
     ):
         if state.stopped:
             break
-        repository = {} if step == "sync" else {"repository": args[0].repository}
+        repository: JSONObject = {} if step == "sync" else {"repository": args[0].repository}
         try:
-            kwargs = (
+            kwargs: JSONObject = (
                 {"reconciliation": reconciliations[args[0].repository.casefold()]}
                 if step == "ingest" and reconciliations
                 else {}
@@ -239,7 +282,7 @@ def _run_cycle(state, database, wake):
             outcome = {"error": str(error)}
             ingest_result = getattr(error, "ingest_result", _MISSING_INGEST_RESULT)
             if ingest_result is not _MISSING_INGEST_RESULT:
-                outcome["result"] = cast(Mapping[str, DecodedJSON], ingest_result)
+                outcome["result"] = cast(dict[str, DecodedJSON], ingest_result)
         if step == "ingest" and not state.stopped and config.policy != "ignore":
             _queue_reactions(state, args[0], database, outcome)
         finished_at = datetime.now(UTC).isoformat()
@@ -257,7 +300,7 @@ def _run_cycle(state, database, wake):
             pass
 
 
-def _wait_for_cycle(state, wake, interval):
+def _wait_for_cycle(state: _RunState, wake: Event, interval: int) -> None:
     deadline = monotonic() + interval
     while not state.stopped:
         remaining = deadline - monotonic()
@@ -265,7 +308,13 @@ def _wait_for_cycle(state, wake, interval):
             break
 
 
-def _shutdown_run(state, server, thread, previous, clock):
+def _shutdown_run(
+    state: _RunState,
+    server: WebhookServer | None,
+    thread: Thread | None,
+    previous: Mapping[signal.Signals, _Handler],
+    clock: Callable[[], datetime],
+) -> None:
     state.stopped = True
     state.reaction_pool.shutdown(cancel_futures=True)
     for repo, jobs in state.reaction_jobs.items():
@@ -295,12 +344,12 @@ def run(
     database: Path,
     interval: int,
     *,
-    webhook_port=None,
-    reconcile_interval=None,
-    backup_dir=None,
-    backup_interval=86400,
-    backup_keep=7,
-    clock=lambda: datetime.now(UTC),
+    webhook_port: int | None = None,
+    reconcile_interval: int | None = None,
+    backup_dir: Path | None = None,
+    backup_interval: int = 86400,
+    backup_keep: int = 7,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     startup_at = clock()
     version = file_version(config_path)
@@ -353,12 +402,20 @@ def run(
     return 0
 
 
-def path_option(variable):
+def path_option(variable: str) -> _PathOption:
     default = os.environ.get(variable)
     return {"type": Path, "default": default, "required": default is None}
 
 
-def _add_service_commands(commands, config_option, database_option):
+def _add_service_commands(
+    commands: _Commands, config_option: _PathOption, database_option: _PathOption
+) -> tuple[
+    argparse.ArgumentParser,
+    argparse.ArgumentParser,
+    argparse.ArgumentParser,
+    argparse.ArgumentParser,
+    argparse.ArgumentParser,
+]:
     config_cli.add_commands(commands, config_option)
     commands.add_parser("version", help="Mostra o commit em execução em JSON")
     status_parser = commands.add_parser("status", help="Mostra o estado do núcleo, só leitura")
@@ -393,7 +450,8 @@ def _add_service_commands(commands, config_option, database_option):
     metrics_parser.add_argument("--until", type=iso_datetime)
     metrics_parser.add_argument("--repository", help="Repositório configurado; por padrão, todos")
     portraits_parser = commands.add_parser("portraits", help="Consulta retratos e investigações em JSON, só leitura")
-    portraits_parser.add_argument("--config", **(config_option | {"required": False}))
+    optional_config: _PathOption = {**config_option, "required": False}
+    portraits_parser.add_argument("--config", **optional_config)
     portraits_parser.add_argument("--database", **database_option)
     portrait_selection = portraits_parser.add_mutually_exclusive_group()
     portrait_selection.add_argument("--repository", help="Repositório configurado; por padrão, todos")
@@ -411,7 +469,9 @@ def _add_service_commands(commands, config_option, database_option):
     return ingest_parser, route_parser, usage_parser, portraits_parser, changes_parser
 
 
-def _add_task_commands(commands, config_option, database_option):
+def _add_task_commands(
+    commands: _Commands, config_option: _PathOption, database_option: _PathOption
+) -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     requeue_parser = commands.add_parser(
         "requeue", help="Devolve à triagem eventos ignorados ou com decisão inválida do router"
     )
@@ -445,7 +505,9 @@ def _add_task_commands(commands, config_option, database_option):
     return requeue_parser, dispatch_parser
 
 
-def _add_workflow_commands(commands, config_option, database_option):
+def _add_workflow_commands(
+    commands: _Commands, config_option: _PathOption, database_option: _PathOption
+) -> argparse.ArgumentParser:
     sync_parser = commands.add_parser("sync", help="Sincroniza planos e confere aprovações")
     sync_parser.add_argument("--database", **database_option)
     plans_parser = commands.add_parser("plans", help="Lista as revisões mais recentes em JSON")
@@ -476,7 +538,7 @@ def _add_workflow_commands(commands, config_option, database_option):
     return forget_parser
 
 
-def _execute_config(args):
+def _execute_config(args: argparse.Namespace) -> int:
     try:
         config_cli.execute(args)
         return 0
@@ -487,7 +549,7 @@ def _execute_config(args):
     return 1
 
 
-def _execute_run(parser, args):
+def _execute_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if (args.webhook_port is None) != (args.reconcile_interval is None):
         parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
     if args.backup_dir is None and (args.backup_interval is not None or args.backup_keep is not None):
@@ -508,7 +570,7 @@ def _execute_run(parser, args):
         return 1
 
 
-def _repository_command(args, config):
+def _repository_command(args: argparse.Namespace, config: Config) -> Any:
     if args.command == "ingest":
         try:
             return ingest(config, args.database)
@@ -528,7 +590,7 @@ def _repository_command(args, config):
     return forget(config, args.database, args.note, args.requester)
 
 
-def _portraits_or_changes(args):
+def _portraits_or_changes(args: argparse.Namespace) -> JSONObject | list[JSONObject]:
     if args.command == "portraits" and args.id is not None:
         return portrait.read(args.database, portrait_id=args.id)
     config = Config.load(args.config)
@@ -555,7 +617,7 @@ def _portraits_or_changes(args):
     return changes.read(args.database, repositories)
 
 
-def _command_result(args):
+def _command_result(args: argparse.Namespace) -> Any:
     if hasattr(args, "repository") and args.command not in ("metrics", "portraits", "changes"):
         config = Config.load(args.config).for_repository(args.repository)
         return _repository_command(args, config)
@@ -588,7 +650,7 @@ def _command_result(args):
     return list_triggers(args.database, args.decision)
 
 
-def _execute_command(args):
+def _execute_command(args: argparse.Namespace) -> int:
     try:
         result = _command_result(args)
         if args.command == "status" and not args.json:
@@ -599,11 +661,11 @@ def _execute_command(args):
             return 0
         print(json.dumps(result, ensure_ascii=False))
         if args.command in ("ingest", "sync", "dispatch"):
-            cycle_result = cast(dict, result)
+            cycle_result = cast(JSONObject, result)
             if cycle_result.get("tasks_failed") or cycle_result.get("deliveries_failed"):
                 return 1
         if args.command == "route":
-            route_result = cast(dict, result)
+            route_result = cast(JSONObject, result)
             if (
                 route_result.get("conversations_failed")
                 or route_result.get("messages_failed")
@@ -624,7 +686,7 @@ def _execute_command(args):
     return 1
 
 
-def _build_parser():
+def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser]:
     parser = argparse.ArgumentParser(prog="superagent")
     commands = parser.add_subparsers(dest="command", required=True)
     config_option = path_option("SUPERAGENT_CONFIG")
@@ -639,7 +701,7 @@ def _build_parser():
     return parser, portraits_parser, changes_parser
 
 
-def _validate_changes_args(parser, args):
+def _validate_changes_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     add_options = (args.key, args.before, args.after, args.at)
     if args.changes_action == "add":
         if any(value is None for value in add_options):
@@ -655,7 +717,7 @@ def _validate_changes_args(parser, args):
         parser.error("Use --id com changes discard.")
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser, portraits_parser, changes_parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "portraits" and args.id is None and args.config is None:
