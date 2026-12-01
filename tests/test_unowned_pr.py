@@ -579,6 +579,20 @@ def test_adopted_pr_poll_only_notifies_new_reviews(config, database, run_cycle, 
     assert (event['kind'], event['body']) == ('review', edited['body'])
 
 
+@pytest.mark.parametrize('same', [True, False])
+def test_origin_comment_is_not_recorded_again_after_adoption(config, database, run_cycle, existing_pr, same):
+    existing_pr(7)
+    origin = comment(body='@robot pedido anterior')
+    run_cycle([issue(pull_request={})], [origin])
+    dispatch(config, database, clock=lambda: CYCLE)
+    assert len(rows(database, 'tasks')) == 1
+    followup = origin if same else comment(id=457, body='@robot pedido novo', created_at='2026-01-03T00:00:00Z')
+    run_cycle(comments=[followup])
+    expected = [('comment', 456)] if same else [('comment', 456), ('pr_comment', 457)]
+    comments = [trigger for trigger in rows(database, 'triggers') if trigger['kind'] in ('comment', 'pr_comment')]
+    assert [(trigger['kind'], trigger['external_id']) for trigger in comments] == expected
+
+
 def test_adopted_pr_push_rejected(config, database, run_cycle, fake_bb, fake_github, existing_pr):
     config = replace(config, ci_fix_attempts=1)
     existing_pr(7)
