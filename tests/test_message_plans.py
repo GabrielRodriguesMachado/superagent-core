@@ -735,3 +735,74 @@ def test_v17_preserves_interaction_revisions_and_references(tmp_path, fake_bb, h
         assert result['tasks_failed'] == []
         (plan,) = rows(path, 'plan_revisions')
         assert (plan['turn_seq'], plan['plan'], plan['approval_state']) == (seq, 'Plano final', None)
+
+
+def test_interrupted_cards_then_text_plan_becomes_message_revision(worker, config, database, run_cycle, fake_bb):
+    thread = worker['thread_id']
+    fake_bb.configure(commit_count=0, interactions=[interaction('plan-1')])
+    assert sync(database)['revisions_created'] == 1
+    finish(fake_bb, None, status='interrupted')
+    run_cycle(comments=[comment(body='Revise o plano.')])
+    dispatch(config, database)
+    assert effects(database, 'tell')[-1]['tell_plan'] == 1
+    logs = fake_bb.state()['logs']
+    logs[thread].append({'seq': logs[thread][-1]['seq'] + 1, 'type': 'turn/started', 'data': {}})
+    fake_bb.configure(logs=logs, interactions=[interaction('plan-2')])
+    assert sync(database)['revisions_created'] == 1
+    second = rows(database, 'plan_revisions')[-1]
+    assert (second['revision'], second['interaction_id'], second['turn_seq']) == (2, 'plan-2', None)
+    logs = fake_bb.state()['logs']
+    logs[thread].append(
+        {'seq': logs[thread][-1]['seq'] + 1, 'type': 'turn/completed', 'data': {'status': 'interrupted'}}
+    )
+    fake_bb.configure(logs=logs)
+    run_cycle(comments=[comment(id=457, body='Revise de novo.')])
+    dispatch(config, database)
+    assert effects(database, 'tell')[-1]['tell_plan'] == 1
+    assert sync(database)['revisions_created'] == 0
+    seq = finish(fake_bb, 'Plano revisado em texto')
+    assert sync(database)['revisions_created'] == 1
+    third = rows(database, 'plan_revisions')[-1]
+    assert (third['revision'], third['interaction_id'], third['turn_seq'], third['plan']) == (
+        3,
+        None,
+        seq,
+        'Plano revisado em texto',
+    )
+    (published,) = [row for row in effects(database, 'comment') if row['dedupe_key'] == 'plan:3']
+    assert 'Plano — revisão 3\n\nPlano revisado em texto' in json.loads(published['payload'])['body']
+    approve(config, database, worker['id'], 3, 'alice')
+    dispatch(config, database)
+    assert 'O plano da revisão 3 foi aprovado por alice' in fake_bb.calls(['thread', 'tell'])[-1]['stdin']
+
+
+def test_tell_card_turn_completing_with_text_is_not_message_revision(
+    message_plan, config, database, run_cycle, fake_bb
+):
+    task = rows(database, 'tasks')[0]
+    thread = task['thread_id']
+    run_cycle(comments=[comment(body='Revise o plano.')])
+    dispatch(config, database)
+    logs = fake_bb.state()['logs']
+    logs[thread].append({'seq': logs[thread][-1]['seq'] + 1, 'type': 'turn/started', 'data': {}})
+    fake_bb.configure(logs=logs, interactions=[interaction('plan-2')])
+    assert sync(database)['revisions_created'] == 1
+    card = rows(database, 'plan_revisions')[-1]
+    assert (card['revision'], card['interaction_id'], card['turn_seq']) == (2, 'plan-2', None)
+    assert approve(config, database, task['id'], 2, 'alice')['approval_state'] == 'accepted'
+    terminal = fake_bb.calls(['terminal', 'run'])
+    logs = fake_bb.state()['logs']
+    logs[thread].extend(
+        [
+            {
+                'seq': logs[thread][-1]['seq'] + 1,
+                'type': 'item/completed',
+                'data': {'item': {'type': 'agentMessage', 'text': 'Implementação do plano aprovado'}},
+            },
+            {'seq': logs[thread][-1]['seq'] + 2, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+        ]
+    )
+    fake_bb.configure(logs=logs)
+    assert sync(database)['revisions_created'] == 0
+    assert [row['revision'] for row in rows(database, 'plan_revisions')] == [1, 2]
+    assert fake_bb.calls(['terminal', 'run']) == terminal

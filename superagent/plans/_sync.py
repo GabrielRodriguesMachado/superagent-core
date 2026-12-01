@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection, Row
@@ -145,12 +145,21 @@ def approve_file_changes(db: Connection, task: Row, failures: list[_SyncFailure]
     return approved
 
 
+def _opened_card(db: Connection, task_id: str, request_effect_ids: Sequence[str | None]) -> bool:
+    card_requests: set[str | None] = set()
+    for (payload,) in db.execute(
+        """SELECT effects.payload FROM plan_revisions JOIN effects
+           ON effects.task_id = plan_revisions.task_id AND effects.kind = 'comment'
+           AND (effects.dedupe_key = 'plan:' || plan_revisions.revision
+                OR effects.dedupe_key GLOB 'plan:' || plan_revisions.revision || ':destination:*')
+           WHERE plan_revisions.task_id = ? AND plan_revisions.interaction_id IS NOT NULL""",
+        (task_id,),
+    ):
+        card_requests.update(json.loads(payload)["request_effect_ids"])
+    return any(item is not None and item in card_requests for item in request_effect_ids)
+
+
 def capture_message_plans(db: Connection, task: Row) -> int:
-    latest = db.execute(
-        "SELECT interaction_id FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1", (task["id"],)
-    ).fetchone()
-    if latest is not None and latest["interaction_id"] is not None:
-        return 0
     after = db.execute("SELECT MAX(turn_seq) FROM plan_revisions WHERE task_id = ?", (task["id"],)).fetchone()[0]
     spawn = db.execute(
         "SELECT id, json_extract(payload, '$.start_commit') AS start_commit FROM effects WHERE task_id = ? AND kind = 'spawn'",
@@ -175,7 +184,7 @@ def capture_message_plans(db: Connection, task: Row) -> int:
             ).fetchone()
         )
         after = turn_seq
-        if not requested_plan or not final:
+        if not requested_plan or not final or _opened_card(db, task["id"], request_effect_ids):
             continue
         env = bb.thread_environment(task["thread_id"], require_idle=False)
         dirty = bb.terminal(env["id"], ["git", "status", "--porcelain"])
