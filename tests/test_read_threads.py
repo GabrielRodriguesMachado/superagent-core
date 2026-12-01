@@ -15,7 +15,7 @@ from test_worker_summary import route_summary
 import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
-from superagent.common._config import Config, PortraitConfig, ReviewConfig, SuperagentError
+from superagent.common._config import BBConfig, Config, PortraitConfig, ReviewConfig, SuperagentError
 from superagent.delivery._publication import read_payload
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
@@ -23,7 +23,7 @@ from superagent.improvement._metrics import metrics
 from superagent.intake._reactions import send_pending
 from superagent.plans._sync import approve, sync
 from superagent.readings._cycle import reserve, reserve_follow_up
-from superagent.readings._review import REVIEW_RULES, prompt
+from superagent.readings._review import REVIEW_RULES, prompt, review_environment
 from superagent.watchdog._status import status
 
 HEAD = 'a' * 40
@@ -1214,6 +1214,33 @@ def test_only_first_turn_is_used(reading, config, database, fake_bb):
     response(fake_bb, reading, text='Sem JSON')
     complete(fake_bb, reading['thread_id'], '```json\n' + json.dumps(result()) + '\n```', seq=4)
     assert settle(config, database)['reviews_failed'] == 1
+
+
+@pytest.mark.parametrize('finished', [False, True])
+def test_review_collects_only_finished_turn(reading, config, database, fake_bb, finished):
+    if finished:
+        response(fake_bb, reading)
+    else:
+        logs = fake_bb.state().get('logs', {})
+        logs.setdefault(reading['thread_id'], []).append({'seq': 1, 'type': 'turn/started', 'data': {}})
+        fake_bb.configure(logs=logs)
+    cycle = settle(config, database)
+    assert cycle['reviews_completed'] == int(finished)
+    assert rows(database, 'read_threads')[0]['state'] == ('completed' if finished else 'running')
+
+
+@pytest.mark.parametrize(('requested', 'reused'), [('outro-modelo', None), ('review-model', 'env_review')])
+def test_review_environment_reuses_only_requested_model(reading, fake_bb, requested, reused):
+    logs = fake_bb.state().get('logs', {})
+    logs.setdefault(reading['thread_id'], []).append(
+        {'seq': 1, 'type': 'client/turn/requested', 'data': {'execution': {'model': requested}}}
+    )
+    fake_bb.configure(
+        logs=logs,
+        environments={reading['thread_id']: {'id': 'env_review', 'branchName': 'bb/review', 'path': '/r'}},
+    )
+    settings = BBConfig('proj_test', 'dev-mac', 'codex', 'review-model')
+    assert review_environment(reading['thread_id'], settings, 'review-model') == reused
 
 
 def test_read_commit_never_delivered(reading, config, database, fake_bb, fake_github, tmp_path):

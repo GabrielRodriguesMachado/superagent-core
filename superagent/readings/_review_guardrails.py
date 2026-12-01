@@ -62,7 +62,6 @@ def _file_paths(header: str, metadata: str) -> tuple[str | None, str | None]:
         return (None if old == '/dev/null' else old.removeprefix('a/')), (
             None if new == '/dev/null' else new.removeprefix('b/')
         )
-    # Sem cabeçalhos de hunk ou de renomeação, os dois caminhos no cabeçalho têm o mesmo comprimento.
     path = _git_path(header[(len(header) + 1) // 2 :])
     return None, path.removeprefix('b/') if path.startswith('b/') else None
 
@@ -75,7 +74,6 @@ def _missing_text(metadata: str) -> bool:
             return True
         if line.startswith('index '):
             old, _, new = line.removeprefix('index ').split(' ', 1)[0].partition('..')
-            # Uma criação ou remoção de blob vazio tem metadados e zero linhas no diff.
             present = [blob for blob in (old, new) if blob.strip('0')]
             if old != new and not (len(present) == 1 and EMPTY_BLOB.startswith(present[0])):
                 return True
@@ -112,7 +110,6 @@ def _has_suppression(line: str, pattern: re.Pattern[str], previous_line: str | N
         return False
     if previous_line is None or previous_line.removesuffix('\r').endswith('\\'):
         return True
-    # Uma chave em texto isolado pode abrir ou fechar um campo de f-string no arquivo.
     if any(delimiter in line for delimiter in ('"""', "'''", '{', '}')):
         return True
     return not _marks_in_python_strings(line, first, matches)

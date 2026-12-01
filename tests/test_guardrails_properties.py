@@ -200,3 +200,16 @@ def test_python_suppressions_include_marks_outside_strings_in_full_file(fragment
     }
     report = guardrails_report(_single_hunk('code.py', [' pass', *(f'+{line}' for line in lines[1:])]), ())
     assert required <= {entry['line'] for entry in report['new_suppressions']}
+
+
+@pytest.mark.parametrize(
+    ('metadata', 'incomplete'),
+    [
+        ('new file mode 100644\nindex 0000000..e69de29\n', False),
+        ('deleted file mode 100644\nindex e69de29..0000000\n', False),
+        ('index aabbccd..1234567 100644\n', True),
+    ],
+)
+def test_empty_blob_sections_have_no_missing_text(metadata, incomplete):
+    report = guardrails_report(f'diff --git a/empty.py b/empty.py\n{metadata}', ())
+    assert report.get('incomplete', False) is incomplete

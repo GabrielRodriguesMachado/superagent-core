@@ -37,6 +37,7 @@ APPROVED_PLANS_RULE = (
     'O pedido da issue continua sendo o contrato.'
 )
 REQUEST_TOO_LARGE = 'Pedido da revisão excede o limite de tamanho.'
+MAX_JSON_WIDTH_PER_CHAR = 6
 GUARDRAILS_RULE = (
     'Se os dados tiverem `guardrails`, eles foram calculados pelo núcleo no diff. '
     '`touched` lista arquivos que protegem as verificações do repositório. '
@@ -236,8 +237,8 @@ def prompt(
             body = pr_data['body'].removesuffix(CUT_MARKER)
             if not body:
                 raise SuperagentError(REQUEST_TOO_LARGE)
-            # Cada caractere pode ocupar até seis posições no JSON.
-            pr_data['body'] = body[: max(0, len(body) - (excess + 5) // 6)] + CUT_MARKER
+            removed_chars = (excess + MAX_JSON_WIDTH_PER_CHAR - 1) // MAX_JSON_WIDTH_PER_CHAR
+            pr_data['body'] = body[: max(0, len(body) - removed_chars)] + CUT_MARKER
             continue
         issue_data = cast(_ReviewIssue, data.get('issue'))
         oldest = next((event for event in issue_data['events'] if not event['origin'] and event is not issue), None)
@@ -335,7 +336,6 @@ def review_environment(thread_id: str, settings: BBConfig, previous_model: str) 
         or thread.get('providerId') != settings.provider
     ):
         return None
-    # O BB informa o modelo de execução no pedido do turno.
     model = previous_model
     for event in bb.log_events(thread_id):
         if event['type'] == 'client/turn/requested':
