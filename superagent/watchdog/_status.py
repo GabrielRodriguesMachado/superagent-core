@@ -1,19 +1,55 @@
 import os
 import sqlite3
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from datetime import datetime
+from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
-from ..common import connect, daily_calls, redact
+from ..common import Config, DecodedJSON, JSONList, JSONObject, connect, daily_calls, redact
 
 
-def record_heartbeat(database, repositories, step, finished_at, outcome):
+class HeartbeatOutcome(TypedDict, total=False):
+    error: str
+    result: Mapping[str, DecodedJSON]
+
+
+class _Beat(TypedDict):
+    finished_at: str
+    failures: int
+    stale: NotRequired[bool]
+
+
+class _RouterUsage(TypedDict):
+    used: int
+    daily_event_limit: int
+
+
+class _RepositoryStatus(TypedDict):
+    steps: dict[str, _Beat | None]
+    router_usage: _RouterUsage | None
+
+
+class StatusReport(TypedDict):
+    commit: str | None
+    models: dict[str, str | None]
+    counts: dict[str, int]
+    repositories: dict[str, _RepositoryStatus]
+
+
+def record_heartbeat(
+    database: Path, repositories: Iterable[str], step: str, finished_at: str, outcome: HeartbeatOutcome
+) -> None:
     failures = int('error' in outcome)
-    errors = [outcome['error']] if 'error' in outcome else []
+    errors: JSONList = [outcome['error']] if 'error' in outcome else []
     for key, value in outcome.get('result', {}).items():
         if key.endswith('_failed'):
-            failures += len(value) if isinstance(value, list) else value
+            failures += len(cast(JSONList, value)) if isinstance(value, list) else value
             if isinstance(value, list):
-                errors.extend(item.get('error') if isinstance(item, dict) else item for item in value)
+                errors.extend(
+                    cast(JSONObject, item).get('error') if isinstance(item, dict) else item
+                    for item in cast(JSONList, value)
+                )
     detail = '\n'.join(error for error in errors if isinstance(error, str))
     if detail:
         detail = redact(detail)[:300]
@@ -28,7 +64,7 @@ def record_heartbeat(database, repositories, step, finished_at, outcome):
         )
 
 
-def status(config, database, interval, now):
+def status(config: Config, database: Path, interval: int | None, now: datetime) -> StatusReport:
     router = config.router
     repositories = {}
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -79,7 +115,7 @@ def status(config, database, interval, now):
     }
 
 
-def format_status(report):
+def format_status(report: StatusReport) -> str:
     models = report['models']
     counts = report['counts']
     lines = [
