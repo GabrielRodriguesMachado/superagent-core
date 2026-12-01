@@ -93,7 +93,7 @@ A versão tem `author` nulo e `reason` igual a `A pedido de LOGIN: ` seguido da 
 No disparo, o pedido passa a `running`. Ao concluir, passa a `done` e guarda a frase final do agente.
 O texto final fica limitado aos primeiros 2.000 caracteres.
 Também guarda o número da última versão escrita pela execução, ou nulo quando não houve escrita.
-Interrupção, erro, interação pendente ou prazo vencido encerram o pedido em `failed`, com motivo de até 200 caracteres.
+Interrupção, erro, interação pendente (cartão de pergunta com texto livre não conta, porque o núcleo o responde) ou prazo vencido encerram o pedido em `failed`, com motivo de até 200 caracteres.
 A execução encerrada não se repete automaticamente. Escritas já aceitas permanecem no histórico.
 `GET /api/conversation` mostra o pedido somente à pessoa que o criou, junto com suas mensagens.
 Os pedidos dirigidos não alteram a contagem, o progresso, o texto ou as permissões da rodada normal.
@@ -159,7 +159,7 @@ Uma parte não gravada permanece como está.
 
 O primeiro turno concluído com sucesso encerra a rodada. A resposta final não precisa conter um bloco JSON.
 O pedido orienta terminar com uma frase curta que informa quantas fichas e páginas foram gravadas.
-Erro da thread, interação pendente ou prazo vencido encerram a rodada com falha, pela rotina existente de parada.
+Erro da thread, interação pendente (cartão de pergunta com texto livre não conta, porque o núcleo o responde) ou prazo vencido encerram a rodada com falha, pela rotina existente de parada.
 As gravações aceitas pela API permanecem mesmo se uma escrita posterior for recusada ou a rodada falhar.
 A rodada não aplica operações sobre notas soltas.
 
@@ -415,7 +415,7 @@ O núcleo e o worker devem usar a mesma credencial. Não grave valores de segred
 
 ## Falhas e limites
 
-- Erro da thread, interação pendente ou prazo vencido encerram a rodada com falha. O que a API já aceitou continua gravado.
+- Erro da thread, interação pendente (cartão de pergunta com texto livre não conta, porque o núcleo o responde) ou prazo vencido encerram a rodada com falha. O que a API já aceitou continua gravado.
 - Uma rodada só se repete quando a anterior gravou ao menos uma ficha ou quando houve merge depois dela. Não há disparo por relógio.
 - Se o texto fixo e os demais campos passarem do limite do pedido, mesmo sem tarefas, a rodada encerra com falha.
 - O núcleo não confere se o fato de uma página é verdadeiro: isso é trabalho do worker de notas. Uma ficha não é conferida de novo depois de gravada.

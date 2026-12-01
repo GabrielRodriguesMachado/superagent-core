@@ -90,12 +90,19 @@ Uma revisão nova não herda a aprovação anterior.
 Na mesma transação, `sync` cria um efeito de comentário por conversa do pedido, com revisão, plano e aviso de espera por aprovação.
 Nos planos por mensagem, usa o pedido do turno concluído; nos planos por interação, usa o pedido do turno ativo.
 `dispatch` publica cada efeito uma única vez. Reler a interação não cria outros efeitos.
-O resumo JSON contém `revisions_created` e `file_changes_approved` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
+O resumo JSON contém `revisions_created`, `file_changes_approved` e `questions_answered` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
 Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
 `tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos.
 Sem falhas, a lista fica vazia.
 Se houver falhas, o comando imprime o resumo e termina com código 1.
 O total incerto inclui aprovações `inflight` sem confirmação.
+
+### Cartões de pergunta
+
+Quando o turno abre um cartão de pergunta, `sync` responde todas as perguntas do cartão com um texto livre fixo, em uma chamada só. O texto manda o worker escrever a pergunta no plano ou na resposta final.
+Se uma pergunta não aceita texto livre, o cartão não recebe resposta. `tasks_failed` lista o cartão a cada ciclo.
+Se o envio falha, `tasks_failed` lista a falha, e o ciclo seguinte tenta de novo.
+Em leitura, o núcleo responde o cartão com outro texto fixo e espera o turno. Outro cartão pendente, ou uma pergunta sem texto livre, ainda encerra a leitura com erro.
 
 `plans` lista somente a revisão mais recente de cada tarefa com plano, incluindo texto e estado da aprovação.
 A listagem abre o banco somente para leitura; não migra o banco nem chama o BB.

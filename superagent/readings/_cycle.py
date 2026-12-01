@@ -31,6 +31,9 @@ _READ_TYPES: dict[str, type[ReadType]] = {
     'portrait': PortraitReading,
     'investigation': InvestigationReading,
 }
+READING_QUESTION_TEXT = (
+    'Não há pessoa acompanhando esta thread. Siga com o que você tem e escreva a dúvida na resposta final deste turno.'
+)
 
 
 def review_command(body: str, login: str, *, owned: bool = False) -> re.Match[str] | None:
@@ -240,11 +243,19 @@ def collect(db: Connection, reading: ReadingRow, config: Config, now: datetime) 
     interactions = bb.pending_interactions(thread_id)
     if thread['status'] == 'error':
         error = 'Thread de leitura em erro.'
+    elif interactions and now < deadline and all(_answerable_question(item) for item in interactions):
+        for interaction in interactions:
+            bb.answer_questions(interaction, thread_id, READING_QUESTION_TEXT)
+        return None
     elif interactions:
         error = 'Thread de leitura com interação pendente.'
     else:
         return _collect_turn(db, reading, config, now, deadline, thread_id, read_type)
     return finish(db, reading, config, result=None, error=error)
+
+
+def _answerable_question(interaction: JSONObject) -> bool:
+    return interaction['payload'].get('kind') == 'user_question' and bb.accepts_free_text(interaction)
 
 
 def _collect_turn(

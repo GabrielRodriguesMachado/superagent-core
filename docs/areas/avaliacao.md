@@ -179,6 +179,7 @@ O ensaio roda manualmente, fora do pytest e do CI, e reutiliza uma thread para o
 - **Plano.** Pede um plano curto e o lê na mensagem final do turno correspondente ou em uma interação pendente de plano. O Codex devolve o plano na mensagem final.
 - **Limpeza.** Confere que a pasta de armazenamento existe e que `clean_thread_storage` a remove.
 - **Arquivamento.** Arquiva a thread duas vezes e confere que `archivedAt` está preenchido após cada chamada. Compara a sequência e o tipo dos eventos que o núcleo lê. A comparação inclui `client/turn/requested`, `turn/started`, `turn/completed`, `item/completed` e `thread/tokenUsage/updated`. O resultado registra quantos eventos de outros tipos deixaram de aparecer.
+- **Pergunta.** Pede ao agente uma pergunta pela ferramenta de pergunta do provedor. Confere que o cartão aceita texto livre, que o recibo da resposta é válido e que a resposta final traz `ensaio-bb-pergunta`. Um provedor sem essa ferramenta termina o turno sem cartão; o contrato registra o caso como observado e não falha.
 
 Use um diretório de saída novo para cada rodada. O ensaio grava `report.json` com versão do BB, data, resultados e eventuais falhas na finalização.
 Cada contrato registra o nome, o esperado, o obtido e se passou.

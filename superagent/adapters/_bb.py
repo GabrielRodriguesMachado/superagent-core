@@ -168,7 +168,25 @@ def pending_interactions(thread_id: str) -> list[JSONObject]:
             kind = subject.get("kind")
             if kind in ("plan", "command") and not isinstance(subject.get(kind), str):
                 raise BBError("Texto da aprovação do BB inválido.")
+        if payload.get("kind") == "user_question":
+            _validate_question(payload)
     return result
+
+
+def _validate_question(payload: JSONObject) -> None:
+    questions: JSONValue = payload.get("questions")
+    if (
+        not isinstance(questions, list)
+        or not questions
+        or not all(
+            isinstance(question, dict)
+            and isinstance(question.get("id"), str)
+            and question["id"]
+            and isinstance(question.get("allowFreeText"), bool)
+            for question in questions
+        )
+    ):
+        raise BBError("Pergunta do BB inválida.")
 
 
 def validate_interaction(result: JSONValue, thread_id: str, interaction_id: str | None = None) -> None:
@@ -201,6 +219,30 @@ def approve_interaction(interaction_id: str, thread_id: str) -> JSONObject:
         or (result["status"] == "resolved" and result["resolution"]["decision"] == "allow_once")
     ):
         raise BBError(f"Resposta da aprovação com estado inesperado: {result['status']}.")
+    return result
+
+
+def accepts_free_text(interaction: JSONObject) -> bool:
+    return all(question["allowFreeText"] is True for question in cast(JSONList, interaction["payload"]["questions"]))
+
+
+def answer_questions(interaction: JSONObject, thread_id: str, text: str) -> JSONObject:
+    question_ids = [question["id"] for question in cast(JSONList, interaction["payload"]["questions"])]
+    texts = [part for question_id in question_ids for part in ("--text", f"{question_id}={text}")]
+    result: JSONValue = call(["thread", "interactions", "answer", interaction["id"], thread_id, *texts])
+    resolution: JSONValue = result.get("resolution") if isinstance(result, dict) else None
+    answers = resolution.get("answers") if isinstance(resolution, dict) else None
+    if (
+        not isinstance(result, dict)
+        or result.get("id") != interaction["id"]
+        or result.get("threadId") != thread_id
+        or result.get("status") not in ("resolving", "resolved")
+        or not isinstance(resolution, dict)
+        or resolution.get("kind") != "user_answer"
+        or not isinstance(answers, dict)
+        or not all(question_id in answers for question_id in question_ids)
+    ):
+        raise BBError("Recibo da resposta à pergunta do BB inválido.")
     return result
 
 

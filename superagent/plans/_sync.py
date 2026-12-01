@@ -10,6 +10,12 @@ from ..common import Config, JSONObject, JSONValue, ReadingRow, SuperagentError,
 from ..delivery import effects, enqueue, plan_comment
 from ..watchdog import watchdog
 
+TASK_QUESTION_TEXT = (
+    "Não há pessoa acompanhando esta thread. "
+    "Escreva a pergunta, com as opções, no plano ou na resposta final deste turno. "
+    "O Superagent publica na conversa do pedido, e a resposta chega como evento novo."
+)
+
 
 class _SyncFailure(TypedDict):
     task_id: str | None
@@ -22,6 +28,7 @@ class _SyncResult(TypedDict):
     approvals_accepted: int
     approvals_uncertain: int
     file_changes_approved: int
+    questions_answered: int
     threads_archived: int
     tasks_failed: list[_SyncFailure]
 
@@ -328,9 +335,32 @@ def _capture_pending_interactions(
     return created
 
 
+def _answer_questions(task: Row, interactions: list[JSONObject], failures: list[_SyncFailure]) -> int:
+    answered = 0
+    for interaction in interactions:
+        if interaction["payload"].get("kind") != "user_question":
+            continue
+        if not bb.accepts_free_text(interaction):
+            failures.append(
+                {
+                    "task_id": task["id"],
+                    "thread_id": task["thread_id"],
+                    "error": f"Cartão de pergunta {interaction['id']} não aceita texto livre; o núcleo não o respondeu.",
+                }
+            )
+            continue
+        try:
+            bb.answer_questions(interaction, task["thread_id"], TASK_QUESTION_TEXT)
+        except bb.BBError as failure:
+            failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+        else:
+            answered += 1
+    return answered
+
+
 def _sync_task(
     db: Connection, task: Row, failures: list[_SyncFailure], clock: Callable[[], datetime]
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     thread_error = None
     try:
         if bb.show_thread(task["thread_id"])["thread"]["status"] == "error":
@@ -383,7 +413,7 @@ def _sync_task(
                 db.execute("BEGIN IMMEDIATE")
                 watchdog.observe_in_write_transaction(db, task["id"], "thread_error", thread_error, clock())
         failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
-        return 0, 0
+        return 0, 0, 0
     with db:
         db.execute("BEGIN IMMEDIATE")
         commands = [
@@ -401,8 +431,9 @@ def _sync_task(
         )
         db.execute("UPDATE tasks SET pending_command = ? WHERE id = ?", (command, task["id"]))
         if thread_error:
-            return 0, 0
+            return 0, 0, 0
         created = _capture_pending_interactions(db, task, interactions, plan_request_ids)
+    answered = _answer_questions(task, interactions, failures)
     if task["approval"] == "before_code" and not any(
         item["payload"].get("kind") == "approval" and item["payload"]["subject"].get("kind") == "plan"
         for item in interactions
@@ -411,7 +442,7 @@ def _sync_task(
             created += capture_message_plans(db, task)
         except bb.BBError as failure:
             failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
-    return created, approve_file_changes(db, task, failures)
+    return created, approve_file_changes(db, task, failures), answered
 
 
 def sync(database: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> _SyncResult:
@@ -419,15 +450,17 @@ def sync(database: Path, *, clock: Callable[[], datetime] = lambda: datetime.now
     try:
         created = 0
         file_changes_approved = 0
+        questions_answered = 0
         failures: list[_SyncFailure] = []
         threads_archived = archive_closed_threads(db, failures, clock)
         tasks = db.execute(
             "SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL AND closed_at IS NULL ORDER BY rowid"
         ).fetchall()
         for task in tasks:
-            task_created, task_approved = _sync_task(db, task, failures, clock)
+            task_created, task_approved, task_answered = _sync_task(db, task, failures, clock)
             created += task_created
             file_changes_approved += task_approved
+            questions_answered += task_answered
         reconcile_approvals(db)
         approve_comments(db, failures)
         counts = dict(db.execute("SELECT approval_state, COUNT(*) FROM plan_revisions GROUP BY approval_state"))
@@ -436,6 +469,7 @@ def sync(database: Path, *, clock: Callable[[], datetime] = lambda: datetime.now
             "approvals_accepted": counts.get("accepted", 0),
             "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
             "file_changes_approved": file_changes_approved,
+            "questions_answered": questions_answered,
             "threads_archived": threads_archived,
             "tasks_failed": failures,
         }

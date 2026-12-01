@@ -72,6 +72,7 @@ Quando a máquina está disponível, o despacho lê a ponta do PR e grava esse S
 O BB recebe `--base-branch origin/<branch do PR>` e busca a branch para criar a worktree.
 Se a branch avançar entre a leitura do PR e a busca do BB, a worktree pode começar à frente de `start_commit`.
 O pedido ao worker identifica o PR e a branch, proíbe rebase e reescrita e orienta incorporar a base por merge.
+O pedido ao worker informa que não há pessoa acompanhando a thread. O worker escreve a dúvida, com opções, no plano ou na resposta final, e não usa ferramenta de pergunta ao usuário.
 
 Antes do spawn, o núcleo lê as conversas de revisão não resolvidas por GraphQL, com paginação de conversas e comentários.
 O campo `pr_context` reúne arquivo, linha, autor e texto dos comentários, além do autor, estado e texto de cada revisão publicada com corpo.
