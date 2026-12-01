@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..common import connect
 from ..memory import issue_record, memory_index, notes, subject_detail
-from ..page import auth
+from ..page import PageHandler, auth
 from ..page import handle as handle_page
 from ..page import write as write_page
 from ..tasks import search_tasks, task_documents
@@ -84,10 +84,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.serve_web()
             return
         if self.path.startswith('/api/') and urlsplit(self.path).path != '/api/me':
-            handle_page(self)
+            handle_page(cast(PageHandler, self))
             return
         if self.path.startswith(('/auth/', '/api/')):
-            auth.handle(self)
+            auth.handle(cast(PageHandler, self))
             return
         if not self.path.startswith('/memory/'):
             self.respond(405 if self.path == '/github' else 404)
@@ -156,7 +156,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     def write_memory(self):
         if self.path.startswith('/api/'):
-            write_page(self)
+            write_page(cast(PageHandler, self))
             return
         if not self.path.startswith('/memory/'):
             self.respond(405 if self.path == '/github' else 404)
@@ -214,10 +214,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path.startswith('/api/'):
-            write_page(self)
+            write_page(cast(PageHandler, self))
             return
         if self.path.startswith('/auth/'):
-            auth.handle(self)
+            auth.handle(cast(PageHandler, self))
             return
         if self.path != "/github":
             self.respond(404)
