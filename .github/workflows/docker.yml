@@ -7,6 +7,7 @@ on:
       - pyproject.toml
       - uv.lock
       - .dockerignore
+      - tests/container_tests.txt
       - .github/workflows/docker.yml
 
 permissions:
@@ -27,5 +28,7 @@ jobs:
         run: docker run --rm superagent-core-app-core --help
       - name: Check app CLI
         run: docker run --rm superagent-core-app --help
-      - name: Run tests
-        run: docker run --rm --network none --tmpfs /tmp:exec superagent-core-tests
+      - name: Collect tests
+        run: docker run --rm --network none --tmpfs /tmp:exec superagent-core-tests uv run --frozen --all-groups python -m pytest -q --collect-only
+      - name: Run container tests
+        run: docker run --rm --network none --tmpfs /tmp:exec superagent-core-tests uv run --frozen --all-groups python -m pytest -q @tests/container_tests.txt

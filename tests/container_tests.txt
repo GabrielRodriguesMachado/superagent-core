@@ -1,0 +1,14 @@
+tests/test_docs.py
+tests/test_effects_diagram.py
+tests/test_docker_cleanup.py
+tests/test_vps_deploy.py
+tests/test_superagent_remoto.py
+tests/test_repository_rules.py
+tests/test_triage_eval.py
+tests/test_message_router.py
+tests/test_autonomy.py
+tests/test_router_memory.py
+tests/test_notes.py
+tests/test_branch_update.py
+tests/test_cli.py
+tests/test_optional_router.py
