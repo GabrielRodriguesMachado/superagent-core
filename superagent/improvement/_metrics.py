@@ -1,26 +1,38 @@
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
+from pathlib import Path
 from statistics import mean, median
+from typing import TypedDict
 
-from ..common import FOLLOW_UP_REVIEW_PREFIX, SuperagentError, estimated_cost
+from ..common import (
+    FOLLOW_UP_REVIEW_PREFIX,
+    Config,
+    DecodedJSON,
+    JSONObject,
+    ReadingRow,
+    RouterConfig,
+    SuperagentError,
+    estimated_cost,
+)
 
 
-def utc_datetime(value):
+def utc_datetime(value: str) -> datetime:
     instant = datetime.fromisoformat(value)
     return instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
 
 
-def elapsed_minutes(start, end):
+def elapsed_minutes(start: datetime | None, end: datetime | None) -> float | None:
     if start is not None and end is not None:
         return (end - start).total_seconds() / 60
 
 
-def task_observations(db, task, repository, agent_login):
+def task_observations(db: sqlite3.Connection, task: ReadingRow, repository: str, agent_login: str) -> JSONObject:
     first_plan = first_delivery = approval = None
-    deliveries = set()
+    deliveries: set[str] = set()
     for comment in db.execute(
         """SELECT effects.dedupe_key, effects.updated_at,
                   json_extract(effects.payload, '$.commit') AS commit_sha, plan.approval_requested_at
@@ -42,7 +54,7 @@ def task_observations(db, task, repository, agent_login):
                 approval = comment['approval_requested_at']
 
     closed_at = utc_datetime(task['closed_at'])
-    comments = {}
+    comments: dict[tuple[str, DecodedJSON], DecodedJSON] = {}
     ci_failures = conflicts = 0
     for event in db.execute(
         """SELECT triggers.kind, triggers.task_id, triggers.created_at, triggers.author, triggers.decision,
@@ -95,7 +107,7 @@ def task_observations(db, task, repository, agent_login):
     }
 
 
-def summarize_tokens(tasks, key):
+def summarize_tokens(tasks: list[JSONObject], key: str) -> JSONObject:
     recorded = [task[key] for task in tasks if task[key] is not None and task[key]['thread_total_tokens'] is not None]
     return {
         'tasks_with_usage': len(recorded),
@@ -106,8 +118,8 @@ def summarize_tokens(tasks, key):
     }
 
 
-def summarize_tasks(tasks):
-    def measure(statistic, key):
+def summarize_tasks(tasks: list[JSONObject]) -> JSONObject:
+    def measure(statistic: Callable[[list[DecodedJSON]], float], key: str) -> float | None:
         values = [task[key] for task in tasks if task[key] is not None]
         return statistic(values) if values else None
 
@@ -142,7 +154,7 @@ def summarize_tasks(tasks):
     }
 
 
-def health(db, repository):
+def health(db: sqlite3.Connection, repository: str) -> JSONObject:
     watchdog_by_reason = {
         reason: {'occurrences': 0, 'warnings': 0}
         for reason in (
@@ -184,7 +196,7 @@ def health(db, repository):
     return {'watchdog_by_reason': watchdog_by_reason, 'effects_by_state_and_kind': effects}
 
 
-def router_metrics(db, repository, router):
+def router_metrics(db: sqlite3.Connection, repository: str, router: RouterConfig | None) -> JSONObject:
     actions = dict.fromkeys(('start_task', 'ask', 'ignore', 'invalid'), 0)
     failures = input_tokens = output_tokens = 0
     for action, count, failed, inputs, outputs in db.execute(
@@ -218,8 +230,17 @@ def router_metrics(db, repository, router):
     }
 
 
-def _merge_metrics(db, repository, enabled):
-    counts = {
+class _MergeCounts(TypedDict):
+    evaluations: int
+    all_met: int
+    failed: dict[str, int]
+    not_evaluated: int
+    merged: int
+    refused: int
+
+
+def _merge_metrics(db: sqlite3.Connection, repository: str, enabled: bool) -> _MergeCounts:
+    counts: _MergeCounts = {
         'evaluations': 0,
         'all_met': 0,
         'failed': dict.fromkeys(('ci', 'review', 'guardrails', 'suppressions', 'base'), 0),
@@ -253,7 +274,9 @@ def _merge_metrics(db, repository, enabled):
     return counts
 
 
-def metrics(config, database, since, until, repository_filter):
+def metrics(
+    config: Config, database: Path, since: datetime, until: datetime, repository_filter: str | None
+) -> dict[str, JSONObject]:
     if until < since:
         raise SuperagentError('--until deve ser igual ou posterior a --since.')
     repositories = (
@@ -267,17 +290,28 @@ def metrics(config, database, since, until, repository_filter):
         return {name: repository_metrics(db, config, name.casefold(), since, until)[0] for name in repositories}
 
 
-def repository_metrics(db, config, repository, since, until, *, closed_task_ids=None):
-    db.create_function('in_period', 1, lambda value: value is not None and since <= utc_datetime(value) < until)
+def repository_metrics(
+    db: sqlite3.Connection,
+    config: Config,
+    repository: str,
+    since: datetime,
+    until: datetime,
+    *,
+    closed_task_ids: list[str] | None = None,
+) -> tuple[JSONObject, list[tuple[ReadingRow, JSONObject]]]:
+    def in_period(value: DecodedJSON) -> bool:
+        return value is not None and since <= utc_datetime(value) < until
+
+    db.create_function('in_period', 1, in_period)
     created = db.execute(
         """SELECT COUNT(*) FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
            WHERE lower(repository) = ? AND in_period(tasks.created_at)""",
         (repository,),
     ).fetchone()[0]
     closed = {'merged': 0, 'closed': 0}
-    cases = []
-    workers = defaultdict(list)
-    portrait_tasks = []
+    cases: list[tuple[ReadingRow, JSONObject]] = []
+    workers: defaultdict[tuple[DecodedJSON, DecodedJSON, DecodedJSON], list[JSONObject]] = defaultdict(list)
+    portrait_tasks: list[JSONObject] = []
     agent_login = config.agent_login.casefold()
     selected_ids = None if closed_task_ids is None else json.dumps(closed_task_ids)
     for task in db.execute(

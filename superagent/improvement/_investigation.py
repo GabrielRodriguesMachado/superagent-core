@@ -1,9 +1,12 @@
 import json
+import sqlite3
 from collections import defaultdict
-from datetime import timedelta
+from collections.abc import Collection, Iterable, Iterator
+from datetime import datetime, timedelta
+from typing import cast
 
-from ..adapters import WORKER_REQUEST_LIMIT, issue_state
-from ..common import SuperagentError, redact
+from ..adapters import WORKER_REQUEST_LIMIT, PublicationAPI, issue_state
+from ..common import DecodedJSON, JSONObject, PortraitConfig, ReadingRow, SuperagentError, redact
 from . import _portrait as portrait
 from ._metrics import utc_datetime
 
@@ -27,7 +30,14 @@ Dados (JSON):
 '''
 
 
-def signals(db, repository, settings, now, *, ci_waiting=()):
+def signals(
+    db: sqlite3.Connection,
+    repository: str,
+    settings: PortraitConfig,
+    now: datetime,
+    *,
+    ci_waiting: Collection[str] = (),
+) -> Iterator[tuple[str, list[JSONObject], Iterable[DecodedJSON]]]:
     for row in db.execute(
         """SELECT step, finished_at, failures, consecutive_failures, error FROM loop_heartbeats
            WHERE repository = ? AND consecutive_failures >= ? ORDER BY step""",
@@ -35,7 +45,7 @@ def signals(db, repository, settings, now, *, ci_waiting=()):
     ).fetchall():
         yield f"loop:{row['step']}", [dict(row)], (row['finished_at'],)
 
-    uncertain = defaultdict(list)
+    uncertain: defaultdict[str, list[JSONObject]] = defaultdict(list)
     for row in db.execute(
         """SELECT effects.id, kind, uncertain_effects.since AS uncertain_since, effects.error, tasks.pr_number
            FROM uncertain_effects JOIN effects ON effects.id = uncertain_effects.effect_id
@@ -53,7 +63,7 @@ def signals(db, repository, settings, now, *, ci_waiting=()):
     for kind, evidence in uncertain.items():
         yield f'uncertain:{kind}', evidence, (item['uncertain_since'] for item in evidence)
 
-    readings = defaultdict(list)
+    readings: defaultdict[str, list[JSONObject]] = defaultdict(list)
     for row in db.execute(
         """WITH recent AS (
                SELECT read_threads.type, read_threads.state, read_threads.effect_id, read_threads.thread_id,
@@ -74,7 +84,7 @@ def signals(db, repository, settings, now, *, ci_waiting=()):
         if len(evidence) == settings.read_failure_threads:
             yield f'read:{kind}', evidence, (item['dispatched_at'] or item['created_at'] for item in evidence)
 
-    warnings = defaultdict(list)
+    warnings: defaultdict[str, list[JSONObject]] = defaultdict(list)
     for row in db.execute(
         """WITH published AS (
                SELECT DISTINCT reason, effects.id, tasks.pr_number, json_extract(effects.payload, '$.body') AS warning,
@@ -105,8 +115,10 @@ def signals(db, repository, settings, now, *, ci_waiting=()):
     yield from _pending_signals(db, repository, settings.pending_minutes, now, ci_waiting)
 
 
-def _ci_signals(db, repository, settings, now):
-    checks = defaultdict(dict)
+def _ci_signals(
+    db: sqlite3.Connection, repository: str, settings: PortraitConfig, now: datetime
+) -> Iterator[tuple[str, list[JSONObject], Iterable[DecodedJSON]]]:
+    checks: defaultdict[str, dict[str, JSONObject]] = defaultdict(dict)
     for row in db.execute(
         """SELECT triggers.identity, triggers.created_at, triggers.task_id, conversations.number AS pr_number,
                   json_extract(check_run.value, '$.name') AS name,
@@ -131,7 +143,9 @@ def _ci_signals(db, repository, settings, now):
             yield f'ci:{name}', evidence, (item['created_at'] for item in evidence)
 
 
-def _summary_signal(db, repository, limit):
+def _summary_signal(
+    db: sqlite3.Connection, repository: str, limit: int
+) -> Iterator[tuple[str, list[JSONObject], Iterable[DecodedJSON]]]:
     attempts = db.execute(
         """SELECT worker_summaries.task_id, tasks.conversation_url, turn_seq, model, attempted_at, error
            FROM worker_summaries JOIN tasks ON tasks.id = worker_summaries.task_id
@@ -144,7 +158,9 @@ def _summary_signal(db, repository, limit):
         yield 'summary', [dict(row) for row in attempts], (row['attempted_at'] for row in attempts)
 
 
-def _triage_signal(db, repository, limit):
+def _triage_signal(
+    db: sqlite3.Connection, repository: str, limit: int
+) -> Iterator[tuple[str, list[JSONObject], Iterable[DecodedJSON]]]:
     attempts = db.execute(
         """WITH attempts AS (
                SELECT id, conversation_url, model, created_at, action, error, 0 AS source, rowid AS position
@@ -163,8 +179,10 @@ def _triage_signal(db, repository, limit):
         yield 'triage', [dict(row) for row in attempts], (row['created_at'] for row in attempts)
 
 
-def _pending_signals(db, repository, minutes, now, ci_waiting):
-    pending = defaultdict(list)
+def _pending_signals(
+    db: sqlite3.Connection, repository: str, minutes: int, now: datetime, ci_waiting: Collection[str]
+) -> Iterator[tuple[str, list[JSONObject], Iterable[DecodedJSON]]]:
+    pending: defaultdict[str, list[JSONObject]] = defaultdict(list)
     for row in db.execute(
         """SELECT effects.id, effects.kind, effects.task_id, effects.machine, effects.error,
                   COALESCE(effects.retry_requested_at, effects.created_at) AS pending_since
@@ -184,14 +202,14 @@ def _pending_signals(db, repository, minutes, now, ci_waiting):
         yield f'pending:{kind}', evidence, (item['pending_since'] for item in evidence)
 
 
-def with_pr(row, repository):
+def with_pr(row: ReadingRow, repository: str) -> JSONObject:
     evidence = dict(row)
     if row['pr_number'] is not None:
         evidence['pr_url'] = f"https://github.com/{repository}/pull/{row['pr_number']}"
     return evidence
 
 
-def active(db, repositories):
+def active(db: sqlite3.Connection, repositories: Iterable[str]) -> ReadingRow | None:
     return db.execute(
         """SELECT 1 FROM read_threads WHERE type = 'investigation'
            AND repository IN (SELECT value FROM json_each(?))
@@ -200,7 +218,7 @@ def active(db, repositories):
     ).fetchone()
 
 
-def history(db, repository, signal):
+def history(db: sqlite3.Connection, repository: str, signal: str) -> list[ReadingRow]:
     return db.execute(
         """SELECT reading.effect_id AS id, reading.state, reading.error, reservation.created_at AS reserved_at,
                   json_extract(reading.result, '$.summary') AS summary,
@@ -220,8 +238,8 @@ def history(db, repository, signal):
     ).fetchall()
 
 
-def closed_history(rows, api, failures):
-    previous = []
+def closed_history(rows: list[ReadingRow], api: PublicationAPI, failures: list[JSONObject]) -> list[JSONObject] | None:
+    previous: list[JSONObject] = []
     for row in rows:
         entry = {key: row[key] for key in ('id', 'summary', 'error', 'title') if row[key] is not None}
         outcome = row['state']
@@ -253,13 +271,20 @@ def closed_history(rows, api, failures):
     return previous
 
 
-def reserve(db, api, now, failures, *, ci_waiting):
+def reserve(
+    db: sqlite3.Connection,
+    api: PublicationAPI,
+    now: datetime,
+    failures: list[JSONObject],
+    *,
+    ci_waiting: Collection[str],
+) -> None:
     config = api.config
     repositories = config.repository_names
     if active(db, repositories):
         return
     repository = config.repository.casefold()
-    settings = config.portrait
+    settings = cast(PortraitConfig, config.portrait)
     interval = settings.investigation_interval_hours * 3600
     for signal, evidence, evidence_times in signals(db, repository, settings, now, ci_waiting=ci_waiting):
         rows = history(db, repository, signal)
@@ -282,7 +307,7 @@ def reserve(db, api, now, failures, *, ci_waiting):
         return
 
 
-def prompt(reading):
+def prompt(reading: ReadingRow) -> str:
     data = json.loads(reading['request_data'])
     for key in ('evidence', 'previous'):
         for item in data[key]:

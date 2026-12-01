@@ -51,7 +51,7 @@ Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -
 
 ### Regras da suíte
 
-O basedpyright usa o modo estrito em `superagent/common`, `superagent/router_model`, `superagent/adapters`, `superagent/tasks`, `superagent/delivery`, `superagent/memory`, `superagent/watchdog`, `superagent/plans`, `superagent/triage` e `superagent/page`.
+O basedpyright usa o modo estrito em `superagent/common`, `superagent/router_model`, `superagent/adapters`, `superagent/tasks`, `superagent/delivery`, `superagent/memory`, `superagent/watchdog`, `superagent/plans`, `superagent/triage`, `superagent/page` e `superagent/improvement`.
 Os demais pacotes usam o modo `standard`.
 A lista de pacotes no modo estrito cresce de baixo para cima, um pacote por vez.
 

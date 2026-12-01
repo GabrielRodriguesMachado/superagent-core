@@ -1,12 +1,22 @@
 import json
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
+from pathlib import Path
+from typing import cast
 
-from ..common import SuperagentError
+from ..common import DecodedJSON, JSONList, JSONObject, JSONValue, SuperagentError
 from ._portrait_validation import CANDIDATE_TYPES, ISSUE_TYPES, valid_candidate
 
 
-def candidates(db, portrait_id, result, *, investigation_repository=None, valid_only=False):
+def candidates(
+    db: sqlite3.Connection,
+    portrait_id: str,
+    result: DecodedJSON,
+    *,
+    investigation_repository: str | None = None,
+    valid_only: bool = False,
+) -> list[JSONObject]:
     stored = {
         row['position']: row
         for row in db.execute(
@@ -18,19 +28,21 @@ def candidates(db, portrait_id, result, *, investigation_repository=None, valid_
             (portrait_id,),
         )
     }
-    enriched = []
+    enriched: list[JSONObject] = []
+    candidate: JSONValue
     for position, candidate in enumerate(result['candidates']):
         if not valid_candidate(candidate, investigation_repository):
             if not valid_only:
-                metadata = {'outcome': 'skipped', 'issue_url': None, 'refused_comments': []}
+                metadata: JSONObject = {'outcome': 'skipped', 'issue_url': None, 'refused_comments': []}
                 if not isinstance(candidate, dict) or candidate.keys() & metadata.keys():
                     candidate = {'candidate': candidate}
                 enriched.append(candidate | metadata)
             continue
+        candidate = cast(JSONObject, candidate)
         row = stored.get(position)
         outcome = None
         issue = None
-        comments = []
+        comments: JSONList = []
         if row and (candidate['type'] in ISSUE_TYPES or row['proposal_outcome'] is not None):
             if row['issue_effect_id'] is None:
                 outcome = 'skipped'
@@ -49,7 +61,9 @@ def candidates(db, portrait_id, result, *, investigation_repository=None, valid_
     return enriched
 
 
-def read(database, *, repositories=(), portrait_id=None):
+def read(
+    database: Path, *, repositories: Iterable[str] = (), portrait_id: str | None = None
+) -> JSONObject | list[JSONObject]:
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
         query = """SELECT effect_id AS id, repository, state, error, result,
@@ -73,7 +87,7 @@ def read(database, *, repositories=(), portrait_id=None):
                     db, portrait_id, detail['result'], investigation_repository=investigation_repository
                 )
             return detail
-        listing = []
+        listing: list[JSONObject] = []
         for row in db.execute(
             query + ' AND repository IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC',
             (json.dumps(repositories),),

@@ -1,6 +1,6 @@
 from . import _config_cli as config_cli
 from ._backup import backup
-from ._config import BBConfig, Config, NotesConfig, RouterConfig, SuperagentError
+from ._config import BBConfig, Config, NotesConfig, PortraitConfig, RouterConfig, SuperagentError
 from ._reading import FOLLOW_UP_REVIEW_PREFIX, ReadingRow, ReadPR, ReadRequest, ReadType
 from ._store import connect, list_deliveries, list_effects, list_plans, list_tasks, list_triggers, save_event
 from ._text import (
@@ -42,6 +42,7 @@ __all__ = [
     "JSONObject",
     "JSONValue",
     "NotesConfig",
+    "PortraitConfig",
     "ReadPR",
     "ReadRequest",
     "ReadingRow",
