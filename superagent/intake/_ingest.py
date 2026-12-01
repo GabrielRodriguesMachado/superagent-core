@@ -95,7 +95,6 @@ def before_pr_task(db: Connection, event: Event, task: ReadingRow) -> bool:
     ):
         return False
     if event.kind == "review":
-        # REST fornece submitted_at mesmo quando o texto de uma revisão publicada muda.
         initial = db.execute(
             """SELECT item.value FROM effects, json_each(payload, '$.context.reviews') AS item
                WHERE effects.task_id = ? AND kind = 'spawn' AND json_extract(item.value, '$.id') = ?""",
@@ -140,7 +139,6 @@ def _prepare_event(db: Connection, config: Config, event: Event) -> tuple[Event,
     ):
         return None
     if owner is not None and event.kind == "comment":
-        # O comentário que originou a adoção já foi gravado antes de existir uma tarefa dona.
         if (
             owner["conversation_url"] == event.conversation_url
             and db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone()
@@ -287,13 +285,12 @@ def process_deliveries(
     db: Connection, config: Config, baseline: datetime, started_at: datetime, *, mark_reads: bool = False
 ) -> _DeliveryResult:
     result: _DeliveryResult = {"deliveries_processed": 0, "deliveries_failed": [], "inserted": 0}
-    # Um snapshot limita o ciclo; entregas posteriores acordam o próximo ciclo.
-    pending = db.execute(
+    pending_at_cycle_start = db.execute(
         """SELECT sequence FROM webhook_deliveries
                             WHERE repository = ? AND state = 'pending' ORDER BY sequence""",
         (config.repository.casefold(),),
     ).fetchall()
-    for row in pending:
+    for row in pending_at_cycle_start:
         db.execute("BEGIN IMMEDIATE")
         delivery = db.execute(
             "SELECT * FROM webhook_deliveries WHERE sequence = ? AND state = 'pending'", (row["sequence"],)
@@ -504,7 +501,6 @@ def _read_task_prs(
             updated_head = chain[0][0] if chain else None
             adoption_pending = False
             if updated_head:
-                # Uma adoção concluída não pode ser desfeita por falha posterior da API.
                 adoption_pending = not _adopt_branch_update(
                     db, client, config, task, pr, chain, clock, mark_read=reconciliation is not None
                 )
@@ -724,7 +720,7 @@ def ingest(
         started_at, state = _start_source_cycle(db, repository, clock, reconciliation)
         if state is None and reconciliation is None:
             return {"status": "initialized", "baseline": started_at.isoformat(), "inserted": 0}
-        state = cast(Row, state)  # Com reconciliação, _start_source_cycle cria a linha se faltar.
+        state = cast(Row, state)
         delivery_result = _process_pending_deliveries(db, config, repository, state, started_at, reconciliation)
         if state["next_poll_at"] and started_at < datetime.fromisoformat(state["next_poll_at"]):
             return {"status": "rate_limited", "next_poll_at": state["next_poll_at"], **(delivery_result or {})}

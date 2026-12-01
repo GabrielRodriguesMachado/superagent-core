@@ -44,7 +44,6 @@ def send_pending(config: Config, database: Path, *, stopping: Callable[[], bool]
             try:
                 receipt = api.react(effect['dedupe_key'])
             except RateLimited:
-                # Uma consulta anterior já adiou o acesso ao repositório.
                 return
             except SuperagentError as failure:
                 state, receipt, error = 'rejected', None, str(failure)

@@ -158,3 +158,15 @@ def test_reaction_failure_does_not_delay_dispatch(
     assert rows(database, 'source_state')[0]['next_poll_at'] is None
     assert dispatch(config, database)['tasks_created'] == 0
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+
+
+@pytest.mark.parametrize('blocked', [False, True])
+def test_blocked_repository_defers_reaction(config, database, run_cycle, fake_github, blocked):
+    run_cycle([issue()])
+    if blocked:
+        with store.connect(database) as db:
+            db.execute("UPDATE source_state SET next_poll_at = '2999-01-01T00:00:00+00:00'")
+    reactions.send_pending(config, database)
+    (effect,) = [item for item in rows(database, 'effects') if item['kind'] == 'reaction']
+    posts = [call for call in fake_github.calls if call['method'] == 'POST']
+    assert (effect['state'], len(posts)) == (('pending', 0) if blocked else ('accepted', 1))

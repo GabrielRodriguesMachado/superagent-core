@@ -68,7 +68,6 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
-        # BaseHTTPRequestHandler despacha métodos desconhecidos por este caminho.
         self.respond((404 if self.path != "/github" else 405) if code == 501 else code)
 
     def respond_json(self, status: int, data: object = None) -> None:
@@ -202,7 +201,6 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     repository = (record[1] + '/' + record[2]).casefold()
                     notes.write_record(db, reading, repository, int(record[3]), data)
                 else:
-                    # A guarda da rota exige subject quando record está ausente.
                     subject = cast(re.Match[str], subject)
                     repository = (subject[1] + '/' + subject[2]).casefold()
                     notes.write_subject(db, reading, repository, subject[3], data, remove=self.command == 'DELETE')

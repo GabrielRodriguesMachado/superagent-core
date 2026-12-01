@@ -1319,6 +1319,17 @@ def test_requested_part_waits_for_round(reading, requested_part, config, databas
     assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].startswith(notes.REQUEST_RULES)
 
 
+@pytest.mark.parametrize(
+    'method,path',
+    [('DELETE', '/memory/records/owner/project/1'), ('PUT', '/memory/other/owner/project/1')],
+)
+def test_write_route_without_subject_or_record_is_not_found(reading, database, memory_api, method, path):
+    before = rows(database, 'repository_notes')
+    assert memory_api(method, path, record() if method == 'PUT' else None)[0] == 404
+    assert rows(database, 'repository_notes') == before
+    assert memory_api('PUT', '/memory/records/owner/project/1', record())[0] == 200
+
+
 def test_requested_part_credential(requested_part, config, database, fake_bb, memory_api):
     assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
     sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
