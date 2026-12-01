@@ -190,7 +190,6 @@ def search(db: sqlite3.Connection, repositories: tuple[str, ...], query: str) ->
         if any(text in part[key].casefold() for key in ('slug', 'title', 'description', 'state'))
     ]
     for item in record_items(db, repositories):
-        # Cada item vem de uma ficha persistida com a mesma chave.
         record = cast(JSONObject, issue_record(db, item['repository'], item['issue']))
         if any(
             text in value.casefold()
