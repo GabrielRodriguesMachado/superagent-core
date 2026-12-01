@@ -10,9 +10,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..adapters import fetch_oauth_login
 from ..common import connect
+from ._handler import PageHandler
 
 
-def cookie(name, value, path, max_age):
+def cookie(name: str, value: str, path: str, max_age: int) -> tuple[str, str]:
     result = SimpleCookie()
     result[name] = value
     attributes: dict[str, Any] = {'httponly': True, 'secure': True, 'samesite': 'Lax', 'path': path, 'max-age': max_age}
@@ -20,7 +21,7 @@ def cookie(name, value, path, max_age):
     return 'Set-Cookie', result[name].OutputString()
 
 
-def cookie_value(handler, name):
+def cookie_value(handler: PageHandler, name: str) -> str:
     cookies = SimpleCookie()
     try:
         cookies.load(handler.headers.get('Cookie', ''))
@@ -29,7 +30,7 @@ def cookie_value(handler, name):
     return cookies[name].value if name in cookies else ''
 
 
-def session_login(db, handler):
+def session_login(db: sqlite3.Connection, handler: PageHandler) -> str | None:
     token_hash = hashlib.sha256(cookie_value(handler, 'superagent_session').encode()).hexdigest()
     session = db.execute('SELECT * FROM sessions WHERE token_hash = ?', (token_hash,)).fetchone()
     if (
@@ -41,7 +42,7 @@ def session_login(db, handler):
     return None
 
 
-def handle(handler):
+def handle(handler: PageHandler) -> None:
     server = handler.server
     if not server.oauth_client_id or not server.oauth_client_secret:
         handler.respond(404)
@@ -79,7 +80,7 @@ def handle(handler):
         handler.respond_json(500)
 
 
-def callback(handler, query):
+def callback(handler: PageHandler, query: dict[str, list[str]]) -> None:
     server = handler.server
     state = query.get('state', [''])[0]
     if not state or not hmac.compare_digest(state.encode(), cookie_value(handler, 'superagent_state').encode()):

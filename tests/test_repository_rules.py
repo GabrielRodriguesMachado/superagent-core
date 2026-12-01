@@ -143,6 +143,7 @@ def test_basedpyright_checks_core_in_standard_mode():
             'superagent/watchdog',
             'superagent/plans',
             'superagent/triage',
+            'superagent/page',
         ],
     }
 

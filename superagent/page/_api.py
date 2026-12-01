@@ -9,15 +9,16 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from ..adapters import BBError, Event, linear
-from ..common import SuperagentError, connect, save_event
+from ..common import JSONObject, SuperagentError, connect, save_event
 from ..memory import SUBJECT_LIMITS, index_item, issue_record, memory_index, subject_detail, subject_parts
 from ..plans import approve_revision
 from ..tasks import close_page_task, search_tasks, task_documents, task_items
 from ..triage import read_conversation
 from ._auth import session_login
+from ._handler import PageHandler
 
 
-def thread_status(db, task, login, agent_login):
+def thread_status(db: sqlite3.Connection, task: JSONObject, login: str, agent_login: str) -> dict[str, bool | str]:
     if task['id'] is None:
         return {'following': False, 'unseen': False, 'last_activity_at': task['created_at']}
     login = login.casefold()
@@ -64,7 +65,7 @@ def thread_status(db, task, login, agent_login):
     }
 
 
-def task_detail(db, repositories, task_id):
+def task_detail(db: sqlite3.Connection, repositories: tuple[str, ...], task_id: str) -> JSONObject | None:
     items = task_items(db, repositories, task_id)
     if not items:
         return None
@@ -102,8 +103,8 @@ def task_detail(db, repositories, task_id):
     return task
 
 
-def subject_versions(db, repository, slug):
-    versions = []
+def subject_versions(db: sqlite3.Connection, repository: str, slug: str) -> list[JSONObject] | None:
+    versions: list[JSONObject] = []
     for row in db.execute(
         '''SELECT subject_versions.data, subject_versions.author, subject_versions.reason,
                       COALESCE(subject_versions.written_at, read_threads.dispatched_at) AS written_at
@@ -120,7 +121,7 @@ def subject_versions(db, repository, slug):
     return versions or None
 
 
-def record_items(db, repositories):
+def record_items(db: sqlite3.Connection, repositories: tuple[str, ...]) -> list[JSONObject]:
     return [
         dict(row)
         for row in db.execute(
@@ -139,7 +140,7 @@ def record_items(db, repositories):
     ]
 
 
-def last_round(db, repositories):
+def last_round(db: sqlite3.Connection, repositories: tuple[str, ...]) -> JSONObject | None:
     reading = db.execute(
         """SELECT effect_id, dispatched_at FROM read_threads
            WHERE type = 'notes' AND state = 'completed' AND repository IN (SELECT value FROM json_each(?))
@@ -155,7 +156,7 @@ def last_round(db, repositories):
            WHERE effect_id = ? AND lower(conversations.repository) IN (SELECT value FROM json_each(?))''',
         (reading['effect_id'], json.dumps(repositories)),
     ).fetchone()[0]
-    parts = []
+    parts: list[JSONObject] = []
     for row in db.execute(
         '''SELECT version.repository, version.slug, json_extract(version.data, '$.title') AS title,
                   NOT EXISTS (SELECT 1 FROM subject_versions WHERE repository = version.repository
@@ -175,8 +176,8 @@ def last_round(db, repositories):
     return {'at': reading['dispatched_at'], 'records': records, 'parts': parts}
 
 
-def search(db, repositories, query):
-    result = {'tasks': [], 'parts': [], 'records': []}
+def search(db: sqlite3.Connection, repositories: tuple[str, ...], query: str) -> dict[str, list[JSONObject]]:
+    result: dict[str, list[JSONObject]] = {'tasks': [], 'parts': [], 'records': []}
     if len(query) < 2:
         return result
     documents = [document for repository in repositories for document in task_documents(db, repository)]
@@ -190,7 +191,7 @@ def search(db, repositories, query):
     ]
     for item in record_items(db, repositories):
         # Cada item vem de uma ficha persistida com a mesma chave.
-        record = cast(dict, issue_record(db, item['repository'], item['issue']))
+        record = cast(JSONObject, issue_record(db, item['repository'], item['issue']))
         if any(
             text in value.casefold()
             for value in (record['title'], record['request'], record['cause'], record['change'], *record['files'])
@@ -199,8 +200,10 @@ def search(db, repositories, query):
     return result
 
 
-def _task_list(db, repositories, login, agent_login, path):
-    data = []
+def _task_list(
+    db: sqlite3.Connection, repositories: tuple[str, ...], login: str, agent_login: str, path: str
+) -> list[JSONObject]:
+    data: list[JSONObject] = []
     for item in task_items(db, repositories):
         status = thread_status(db, item, login, agent_login)
         item['unseen'] = status['unseen']
@@ -218,7 +221,7 @@ def _task_list(db, repositories, login, agent_login, path):
     return data
 
 
-def handle(handler):
+def handle(handler: PageHandler) -> None:
     server = handler.server
     url = urlsplit(handler.path)
     path = unquote(url.path)
@@ -290,7 +293,9 @@ def handle(handler):
     handler.respond_json(404 if data is None else 200, data)
 
 
-def write_request(db, handler, *, body_limit=20_000):
+def write_request(
+    db: sqlite3.Connection, handler: PageHandler, *, body_limit: int = 20_000
+) -> tuple[str, JSONObject] | None:
     server = handler.server
     if not server.oauth_client_id or not server.oauth_client_secret:
         handler.respond_json(404)
@@ -330,10 +335,10 @@ def write_request(db, handler, *, body_limit=20_000):
     except (ValueError, RecursionError):
         handler.respond_json(400)
         return None
-    return login, data
+    return login, cast(JSONObject, data)
 
 
-def write_thread(handler, task_action):
+def write_thread(handler: PageHandler, task_action: re.Match[str]) -> None:
     try:
         with closing(connect(handler.server.database)) as db, db:
             request = write_request(db, handler)
@@ -367,7 +372,7 @@ def write_thread(handler, task_action):
     handler.respond_json(200, {'ok': True})
 
 
-def write_task(handler, task_action):
+def write_task(handler: PageHandler, task_action: re.Match[str]) -> None:
     try:
         with closing(connect(handler.server.database)) as db, db:
             request = write_request(db, handler, body_limit=128_000)
@@ -434,7 +439,7 @@ def write_task(handler, task_action):
     handler.respond_json(200, {'ok': True})
 
 
-def write_conversation(handler):
+def write_conversation(handler: PageHandler) -> None:
     try:
         with closing(connect(handler.server.database)) as db, db:
             request = write_request(db, handler, body_limit=128_000)
@@ -471,7 +476,7 @@ def write_conversation(handler):
     handler.respond_json(201, {'ok': True})
 
 
-def write_memory_request(handler, subject):
+def write_memory_request(handler: PageHandler, subject: re.Match[str]) -> None:
     repository = (subject[1] + '/' + subject[2]).casefold()
     slug = subject[3]
     try:
@@ -518,7 +523,7 @@ def write_memory_request(handler, subject):
     handler.respond_json(201, {'ok': True})
 
 
-def write(handler):
+def write(handler: PageHandler) -> None:
     path = unquote(urlsplit(handler.path).path)
     thread_action = re.fullmatch(r'/api/tasks/([^/]+)/(follow|unfollow|seen)', path)
     if handler.command == 'POST' and thread_action:
@@ -542,7 +547,7 @@ def write(handler):
     _write_subject(handler, subject)
 
 
-def _write_subject(handler, subject):
+def _write_subject(handler: PageHandler, subject: re.Match[str]) -> None:
     repository = (subject[1] + '/' + subject[2]).casefold()
     slug = subject[3]
     try:
