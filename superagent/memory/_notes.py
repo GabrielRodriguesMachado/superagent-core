@@ -1,10 +1,14 @@
 import json
 import os
 import re
+from collections.abc import Sequence
+from datetime import datetime
+from sqlite3 import Connection, Row
+from typing import cast
 from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT
-from ..common import SuperagentError, visible_text
+from ..common import Config, JSONObject, JSONValue, NotesConfig, ReadingRow, SuperagentError, visible_text
 from ..delivery import effects, publication
 from ..tasks import task_summary
 
@@ -56,11 +60,11 @@ Responda em português e termine com uma frase curta sobre o que fez.
 """
 
 
-def memory_request(db, effect_id):
+def memory_request(db: Connection, effect_id: str) -> Row | None:
     return db.execute('SELECT * FROM memory_requests WHERE effect_id = ?', (effect_id,)).fetchone()
 
 
-def reserve(db, config, now):
+def reserve(db: Connection, config: Config, now: datetime) -> None:
     if config.notes is None or not os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         return
     repository = config.repository.casefold()
@@ -139,10 +143,10 @@ def reserve(db, config, now):
         reserve_reading(db, config, now, {'home': repository, 'tasks': tasks})
 
 
-def reserve_reading(db, config, now, data):
+def reserve_reading(db: Connection, config: Config, now: datetime, data: JSONObject) -> str:
     repository = config.repository.casefold()
     effect_id = str(uuid4())
-    settings = publication.read_payload(config, config.notes)
+    settings = publication.read_payload(config, cast(NotesConfig, config.notes))
     effects.create_read_spawn(
         db,
         effect_id,
@@ -164,7 +168,7 @@ def reserve_reading(db, config, now, data):
     return effect_id
 
 
-def prompt(db, reading, write_token):
+def prompt(db: Connection, reading: ReadingRow, write_token: str) -> str:
     if memory_request(db, reading['effect_id']) is not None:
         return (
             REQUEST_RULES
@@ -188,7 +192,7 @@ def prompt(db, reading, write_token):
         data['tasks'].pop()
 
 
-def write_record(db, reading, repository, issue, record):
+def write_record(db: Connection, reading: ReadingRow, repository: str, issue: int, record: JSONValue) -> None:
     if memory_request(db, reading['effect_id']) is not None:
         raise ValueError('Pedido de revisão não permite gravar ficha.')
     if (repository, issue) not in {
@@ -205,8 +209,8 @@ def write_record(db, reading, repository, issue, record):
         or not record['request'].strip()
         or not record['change'].strip()
         or not isinstance(record['files'], list)
-        or len(record['files']) > 10
-        or any(not isinstance(path, str) or not path.strip() for path in record['files'])
+        or len(cast(Sequence[JSONValue], record['files'])) > 10
+        or any(not isinstance(path, str) or not path.strip() for path in cast(Sequence[JSONValue], record['files']))
     ):
         raise ValueError('Formato de ficha inválido.')
     db.execute(
@@ -218,7 +222,9 @@ def write_record(db, reading, repository, issue, record):
     )
 
 
-def write_subject(db, reading, repository, slug, subject, *, remove=False):
+def write_subject(
+    db: Connection, reading: ReadingRow, repository: str, slug: str, subject: JSONValue, *, remove: bool = False
+) -> None:
     request = memory_request(db, reading['effect_id'])
     if request is not None:
         if remove or (repository, slug) != (request['repository'], request['slug']):
@@ -239,7 +245,7 @@ def write_subject(db, reading, repository, slug, subject, *, remove=False):
             or not isinstance(subject['issues'], list)
             or any(
                 not isinstance(issue, str) or re.fullmatch(r'[a-z0-9-]+/[a-z0-9_.-]+#[1-9][0-9]*', issue) is None
-                for issue in subject['issues']
+                for issue in cast(Sequence[JSONValue], subject['issues'])
             )
         ):
             raise ValueError('Formato de página inválido.')
@@ -256,7 +262,7 @@ def write_subject(db, reading, repository, slug, subject, *, remove=False):
             repository,
             slug,
             reading['effect_id'],
-            None if remove else json.dumps(subject | {'slug': slug}, ensure_ascii=False),
+            None if remove else json.dumps(cast(JSONObject, subject) | {'slug': slug}, ensure_ascii=False),
             f"A pedido de {request['login']}: {request['instruction']}"[:200] if request is not None else None,
         ),
     )
