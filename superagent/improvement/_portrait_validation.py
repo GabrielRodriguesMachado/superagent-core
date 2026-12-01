@@ -79,7 +79,6 @@ def validate_verdicts(verdicts: JSONValue, expected: dict[JSONValue, JSONValue],
 
 
 def valid_numbers(numbers: JSONValue) -> bool:
-    entries: list[tuple[str, JSONValue]] = list(numbers.items()) if isinstance(numbers, dict) else []
     return (
         isinstance(numbers, dict)
         and bool(numbers)
@@ -91,6 +90,6 @@ def valid_numbers(numbers: JSONValue) -> bool:
                 value is None or type(value) is int or isinstance(value, float) and isfinite(value)
                 for value in values.values()
             )
-            for name, values in entries
+            for name, values in cast(dict[str, JSONValue], numbers).items()
         )
     )
