@@ -4,13 +4,16 @@ from sqlite3 import Connection
 from ..adapters import WORKER_CUT, WORKER_EVENT_LIMIT
 from ..common import Config, JSONObject
 
+MAX_ESCAPED_CHAR_WIDTH = 6
+
 
 def _cut_worker_event(event: JSONObject) -> None:
     while (excess := len(json.dumps(event, ensure_ascii=False)) - WORKER_EVENT_LIMIT) > 0:
         field = max(("title", "body"), key=lambda key: len(event[key]))
         text = event[field].removesuffix(WORKER_CUT)
-        # Um caractere pode ocupar seis posições quando escapado no JSON.
-        cut = (excess + 5) // 6 + (0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT))
+        cut = (excess + MAX_ESCAPED_CHAR_WIDTH - 1) // MAX_ESCAPED_CHAR_WIDTH + (
+            0 if event[field].endswith(WORKER_CUT) else len(WORKER_CUT)
+        )
         event[field] = text[: max(0, len(text) - cut)] + WORKER_CUT
 
 
