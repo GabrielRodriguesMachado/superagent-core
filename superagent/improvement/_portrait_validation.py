@@ -27,9 +27,7 @@ def validate(result: JSONValue, reading: ReadingRow) -> JSONObject:
             item['change']['id']: item['change'].get('type')
             for item in json.loads(reading['request_data']).get('changes', [])
         }
-        candidates = cast(JSONList, result['candidates'])
-        verdicts: JSONValue = result.get('verdicts', [])
-        validate_verdicts(verdicts, expected, len(candidates))
+        validate_verdicts(result.get('verdicts', []), expected, len(cast(JSONList, result['candidates'])))
     return result
 
 
