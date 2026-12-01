@@ -1,17 +1,35 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
+from sqlite3 import Connection
 from typing import TypedDict, cast
 from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT, bb
-from ..common import CUT_MARKER, FOLLOW_UP_REVIEW_PREFIX, ReadPR, ReadRequest, ReadType, SuperagentError, json_result
+from ..common import (
+    CUT_MARKER,
+    FOLLOW_UP_REVIEW_PREFIX,
+    BBConfig,
+    Config,
+    JSONObject,
+    JSONValue,
+    ReadAPI,
+    ReadingRow,
+    ReadPR,
+    ReadRequest,
+    ReadSection,
+    ReadType,
+    ReviewConfig,
+    SuperagentError,
+    json_result,
+)
 from ..delivery import effects, publication
 from ..memory import MEMORY_READ_RULE, worker_memory_index
 from ..tasks import worker_request
 from ._merge_policy import is_follow_up, review_comment_key
-from ._review_guardrails import guardrails_report
+from ._review_guardrails import GuardrailsReport, guardrails_report
 
 APPROVED_PLANS_RULE = (
     'Se os dados tiverem `approved_plans`, eles são os planos que uma pessoa aprovou, em ordem; '
@@ -91,8 +109,36 @@ Achados (JSON):
 '''
 
 
-def validate(text):
-    result = json_result(text)
+class _ReviewIssue(TypedDict):
+    title: str
+    body: str
+    events: list[JSONObject]
+    omitted_events: int
+
+
+class _ReviewPrevious(TypedDict, total=False):
+    head: str
+    findings: list[JSONObject]
+
+
+class _ReviewData(TypedDict, total=False):
+    base: str
+    head: str
+    guardrails: GuardrailsReport
+    pr_number: int
+    issue: _ReviewIssue
+    pr: ReadPR
+    approved_plans: list[JSONObject]
+    previous: _ReviewPrevious
+    focus: str
+    memory_index: list[JSONObject]
+
+
+type _ReviewJSON = dict[str, _ReviewJSON] | list[_ReviewJSON] | str | int | float | bool | None
+
+
+def validate(text: str | None) -> JSONObject:
+    result: _ReviewJSON = json_result(text)
     if (
         not isinstance(result, dict)
         or set(result) - {'notes'} != {'verdict', 'findings', 'suggestions'}
@@ -110,7 +156,9 @@ def validate(text):
         if (
             not isinstance(finding, dict)
             or set(finding) != fields
-            or any(not isinstance(finding[key], str) or not finding[key].strip() for key in fields - {'line'})
+            or any(
+                not isinstance(finding[key], str) or not cast(str, finding[key]).strip() for key in fields - {'line'}
+            )
             or finding['class'] not in ('bug', 'missing_test', 'unnecessary_code', 'weakened_guardrail', 'preference')
             or type(finding['line']) is not int
             or finding['line'] <= 0
@@ -119,7 +167,7 @@ def validate(text):
     return result
 
 
-def refuse_pr_review(db, number, url, key, reason):
+def refuse_pr_review(db: Connection, number: int | None, url: str, key: str, reason: str) -> str:
     return publication.enqueue(
         db,
         None,
@@ -129,12 +177,21 @@ def refuse_pr_review(db, number, url, key, reason):
     )
 
 
-def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
+def prompt(
+    db: Connection,
+    reading: ReadingRow,
+    config: Config,
+    base: str,
+    marker: str = '',
+    pr: ReadPR | None = None,
+    *,
+    guardrails: GuardrailsReport | None = None,
+) -> str:
     rules = marker + REVIEW_RULES
     if os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         rules = rules.replace('além de consultas do git.', 'além de consultas do git e do comando memoria.')
         rules = rules.replace('Dados (JSON):\n', MEMORY_READ_RULE + '\nDados (JSON):\n')
-    data = {'base': base, 'head': reading['commit_sha']}
+    data: _ReviewData = {'base': base, 'head': reading['commit_sha']}
     if guardrails is not None:
         rules = rules.replace('Formato da resposta:', f'{GUARDRAILS_RULE}\n\nFormato da resposta:')
         data['guardrails'] = guardrails
@@ -164,7 +221,7 @@ def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
         )
         data['pr'] = {'number': reading['pr_number'], **pr}
     if reading['previous_id']:
-        data['previous'] = {'head': reading['previous_commit']}
+        data['previous'] = _ReviewPrevious(head=reading['previous_commit'])
         if reading['previous_result']:
             data['previous']['findings'] = json.loads(reading['previous_result'])['findings']
     if reading['focus']:
@@ -175,28 +232,38 @@ def prompt(db, reading, config, base, marker='', pr=None, *, guardrails=None):
             del data['memory_index']
     while (excess := len(rules + json.dumps(data, ensure_ascii=False)) - WORKER_REQUEST_LIMIT) > 0:
         if pr is not None:
-            body = data['pr']['body'].removesuffix(CUT_MARKER)
+            pr_data = cast(ReadPR, data.get('pr'))
+            body = pr_data['body'].removesuffix(CUT_MARKER)
             if not body:
                 raise SuperagentError(REQUEST_TOO_LARGE)
             # Cada caractere pode ocupar até seis posições no JSON.
-            data['pr']['body'] = body[: max(0, len(body) - (excess + 5) // 6)] + CUT_MARKER
+            pr_data['body'] = body[: max(0, len(body) - (excess + 5) // 6)] + CUT_MARKER
             continue
-        oldest = next((event for event in data['issue']['events'] if not event['origin'] and event is not issue), None)
+        issue_data = cast(_ReviewIssue, data.get('issue'))
+        oldest = next((event for event in issue_data['events'] if not event['origin'] and event is not issue), None)
         if oldest is None:
             raise SuperagentError(REQUEST_TOO_LARGE)
-        data['issue']['events'].remove(oldest)
-        data['issue']['omitted_events'] += 1
+        issue_data['events'].remove(oldest)
+        issue_data['omitted_events'] += 1
     return rules + json.dumps(data, ensure_ascii=False)
 
 
-def follow_up_count(db, task_id):
+def follow_up_count(db: Connection, task_id: str) -> int:
     return db.execute(
         'SELECT COUNT(*) FROM effects WHERE task_id = ? AND kind = ? AND dedupe_key GLOB ?',
         (task_id, 'read_spawn', FOLLOW_UP_REVIEW_PREFIX + '*'),
     ).fetchone()[0]
 
 
-def comment(reading, model, result, error, heading, *, limit_reached=0):
+def comment(
+    reading: ReadingRow,
+    model: str,
+    result: JSONObject | str | None,
+    error: str | None,
+    heading: str,
+    *,
+    limit_reached: int = 0,
+) -> str:
     introduction = ''
     if reading['task_id'] is None:
         introduction = (
@@ -224,14 +291,15 @@ def comment(reading, model, result, error, heading, *, limit_reached=0):
             + f'A revisão automática não foi concluída: {error}\n\nO PR segue para a revisão de uma pessoa.'
             + footer
         )
+    validated = cast(JSONObject, result)
     if introduction and (reading['task_id'] is not None or reading['previous_id']):
         introduction += 'Um achado anterior ausente da lista foi considerado corrigido.\n\n'
     parts = [
         f"Modelo: {model}\nCommit revisado: {reading['commit_sha']}",
-        f"Veredito: {result['verdict']}",
+        f"Veredito: {validated['verdict']}",
     ]
     for title, preference in [('Achados que exigem resposta', False), ('Preferências', True)]:
-        findings = [finding for finding in result['findings'] if (finding['class'] == 'preference') == preference]
+        findings = [finding for finding in validated['findings'] if (finding['class'] == 'preference') == preference]
         if findings:
             parts.append(
                 '## '
@@ -244,18 +312,18 @@ def comment(reading, model, result, error, heading, *, limit_reached=0):
                     for finding in findings
                 )
             )
-    if result['suggestions']:
-        parts.append('## Para a pessoa decidir\n\n' + '\n\n'.join(result['suggestions']))
-    if not result['findings'] and not result['suggestions']:
+    if validated['suggestions']:
+        parts.append('## Para a pessoa decidir\n\n' + '\n\n'.join(validated['suggestions']))
+    if not validated['findings'] and not validated['suggestions']:
         parts.append('Sem achados e sem sugestões.')
-    if notes := result.get('notes'):
+    if notes := validated.get('notes'):
         parts.append('## Observações\n\n' + '\n\n'.join(notes))
     if reading['task_id'] is not None:
         parts.insert(0, heading)
     return introduction + '\n\n'.join(parts) + footer
 
 
-def review_environment(thread_id, settings, previous_model):
+def review_environment(thread_id: str, settings: BBConfig, previous_model: str) -> str | None:
     try:
         details = bb.show_thread(thread_id)
     except bb.ThreadNotFound:
@@ -271,8 +339,10 @@ def review_environment(thread_id, settings, previous_model):
     model = previous_model
     for event in bb.log_events(thread_id):
         if event['type'] == 'client/turn/requested':
-            model = (event['data'].get('execution') or {}).get('model') or model
+            execution: JSONObject = event['data'].get('execution') or {}
+            model = execution.get('model') or model
     if model == settings.model:
+        env: JSONValue
         env = details.get('environment')
         if not isinstance(env, dict) or not env.get('id'):
             raise bb.BBError('Ambiente da thread inválido.')
@@ -287,10 +357,12 @@ class _ReviewResult(TypedDict):
 
 
 class ReviewReading(ReadType):
-    def dispatch_options(self, config):
+    def dispatch_options(self, config: Config) -> tuple[ReviewConfig | None, None]:
         return config.review, None
 
-    def preflight(self, db, reading, api, clock, section):
+    def preflight(
+        self, db: Connection, reading: ReadingRow, api: ReadAPI, clock: Callable[[], datetime], section: ReadSection
+    ) -> tuple[bool, ReadPR | None]:
         if reading['task_id'] is not None:
             return super().preflight(db, reading, api, clock, section)
         pr, reason = api.local_pr(reading['pr_number'])
@@ -308,10 +380,22 @@ class ReviewReading(ReadType):
                 refuse_pr_review(db, reading['pr_number'], reading['conversation_url'], reading['effect_id'], reason)
         return False, None
 
-    def prepare(self, db, reading, config, api, *, settings, payload, target, pr):
+    def prepare(
+        self,
+        db: Connection,
+        reading: ReadingRow,
+        config: Config,
+        api: ReadAPI,
+        *,
+        settings: BBConfig,
+        payload: JSONObject,
+        target: str | None,
+        pr: ReadPR | None,
+    ) -> ReadRequest | str:
         head = reading['commit_sha']
         base_branch = head
         contract = None
+        base: JSONValue
         if reading['task_id'] is None:
             pr = cast(ReadPR, pr)
             contract, base = api.review_diff(pr)
@@ -354,14 +438,18 @@ class ReviewReading(ReadType):
             environment=environment,
         )
 
-    def collect_result(self, db, reading, final):
+    def collect_result(
+        self, db: Connection, reading: ReadingRow, final: str | None
+    ) -> tuple[bool, JSONObject | str | None, str | None]:
         try:
             result = validate(final)
         except (ValueError, RecursionError):
             return True, None, 'Resultado da revisão inválido.'
-        return result is not None, result, None
+        return True, result, None
 
-    def on_finish(self, db, reading, config, result, error):
+    def on_finish(
+        self, db: Connection, reading: ReadingRow, config: Config, result: JSONObject | str | None, error: str | None
+    ) -> None:
         model = json.loads(reading['payload'])['model']
         follow_up = is_follow_up(reading)
         suffix = f":{reading['effect_id']}" if reading['requester'] or follow_up else ''

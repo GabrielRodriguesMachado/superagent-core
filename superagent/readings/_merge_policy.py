@@ -1,9 +1,21 @@
 import json
 import re
+from collections.abc import Sequence
+from sqlite3 import Connection
 
-from ..common import FOLLOW_UP_REVIEW_PREFIX, SuperagentError
+from ..adapters import PublicationAPI
+from ..common import (
+    FOLLOW_UP_REVIEW_PREFIX,
+    DecodedJSON,
+    JSONList,
+    JSONObject,
+    JSONValue,
+    ReadingRow,
+    ReadPR,
+    SuperagentError,
+)
 from ..delivery import publication
-from ._review_guardrails import guardrails_report
+from ._review_guardrails import GuardrailsReport, guardrails_report
 
 REVIEW_COMMENT_KEY = 'read:review:comment'
 REVIEW_LABEL = 'Revisão aprovada, sem achado nem sugestão, na ponta do PR'
@@ -18,17 +30,20 @@ _LABELS = (
 )
 
 
-def is_follow_up(reading):
+type _Reasons = tuple[str | None, str | None, str | None, str | None, str | None]
+
+
+def is_follow_up(reading: ReadingRow) -> bool:
     return (reading['dedupe_key'] or '').startswith(FOLLOW_UP_REVIEW_PREFIX)
 
 
-def review_comment_key(reading):
+def review_comment_key(reading: ReadingRow) -> str:
     if reading['requester'] or is_follow_up(reading):
         return f"{REVIEW_COMMENT_KEY}:{reading['effect_id']}"
     return REVIEW_COMMENT_KEY
 
 
-def adoption_review(db, task_id, number):
+def adoption_review(db: Connection, task_id: str, number: int) -> ReadingRow | None:
     review = db.execute(
         """SELECT review.effect_id, review.commit_sha, review.pr_number, review.result, review.requester, spawn.dedupe_key
            FROM read_threads AS review JOIN effects AS spawn ON spawn.id = review.effect_id
@@ -50,7 +65,7 @@ def adoption_review(db, task_id, number):
     return None
 
 
-def enqueue_adopted_merge(db, task_id, number, sha, review_id):
+def enqueue_adopted_merge(db: Connection, task_id: str, number: int, sha: str, review_id: str) -> None:
     review = adoption_review(db, task_id, number)
     if review is None or review['effect_id'] != review_id:
         return
@@ -71,7 +86,9 @@ def enqueue_adopted_merge(db, task_id, number, sha, review_id):
         )
 
 
-def review_comment(db, api, effect):
+def review_comment(
+    db: Connection, api: PublicationAPI, effect: ReadingRow
+) -> tuple[str, tuple[str, ReadingRow] | None, list[str] | None]:
     mode = api.config.merge_policy.get(api.config.repository.casefold())
     if effect['kind'] != 'comment':
         return '', None, None
@@ -112,7 +129,7 @@ def review_comment(db, api, effect):
     return _section(reasons, action), (action, review) if action else None, failed
 
 
-def evaluate(api, number, commit, result, *, pr=None):
+def evaluate(api: PublicationAPI, number: int, commit: str, result: str, *, pr: ReadPR | None = None) -> _Reasons:
     ci = _ci_reason(api.ci_check_blockers(commit))
     if pr is None:
         pr, _ = api.request('GET', f'/pulls/{number}')
@@ -130,7 +147,7 @@ def evaluate(api, number, commit, result, *, pr=None):
     )
 
 
-def _pr_refs(pr):
+def _pr_refs(pr: DecodedJSON) -> tuple[str, str]:
     try:
         head, base = pr['head']['sha'], pr['base']['ref']
         if re.fullmatch(r'[0-9a-f]{40}', head) and isinstance(base, str) and base.strip():
@@ -140,7 +157,7 @@ def _pr_refs(pr):
     raise SuperagentError('Resposta inválida do GitHub.')
 
 
-def _code(value):
+def _code(value: str) -> str:
     value = ' '.join(value.splitlines())
     ticks = re.findall(r'`+', value)
     if not ticks:
@@ -149,14 +166,15 @@ def _code(value):
     return f'{fence} {value} {fence}'
 
 
-def _count(number, noun, plural=None):
+def _count(number: int, noun: str, plural: str | None = None) -> str:
     return f'{number} {noun if number == 1 else plural or noun + "s"}'
 
 
-def _ci_reason(blockers):
+def _ci_reason(blockers: JSONList | None) -> str | None:
     if blockers is None:
         return 'sem check run'
-    reasons = []
+    reasons: list[str] = []
+    check: JSONValue
     for check in blockers[:3]:
         check = check if isinstance(check, dict) else {}
         status = check.get('status')
@@ -171,8 +189,8 @@ def _ci_reason(blockers):
     return ', '.join(reasons) or None
 
 
-def _review_result_reasons(result):
-    reasons = []
+def _review_result_reasons(result: JSONObject) -> list[str]:
+    reasons: list[str] = []
     if result['verdict'] != 'approve':
         reasons.append(f'veredito {_code(result["verdict"])}')
     if result['findings']:
@@ -182,14 +200,14 @@ def _review_result_reasons(result):
     return reasons
 
 
-def _review_reason(result, commit, head):
+def _review_reason(result: JSONObject, commit: str, head: str) -> str | None:
     reasons = _review_result_reasons(result)
     if head != commit:
         reasons.append(f'a ponta do PR é {_code(head)}')
     return ', '.join(reasons) or None
 
 
-def _guardrail_reasons(report):
+def _guardrail_reasons(report: GuardrailsReport | None) -> tuple[str | None, str | None]:
     if report is None:
         reason = 'o repositório não tem lista de guardrails'
         return reason, reason
@@ -208,24 +226,24 @@ def _guardrail_reasons(report):
     return ', '.join(paths) or None, suppression_reason
 
 
-def condition_failure(label, reason):
+def condition_failure(label: str, reason: str) -> str:
     return f'{label}: não atendida ({reason})'
 
 
-def first_failure(reasons):
+def first_failure(reasons: Sequence[str | None]) -> str | None:
     return next(
         (condition_failure(label, reason) for label, reason in zip(_LABELS, reasons, strict=True) if reason), None
     )
 
 
-def update_branch_failure(reasons):
+def update_branch_failure(reasons: _Reasons) -> str | None:
     _, review, _, _, base = reasons
     if review:
         return condition_failure(REVIEW_LABEL, review)
-    return first_failure((*reasons[:-1], None)) or ('a branch já está atualizada com a base' if not base else None)
+    return first_failure(reasons[:4] + (None,)) or ('a branch já está atualizada com a base' if not base else None)
 
 
-def _section(reasons, action):
+def _section(reasons: _Reasons, action: str | None) -> str:
     lines = [
         f'- {condition_failure(label, reason)}.' if reason else f'- {label}: atendida.'
         for label, reason in zip(_LABELS, reasons, strict=True)
@@ -245,7 +263,7 @@ def _section(reasons, action):
     )
 
 
-def failure_section(error):
+def failure_section(error: str) -> str:
     return (
         _SECTION_HEADING
         + f'O núcleo não avaliou as condições: a consulta ao GitHub falhou ({error}). O merge fica com uma pessoa.'

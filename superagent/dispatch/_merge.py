@@ -83,7 +83,7 @@ def _attempt_review_action(db, api, task_id, payload, kind):
     if reason:
         return None, reason
     if blocker:
-        return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, blocker)
+        return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, cast(str, blocker))
     if updating:
         return api.update_branch(number, sha)
     return api.merge_pr(number, sha)
