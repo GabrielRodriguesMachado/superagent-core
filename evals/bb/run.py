@@ -372,9 +372,11 @@ class Rehearsal:
             return None
 
         source, plan = wait_for('plano legível pelo núcleo', capture)
+        active = [ids for seq, _, _, ids in bb.turn_results(thread_id, cursor, include_active=True) if seq is None]
+        linked = source == 'mensagem' or any(effect in ids for ids in active)
         return checked(
-            isinstance(plan, str) and 'ensaio-bb-plano' in plan,
-            {'source': source, 'plan': output_text(plan) if isinstance(plan, str) else None},
+            isinstance(plan, str) and 'ensaio-bb-plano' in plan and linked,
+            {'source': source, 'linked': linked, 'plan': output_text(plan) if isinstance(plan, str) else None},
         )
 
     def quiesce(self, thread_id, status):
