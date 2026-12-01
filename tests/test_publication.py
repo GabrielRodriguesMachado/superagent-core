@@ -299,11 +299,11 @@ def test_dependency_failure_blocks_following_effects(ready, database, config, fa
 
 
 def test_crash_after_push_reconciles_once(ready, database, config, config_file, fake_bb, fake_github):
-    # Prepara a entrega sem enviar: as consultas externas permanecem simuladas neste processo.
     from superagent.delivery._publication import create_deliveries
 
     db = connect(database)
-    create_deliveries(db, PublicationAPI(db, config, transport=fake_github.transport))
+    simulated_api = PublicationAPI(db, config, transport=fake_github.transport)
+    create_deliveries(db, simulated_api)
     db.close()
     fake_bb.configure(push={'kill_parent': True})
     result = subprocess.run(
@@ -386,9 +386,9 @@ def test_retry_new_effect_checks_receipt(ready, database, config, fake_bb, fake_
             dispatch(config, database)
     else:
         dispatch(config, database)
-    # Uma queda deixa inflight; a conferência sem serviço disponível torna o resultado uncertain.
     if receipt and kind != 'push':
-        fake_github.failures[('GET', suffix)] = httpx.Response(503)
+        unavailable_receipt_check = httpx.Response(503)
+        fake_github.failures[('GET', suffix)] = unavailable_receipt_check
         dispatch(config, database)
         fake_github.failures.clear()
     effect = effects(database, kind)[-1]

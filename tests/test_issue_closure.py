@@ -30,8 +30,7 @@ def task(config, database, run_cycle):
 
 
 @pytest.fixture
-def pr_task(config, database, run_cycle):
-    # Tarefa legada criada antes de a conversa de PR assumir o PR.
+def task_before_pr_takeover(config, database, run_cycle):
     run_cycle([issue(user={'login': 'Bob'}, body='Mudança de outra pessoa.')], comments=[comment()])
     dispatch(config, database)
     (task,) = rows(database, 'tasks')
@@ -54,6 +53,11 @@ def closure(task, **changes):
 
 def cycle_at(task):
     return datetime.fromisoformat(task['created_at']) + timedelta(minutes=1)
+
+
+def dispatch_tell_then_delivery(config, database, task):
+    dispatch(config, database, clock=lambda: cycle_at(task))
+    dispatch(config, database, clock=lambda: cycle_at(task))
 
 
 @pytest.mark.parametrize('state', ['closed', 'open'])
@@ -91,13 +95,13 @@ def test_closure_compares_instants_not_strings(task, database, run_cycle):
     assert rows(database, 'tasks')[0]['closed_reason'] == 'issue_closed'
 
 
-@pytest.mark.parametrize('origin_fixture', ['task', 'pr_task'])
+@pytest.mark.parametrize('origin_fixture', ['task', 'task_before_pr_takeover'])
 def test_origin_does_not_close_task_with_pr(request, origin_fixture, config, database):
     task = request.getfixturevalue(origin_fixture)
     with sqlite3.connect(database) as db:
         db.execute('UPDATE tasks SET pr_number = 12')
     feed = PRFeed()
-    feed.issues = [closure(task, **({'pull_request': {}} if origin_fixture == 'pr_task' else {}))]
+    feed.issues = [closure(task, **({'pull_request': {}} if origin_fixture == 'task_before_pr_takeover' else {}))]
     ingest(config, database, transport=feed.transport, clock=lambda: cycle_at(task))
     assert rows(database, 'tasks')[0]['closed_at'] is None
     assert '/pulls/12' in feed.paths()
@@ -109,8 +113,8 @@ def test_origin_does_not_close_task_with_pr(request, origin_fixture, config, dat
 
 
 @pytest.mark.parametrize('state, merged', [('closed', False), ('closed', True), ('open', False)])
-def test_pr_origin_without_owned_pr_closes(pr_task, database, run_cycle, state, merged):
-    closed_at = (datetime.fromisoformat(pr_task['created_at']) + timedelta(seconds=1)).isoformat()
+def test_pr_origin_without_owned_pr_closes(task_before_pr_takeover, database, run_cycle, state, merged):
+    closed_at = (datetime.fromisoformat(task_before_pr_takeover['created_at']) + timedelta(seconds=1)).isoformat()
     data = issue(
         state=state,
         closed_at=closed_at if state == 'closed' else None,
@@ -118,9 +122,11 @@ def test_pr_origin_without_owned_pr_closes(pr_task, database, run_cycle, state, 
         user={'login': 'Bob'},
         body='Mudança de outra pessoa.',
     )
-    _, calls = run_cycle([data], comments=[comment(id=457, body='Ajuste no mesmo ciclo.')], now=cycle_at(pr_task))
+    _, calls = run_cycle(
+        [data], comments=[comment(id=457, body='Ajuste no mesmo ciclo.')], now=cycle_at(task_before_pr_takeover)
+    )
     (saved,) = rows(database, 'tasks')
-    expected = (cycle_at(pr_task).isoformat(), 'issue_closed') if state == 'closed' else (None, None)
+    expected = (cycle_at(task_before_pr_takeover).isoformat(), 'issue_closed') if state == 'closed' else (None, None)
     assert (saved['closed_at'], saved['closed_reason']) == expected
     assert [call.url.path for call in calls] == [
         '/repos/owner/project/issues',
@@ -128,7 +134,8 @@ def test_pr_origin_without_owned_pr_closes(pr_task, database, run_cycle, state, 
         '/repos/owner/project/pulls/comments',
     ]
     run_cycle(
-        comments=[comment(id=458, body='Ajuste no ciclo seguinte.')], now=cycle_at(pr_task) + timedelta(minutes=1)
+        comments=[comment(id=458, body='Ajuste no ciclo seguinte.')],
+        now=cycle_at(task_before_pr_takeover) + timedelta(minutes=1),
     )
     followups = [event for event in rows(database, 'triggers') if event['external_id'] in (457, 458)]
     assert len(followups) == 2
@@ -138,9 +145,11 @@ def test_pr_origin_without_owned_pr_closes(pr_task, database, run_cycle, state, 
 
 
 @pytest.mark.parametrize('seconds', [-1, 0])
-def test_pr_origin_closure_must_be_after_creation(pr_task, database, run_cycle, seconds):
-    closed_at = datetime.fromisoformat(pr_task['created_at']) + timedelta(seconds=seconds)
-    run_cycle([issue(state='closed', closed_at=closed_at.isoformat(), pull_request={})], now=cycle_at(pr_task))
+def test_pr_origin_closure_must_be_after_creation(task_before_pr_takeover, database, run_cycle, seconds):
+    closed_at = datetime.fromisoformat(task_before_pr_takeover['created_at']) + timedelta(seconds=seconds)
+    run_cycle(
+        [issue(state='closed', closed_at=closed_at.isoformat(), pull_request={})], now=cycle_at(task_before_pr_takeover)
+    )
     (saved,) = rows(database, 'tasks')
     assert saved['closed_at'] is None and saved['closed_reason'] is None
 
@@ -205,9 +214,7 @@ def test_closed_task_suppresses_work_and_closes_watchdog(
     turns(fake_bb, 'Implementei o ajuste.')
     fake_bb.configure(thread_status='idle')
     bb_before, github_before = fake_bb.calls(), list(fake_github.calls)
-    dispatch(config, database, clock=lambda: cycle_at(task))
-    # O segundo despacho avalia a entrega depois de aceitar o tell no primeiro.
-    dispatch(config, database, clock=lambda: cycle_at(task))
+    dispatch_tell_then_delivery(config, database, task)
     if state == 'closed':
         assert fake_bb.calls() == bb_before
     sync(database, clock=lambda: cycle_at(task))

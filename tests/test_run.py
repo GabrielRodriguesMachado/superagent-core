@@ -48,8 +48,11 @@ def test_reaction_exception_is_reported_and_next_cycle_runs(config, config_file,
 
     pool = ThreadPoolExecutor(max_workers=1)
     monkeypatch.setattr(cli, 'ThreadPoolExecutor', lambda **_: pool)
-    # O trabalho vazio só termina depois do envio anterior no mesmo executor.
-    monkeypatch.setattr(cli, 'Event', lambda: Cycles(2, lambda: pool.submit(lambda: None).result(timeout=10)))
+
+    def wait_for_previous_send():
+        return pool.submit(lambda: None).result(timeout=10)
+
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(2, wait_for_previous_send))
     monkeypatch.setattr(cli.reactions, 'send_pending', fail)
     for step in ('ingest', 'sync', 'dispatch'):
         monkeypatch.setattr(cli, step, lambda *_: {'ok': True})

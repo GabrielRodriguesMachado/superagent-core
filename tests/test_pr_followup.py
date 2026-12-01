@@ -592,7 +592,6 @@ def test_closed_task_stops_ingest_dispatch_sync(delivered, database, poll, feed,
     db.close()
     (pending,) = effects(database, 'tell')
     assert pending['state'] == 'pending'
-    # A consulta de sincronização também deve excluir aprovações incertas.
     fake_bb.configure(interactions=[interaction('plan-2')], approve={'resolve': False, 'raw': 'recibo perdido'})
     sync(database)
     (task,) = rows(database, 'tasks')
@@ -1049,11 +1048,12 @@ def fail_commit(config, database, fake_bb, feed, poll, commit):
 
 @pytest.mark.parametrize('delivered', ['before_code', 'at_pr'], indirect=True)
 @pytest.mark.parametrize('limit, attempts_text', [(1, '1 tentativa'), (3, '3 tentativas')])
-def test_ci_attempt_limit(delivered, database, config_file, fake_bb, fake_github, feed, poll, limit, attempts_text):
+def test_ci_attempt_limit_across_restarts(
+    delivered, database, config_file, fake_bb, fake_github, feed, poll, limit, attempts_text
+):
     config_file.write_text(config_file.read_text().replace('ci_fix_attempts = 3', f'ci_fix_attempts = {limit}'))
     initial_comments = len(fake_github.posts('/issues/7/comments'))
     for index in range(limit + 2):
-        # Recarrega a configuração e reabre o banco a cada despacho, como após um reinício.
         config = Config.load(config_file)
         commit = f'{index + 1:040x}'
         fail_commit(config, database, fake_bb, feed, poll, commit)

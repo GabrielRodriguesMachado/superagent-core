@@ -64,8 +64,9 @@ def test_command_author_rules(published_plan, database, run_cycle, fake_bb, auth
     assert calls(fake_bb, 'approve') == []
 
 
-def test_old_command_does_not_approve_new_plan(published_plan, config, database, run_cycle, fake_bb, fake_github):
-    # Os horários são iguais; somente os IDs estabelecem a ordem de publicação.
+def test_command_older_by_id_does_not_approve_new_plan(
+    published_plan, config, database, run_cycle, fake_bb, fake_github
+):
     command = comment(id=2, body='/aprovar')
     run_cycle(comments=[command])
     fake_github.comments.append(command)
@@ -161,18 +162,21 @@ def test_command_is_scoped_to_origin(published_plan, config, database, run_cycle
     assert approval['args'][3:5] == ['plan-1', 'thr_test_1']
 
 
-@pytest.mark.parametrize('state', ['pending', 'inflight'])
-def test_no_accepted_plan_receipt_no_approval(worker, config, database, run_cycle, fake_bb, fake_github, state):
+def publish_then_crash_before_receipt(config, database, fake_github):
     from fake_github import Crash
 
+    fake_github.crash_after = '/issues/7/comments'
+    with pytest.raises(Crash):
+        dispatch(config, database)
+    fake_github.crash_after = None
+
+
+@pytest.mark.parametrize('state', ['pending', 'inflight'])
+def test_no_accepted_plan_receipt_no_approval(worker, config, database, run_cycle, fake_bb, fake_github, state):
     fake_bb.configure(interactions=[interaction()])
     sync(database)
     if state == 'inflight':
-        fake_github.crash_after = '/issues/7/comments'
-        with pytest.raises(Crash):
-            dispatch(config, database)
-        fake_github.crash_after = None
-        # O processo caiu depois da publicação e antes de persistir o recibo.
+        publish_then_crash_before_receipt(config, database, fake_github)
     command = comment(id=2 if state == 'inflight' else 1, body='/aprovar')
     run_cycle(comments=[command])
     fake_github.comments.append(command)

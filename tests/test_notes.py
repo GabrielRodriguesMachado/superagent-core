@@ -1299,8 +1299,8 @@ def test_requested_part_dispatch_and_group_queue(requested_part, ready, config, 
     assert dispatch(other, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
     complete(fake_bb, rows(database, 'read_threads')[-1], text='A parte já está certa.')
     assert dispatch(other, database, clock=lambda: CYCLE)['notes_completed'] == 1
-    # Os pedidos sem ficha não mudam o progresso exigido da rodada normal.
-    assert dispatch(config, database, clock=lambda: CYCLE)['notes_dispatched'] == 1
+    normal_round_after_requests_without_record = dispatch(config, database, clock=lambda: CYCLE)
+    assert normal_round_after_requests_without_record['notes_dispatched'] == 1
     sent = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
     assert json.loads(sent[len(notes.RULES) :])['home'] == 'owner/project'
     assert memory_api('PUT', '/memory/records/owner/project/1', record())[0] == 200
