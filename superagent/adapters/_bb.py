@@ -29,6 +29,9 @@ class _TellReceipt(TypedDict):
     seq: NotRequired[int]
 
 
+type TellReceipt = _TellReceipt
+
+
 class BBError(SuperagentError):
     pass
 

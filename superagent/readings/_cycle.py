@@ -160,7 +160,9 @@ def set_read_thread(db, effect, receipt):
     )
 
 
-_READ_EFFECT_REACTIONS = {"read_spawn": {"accepted": (set_read_thread,), "failed": ()}}
+_READ_EFFECT_REACTIONS: dict[str, effects.EffectReactions] = {
+    "read_spawn": {"accepted": (set_read_thread,), "failed": ()}
+}
 
 
 def finish(db, reading, config, *, result=None, error=None):

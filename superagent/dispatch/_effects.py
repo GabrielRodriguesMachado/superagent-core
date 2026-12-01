@@ -1,4 +1,5 @@
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -24,7 +25,7 @@ def _admit_portrait_issue(db, effect, receipt):
         portrait.admit_issue(db, effect, receipt)
 
 
-EFFECT_REACTIONS = {
+EFFECT_REACTIONS: dict[str, effect_writes.EffectReactions] = {
     "tell": {"accepted": (accept_plan_approval,), "failed": (mark_plan_approval_uncertain,)},
     "spawn": {"accepted": (set_task_thread,), "failed": ()},
     "read_spawn": {"accepted": (read_threads.set_read_thread,), "failed": ()},
@@ -39,7 +40,7 @@ EFFECT_REACTIONS = {
 
 
 def accept_effect(db, effect, receipt, config):
-    reactions = EFFECT_REACTIONS
+    reactions: Mapping[str, effect_writes.AcceptedReactions] = EFFECT_REACTIONS
     if effect['kind'] == 'comment' and config.review and config.review.follow_up_limit:
         reactions = {
             'comment': {
