@@ -505,3 +505,28 @@ def test_total_short_name_limit_rejects_more_than_286():
     _assert_total_short_name_limit({'tests/file.py': 285, 'evals/file.py': 1})
     with pytest.raises(AssertionError, match='A soma dos tetos é 287'):
         _assert_total_short_name_limit({'tests/file.py': 286, 'evals/file.py': 1})
+
+
+CONTAINER_TESTS_PATH = Path('tests/container_tests.txt')
+
+
+def _container_test_problems(lines):
+    seen = set()
+    for number, line in enumerate(lines, 1):
+        if not re.fullmatch(r'tests/test_\w+\.py', line) or not (ROOT / line).is_file():
+            yield f'{CONTAINER_TESTS_PATH}:{number}: {line} não é um arquivo tests/test_*.py existente.'
+        elif line in seen:
+            yield f'{CONTAINER_TESTS_PATH}:{number}: {line} repete uma linha anterior.'
+        seen.add(line)
+
+
+def test_container_tests_list_names_existing_unique_test_files():
+    lines = (ROOT / CONTAINER_TESTS_PATH).read_text(encoding='utf-8').splitlines()
+    problems = list(_container_test_problems(lines))
+    assert not problems, '\n'.join(problems)
+    assert list(_container_test_problems(['tests/test_nao_existe.py'])) == [
+        'tests/container_tests.txt:1: tests/test_nao_existe.py não é um arquivo tests/test_*.py existente.'
+    ]
+    assert list(_container_test_problems(['tests/test_docs.py', 'tests/test_docs.py'])) == [
+        'tests/container_tests.txt:2: tests/test_docs.py repete uma linha anterior.'
+    ]

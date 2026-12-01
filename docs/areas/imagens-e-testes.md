@@ -20,10 +20,12 @@ Sem a variável, ou com ela vazia, ambos usam `ubuntu-latest`.
 Defina `CI_RUNNER` como `superagent-ci` para usar a etiqueta do executor próprio.
 Apagar a variável devolve o CI às máquinas do GitHub, sem alterar o workflow.
 A ação oficial `astral-sh/setup-uv` instala uv 0.12.19, que fornece Python 3.12 sem depender do Python do sistema.
-O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore` ou o próprio workflow.
+O workflow `.github/workflows/docker.yml` roda somente em pull requests que alteram `Dockerfile`, `pyproject.toml`, `uv.lock`, `.dockerignore`, `tests/container_tests.txt` ou o próprio workflow.
 Esse workflow continua em `ubuntu-latest`, independentemente de `CI_RUNNER`.
-Ele constrói `app-core`, `app` e `tests`, verifica `--help` nas duas imagens de aplicação e executa a suíte completa na imagem `tests`.
-A suíte roda sem rede, com `/tmp` em memória e permissão de execução (`--tmpfs /tmp:exec`).
+Ele constrói `app-core`, `app` e `tests` e verifica `--help` nas duas imagens de aplicação.
+Na imagem `tests`, o primeiro passo coleta a suíte inteira sem executá-la. O segundo executa somente os testes de `tests/container_tests.txt`.
+Esses testes rodam sem rede, com `/tmp` em memória e permissão de execução (`--tmpfs /tmp:exec`).
+`tests/container_tests.txt` lista, um por linha, os testes que rodam no check `docker`. Cada teste da lista representa uma dependência da imagem: um arquivo ou pasta copiado, um programa instalado nela ou o pacote rodando como processo. A lista não inclui todo teste que usa essas dependências. `tests/test_repository_rules.py` falha se a lista tiver linha que não seja um arquivo `tests/test_*.py` existente ou linha repetida.
 O workflow não publica imagens e não integra os checks obrigatórios da `main`, pois não roda em todos os pull requests.
 
 ### Comandos locais
@@ -114,4 +116,5 @@ O token de construção não entra no ambiente do contêiner; `SUPERAGENT_GITHUB
 - `.github/workflows/ci.yml` e `.github/workflows/docker.yml`: workflows.
 - `Dockerfile`: alvos `app-core`, `app` e `tests`.
 - `pyproject.toml`: opções da suíte e do Ruff.
+- `tests/container_tests.txt`: lista de testes do check `docker`.
 - `tests/conftest.py`, `tests/fake_bb.py` e `tests/fake_github.py`: fixtures e simuladores.
