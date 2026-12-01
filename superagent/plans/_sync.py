@@ -150,12 +150,14 @@ def _opened_card(db: Connection, task_id: str, request_effect_ids: Sequence[str 
     for (payload,) in db.execute(
         """SELECT effects.payload FROM plan_revisions JOIN effects
            ON effects.task_id = plan_revisions.task_id AND effects.kind = 'comment'
-           AND (effects.dedupe_key = 'plan:' || plan_revisions.revision
-                OR effects.dedupe_key GLOB 'plan:' || plan_revisions.revision || ':destination:*')
+           AND effects.dedupe_key = 'plan:' || plan_revisions.revision
            WHERE plan_revisions.task_id = ? AND plan_revisions.interaction_id IS NOT NULL""",
         (task_id,),
     ):
-        card_requests.update(json.loads(payload)["request_effect_ids"])
+        recorded = json.loads(payload).get("request_effect_ids")
+        if recorded is None:
+            return True
+        card_requests.update(recorded)
     return any(item is not None and item in card_requests for item in request_effect_ids)
 
 

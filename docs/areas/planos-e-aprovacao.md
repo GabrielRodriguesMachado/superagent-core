@@ -26,6 +26,7 @@ O núcleo reconhece o primeiro turno do spawn `before_code` ou o marcador do `te
 O pedido de plano usa `--mode queue --plan`. Se houver uma interação de plano pendente, o núcleo para o turno antes do envio.
 Um turno entra como revisão por mensagem quando a tarefa é `before_code`, o turno foi pedido como plano, terminou como `completed` com texto final e nenhuma revisão por cartão nasceu dele. Isso vale também quando a revisão mais recente veio de cartão.
 Um cartão nasceu de um turno quando o comentário de plano desse cartão guarda um pedido do turno em `request_effect_ids`.
+Um comentário de cartão sem `request_effect_ids` bloqueia a captura por mensagem da tarefa, porque a origem do cartão não se conhece.
 A captura continua depois do último `turn_seq` registrado.
 Um novo turno de `tell_plan` cria uma revisão sem aprovação, inclusive após uma entrega ou enquanto uma aprovação anterior está em curso.
 Os turnos do tell de aprovação e dos tells diretos não viram revisões. A entrega exige que a revisão mais recente esteja `accepted`.

@@ -806,3 +806,15 @@ def test_tell_card_turn_completing_with_text_is_not_message_revision(
     assert sync(database)['revisions_created'] == 0
     assert [row['revision'] for row in rows(database, 'plan_revisions')] == [1, 2]
     assert fake_bb.calls(['terminal', 'run']) == terminal
+
+
+def test_legacy_card_without_request_ids_blocks_message_capture(worker, config, database, fake_bb):
+    (spawn,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'spawn']
+    fake_bb.configure(commit_count=0, interactions=[interaction('plan-1')])
+    assert sync(database)['revisions_created'] == 1
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE effects SET payload = json_remove(payload, '$.request_effect_ids') WHERE kind = 'comment'")
+    assert approve(config, database, worker['id'], 1, 'alice')['approval_state'] == 'accepted'
+    finish(fake_bb, 'Implementação após o cartão antigo', request_effect=spawn['id'])
+    assert sync(database)['revisions_created'] == 0
+    assert [row['revision'] for row in rows(database, 'plan_revisions')] == [1]
