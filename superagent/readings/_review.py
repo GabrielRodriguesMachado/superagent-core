@@ -55,7 +55,7 @@ Lente unnecessary_code: algo que o pedido não exige e que pode sair sem perder 
 
 Lente weakened_guardrail: mudança que enfraquece uma verificação do repositório sem o pedido da issue exigir. Exemplos: regra de lint, de tipos ou de imports desligada ou afrouxada; passo do CI removido; comentário novo que desliga uma verificação; teste pulado, removido ou esvaziado. A evidência diz qual verificação deixou de valer e para qual código.
 
-A classe preference serve para estilo ou alternativa equivalente e não exige mudança.
+A classe preference serve para um ajuste pequeno que o autor pode fazer no próprio diff, sem defeito provado: estilo, alternativa equivalente ou documentação que faltou. O autor recebe o achado e decide: aplica ou recusa com o motivo.
 
 Regras:
 - Cada achado precisa de evidência: arquivo, linha e o caso concreto ou o motivo verificável. Sem evidência, não registre o achado.
@@ -81,6 +81,7 @@ FINDINGS_RULES = '''Um revisor automático analisou o seu pull request. Ele só 
 Para cada achado dos dados, confira a evidência no código e contra o pedido da issue.
 - Se o achado procede e está dentro do pedido da issue, corrija com a menor mudança e faça commit na branch atual.
 - Se o achado não procede, ou pede algo fora do pedido da issue, não mude o código e explique o motivo.
+- Um achado de classe preference é opcional. Aplique se ele melhora o código sem sair do pedido da issue. Se não, recuse com o motivo.
 Não faça mudança que nenhum achado pede. Não apresente plano.
 Na resposta final, liste cada achado pelo id, com "corrigido" ou "recusado" e o motivo em uma frase.
 O merge do pull request é decisão humana.
@@ -363,12 +364,8 @@ class ReviewReading(ReadType):
         suffix = f":{reading['effect_id']}" if reading['requester'] or follow_up else ''
         heading = 'Revisão automática em modo sombra. O worker não recebeu os achados.'
         if reading['task_id'] is not None and not error and config.review and config.review.deliver_findings:
-            findings = [
-                f
-                for f in cast(_ReviewResult, result)['findings']
-                if f['class'] in ('bug', 'missing_test', 'unnecessary_code', 'weakened_guardrail')
-            ]
-            heading = 'Revisão automática. Nenhum achado exige resposta do worker.'
+            findings = cast(_ReviewResult, result)['findings']
+            heading = 'Revisão automática. Nenhum achado para enviar ao worker.'
             if findings:
                 effect_id = str(uuid4())
                 now = datetime.now(UTC).isoformat()
@@ -383,7 +380,7 @@ class ReviewReading(ReadType):
                     f'review:tell{suffix}',
                     reading['task_id'],
                 )
-                heading = 'Revisão automática. O worker recebeu os achados que exigem resposta.'
+                heading = 'Revisão automática. O worker recebeu os achados.'
         limit = config.review.follow_up_limit if config.review else 0
         limit_reached = (
             limit
