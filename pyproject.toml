@@ -18,7 +18,7 @@ typeCheckingMode = "standard"
 failOnWarnings = true
 pythonVersion = "3.12"
 include = ["superagent"]
-strict = ["superagent/common", "superagent/router_model", "superagent/adapters", "superagent/tasks", "superagent/delivery", "superagent/memory", "superagent/watchdog", "superagent/plans"]
+strict = ["superagent/common", "superagent/router_model", "superagent/adapters", "superagent/tasks", "superagent/delivery", "superagent/memory", "superagent/watchdog", "superagent/plans", "superagent/triage"]
 
 [tool.pytest.ini_options]
 addopts = "-n auto"

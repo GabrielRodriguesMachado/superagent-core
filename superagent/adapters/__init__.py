@@ -19,13 +19,14 @@ from ._github import (
     pr_event,
 )
 from ._github_oauth import fetch_oauth_login
-from ._github_publication import PublicationAPI
+from ._github_publication import PublicationAPI, Transport
 
 __all__ = [
     "BBError",
     "Event",
     "PublicationAPI",
     "RateLimited",
+    "Transport",
     "WORKER_CUT",
     "WORKER_EVENT_LIMIT",
     "WORKER_REQUEST_LIMIT",

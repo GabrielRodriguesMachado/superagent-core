@@ -26,6 +26,7 @@ from ._github import (
 )
 
 type _Receipt = dict[str, str | int | None]
+type Transport = httpx.BaseTransport
 
 
 def _diff_too_large(response: httpx.Response) -> bool:
@@ -67,7 +68,7 @@ class PublicationAPI:
         db: Connection,
         config: Config,
         *,
-        transport: httpx.BaseTransport | None = None,
+        transport: Transport | None = None,
         clock: Clock = lambda: datetime.now(UTC),
     ) -> None:
         self.db = db

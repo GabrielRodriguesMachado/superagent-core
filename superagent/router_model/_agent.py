@@ -74,7 +74,7 @@ class _History(Protocol):
     def previous(self) -> list[dict[str, str]]: ...
 
 
-class _RouterContext(TypedDict):
+class RouterContext(TypedDict):
     objects: _RepositoryObjects
     conversation: _Row
     events: Sequence[ReadingRow]
@@ -134,7 +134,7 @@ RESPONSE_SCHEMA = {
 }
 
 
-def create_router(model_name: str, context: _RouterContext, *, model: BaseChatModel | str | None = None) -> _Graph:
+def create_router(model_name: str, context: RouterContext, *, model: BaseChatModel | str | None = None) -> _Graph:
     register_harness_profile(
         model_name,
         HarnessProfile(
@@ -236,7 +236,7 @@ class RouterUsage(BaseCallbackHandler):
             self.on_llm_end(kwargs['response'])
 
 
-def decide(model_name: str, context: _RouterContext) -> AgentResult:
+def decide(model_name: str, context: RouterContext) -> AgentResult:
     agent = create_router(model_name, context)
     failed_usage = RouterUsage()
     try:
