@@ -18,7 +18,7 @@ from ..common import (
     daily_calls,
     visible_text,
 )
-from ..delivery import route_summaries
+from ..delivery import SummaryResult, route_summaries
 from ..memory import RepositoryObjects, repository_notes, route_memory
 from ._conversation import route_messages
 
@@ -185,6 +185,18 @@ def require_router_dependencies():
         raise SuperagentError("Dependências do grupo router ausentes; instale com uv sync --group router.") from None
 
 
+class _RouteResult(SummaryResult):
+    conversations_decided: dict[str, int]
+    conversations_failed: list[dict[str, str]]
+    messages_failed: list[dict[str, str]]
+    questions_published: int
+    invalid_notices_published: int
+    failure_notices_published: int
+    notes_written: int
+    notes_evicted: int
+    memory_failed: list[dict[str, str]]
+
+
 def route(
     config: Config,
     database: Path,
@@ -203,7 +215,7 @@ def route(
         from ..router_model import decide as decide_with_model  # noqa: PLC0415 - SDK opcional do router.
 
         decide = decide_with_model
-    result = {
+    result: _RouteResult = {
         "conversations_decided": {action: 0 for action in ("start_task", "ask", "ignore", "invalid")},
         "conversations_failed": [],
         "messages_failed": [],
