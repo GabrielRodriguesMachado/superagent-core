@@ -1,14 +1,32 @@
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from sqlite3 import Connection, Row
+from typing import Literal, TypedDict, cast
 
 from ..adapters import bb
-from ..common import Config, SuperagentError, connect, redact
+from ..common import Config, JSONObject, JSONValue, ReadingRow, SuperagentError, connect, redact
 from ..delivery import effects, enqueue, plan_comment
 from ..watchdog import watchdog
 
 
-def accept_plan_approval(db, effect, receipt):
+class _SyncFailure(TypedDict):
+    task_id: str | None
+    thread_id: str
+    error: str
+
+
+class _SyncResult(TypedDict):
+    revisions_created: int
+    approvals_accepted: int
+    approvals_uncertain: int
+    file_changes_approved: int
+    threads_archived: int
+    tasks_failed: list[_SyncFailure]
+
+
+def accept_plan_approval(db: Connection, effect: ReadingRow, receipt: effects.EffectReceipt) -> None:
     db.execute(
         """UPDATE plan_revisions SET approval_state = 'accepted', receipt = ?, error = NULL
                           WHERE approval_effect_id = ?""",
@@ -16,7 +34,7 @@ def accept_plan_approval(db, effect, receipt):
     )
 
 
-def mark_plan_approval_uncertain(db, effect, state, error):
+def mark_plan_approval_uncertain(db: Connection, effect: ReadingRow, state: str, error: str) -> None:
     if state == "uncertain":
         db.execute(
             """UPDATE plan_revisions SET approval_state = 'uncertain', error = ?
@@ -25,9 +43,16 @@ def mark_plan_approval_uncertain(db, effect, state, error):
         )
 
 
-def record_approval(db, plan, state: str, *, receipt=None, error=None):
+def record_approval(
+    db: Connection,
+    plan: Row,
+    state: Literal["accepted", "uncertain"],
+    *,
+    receipt: JSONObject | None = None,
+    error: str | None = None,
+) -> None:
     if receipt is not None:
-        resolution = receipt.get("resolution")
+        resolution: JSONValue = receipt.get("resolution")
         receipt = {
             "id": receipt["id"],
             "status": receipt["status"],
@@ -43,7 +68,7 @@ def record_approval(db, plan, state: str, *, receipt=None, error=None):
         )
 
 
-def send_approval(db, plan):
+def send_approval(db: Connection, plan: Row) -> None:
     try:
         receipt = bb.approve_interaction(plan["interaction_id"], plan["thread_id"])
     except bb.BBError as failure:
@@ -52,7 +77,7 @@ def send_approval(db, plan):
         record_approval(db, plan, "accepted", receipt=receipt)
 
 
-def reconcile_approvals(db):
+def reconcile_approvals(db: Connection) -> None:
     plans = db.execute("""
         SELECT plan_revisions.*, tasks.thread_id FROM plan_revisions JOIN tasks ON tasks.id = task_id
         WHERE tasks.closed_at IS NULL AND interaction_id IS NOT NULL
@@ -74,7 +99,7 @@ def reconcile_approvals(db):
             record_approval(db, plan, "uncertain", error=f"Interação em {status}, decisão {decision}.")
 
 
-def approve_file_changes(db, task, failures):
+def approve_file_changes(db: Connection, task: Row, failures: list[_SyncFailure]) -> int:
     approved = 0
     requests = db.execute(
         "SELECT * FROM file_change_approvals WHERE task_id = ? AND pending = 1 ORDER BY rowid", (task["id"],)
@@ -102,7 +127,7 @@ def approve_file_changes(db, task, failures):
             receipt = {
                 "id": receipt["id"],
                 "status": receipt["status"],
-                "decision": (receipt.get("resolution") or {}).get("decision"),
+                "decision": (receipt.get("resolution") or cast(JSONObject, {})).get("decision"),
             }
             with db:
                 db.execute(
@@ -120,7 +145,7 @@ def approve_file_changes(db, task, failures):
     return approved
 
 
-def capture_message_plans(db, task):
+def capture_message_plans(db: Connection, task: Row) -> int:
     latest = db.execute(
         "SELECT interaction_id FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1", (task["id"],)
     ).fetchone()
@@ -185,7 +210,7 @@ def capture_message_plans(db, task):
                 created += inserted
 
 
-def archive_closed_threads(db, failures, clock):
+def archive_closed_threads(db: Connection, failures: list[_SyncFailure], clock: Callable[[], datetime]) -> int:
     archived = attempts = 0
     tasks = db.execute("""SELECT id, thread_id, 0 AS is_reading, closed_at, rowid AS position FROM tasks
                           WHERE closed_at IS NOT NULL AND thread_id IS NOT NULL AND thread_archived_at IS NULL
@@ -223,7 +248,7 @@ def archive_closed_threads(db, failures, clock):
                 tokens = None
             if needs_archive:
                 try:
-                    environment = shown.get("environment")
+                    environment: JSONValue = shown.get("environment")
                     environment_id = environment.get("id") if isinstance(environment, dict) else None
                     if not isinstance(environment_id, str) or not environment_id:
                         raise bb.BBError("Ambiente da thread inválido.")
@@ -257,7 +282,9 @@ def archive_closed_threads(db, failures, clock):
     return archived
 
 
-def _capture_pending_interactions(db, task, interactions, plan_request_ids):
+def _capture_pending_interactions(
+    db: Connection, task: Row, interactions: list[JSONObject], plan_request_ids: list[str | None]
+) -> int:
     created = 0
     db.execute("UPDATE file_change_approvals SET pending = 0 WHERE task_id = ?", (task["id"],))
     for interaction in interactions:
@@ -291,7 +318,9 @@ def _capture_pending_interactions(db, task, interactions, plan_request_ids):
     return created
 
 
-def _sync_task(db, task, failures, clock):
+def _sync_task(
+    db: Connection, task: Row, failures: list[_SyncFailure], clock: Callable[[], datetime]
+) -> tuple[int, int]:
     thread_error = None
     try:
         if bb.show_thread(task["thread_id"])["thread"]["status"] == "error":
@@ -312,7 +341,7 @@ def _sync_task(db, task, failures, clock):
             db.execute("BEGIN IMMEDIATE")
             watchdog.observe(db, task["id"], "thread_error", thread_error, clock())
         interactions = bb.pending_interactions(task["thread_id"])
-        plan_request_ids = [None]
+        plan_request_ids: list[str | None] = [None]
         if (
             not thread_error
             and task["approval"] == "before_code"
@@ -375,12 +404,12 @@ def _sync_task(db, task, failures, clock):
     return created, approve_file_changes(db, task, failures)
 
 
-def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
+def sync(database: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> _SyncResult:
     db = connect(database)
     try:
         created = 0
         file_changes_approved = 0
-        failures = []
+        failures: list[_SyncFailure] = []
         threads_archived = archive_closed_threads(db, failures, clock)
         tasks = db.execute(
             "SELECT id, thread_id, approval FROM tasks WHERE thread_id IS NOT NULL AND closed_at IS NULL ORDER BY rowid"
@@ -404,7 +433,7 @@ def sync(database: Path, *, clock=lambda: datetime.now(UTC)) -> dict:
         db.close()
 
 
-def current_plan(db, task_id: str, revision: int):
+def current_plan(db: Connection, task_id: str, revision: int) -> Row:
     plan = db.execute(
         """
         SELECT plan_revisions.*, tasks.thread_id, tasks.closed_at FROM plan_revisions JOIN tasks ON tasks.id = task_id
@@ -419,7 +448,7 @@ def current_plan(db, task_id: str, revision: int):
     return plan
 
 
-def approve(config: Config, database: Path, task_id: str, revision: int, approver: str) -> dict:
+def approve(config: Config, database: Path, task_id: str, revision: int, approver: str) -> dict[str, str | int | None]:
     if approver.casefold() not in {author.casefold() for author in config.allowed_authors}:
         raise SuperagentError("Aprovador não está em allowed_authors.")
     db = connect(database)
@@ -432,7 +461,9 @@ def approve(config: Config, database: Path, task_id: str, revision: int, approve
         db.close()
 
 
-def approve_revision(db, task_id, revision, approver, *, only_unrequested=False):
+def approve_revision(
+    db: Connection, task_id: str, revision: int, approver: str, *, only_unrequested: bool = False
+) -> dict[str, str | int | None]:
     plan = current_plan(db, task_id, revision)
     if only_unrequested and plan["approval_state"] is not None:
         return dict(plan)
@@ -479,7 +510,7 @@ def approve_revision(db, task_id, revision, approver, *, only_unrequested=False)
     )
 
 
-def approve_comments(db, failures):
+def approve_comments(db: Connection, failures: list[_SyncFailure]) -> None:
     plans = db.execute("""
         SELECT plan_revisions.*, tasks.thread_id, triggers.author AS command_author
         FROM plan_revisions JOIN tasks ON tasks.id = plan_revisions.task_id
@@ -497,7 +528,7 @@ def approve_comments(db, failures):
         AND triggers.external_id > json_extract(effects.receipt, '$.id')
         ORDER BY plan_revisions.rowid, triggers.external_id, triggers.rowid
     """).fetchall()
-    first_commands = {}
+    first_commands: dict[str, Row] = {}
     for plan in plans:
         first_commands.setdefault(plan["task_id"], plan)
     for plan in first_commands.values():
