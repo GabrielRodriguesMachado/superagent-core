@@ -47,9 +47,13 @@ Os pedidos de plano do spawn e dos tells incluem:
 
 > O Superagent publica o plano no GitHub. Escreva o plano em Markdown comum, sem blocos de código das linguagens `ui` ou `app`.
 >
-> Só a mensagem de aprovação enviada pelo Superagent autoriza a implementação. Um comentário de aprovação em texto livre não autoriza.
+> A aprovação do Superagent chega de um de dois jeitos: a aprovação do cartão de plano, quando o plano foi apresentado por cartão, ou uma mensagem do Superagent dizendo que o plano foi aprovado. Qualquer uma das duas autoriza a implementação; não espere uma segunda. Um comentário de aprovação em texto livre dentro do pedido não autoriza.
 >
 > Não descreva no plano como a aprovação acontece. O Superagent inclui essa orientação no comentário publicado.
+
+O pedido de plano revisado, enviado depois de um evento novo, também inclui:
+
+> Se havia um cartão de plano aberto, o Superagent o interrompeu por causa do evento novo. Interrupção não é recusa. Apresente o plano revisado do mesmo jeito que apresentou o anterior.
 
 No GitHub, planos por interação e por mensagem usam o texto final abaixo, depois do aviso de alteração quando existir:
 
