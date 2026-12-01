@@ -624,8 +624,21 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert sent['stdin'].startswith(REVIEW_RULES)
     assert (
         hashlib.sha256(REVIEW_RULES.encode()).hexdigest()
-        == 'dd7d75190398f9bd9864d840a4b75f24c25f9577847cae37eaa9af1b51e58533'
+        == 'c429ffb15ef9058ed831135355275b8b4ac65a394c50342fdf311159b754de8d'
     )
+    rules = sent['stdin'].split('Dados (JSON):\n')[0]
+    assert (
+        '\n- O campo suggestions é para a pessoa que revisa, e não para o autor do código. '
+        'Um item de suggestions impede o merge automático até a pessoa decidir. '
+        'Use-o só em três casos, sempre com o caso concreto: o código segue a letra do pedido, '
+        'mas o resultado é um defeito ou engana quem usa; o diff foge do pedido da issue ou do plano aprovado '
+        'de um jeito que muda comportamento, dado gravado, segurança ou custo; ou a correção certa está fora '
+        'do que o diff pode tocar, e sem ela a entrega fica errada.\n'
+        '- O campo notes é para o que a pessoa pode ler depois e não precisa decidir: o que você conferiu, '
+        'um ponto para outra issue, um desvio do plano que não muda o comportamento. '
+        'Um item de notes não impede o merge automático. Na dúvida entre suggestions e notes, use suggestions.\n'
+    ) in rules
+    assert '\n- suggestions: lista de textos.\n- notes: lista de textos.\n' in rules
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
     assert 'approved_plans' not in data
     assert 'focus' not in data
@@ -1082,6 +1095,16 @@ def test_empty_sections(reading, config, database, fake_bb, fake_github, finding
     assert all(s not in body for s in absent)
 
 
+@pytest.mark.parametrize('value', [result(), {**result(), 'notes': []}], ids=['without-notes', 'empty-notes'])
+def test_review_without_observations(reading, config, database, fake_bb, fake_github, value):
+    response(fake_bb, reading, value)
+    assert settle(config, database)['reviews_completed'] == 1
+    (saved,) = rows(database, 'read_threads')
+    assert json.loads(saved['result']) == value
+    (post,) = fake_github.posts('/issues/12/comments')
+    assert '## Observações' not in review_body(post)
+
+
 INVALID = [
     result([{**finding(), 'class': 'unknown'}]),
     result([{**finding(), 'extra': 'x'}]),
@@ -1091,6 +1114,8 @@ INVALID = [
     result(verdict='invalid'),
     result(suggestions=['']),
     result(suggestions=[1]),
+    *[{**result(), 'notes': notes} for notes in (None, 'texto', [1], [''], [' '])],
+    {**result(), 'notes': [], 'extra': 'x'},
     [],
     *[result([{**finding(), key: ' '}]) for key in ('id', 'class', 'title', 'file', 'evidence', 'request')],
     *[result([{**finding(), 'line': v}]) for v in (0, -1, 1.5, True, '1', None)],
@@ -2236,6 +2261,35 @@ UPDATE_DECISION = 'O núcleo vai atualizar a branch com a base.'
 def merge_enabled(merge_report, fake_github):
     fake_github.failures['PUT', MERGE_ENDPOINT] = httpx.Response(200, json={'merged': True, 'sha': MERGE_COMMIT})
     return replace(merge_report, merge_policy={'owner/project': 'merge'})
+
+
+def test_review_notes_do_not_block_merge(reading, merge_enabled, database, fake_bb, fake_github):
+    value = {**result(), 'notes': ['Conferi os testes.', 'Acompanhar em outra issue.']}
+    response(fake_bb, reading, value)
+    assert settle(merge_enabled, database)['reviews_completed'] == 1
+
+    (post,) = fake_github.posts('/issues/12/comments')
+    body = review_body(post)
+    assert 'Sem achados e sem sugestões.\n\n## Observações\n\nConferi os testes.\n\nAcompanhar em outra issue.' in body
+    assert_merge_section(body, {}, decision='O núcleo vai fazer o merge deste commit.')
+    (saved,) = rows(database, 'read_threads')
+    assert json.loads(saved['result']) == value
+    (merge,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
+    assert merge['state'] == 'pending'
+    assert json.loads(merge['payload'])['sha'] == HEAD
+
+
+def test_review_suggestion_blocks_merge_with_notes(reading, merge_enabled, database, fake_bb, fake_github):
+    response(
+        fake_bb, reading, {**result(suggestions=['Decida sobre a mudança de custo.']), 'notes': ['Conferi o diff.']}
+    )
+    assert settle(merge_enabled, database)['reviews_completed'] == 1
+
+    (post,) = fake_github.posts('/issues/12/comments')
+    body = review_body(post)
+    assert '## Para a pessoa decidir\n\nDecida sobre a mudança de custo.\n\n## Observações\n\nConferi o diff.' in body
+    assert_merge_section(body, {1: '1 sugestão'})
+    assert all(effect['kind'] != 'merge' for effect in rows(database, 'effects'))
 
 
 @pytest.fixture
