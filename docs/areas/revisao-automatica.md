@@ -33,7 +33,8 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    {
      "verdict": "approve",
      "findings": [],
-     "suggestions": []
+     "suggestions": [],
+     "notes": []
    }
    ```
    ````
@@ -44,15 +45,25 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
      `class` aceita `bug`, `missing_test`, `unnecessary_code`, `weakened_guardrail` ou `preference`.
      `weakened_guardrail` indica que a mudança enfraquece uma verificação do repositório sem que o pedido a exija.
      A evidência identifica a verificação afetada e o código para o qual ela perdeu efeito.
-   - `suggestions`: lista de textos não vazios.
+   - `suggestions`: lista de textos não vazios para a pessoa decidir. Cada item impede o merge automático.
+     Use o campo em três casos e descreva o caso concreto.
+     - O código segue a letra do pedido, mas o resultado tem um defeito ou engana quem usa.
+     - O diff foge do pedido da issue ou do plano aprovado e muda comportamento, dado gravado, segurança ou custo.
+     - A correção certa está fora do alcance do diff e, sem ela, a entrega fica errada.
+   - `notes`: lista de textos não vazios para conferências, pontos para outra issue e desvios do plano que preservam o comportamento.
+     A ausência de `notes` vale como lista vazia. Observações não impedem o merge automático.
+     Na dúvida entre `suggestions` e `notes`, use `suggestions`.
 
-   Campo a mais, ausente ou inválido invalida o resultado inteiro. O mesmo vale para a falta do bloco ou para mais de um bloco.
+   Campo desconhecido, obrigatório ausente ou com valor inválido invalida o resultado inteiro.
+   O mesmo vale para a falta do bloco ou para mais de um bloco.
    O núcleo não confere se o veredito combina com as classes: publica os dois como recebeu.
 5. **Comentário no PR.** O núcleo publica o aviso sobre a entrega dos achados, o modelo, o commit e o veredito, nessa ordem.
    Depois, inclui os achados `bug`, `missing_test`, `unnecessary_code` e `weakened_guardrail` em "Achados que exigem resposta".
    As preferências vêm a seguir. As sugestões ficam sob o título "Para a pessoa decidir".
+   O núcleo publica os itens de `notes` na seção "Observações", depois das sugestões.
    Cada achado traz título, arquivo e linha, evidência e pedido.
-   Partes vazias não aparecem. Sem achados e sem sugestões, uma linha diz isso.
+   Partes vazias não aparecem. Sem achados e sem sugestões, o comentário inclui a linha "Sem achados e sem sugestões.",
+   mesmo quando há observações.
    O comentário é um efeito com deduplicação e recibo, e segue a política comum de efeitos incertos e reconciliação.
 
    A primeira linha do comentário é uma destas:
@@ -141,7 +152,7 @@ Com `deliver_findings = true`, uma revisão válida com achados `bug`, `missing_
 registra uma mensagem ao worker, junto com o comentário do PR, na mesma transação.
 
 - Vale a configuração em vigor quando a revisão termina.
-- Preferências e sugestões não entram na mensagem.
+- Preferências, sugestões e observações ficam no comentário do PR.
 - Revisão com falha, ou sem achados que exigem resposta, não gera mensagem.
 - Há no máximo uma mensagem por revisão. Ela segue o caminho comum de `tell`: registro antes do envio,
   chave de deduplicação e recibo, sem pedir plano.
