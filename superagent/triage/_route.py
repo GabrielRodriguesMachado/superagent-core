@@ -212,8 +212,8 @@ def requeue(
 
 def require_router_dependencies() -> None:
     try:
-        __import__("deepagents")
-        __import__("langchain_anthropic")
+        import deepagents as deepagents  # noqa: PLC0415 - SDK opcional do router.
+        import langchain_anthropic as langchain_anthropic  # noqa: PLC0415 - SDK opcional do router.
     except ModuleNotFoundError as error:
         if error.name not in ("deepagents", "langchain_anthropic"):
             raise
