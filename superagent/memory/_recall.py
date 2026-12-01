@@ -2,10 +2,11 @@ import json
 import os
 import re
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
-from ..common import EVENT_TEXT_LIMIT, limited, visible_text
+from ..common import EVENT_TEXT_LIMIT, Config, JSONObject, limited, visible_text
 from ..tasks import search_tasks, task_documents, task_summary
 
 MEMORY_READ_RULE = (
@@ -17,7 +18,7 @@ MEMORY_READ_RULE = (
 )
 
 
-def current_subjects(db, repositories):
+def current_subjects(db: sqlite3.Connection, repositories: Sequence[str]) -> list[JSONObject]:
     return [
         {'lessons': []} | json.loads(row['data']) | {'repository': row['repository']}
         for row in db.execute(
@@ -30,7 +31,7 @@ def current_subjects(db, repositories):
     ]
 
 
-def subject_parts(db, repositories):
+def subject_parts(db: sqlite3.Connection, repositories: Sequence[str]) -> list[JSONObject]:
     parts = current_subjects(db, repositories)
     for part in parts:
         metadata = db.execute(
@@ -46,14 +47,16 @@ def subject_parts(db, repositories):
     return parts
 
 
-def index_item(part):
+def index_item(part: JSONObject) -> JSONObject:
     return {key: part[key] for key in ('repository', 'slug', 'title', 'description', 'written_at', 'versions')} | {
         'records': len(part['issues'])
     }
 
 
-def subject_detail(db, repositories, slug, *, metadata=True):
-    parts = []
+def subject_detail(
+    db: sqlite3.Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True
+) -> list[JSONObject] | None:
+    parts: list[JSONObject] = []
     for part in subject_parts(db, repositories):
         if part['slug'] != slug:
             continue
@@ -68,7 +71,7 @@ def subject_detail(db, repositories, slug, *, metadata=True):
     return parts or None
 
 
-def memory_index(db, repositories, *, metadata=False):
+def memory_index(db: sqlite3.Connection, repositories: Sequence[str], *, metadata: bool = False) -> list[JSONObject]:
     return [
         index_item(part)
         if metadata
@@ -77,7 +80,7 @@ def memory_index(db, repositories, *, metadata=False):
     ]
 
 
-def worker_memory_index(db, repositories):
+def worker_memory_index(db: sqlite3.Connection, repositories: Sequence[str]) -> list[JSONObject]:
     if not os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN'):
         return []
     return [
@@ -86,7 +89,7 @@ def worker_memory_index(db, repositories):
     ]
 
 
-def memory_document(db, repositories, id):
+def memory_document(db: sqlite3.Connection, repositories: Sequence[str], id: str) -> JSONObject | None:
     kind, _, key = id.partition(':')
     if kind == 'subject':
         parts = [
@@ -117,7 +120,7 @@ def memory_document(db, repositories, id):
     return None
 
 
-def issue_record(db, repository, number):
+def issue_record(db: sqlite3.Connection, repository: str, number: int | str) -> JSONObject | None:
     row = db.execute(
         '''SELECT tasks.id FROM tasks JOIN task_records ON task_records.task_id = tasks.id
            JOIN conversations ON conversations.url = tasks.conversation_url
@@ -131,13 +134,13 @@ def issue_record(db, repository, number):
 
 
 class RepositoryObjects:
-    def __init__(self, database, config):
+    def __init__(self, database: str | os.PathLike[str], config: Config) -> None:
         self.database = Path(database)
         self.repository = config.repository.casefold()
         self.repositories = config.repository_names
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
 
-    def memory_index(self):
+    def memory_index(self) -> list[JSONObject]:
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             return [
@@ -151,13 +154,13 @@ class RepositoryObjects:
                 for page in current_subjects(db, self.repositories)
             ]
 
-    def search_tasks(self, query):
+    def search_tasks(self, query: str) -> list[JSONObject]:
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             documents = task_documents(db, self.repository)
         return search_tasks(documents, query, 5)
 
-    def get(self, id):
+    def get(self, id: str) -> JSONObject | None:
         match = re.fullmatch(
             r'(conversation):([1-9][0-9]*)|(task):([^:\s]+)|(event):([a-z_]+):([0-9]+)|(subject):([a-z0-9-]+)', id
         )
@@ -171,7 +174,7 @@ class RepositoryObjects:
             if match[3]:
                 return self._task(db, id, match[4])
             if match[8]:
-                parts = []
+                parts: list[JSONObject] = []
                 for page in current_subjects(db, self.repositories):
                     if page['slug'] != match[9]:
                         continue
@@ -198,7 +201,7 @@ class RepositoryObjects:
                 return {'id': id, 'parts': parts} if parts else None
             return self._event(db, id, match[6], match[7])
 
-    def _conversation(self, db, id, number):
+    def _conversation(self, db: sqlite3.Connection, id: str, number: str) -> JSONObject | None:
         conversation = db.execute(
             '''SELECT * FROM conversations
             WHERE lower(repository) = ? AND number = ?''',
@@ -257,7 +260,7 @@ class RepositoryObjects:
             'decisions': decisions,
         }
 
-    def _task(self, db, id, task_id):
+    def _task(self, db: sqlite3.Connection, id: str, task_id: str) -> JSONObject | None:
         task = db.execute(
             '''SELECT tasks.*, conversations.repository, conversations.number, origin.kind, origin.external_id, origin.body,
             EXISTS(SELECT 1 FROM conversations AS pr
@@ -290,7 +293,7 @@ class RepositoryObjects:
             'record': json.loads(record['data']) if record else None,
         }
 
-    def _event(self, db, id, kind, external_id):
+    def _event(self, db: sqlite3.Connection, id: str, kind: str, external_id: str) -> JSONObject | None:
         event = db.execute(
             '''SELECT triggers.*, conversations.number FROM triggers
             JOIN conversations ON conversation_url = url

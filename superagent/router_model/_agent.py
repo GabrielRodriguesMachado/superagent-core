@@ -24,6 +24,7 @@ from ..common import (
     InvalidMemoryOutput,
     InvalidRouterOutput,
     InvalidSummaryOutput,
+    JSONObject,
     ReadingRow,
     bounded_text,
     limited,
@@ -470,7 +471,18 @@ MEMORY_SCHEMA = {
 }
 
 
-def remember(model_name: str, context: Mapping[str, _JSONValue]) -> AgentResult:
+class MemoryContext(TypedDict):
+    task_id: str
+    repository: str
+    closed_reason: str
+    events: list[JSONObject]
+    decisions: list[JSONObject]
+    summaries: list[JSONObject]
+    existing_notes: list[str]
+    omitted_events: int
+
+
+def remember(model_name: str, context: Mapping[str, _JSONValue] | MemoryContext) -> AgentResult:
     register_harness_profile(
         model_name,
         HarnessProfile(
