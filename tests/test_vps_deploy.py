@@ -33,6 +33,7 @@ def test_vps_compose_uses_environment_references_for_secrets():
         'SUPERAGENT_GITHUB_TOKEN',
         'ANTHROPIC_API_KEY',
         'SUPERAGENT_WEBHOOK_SECRET',
+        'SUPERAGENT_BB_SECRET',
         'SUPERAGENT_MEMORY_READ_TOKEN',
         'SUPERAGENT_OAUTH_CLIENT_ID',
         'SUPERAGENT_OAUTH_CLIENT_SECRET',
@@ -102,7 +103,13 @@ def test_vps_bb_version_is_a_build_argument_with_existing_default():
 
 
 @pytest.mark.parametrize(
-    'secret', ['SUPERAGENT_MEMORY_READ_TOKEN', 'SUPERAGENT_OAUTH_CLIENT_SECRET', 'SUPERAGENT_LINEAR_API_KEY']
+    'secret',
+    [
+        'SUPERAGENT_MEMORY_READ_TOKEN',
+        'SUPERAGENT_OAUTH_CLIENT_SECRET',
+        'SUPERAGENT_LINEAR_API_KEY',
+        'SUPERAGENT_BB_SECRET',
+    ],
 )
 def test_vps_daemon_does_not_inherit_secret_but_parent_keeps_it(tmp_path, secret):
     bb_app = tmp_path / 'bb-app'

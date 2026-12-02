@@ -34,6 +34,7 @@ O contêiner espera estas variáveis:
 - `SUPERAGENT_LINEAR_API_KEY`: chave de leitura do Linear, com padrão vazio; habilita cards citados em mensagens da página.
 - `ANTHROPIC_API_KEY`
 - `SUPERAGENT_WEBHOOK_SECRET`
+- `SUPERAGENT_BB_SECRET`: segredo opcional para aceitar avisos assinados do BB, com padrão vazio.
 - `SUPERAGENT_MEMORY_READ_TOKEN`: token de leitura da API de memória, com padrão vazio.
 - `SUPERAGENT_OAUTH_CLIENT_ID`: identificador do OAuth App do GitHub para a entrada de pessoas, com padrão vazio.
 - `SUPERAGENT_OAUTH_CLIENT_SECRET`: segredo do OAuth App do GitHub para a entrada de pessoas, com padrão vazio.
@@ -63,7 +64,7 @@ Para restaurar, pare o núcleo, copie o arquivo escolhido de `/backups` sobre `/
 O núcleo recebe o webhook por `POST /github`, na porta `38990` do contêiner.
 A API de memória usa `/memory` na mesma porta.
 O Compose não publica essa porta no host.
-O ambiente de implantação deve expor `/github`, `/memory`, `/app`, `/auth` e `/api` na mesma porta.
+O ambiente de implantação deve expor `/github`, `/bb`, `/memory`, `/app`, `/auth` e `/api` na mesma porta.
 O endereço público deve usar HTTPS, pois os cookies da entrada de pessoas têm o atributo `Secure`.
 
 ## Primeira partida e atalho bb
@@ -71,7 +72,8 @@ O endereço público deve usar HTTPS, pois os cookies da entrada de pessoas têm
 Se `auth.json` ainda não existir em `BB_DATA_DIR`, o script usa `BB_BOOTSTRAP_B64` para parear a máquina com o BB.
 Sem essa credencial, o contêiner aguarda. O volume preserva o pareamento nas próximas partidas.
 Depois do pareamento, o script remove `BB_BOOTSTRAP_B64` do ambiente e inicia o daemon sem os segredos do núcleo.
-Isso inclui `SUPERAGENT_MEMORY_READ_TOKEN`, `SUPERAGENT_OAUTH_CLIENT_SECRET` e `SUPERAGENT_LINEAR_API_KEY`, que permanecem disponíveis para o núcleo.
+Isso inclui `SUPERAGENT_BB_SECRET`, `SUPERAGENT_MEMORY_READ_TOKEN`, `SUPERAGENT_OAUTH_CLIENT_SECRET` e `SUPERAGENT_LINEAR_API_KEY`.
+Esses segredos permanecem disponíveis para o núcleo.
 
 O núcleo chama `bb`, mas uma máquina remota precisa do CLI de máquina e da porta local de autenticação do daemon.
 Essa porta muda a cada partida. O atalho procura uma porta que responda, guarda seu número em `/run/bb-proxy-port` e encaminha os argumentos.

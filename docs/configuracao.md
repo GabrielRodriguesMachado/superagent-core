@@ -193,6 +193,7 @@ O BB decide quais modos o modelo aceita. Sem a chave, o BB usa o modo padrão.
 | `SUPERAGENT_LINEAR_API_KEY` | Opcional, para ler cards citados em mensagens humanas da página. | Sem ela, o núcleo não consulta o Linear nem expõe cards nas leituras. A chave permanece no núcleo. |
 | `ANTHROPIC_API_KEY` | Com `policy = "router"`. | Credencial do modelo do router ([triagem](areas/triagem.md#configuração)). |
 | `SUPERAGENT_WEBHOOK_SECRET` | Com `--webhook-port`. | Segredo que assina as entregas de webhook ([ingestão e webhook](areas/ingestao-e-webhook.md#recebimento-por-webhook)). |
+| `SUPERAGENT_BB_SECRET` | Opcional, para ligar o aviso do BB no receptor iniciado com `--webhook-port`. | Segredo lido na partida para verificar [avisos assinados do BB](areas/ingestao-e-webhook.md#aviso-do-bb). |
 | `SUPERAGENT_MEMORY_READ_TOKEN` | Para ligar a API da memória e as rodadas de notas. | Credencial de leitura da memória. A API exige o servidor iniciado com `--webhook-port` ([memória](areas/memoria.md#consulta-pelos-workers)). |
 | `SUPERAGENT_OAUTH_CLIENT_ID` | Para ligar a entrada de pessoas pelo GitHub. | Identificador do OAuth App, lido na inicialização do servidor ([página do time](areas/pagina.md)). |
 | `SUPERAGENT_OAUTH_CLIENT_SECRET` | Para ligar a entrada de pessoas pelo GitHub. | Segredo do OAuth App, lido na inicialização do servidor. Se qualquer variável OAuth faltar ou estiver vazia, `/auth/` e `/api/` retornam 404. |

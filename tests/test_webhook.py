@@ -6,6 +6,7 @@ import signal
 import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from threading import Event
@@ -22,6 +23,7 @@ from superagent.common._config import SuperagentError
 from superagent.intake._ingest import Reconciliation, ingest
 
 SECRET = 'webhook-secret-private'
+BB_SECRET = 'bb-notice-test-key'
 REPOSITORY = {'full_name': 'owner/project'}
 
 
@@ -44,6 +46,23 @@ def request(port, body, headers=None, method='POST', path='/github'):
         connection.close()
 
 
+def bb_signature(payload, secret=BB_SECRET):
+    return 'sha256=' + hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+
+
+def bb_request(port, payload, headers=None):
+    if headers is None:
+        headers = {'Content-Length': str(len(payload)), 'X-Superagent-Signature-256': bb_signature(payload)}
+    with closing(HTTPConnection('127.0.0.1', port, timeout=3)) as connection:
+        connection.putrequest('POST', '/bb')
+        for name, value in headers.items():
+            connection.putheader(name, value)
+        connection.endheaders(payload)
+        connection.sock.shutdown(socket.SHUT_WR)
+        response = connection.getresponse()
+        return response.status, response.read()
+
+
 @pytest.fixture
 def receiver(database, config):
     wake = Event()
@@ -57,8 +76,91 @@ def receiver(database, config):
         server.server_close()
 
 
+@pytest.fixture
+def bb_receiver(monkeypatch, request):
+    secret = getattr(request, 'param', BB_SECRET)
+    if secret is None:
+        monkeypatch.delenv('SUPERAGENT_BB_SECRET', raising=False)
+    else:
+        monkeypatch.setenv('SUPERAGENT_BB_SECRET', secret)
+    return request.getfixturevalue('receiver')
+
+
 def body(**changes):
     return json.dumps({'repository': REPOSITORY, 'action': 'opened', 'issue': issue(), **changes}).encode()
+
+
+@pytest.mark.parametrize('bb_receiver', [None, ''], indirect=True, ids=['absent', 'empty'])
+def test_bb_disabled_at_startup(bb_receiver, monkeypatch):
+    port, wake = bb_receiver
+    assert bb_request(port, b'{}') == (404, b'')
+
+    monkeypatch.setenv('SUPERAGENT_BB_SECRET', BB_SECRET)
+    assert bb_request(port, b'{}') == (404, b'')
+    assert not wake.is_set()
+
+
+@pytest.mark.parametrize('payload', [b'', b'\xff' * 1000], ids=['empty', 'binary-at-limit'])
+def test_bb_accepts_opaque_notice(bb_receiver, database, capsys, payload):
+    port, wake = bb_receiver
+    with closing(sqlite3.connect(database)) as db:
+        before = list(db.iterdump())
+        assert bb_request(port, payload) == (202, b'')
+        assert wake.is_set()
+        assert list(db.iterdump()) == before
+    assert capsys.readouterr() == ('', '')
+
+
+@pytest.mark.parametrize(
+    'signature, length',
+    [
+        pytest.param(None, 'invalid', id='missing'),
+        pytest.param('sha1=wrong', 'invalid', id='wrong-prefix'),
+        pytest.param(bb_signature(b'outro aviso'), '0', id='different-body'),
+    ],
+)
+def test_bb_rejects_invalid_signature(bb_receiver, signature, length):
+    port, wake = bb_receiver
+    headers = {'Content-Length': length}
+    if signature is not None:
+        headers['X-Superagent-Signature-256'] = signature
+
+    assert bb_request(port, b'', headers) == (401, b'')
+    assert not wake.is_set()
+
+
+def test_bb_secrets_are_independent(bb_receiver):
+    port, wake = bb_receiver
+    payload = body()
+    bb_headers = {
+        'Content-Length': str(len(payload)),
+        'X-Superagent-Signature-256': bb_signature(payload, SECRET),
+    }
+    github_headers = signed_headers(payload) | {'X-Hub-Signature-256': bb_signature(payload)}
+    assert bb_request(port, payload, bb_headers) == (401, b'')
+    assert request(port, payload, github_headers) == 401
+    assert not wake.is_set()
+
+    assert bb_request(port, payload) == (202, b'')
+    assert request(port, payload) == 202
+
+
+@pytest.mark.parametrize(
+    'framing, payload, status',
+    [
+        pytest.param({}, b'', 400, id='missing-length'),
+        pytest.param({'Content-Length': 'invalid'}, b'', 400, id='malformed-length'),
+        pytest.param({'Content-Length': '-1'}, b'', 400, id='negative-length'),
+        pytest.param({'Content-Length': '0', 'Transfer-Encoding': 'chunked'}, b'', 400, id='transfer-encoding'),
+        pytest.param({'Content-Length': '1001'}, b'x' * 1001, 413, id='over-limit'),
+    ],
+)
+def test_bb_rejects_invalid_framing(bb_receiver, framing, payload, status):
+    port, wake = bb_receiver
+    headers = framing | {'X-Superagent-Signature-256': 'sha256=wrong'}
+
+    assert bb_request(port, payload, headers) == (status, b'')
+    assert not wake.is_set()
 
 
 def test_idle_connection_does_not_block_webhook(receiver, monkeypatch):
@@ -593,6 +695,58 @@ def test_delivery_wakes_run_without_lost_signal(config_file, database, monkeypat
     assert len(results) == 2 and results[1]['deliveries_processed'] == 1
     assert results[0]['reconciled'] is True and results[1]['reconciled'] is False
     assert server_holder[0].socket.fileno() == -1
+
+
+@pytest.mark.parametrize('during_cycle', [False, True], ids=['waiting', 'running'])
+def test_bb_wakes_run_without_lost_signal(config_file, database, monkeypatch, during_cycle):
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', SECRET)
+    monkeypatch.setenv('SUPERAGENT_BB_SECRET', BB_SECRET)
+    ready = Event()
+    ports = []
+    original_server = cli.WebhookServer
+
+    def server(*args, **kwargs):
+        result = original_server(*args, **kwargs)
+        ports.append(result.server_port)
+        return result
+
+    class ObservedEvent(Event):
+        def wait(self, timeout=None):
+            ready.set()
+            assert super().wait(2), 'Laço não acordou pelo aviso do BB'
+            return True
+
+    cycles = 0
+
+    def ingest_cycle(*args, **kwargs):
+        nonlocal cycles
+        cycles += 1
+        if cycles == 2:
+            signal.raise_signal(signal.SIGTERM)
+        return {}
+
+    monkeypatch.setattr(cli, 'WebhookServer', server)
+    monkeypatch.setattr(cli, 'Event', ObservedEvent)
+    monkeypatch.setattr(cli, 'ingest', ingest_cycle)
+    monkeypatch.setattr(cli, 'sync', lambda *_: {})
+    with ThreadPoolExecutor(max_workers=1) as executor:
+
+        def send():
+            assert ready.wait(3)
+            return bb_request(ports[0], b'{}')[0]
+
+        response = executor.submit(send)
+
+        def dispatch(*_):
+            if during_cycle:
+                ready.set()
+                assert response.result(timeout=3) == 202
+            return {}
+
+        monkeypatch.setattr(cli, 'dispatch', dispatch)
+        assert cli.run(config_file, database, 3600, webhook_port=0, reconcile_interval=600) == 0
+        assert response.result(timeout=3) == 202
+    assert cycles == 2
 
 
 def test_migration_24_preserves_existing_rows(tmp_path):
