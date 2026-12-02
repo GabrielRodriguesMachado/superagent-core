@@ -34,7 +34,7 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 
 | Tipo | Chaves |
 | --- | --- |
-| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `bb.service_tier`, `router.model`, `machines.<nome>.permission_mode` |
+| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `bb.service_tier`, `bb.observe`, `router.model`, `machines.<nome>.permission_mode` |
 | Texto | `review.provider`, `review.model`, `review.reasoning_level`, `notes.provider`, `notes.model`, `notes.reasoning_level` |
 | Texto | `portrait.provider`, `portrait.model`, `portrait.reasoning_level` |
 | Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `watchdog.turn_minutes`, `watchdog.machine_offline_minutes`, `watchdog.bb_offline_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
@@ -188,6 +188,13 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 
 A chave opcional `service_tier` aceita texto não vazio, sem espaços. Por exemplo, `service_tier = "fast"`.
 O BB decide quais modos o modelo aceita. Sem a chave, o BB usa o modo padrão.
+
+`bb.observe` aceita `list` e `all`. Quando a chave está ausente, vale `list`.
+Em `run`, `list` consulta os projetos com tarefas abertas e seleciona as threads que precisam de leitura completa.
+`all` lê todas as threads de tarefas abertas.
+
+Use `config set bb.observe all` para ativar a leitura completa em todos os ciclos.
+Use `config unset bb.observe` para voltar ao padrão. O comando avulso `sync` sempre faz a leitura completa.
 
 ## Variáveis de ambiente
 

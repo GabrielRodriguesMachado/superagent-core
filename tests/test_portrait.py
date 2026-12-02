@@ -1521,7 +1521,7 @@ def test_v63_migration_preserves_v62_changes_and_listing_is_read_only(config_fil
     assert database.read_bytes() == snapshot
 
     with closing(connect(database)) as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 63
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     assert rows(database, 'changes') == [row | {'discarded_at': None} for row in before]
     assert cli.main(command) == 0

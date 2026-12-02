@@ -744,7 +744,7 @@ def test_run_steps_and_reconciliation_per_repository(router_file, database, monk
 
         monkeypatch.setattr(cli, step, execute)
 
-    def sync_step(path):
+    def sync_step(path, _config):
         assert path == database
         calls.append(('sync', None, None))
         return {'tasks_failed': [{}]} if snapshots else {}

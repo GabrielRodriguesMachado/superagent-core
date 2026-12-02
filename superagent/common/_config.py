@@ -75,6 +75,7 @@ class BBConfig:
     model: str
     reasoning_level: str | None = None
     service_tier: str | None = None
+    observe: str = "list"
 
 
 @dataclass(frozen=True)
@@ -340,9 +341,11 @@ class Config:
                 and type(ci_fix_attempts) is int
                 and ci_fix_attempts > 0
                 and isinstance(bb, dict)
-                and set(bb) - {"reasoning_level", "service_tier"} == {"project", "machine", "provider", "model"}
+                and set(bb) - {"reasoning_level", "service_tier", "observe"}
+                == {"project", "machine", "provider", "model"}
                 and all(isinstance(value, str) and value.strip() for value in bb.values())
                 and all(key not in bb or re.fullmatch(r"\S+", bb[key]) for key in ("reasoning_level", "service_tier"))
+                and bb.get("observe", "list") in ("all", "list")
                 and approval in ("before_code", "at_pr")
                 and isinstance(machines, dict)
                 and bb["machine"] in machines

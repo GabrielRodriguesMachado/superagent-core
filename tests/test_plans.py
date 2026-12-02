@@ -30,6 +30,8 @@ def test_sync_records_first_revision_once(worker, database, fake_bb):
         "file_changes_approved": 0,
         "questions_answered": 0,
         "threads_archived": 0,
+        "threads_read": 1,
+        "threads_skipped": 0,
         "tasks_failed": [],
     }
     before = rows(database, "plan_revisions")
@@ -412,6 +414,8 @@ def test_sync_reports_missing_thread_and_continues_plans_and_approvals(
         "file_changes_approved": 0,
         "questions_answered": 0,
         "threads_archived": 0,
+        "threads_read": 2,
+        "threads_skipped": 0,
         "tasks_failed": [
             {
                 "task_id": worker["id"],

@@ -566,9 +566,9 @@ def test_run_observes_each_cycle_with_advancing_clock(
     monkeypatch.setattr(cli, 'ingest', lambda *args: {'status': 'ignored'})
     observed = []
 
-    def synced(path):
+    def synced(path, active_config):
         observed.append(minutes[0])
-        return sync(path, clock=lambda: moment(minutes[0]))
+        return sync(path, active_config, clock=lambda: moment(minutes[0]))
 
     monkeypatch.setattr(cli, 'sync', synced)
     monkeypatch.setattr(cli, 'dispatch', lambda cfg, path: dispatch(cfg, path, clock=lambda: moment(minutes[0])))
@@ -700,6 +700,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('DROP TABLE memory_requests')
         db.execute('DROP TABLE loop_heartbeats')
         db.execute('DROP TABLE bb_health')
+        db.execute('DROP TABLE thread_observations')
         drop_worker_columns(db)
         db.execute('PRAGMA user_version = 10')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]

@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 63
+SCHEMA_VERSION = 64
 
 
 SCHEMA_V1 = """
@@ -1630,5 +1630,20 @@ MIGRATION_V63 = """
 BEGIN IMMEDIATE;
 ALTER TABLE changes ADD COLUMN discarded_at TEXT;
 PRAGMA user_version = 63;
+COMMIT;
+"""
+
+
+MIGRATION_V64 = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS thread_observations (
+    thread_id TEXT NOT NULL,
+    reader TEXT NOT NULL,
+    status TEXT NOT NULL,
+    bb_updated_at INTEGER NOT NULL,
+    read_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, reader)
+);
+PRAGMA user_version = 64;
 COMMIT;
 """
