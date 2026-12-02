@@ -234,6 +234,22 @@ def test_follow_up_applies_config_on_next_cycle(follow_up_run, config_file, monk
     assert (run(2, dispatch), queries) == ([60, 1], [60])
 
 
+def test_follow_up_waits_full_interval_on_sqlite_error(follow_up_run, database, monkeypatch):
+    clock, run = follow_up_run
+    read_uri = database.resolve().as_uri() + '?mode=ro'
+    connect = sqlite3.connect
+    attempts = []
+
+    def open_database(path, *args, **kwargs):
+        if path == read_uri:
+            attempts.append(clock.elapsed)
+            raise sqlite3.OperationalError('database is locked')
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(cli.sqlite3, 'connect', open_database)
+    assert (run(1, lambda *_: {}), attempts) == ([60], [0])
+
+
 def test_follow_up_delivers_review_comment_in_next_cycle(
     follow_up_run, config_file, database, run_cycle, fake_bb, fake_github, monkeypatch
 ):
