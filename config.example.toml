@@ -27,6 +27,7 @@ provider = "claude-code"
 model = "claude-haiku-5-5"
 # reasoning_level = "high"
 # service_tier = "fast"
+# observe = "list"
 
 [machines.dev-linux]
 permission_mode = "full"

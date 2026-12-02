@@ -266,7 +266,7 @@ def _run_cycle(state: _RunState, database: Path, wake: Event) -> None:
     for step, function, args in (
         *(("ingest", ingest, (item, database)) for item in configs),
         *((("route", route, (item, database)) for item in configs) if config.policy == "router" else ()),
-        ("sync", sync, (database,)),
+        ("sync", sync, (database, config)),
         *(("dispatch", dispatch, (item, database)) for item in configs),
     ):
         if state.stopped:

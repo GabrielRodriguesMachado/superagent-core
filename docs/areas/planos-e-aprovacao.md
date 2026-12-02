@@ -9,7 +9,19 @@ O núcleo captura cada plano, publica na conversa e só entrega código depois d
 
 ### Captura dos planos
 
-`sync` executa um ciclo para cada tarefa aberta com thread. Primeiro consulta o estado com `thread show`.
+Em `run`, o `sync` lista as threads uma vez por projeto do BB com tarefa aberta e thread.
+Uma thread com cartão pendente ou mudança de estado ou de `updatedAt` recebe leitura completa.
+
+O `sync` também faz a leitura completa se faltar uma observação, se ela tiver mais de 300 segundos ou se a lista falhar.
+Tarefas de repositórios sem projeto configurado e threads ausentes da lista também recebem leitura completa.
+
+Após uma leitura sem falha de uma thread presente na lista, o `sync` guarda o estado e o `updatedAt` da lista.
+Também guarda o instante do ciclo. Quando a tarefa encerra, o `sync` remove a observação se nenhuma outra tarefa aberta usar a thread.
+
+Com `bb.observe = "all"` ou no comando avulso `sync`, cada tarefa aberta com thread recebe leitura completa.
+`threads_read` conta as leituras completas tentadas e `threads_skipped` conta as tarefas ignoradas.
+
+A leitura completa começa com `thread show`.
 Se a thread estiver em `error`, lê o log e registra a tarefa em `tasks_failed`.
 O erro usa os campos textuais `code` e `detail` do último evento `system/error`.
 Se `detail` não for texto, usa `message` quando for texto. Sem campos úteis ou sem esse evento, informa somente que a thread está em erro.
@@ -17,7 +29,7 @@ O núcleo não envia mensagem, não recria a thread e não altera o efeito de sp
 Quando a thread volta a `idle`, `sync` deixa de relatar esse erro.
 O `sync` lê o log para diagnosticar threads em `error`, capturar planos por mensagem e identificar a origem de planos por interação após um tell.
 Tarefas encerradas passam somente pelo arquivamento da thread.
-O `sync` consulta `interactions list` em todos os estados.
+Na leitura completa, o `sync` consulta `interactions list` em todos os estados.
 Em `error`, usa a lista somente para registrar comandos pendentes.
 Em `before_code`, grava cada novo plano por id de interação.
 Se houver uma interação de plano pendente, esse caminho tem prioridade. Captura, aprovação e reconciliação do Claude Code permanecem iguais.
