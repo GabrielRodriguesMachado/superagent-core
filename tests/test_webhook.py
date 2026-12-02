@@ -8,7 +8,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
 from threading import Event
 from time import monotonic
 
@@ -53,14 +53,14 @@ def bb_signature(payload, secret=BB_SECRET):
 def bb_request(port, payload, headers=None):
     if headers is None:
         headers = {'Content-Length': str(len(payload)), 'X-Superagent-Signature-256': bb_signature(payload)}
-    with closing(HTTPConnection('127.0.0.1', port, timeout=3)) as connection:
-        connection.putrequest('POST', '/bb')
-        for name, value in headers.items():
-            connection.putheader(name, value)
-        connection.endheaders(payload)
-        connection.sock.shutdown(socket.SHUT_WR)
-        response = connection.getresponse()
-        return response.status, response.read()
+    lines = ['POST /bb HTTP/1.1', f'Host: 127.0.0.1:{port}']
+    lines.extend(f'{name}: {value}' for name, value in headers.items())
+    message = '\r\n'.join([*lines, '', '']).encode('ascii') + payload
+    with socket.create_connection(('127.0.0.1', port), timeout=3) as connection:
+        connection.sendall(message)
+        with closing(HTTPResponse(connection)) as response:
+            response.begin()
+            return response.status, response.read()
 
 
 @pytest.fixture
