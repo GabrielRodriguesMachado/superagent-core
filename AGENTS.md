@@ -40,6 +40,7 @@ Estas regras completam as instruções gerais do ambiente. Elas valem só para o
 - Se a issue pedir a suíte inteira antes do commit, rode a suíte inteira.
 - Front (Node 24, na pasta `web/`): `npm ci`, `npm run typecheck`, `npm test` e `npm run build`.
 - Se alterar o front, os checks de tipos, testes e construção também têm de passar antes do commit.
+- Plugin do BB (Node 24, na pasta `bb-plugin/`): `npm ci`, `npm run typecheck` e `npm test` têm de passar antes do commit quando o plugin mudar.
 
 ## Caches e temporários da tarefa
 
@@ -87,6 +88,7 @@ common
 ## Testes
 
 - Teste novo do núcleo fica em `tests/` e roda no check `pytest`. Teste do front fica em `web/tests/` e roda com Vitest no check `web`. Não crie teste de execução manual.
+- Teste do plugin do BB fica em `bb-plugin/tests/` e roda com Vitest no check `bb-plugin`.
 - Não use `skip` nem `xfail` para fazer a suíte passar.
 - Cada garantia nova precisa de contraprova: um caso em que a condição não vale e o resultado muda.
 - Os testes não usam rede. Use os simuladores `fake_bb` e `fake_github`.
