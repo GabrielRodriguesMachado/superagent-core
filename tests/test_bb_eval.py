@@ -62,7 +62,7 @@ def test_runs_independent_contracts_and_cleans_up_after_failure(tmp_path, capsys
     assert raw_success == {'args': ['sucesso', '--json'], 'exit_code': 0, 'stdout': '{"valor":42}\n', 'stderr': ''}
 
 
-def fake_question_thread(monkeypatch, cards, final):
+def fake_question_thread(monkeypatch, cards, final, *, listed_pending=True):
     calls = []
     turn = {'effect': None, 'done': False}
 
@@ -85,6 +85,15 @@ def fake_question_thread(monkeypatch, cards, final):
             response = {'ok': True, 'delivery': 'sent', 'seq': 1}
         elif args[1:4] == ['thread', 'interactions', 'list']:
             response = [card for card in cards if card['status'] == 'pending']
+        elif args[1:3] == ['thread', 'list']:
+            response = [
+                {
+                    'id': 'thr_test_1',
+                    'status': 'active',
+                    'updatedAt': 0,
+                    'hasPendingInteraction': listed_pending and any(card['status'] == 'pending' for card in cards),
+                }
+            ]
         elif args[1:4] == ['thread', 'interactions', 'answer']:
             (card,) = cards
             card['status'] = 'resolving'
@@ -109,7 +118,7 @@ def fake_question_thread(monkeypatch, cards, final):
 
 
 def question_rehearsal():
-    rehearsal = Rehearsal(None)
+    rehearsal = Rehearsal(BBConfig('project', 'machine', 'codex', 'model'))
     rehearsal.thread_id = 'thr_test_1'
     return rehearsal
 
@@ -118,6 +127,7 @@ def test_question_contract_answers_card_with_free_text(monkeypatch):
     calls = fake_question_thread(monkeypatch, [question_interaction(threadId='thr_test_1')], 'Ok, ensaio-bb-pergunta.')
     observed = question_rehearsal().question()
     assert observed['cartao'] is True and observed['recibo'] == 'resolving'
+    assert observed['hasPendingInteraction'] is True
     assert [
         'thread',
         'interactions',
@@ -149,6 +159,89 @@ def test_question_contract_observes_turn_without_card(monkeypatch):
     observed = question_rehearsal().question()
     assert observed == {'cartao': False, 'resposta final': 'Sem ferramenta de pergunta.'}
     assert not any(args[1:4] == ['thread', 'interactions', 'answer'] for args in calls)
+    assert not any(args[:2] == ['thread', 'list'] for args in calls)
+
+
+def test_question_contract_refuses_card_when_pending_flag_is_false(monkeypatch):
+    card = question_interaction(threadId='thr_test_1')
+    calls = fake_question_thread(monkeypatch, [card], 'Ok, ensaio-bb-pergunta.', listed_pending=False)
+
+    with pytest.raises(Mismatch) as failure:
+        question_rehearsal().question()
+
+    assert failure.value.args[0] == {'cartao': True, 'hasPendingInteraction': False}
+    assert not any(args[:3] == ['thread', 'interactions', 'answer'] for args in calls)
+
+
+@pytest.mark.parametrize('case', ['changed', 'same', 'missing-before', 'missing-after', 'pending-before'])
+def test_thread_list_contract(monkeypatch, case):
+    effect = None
+    polls = 0
+    idle_after = False
+    other = {'id': 'thr_other', 'status': 'idle', 'updatedAt': 0, 'hasPendingInteraction': False}
+
+    def turn(effect_id, sequence):
+        text = f'superagent-effect: {effect_id}\n'
+        return [
+            {'seq': sequence, 'type': 'client/turn/requested', 'data': {'input': [{'type': 'text', 'text': text}]}},
+            {'seq': sequence + 1, 'type': 'turn/started', 'data': {}},
+            {'seq': sequence + 2, 'type': 'turn/completed', 'data': {'status': 'completed'}},
+        ]
+
+    def run_cli(args, **kwargs):
+        nonlocal effect, polls, idle_after
+        if args[1:3] == ['thread', 'show']:
+            if effect is not None:
+                assert polls == 2
+                idle_after = True
+            response = {'thread': {'id': 'thr_test_1', 'status': 'idle'}}
+        elif args[1:3] == ['thread', 'tell']:
+            prefix, prompt = kwargs['input'].split('\n', 1)
+            assert prefix.startswith('superagent-effect: ')
+            assert prompt == 'Responda apenas BB_OK.'
+            assert '--plan' not in args
+            effect = prefix.removeprefix('superagent-effect: ')
+            response = {'ok': True, 'delivery': 'sent'}
+        elif args[1:3] == ['thread', 'log']:
+            if effect is None:
+                response = turn('initial', 1)
+            else:
+                assert args[args.index('--after-seq') + 1] == '3'
+                polls += 1
+                assert polls <= 2
+                response = turn('unrelated', 4)
+                if polls == 2:
+                    response.extend(turn(effect, 7))
+        elif args[1:] == ['thread', 'list', '--project', 'project', '--json']:
+            before = effect is None
+            assert before or idle_after
+            phase = 'before' if before else 'after'
+            target = {
+                **other,
+                'id': 'thr_test_1',
+                'updatedAt': 10 if before or case == 'same' else 20,
+                'hasPendingInteraction': case == 'pending-before',
+            }
+            response = [other] if case == f'missing-{phase}' else [other, target]
+        else:
+            raise AssertionError(f'Chamada inesperada ao BB: {args}')
+        return CompletedProcess(args, 0, json.dumps(response), '')
+
+    monkeypatch.setattr(bb.subprocess, 'run', run_cli)
+    monkeypatch.setattr('evals.bb.run.sleep', lambda _seconds: None)
+    rehearsal = Rehearsal(BBConfig('project', 'machine', 'codex', 'model'))
+    rehearsal.thread_id = 'thr_test_1'
+    contracts = rehearsal.contracts()
+    names = [name for name, _, _ in contracts]
+    index = names.index('lista-de-threads')
+    assert names[index - 1] == 'turno'
+    check = contracts[index][2]
+
+    if case == 'changed':
+        assert check() == {'updatedAt_before': 10, 'updatedAt_after': 20}
+    else:
+        with pytest.raises(Mismatch):
+            check()
 
 
 @pytest.mark.parametrize(

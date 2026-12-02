@@ -52,7 +52,17 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
             response = state["machines"]
         elif args[:2] == ["thread", "list"]:
             response = [
-                thread for thread in state["threads"] if "--include-archived" in args or not thread.get("archivedAt")
+                {
+                    **thread,
+                    "status": thread.get("status", state.get("thread_status", "idle")),
+                    "updatedAt": thread.get("updatedAt", 0),
+                    "hasPendingInteraction": any(
+                        item.get("threadId") == thread.get("id") and item.get("status") == "pending"
+                        for item in state.get("interactions", [])
+                    ),
+                }
+                for thread in state["threads"]
+                if "--include-archived" in args or not thread.get("archivedAt")
             ]
         elif args[:2] == ["thread", "interactions"]:
             action = args[2]
