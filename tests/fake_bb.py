@@ -51,11 +51,14 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                     time.sleep(0.01)
             response = state["machines"]
         elif args[:2] == ["thread", "list"]:
+            logs = state.get("logs", {})
             response = [
                 {
                     **thread,
                     "status": thread.get("status", state.get("thread_status", "idle")),
-                    "updatedAt": thread.get("updatedAt", 0),
+                    "updatedAt": thread.get(
+                        "updatedAt", max((event["seq"] for event in logs.get(thread["id"], [])), default=0)
+                    ),
                     "hasPendingInteraction": any(
                         item.get("threadId") == thread.get("id") and item.get("status") == "pending"
                         for item in state.get("interactions", [])

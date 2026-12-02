@@ -25,6 +25,7 @@ import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent.adapters import _bb as bb
 from superagent.common._config import BBConfig, Config, PortraitConfig, ReviewConfig, SuperagentError
+from superagent.delivery import _effects as effect_writes
 from superagent.delivery._publication import read_payload
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
@@ -3360,3 +3361,338 @@ def test_unowned_review_reuses_then_archives(config, database, fake_bb, fake_git
     settle(config, database)
     assert fake_github.comments[-1]['body'].splitlines()[0] == 'Não foi iniciada a revisão: o PR está fechado.'
     assert len(fake_bb.calls(['thread', 'spawn'])) == len(fake_bb.calls(['thread', 'tell'])) == 1
+
+
+def reading_list_command(config):
+    return ['thread', 'list', '--project', config.bb.project, '--json']
+
+
+def reading_collect_commands(thread_id):
+    return [
+        ['thread', 'show', thread_id, '--json'],
+        ['thread', 'interactions', 'list', thread_id, '--json'],
+        ['thread', 'log', thread_id, '--after-seq', '0', '--json'],
+    ]
+
+
+@pytest.fixture
+def observation_cycle(config, database, fake_bb):
+    def run(*thread_ids, moment=CYCLE, selected=config):
+        offset = len(fake_bb.calls())
+        summary = dispatch(selected, database, clock=lambda: moment)
+        commands = [
+            args
+            for call in fake_bb.calls()[offset:]
+            if ((args := call['args'])[:2] == ['thread', 'list'] and '--include-archived' not in args)
+            or (args[0] == 'thread' and any(thread_id in args for thread_id in thread_ids))
+        ]
+        return summary, commands
+
+    return run
+
+
+@pytest.fixture
+def add_running_reading(config, database, fake_bb):
+    def add(thread_id, repository=config.repository):
+        with store.connect(database) as db:
+            effect_id = reserve(
+                db,
+                None,
+                'review',
+                {'commit': HEAD, 'review': read_payload(config, config.review)},
+                13,
+                repository=repository,
+                requester="alice",
+            )
+            moment = CYCLE.isoformat()
+            payload = db.execute('SELECT payload FROM effects WHERE id = ?', (effect_id,)).fetchone()['payload']
+            effect_writes.claim(db, effect_id, moment, payload)
+            effect_writes.mark_accepted(db, effect_id, thread_id, moment)
+            db.execute(
+                "UPDATE read_threads SET state = 'running', thread_id = ?, dispatched_at = ? WHERE effect_id = ?",
+                (thread_id, moment, effect_id),
+            )
+        fake_bb.configure(threads=[*fake_bb.state()['threads'], {'id': thread_id}])
+
+    return add
+
+
+def test_read_observation_stable(reading, config, database, observation_cycle, add_running_reading):
+    thread_id, other = reading['thread_id'], 'thr_second_read'
+    add_running_reading(other)
+    listed = reading_list_command(config)
+
+    first, commands = observation_cycle(thread_id, other)
+    assert commands == [listed, *reading_collect_commands(thread_id), *reading_collect_commands(other)]
+    observations = rows(database, 'thread_observations')
+    assert {(item['thread_id'], item['reader']) for item in observations} == {
+        (thread_id, 'reading'),
+        (other, 'reading'),
+    }
+
+    second, commands = observation_cycle(thread_id, other, moment=CYCLE + timedelta(seconds=1))
+    assert commands == [listed]
+    assert rows(database, 'thread_observations') == observations
+    for key in ('reviews_dispatched', 'reviews_completed', 'reviews_failed'):
+        assert first[key] == second[key] == 0
+
+
+@pytest.mark.parametrize('condition', ['thread', 'expired', 'limit', 'card', 'status'])
+def test_read_observation_conditions(reading, config, database, fake_bb, observation_cycle, condition):
+    thread_id = reading['thread_id']
+    observation_cycle(thread_id)
+    initial = rows(database, 'thread_observations')
+    threads = fake_bb.state()['threads']
+    target = next(item for item in threads if item['id'] == thread_id)
+    if condition == 'thread':
+        target['archivedAt'] = 1
+        fake_bb.configure(threads=threads)
+    if condition == 'status':
+        target['status'] = 'active'
+        fake_bb.configure(threads=threads)
+    if condition == 'card':
+        fake_bb.configure(interactions=[question_interaction(threadId=thread_id)])
+    elapsed = {'expired': 301, 'limit': 300}.get(condition, 1)
+    moment = CYCLE + timedelta(seconds=elapsed)
+
+    summary, commands = observation_cycle(thread_id, moment=moment)
+
+    listed = reading_list_command(config)
+    collect_commands = reading_collect_commands(thread_id)
+    assert summary['tasks_failed'] == []
+    if condition == 'card':
+        assert commands[:3] == [listed, *collect_commands[:2]]
+        assert len(commands[3:]) == 1 and commands[3:] == question_answers(fake_bb)
+    elif condition == 'limit':
+        assert commands == [listed]
+    else:
+        assert commands == [listed, *collect_commands]
+    if condition in ('thread', 'limit'):
+        assert rows(database, 'thread_observations') == initial
+    else:
+        (observation,) = rows(database, 'thread_observations')
+        assert observation['read_at'] == moment.isoformat()
+
+
+def test_read_observation_deadline(reading, config, database, observation_cycle):
+    thread_id = reading['thread_id']
+    deadline = CYCLE + timedelta(minutes=config.stale_minutes)
+    observation_cycle(thread_id, moment=deadline - timedelta(seconds=2))
+    before, commands = observation_cycle(thread_id, moment=deadline - timedelta(seconds=1))
+    assert commands == [reading_list_command(config)]
+    assert before['reviews_failed'] == 0
+
+    expired, commands = observation_cycle(thread_id, moment=deadline)
+
+    collect_commands = reading_collect_commands(thread_id)
+    assert commands == [reading_list_command(config), *collect_commands, *collect_commands[:2]]
+    assert expired['reviews_failed'] == 1
+    (saved,) = rows(database, 'read_threads')
+    assert saved['error'] == 'Prazo da revisão vencido.'
+
+
+def test_read_observation_collect_error(reading, config, database, fake_bb, observation_cycle):
+    thread_id = reading['thread_id']
+    observation_cycle(thread_id)
+    fake_bb.configure(
+        interactions=[question_interaction(threadId=thread_id)],
+        thread_show={'response': {'ok': False, 'error': {'code': 'unavailable', 'message': 'Consulta indisponível.'}}},
+    )
+    failed, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    listed = reading_list_command(config)
+    collect_commands = reading_collect_commands(thread_id)
+    assert commands == [listed, collect_commands[0]]
+    assert [(item['thread_id'], item['error']) for item in failed['tasks_failed']] == [
+        (thread_id, 'BB unavailable: Consulta indisponível.')
+    ]
+    assert rows(database, 'thread_observations') == []
+
+    fake_bb.configure(thread_show={}, interactions=[])
+    result, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=2))
+    assert commands == [listed, *collect_commands]
+    assert result['tasks_failed'] == []
+    (saved,) = rows(database, 'thread_observations')
+    assert saved['read_at'] == (CYCLE + timedelta(seconds=2)).isoformat()
+
+
+def test_read_observation_list_error(reading, config, database, observation_cycle, add_running_reading, monkeypatch):
+    thread_id, other = reading['thread_id'], 'thr_second_read'
+    add_running_reading(other)
+    observation_cycle(thread_id, other)
+    observations = rows(database, 'thread_observations')
+    live_threads = bb.live_threads
+
+    def unavailable(project):
+        live_threads(project)
+        raise bb.BBError('Falha na lista de threads.')
+
+    monkeypatch.setattr(bb, 'live_threads', unavailable)
+    result, commands = observation_cycle(thread_id, other, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == [
+        reading_list_command(config),
+        *reading_collect_commands(thread_id),
+        *reading_collect_commands(other),
+    ]
+    assert result['tasks_failed'] == []
+    assert rows(database, 'thread_observations') == observations
+
+
+def test_read_observation_mode_all(reading, config, database, observation_cycle):
+    thread_id = reading['thread_id']
+    selected = replace(config, bb=replace(config.bb, observe='all'))
+
+    for elapsed in (0, 1):
+        summary, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=elapsed), selected=selected)
+        assert commands == reading_collect_commands(thread_id)
+        assert summary['reviews_failed'] == summary['reviews_completed'] == 0
+    assert rows(database, 'thread_observations') == []
+
+
+@pytest.mark.parametrize('kind', ['failed', 'no-thread', 'stop-pending'])
+def test_read_observation_special(reading, database, fake_bb, observation_cycle, kind):
+    thread_id = reading['thread_id']
+    observation_cycle(thread_id)
+    state = 'failed' if kind == 'failed' else 'running'
+    stop_pending = kind != 'no-thread'
+    with store.connect(database) as db:
+        db.execute(
+            'UPDATE read_threads SET state = ?, thread_id = ?, stop_pending = ? WHERE effect_id = ?',
+            (state, None if kind == 'no-thread' else thread_id, stop_pending, reading['effect_id']),
+        )
+    collect_commands = reading_collect_commands(thread_id)
+    expected = collect_commands if kind == 'stop-pending' else []
+    if kind == 'failed':
+        threads = fake_bb.state()['threads']
+        next(item for item in threads if item['id'] == thread_id)['status'] = 'active'
+        fake_bb.configure(threads=threads)
+        expected = [collect_commands[0], ['thread', 'stop', thread_id, '--json']]
+
+    summary, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == expected
+    assert summary['reviews_failed'] == summary['reviews_completed'] == 0
+    (saved,) = rows(database, 'read_threads')
+    assert saved['state'] == state
+    assert bool(saved['stop_pending']) == (kind == 'stop-pending')
+
+
+def seed_read_observation(database, thread_id, *, reader='reading'):
+    with store.connect(database) as db:
+        db.execute(
+            "INSERT INTO thread_observations (thread_id, reader, status, bb_updated_at, read_at) "
+            "VALUES (?, ?, 'idle', 0, ?)",
+            (thread_id, reader, CYCLE.isoformat()),
+        )
+
+
+def test_read_observation_ignores_sync_reader(reading, config, database, observation_cycle):
+    thread_id = reading['thread_id']
+    seed_read_observation(database, thread_id, reader='sync')
+
+    _, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == [reading_list_command(config), *reading_collect_commands(thread_id)]
+    assert {row['reader'] for row in rows(database, 'thread_observations')} == {'reading', 'sync'}
+
+
+def test_read_observation_cleanup(reading, config, database, fake_bb, observation_cycle, add_running_reading):
+    thread_id, other = reading['thread_id'], 'thr_other_repo'
+    worker = rows(database, 'tasks')[0]['thread_id']
+    add_running_reading(other, 'acme/other')
+    seed_read_observation(database, other)
+    observation_cycle(thread_id, other)
+    sync(database, config, clock=lambda: CYCLE)
+    assert {(row['thread_id'], row['reader']) for row in rows(database, 'thread_observations')} == {
+        (thread_id, 'reading'),
+        (other, 'reading'),
+        (worker, 'sync'),
+    }
+    response(fake_bb, reading)
+
+    summary, commands = observation_cycle(thread_id, other, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == [reading_list_command(config), *reading_collect_commands(thread_id)]
+    assert summary['reviews_completed'] == 1
+    assert {(row['thread_id'], row['reader']) for row in rows(database, 'thread_observations')} == {
+        (other, 'reading'),
+        (worker, 'sync'),
+    }
+
+
+def test_read_observation_reuse(reading, config, database, fake_bb, observation_cycle, run_cycle):
+    thread_id = reading['thread_id']
+    response(fake_bb, reading)
+    assert settle(config, database)['reviews_completed'] == 1
+    threads = fake_bb.state()['threads']
+    next(item for item in threads if item['id'] == thread_id)['updatedAt'] = 0
+    fake_bb.configure(threads=threads)
+    seed_read_observation(database, thread_id)
+    run_cycle(
+        comments=[comment(issue_url=PR_URL, body='/revisar')],
+        selected_config=config,
+    )
+    started, _ = observation_cycle(thread_id)
+    assert started['reviews_dispatched'] == 1
+    (current,) = [item for item in rows(database, 'read_threads') if item['state'] == 'running']
+    assert current['previous_id'] == reading['effect_id']
+    assert current['thread_id'] == thread_id
+
+    collected, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    assert collected['reviews_completed'] == 0
+    listed = reading_list_command(config)
+    assert commands == [listed, *reading_collect_commands(thread_id)]
+    assert observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=2))[1] == [listed]
+
+
+def test_read_observation_overlapping_reuse(
+    reading, config, database, fake_bb, observation_cycle, run_cycle, monkeypatch
+):
+    thread_id = reading['thread_id']
+    response(fake_bb, reading)
+    fake_bb.configure(tell={'delivery': 'queued'})
+    show_thread = bb.show_thread
+
+    def show(requested):
+        if requested == thread_id:
+            monkeypatch.setattr(bb, 'show_thread', show_thread)
+            assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+            run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+            assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+        return show_thread(requested)
+
+    monkeypatch.setattr(bb, 'show_thread', show)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 0
+    (current,) = [item for item in rows(database, 'read_threads') if item['state'] == 'running']
+    assert (current['thread_id'], current['previous_id']) == (thread_id, reading['effect_id'])
+
+    _, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == [reading_list_command(config), *reading_collect_commands(thread_id)]
+
+
+def test_read_observation_snapshot(reading, config, database, fake_bb, observation_cycle, monkeypatch):
+    thread_id = reading['thread_id']
+    threads = fake_bb.state()['threads']
+    target = next(item for item in threads if item['id'] == thread_id)
+    target['updatedAt'] = 1
+    fake_bb.configure(threads=threads)
+    show_thread = bb.show_thread
+
+    def show(requested):
+        if requested == thread_id:
+            target.update(status='active', updatedAt=2)
+            fake_bb.configure(threads=threads)
+        return show_thread(requested)
+
+    monkeypatch.setattr(bb, 'show_thread', show)
+    expected = [reading_list_command(config), *reading_collect_commands(thread_id)]
+
+    assert observation_cycle(thread_id)[1] == expected
+    (first,) = rows(database, 'thread_observations')
+    assert (first['status'], first['bb_updated_at']) == ('idle', 1)
+    assert observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))[1] == expected
+    (next_observation,) = rows(database, 'thread_observations')
+    assert (next_observation['status'], next_observation['bb_updated_at']) == ('active', 2)

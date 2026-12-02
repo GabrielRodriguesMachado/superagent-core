@@ -1,0 +1,37 @@
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from sqlite3 import Connection, Row
+
+from ..adapters import bb
+from ..common import JSONObject
+
+
+def list_threads(projects: Iterable[str]) -> dict[str, dict[str, JSONObject]]:
+    listed: dict[str, dict[str, JSONObject]] = {}
+    for project in dict.fromkeys(projects):
+        try:
+            listed[project] = {thread["id"]: thread for thread in bb.live_threads(project)}
+        except bb.BBError:
+            continue
+    return listed
+
+
+def needs_read(observation: Row | None, thread: JSONObject, read_at: datetime) -> bool:
+    return (
+        observation is None
+        or observation["read_at"] is None
+        or read_at - datetime.fromisoformat(observation["read_at"]) > timedelta(seconds=300)
+        or bool(thread["hasPendingInteraction"])
+        or thread["status"] != observation["status"]
+        or thread["updatedAt"] != observation["bb_updated_at"]
+    )
+
+
+def save_observation(db: Connection, thread: JSONObject, read_at: datetime, *, reader: str) -> None:
+    db.execute(
+        """INSERT INTO thread_observations (thread_id, reader, status, bb_updated_at, read_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (thread_id, reader) DO UPDATE SET status = excluded.status,
+               bb_updated_at = excluded.bb_updated_at, read_at = excluded.read_at""",
+        (thread["id"], reader, thread["status"], thread["updatedAt"], read_at.isoformat()),
+    )

@@ -1,13 +1,13 @@
 import json
-from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection, Row
 from typing import Literal, TypedDict, cast
 
 from ..adapters import bb
 from ..common import Config, JSONObject, JSONValue, ReadingRow, SuperagentError, connect, redact
-from ..delivery import effects, enqueue, plan_comment
+from ..delivery import effects, enqueue, plan_comment, thread_observations
 from ..watchdog import watchdog
 
 TASK_QUESTION_TEXT = (
@@ -447,37 +447,6 @@ def _sync_task(
     return created, approve_file_changes(db, task, failures), answered
 
 
-def _list_threads(projects: Iterable[str]) -> dict[str, dict[str, JSONObject]]:
-    listed: dict[str, dict[str, JSONObject]] = {}
-    for project in dict.fromkeys(projects):
-        try:
-            listed[project] = {thread["id"]: thread for thread in bb.live_threads(project)}
-        except bb.BBError:
-            continue
-    return listed
-
-
-def _needs_read(task: Row, thread: JSONObject, read_at: datetime) -> bool:
-    return (
-        task["read_at"] is None
-        or read_at - datetime.fromisoformat(task["read_at"]) > timedelta(seconds=300)
-        or bool(thread["hasPendingInteraction"])
-        or thread["status"] != task["status"]
-        or thread["updatedAt"] != task["bb_updated_at"]
-    )
-
-
-def _save_observation(db: Connection, thread: JSONObject, read_at: datetime) -> None:
-    with db:
-        db.execute(
-            """INSERT INTO thread_observations (thread_id, reader, status, bb_updated_at, read_at)
-               VALUES (?, 'sync', ?, ?, ?)
-               ON CONFLICT (thread_id, reader) DO UPDATE SET status = excluded.status,
-                   bb_updated_at = excluded.bb_updated_at, read_at = excluded.read_at""",
-            (thread["id"], thread["status"], thread["updatedAt"], read_at.isoformat()),
-        )
-
-
 def sync(
     database: Path,
     config: Config | None = None,
@@ -506,16 +475,17 @@ def sync(
         )
         task_projects = [(task, projects.get(task["repository"].casefold())) for task in tasks]
         read_at = clock() if projects and tasks else None
-        listed = _list_threads(project for _, project in task_projects if project is not None)
+        listed = thread_observations.list_threads(project for _, project in task_projects if project is not None)
         for task, project in task_projects:
             thread = listed.get(project, {}).get(task["thread_id"]) if project is not None else None
-            if read_at is not None and thread is not None and not _needs_read(task, thread, read_at):
+            if read_at is not None and thread is not None and not thread_observations.needs_read(task, thread, read_at):
                 continue
             threads_read += 1
             failures_before = len(failures)
             task_created, task_approved, task_answered = _sync_task(db, task, failures, clock)
             if read_at is not None and thread is not None and len(failures) == failures_before:
-                _save_observation(db, thread, read_at)
+                with db:
+                    thread_observations.save_observation(db, thread, read_at, reader="sync")
             created += task_created
             file_changes_approved += task_approved
             questions_answered += task_answered

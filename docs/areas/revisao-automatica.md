@@ -72,6 +72,23 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    - Mensagem registrada: "Revisão automática. O worker recebeu os achados."
    - Opção ativa e lista de achados vazia: "Revisão automática. Nenhum achado para enviar ao worker."
 
+### Consulta das rodadas em andamento
+
+Revisão, notas, retrato e investigação usam `bb.observe` para decidir quando consultar a thread.
+Com `list`, o despacho lista as threads do projeto BB uma vez por repositório,
+quando há rodada em andamento com thread e sem parada pendente.
+
+O núcleo faz a leitura completa se a lista falhar, se a thread estiver ausente ou se não houver observação da rodada.
+Também lê quando a observação tiver mais de 300 segundos, houver cartão pendente,
+o estado ou `updatedAt` mudar, ou o prazo vencer.
+
+Se a coleta terminar sem erro e a rodada continuar em andamento, o núcleo guarda o estado e o `updatedAt` da lista inicial.
+Quando a thread é reutilizada, a nova rodada começa sem a observação anterior.
+O núcleo remove a observação quando a thread deixa de ter uma rodada em andamento.
+
+Com `all`, o núcleo faz a leitura completa a cada ciclo sem consultar a lista.
+Rodadas com falha, sem thread ou com parada pendente seguem os caminhos de prazo e parada.
+
 ### Revisão de acompanhamento
 
 Com `follow_up_limit` maior que zero, o núcleo pode reservar outra revisão ao aceitar um comentário de entrega de uma tarefa aberta com PR.
