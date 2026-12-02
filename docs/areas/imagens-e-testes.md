@@ -66,6 +66,10 @@ Os testes da área alterada são os arquivos de teste que o diff cria ou altera,
 O CI roda a suíte inteira em todo pull request, sobre o commit entregue. O job `ruff` roda o linter, a formatação, os ciclos de imports e a verificação de tipos.
 O merge exige o check `pytest` verde no commit.
 
+O check `pytest-subprocess` roda a suíte inteira com `FAKE_BB_SUBPROCESS=1`, no mesmo executor do job `pytest`.
+Ele roda quando um pull request altera `tests/fake_bb.py`, `tests/conftest.py`, `tests/test_fake_bb_parity.py`, `tests/test_fake_bb_fixture.py`, `superagent/adapters/_bb.py` ou `.github/workflows/pytest-subprocess.yml`.
+A proteção da `main` dispensa esse check porque ele só roda em pull requests que alteram pelo menos um desses arquivos.
+
 ### Regras da suíte
 
 O basedpyright usa o modo estrito em todo o pacote `superagent`.

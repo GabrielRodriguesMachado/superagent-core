@@ -521,3 +521,25 @@ def test_container_tests_list_names_existing_unique_test_files():
     assert list(_container_test_problems(['tests/test_docs.py', 'tests/test_docs.py'])) == [
         'tests/container_tests.txt:2: tests/test_docs.py repete uma linha anterior.'
     ]
+
+
+def test_pytest_subprocess_workflow_defines_mode_and_required_paths():
+    workflow_path = '.github/workflows/pytest-subprocess.yml'
+    workflow = (ROOT / workflow_path).read_text(encoding='utf-8')
+    env = re.search(r'^ {6}- name: Run tests\n {8}env:\n((?: {10}[^\n]*\n)*)', workflow, re.MULTILINE)
+    assert env and "          FAKE_BB_SUBPROCESS: '1'" in env[1].splitlines(), (
+        f'{workflow_path} deve definir FAKE_BB_SUBPROCESS=1 no passo Run tests.'
+    )
+
+    required_paths = (
+        'tests/fake_bb.py',
+        'tests/conftest.py',
+        'tests/test_fake_bb_parity.py',
+        'tests/test_fake_bb_fixture.py',
+        'superagent/adapters/_bb.py',
+        workflow_path,
+    )
+    paths = re.search(r'^on:\n {2}pull_request:\n {4}paths:\n((?: {6}- [^\n]+\n)*)', workflow, re.MULTILINE)
+    path_lines = paths[1].splitlines() if paths else []
+    missing_paths = [path for path in required_paths if f'      - {path}' not in path_lines]
+    assert not missing_paths, f'{workflow_path} deve listar em on.pull_request.paths: {", ".join(missing_paths)}'
