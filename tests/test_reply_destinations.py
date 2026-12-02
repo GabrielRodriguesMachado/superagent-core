@@ -203,7 +203,7 @@ def test_missing_origin_and_existing_payload_keep_issue(reply_task, database, fa
 
         db = connect(database)
         api = PublicationAPI(db, reply_task, transport=fake_github.transport)
-        assert create_deliveries(db, api) == []
+        assert create_deliveries(db, api, list_threads=lambda: {}) == []
         with db:
             for effect in effects(database, 'comment'):
                 if effect['state'] == 'pending':

@@ -9,7 +9,7 @@ from uuid import uuid4
 from ..adapters import PublicationAPI, RateLimited, bb, issue_state
 from ..common import Config, JSONObject, ReadingRow, SuperagentError, bounded_text, redact
 from ._effects import EffectReceipt, PublicationReceipt, create_publication
-from ._thread_observations import invalidate_pending_observation, list_project_threads, needs_read, save_observation
+from ._thread_observations import invalidate_pending_observation, needs_read, save_observation
 from ._worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue", "merge", "update_branch")
@@ -198,7 +198,7 @@ class _Delivery:
 
 
 def create_deliveries(
-    db: Connection, api: PublicationAPI, *, list_threads: Callable[[], Mapping[str, JSONObject]] | None = None
+    db: Connection, api: PublicationAPI, *, list_threads: Callable[[], Mapping[str, JSONObject]]
 ) -> list[dict[str, str]]:
     observe = api.config.bb.observe == "list"
     before = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM effects").fetchone()[0] if observe else 0
@@ -233,7 +233,7 @@ def create_deliveries(
     router = api.config.policy == "router"
     listed: Mapping[str, JSONObject] = {}
     if tasks and observe:
-        listed = list_project_threads(api.config.bb.project) if list_threads is None else list_threads()
+        listed = list_threads()
     for task in tasks:
         try:
             thread = listed.get(task["thread_id"])

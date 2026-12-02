@@ -257,7 +257,8 @@ def test_next_delivery_with_outstanding_comment(
         with db:
             effect_id = enqueue(db, task['id'], 'comment', key, {'number': task['pr_number'], 'body': 'Aviso'})
             db.execute('UPDATE effects SET state = ? WHERE id = ?', (state, effect_id))
-        assert create_deliveries(db, PublicationAPI(db, config, transport=fake_github.transport)) == []
+        api = PublicationAPI(db, config, transport=fake_github.transport)
+        assert create_deliveries(db, api, list_threads=lambda: {}) == []
     finally:
         db.close()
 
@@ -304,7 +305,7 @@ def test_crash_after_push_reconciles_once(ready, database, config, config_file, 
 
     db = connect(database)
     simulated_api = PublicationAPI(db, config, transport=fake_github.transport)
-    create_deliveries(db, simulated_api)
+    create_deliveries(db, simulated_api, list_threads=lambda: {})
     db.close()
     fake_bb.configure(push={'kill_parent': True})
     result = subprocess.run(
