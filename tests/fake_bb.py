@@ -9,6 +9,13 @@ from collections.abc import Mapping
 from pathlib import Path
 
 
+def _kill_parent_if_configured(behavior: Mapping[str, object]) -> None:
+    if behavior.get("kill_parent"):
+        if __name__ != "__main__":
+            raise RuntimeError("kill_parent exige que o núcleo rode como processo filho.")
+        os.kill(os.getppid(), signal.SIGKILL)
+
+
 def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tuple[int, str, str]:
     stdout = ""
     try:
@@ -75,8 +82,7 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                     state_path.write_text(json.dumps(state))
             else:
                 raise SystemExit(f"Ação inesperada: {action}")
-            if behavior.get("kill_parent"):
-                os.kill(os.getppid(), signal.SIGKILL)
+            _kill_parent_if_configured(behavior)
             time.sleep(behavior.get("delay", 0))
             if "raw" in behavior:
                 stdout = str(behavior["raw"]) + "\n"
@@ -140,8 +146,7 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                 after = int(args[args.index("--after-seq") + 1])
                 response = [event for event in events if event["seq"] > after][:100]
             state_path.write_text(json.dumps(state))
-            if behavior.get("kill_parent"):
-                os.kill(os.getppid(), signal.SIGKILL)
+            _kill_parent_if_configured(behavior)
             time.sleep(behavior.get("delay", 0))
             if "raw" in behavior:
                 stdout = str(behavior["raw"]) + "\n"
@@ -231,8 +236,7 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                 else:
                     raise SystemExit(f"Comando inesperado: {command}")
                 response = {"exitCode": behavior.get("exit", 0), "output": output + "\n", "status": "exited"}
-            if behavior.get("kill_parent"):
-                os.kill(os.getppid(), signal.SIGKILL)
+            _kill_parent_if_configured(behavior)
             time.sleep(behavior.get("delay", 0))
             response = behavior.get("response", response)
             stdout = (str(behavior["raw"]) if "raw" in behavior else json.dumps(response)) + "\n"
@@ -252,8 +256,7 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                 thread["providerId"] = args[args.index("--provider") + 1]
                 state["threads"].append(thread)
                 state_path.write_text(json.dumps(state))
-            if behavior.get("kill_parent"):
-                os.kill(os.getppid(), signal.SIGKILL)
+            _kill_parent_if_configured(behavior)
             time.sleep(behavior.get("delay", 0))
             if "raw" in behavior:
                 stdout = str(behavior["raw"]) + "\n"

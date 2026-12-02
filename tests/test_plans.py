@@ -226,6 +226,7 @@ def test_crash_after_approve_reconciles_without_second_call(plan, config_file, d
         ({"response": {}}, "inválida"),
     ],
 )
+@pytest.mark.fake_bb_subprocess
 def test_approval_failure_is_uncertain_with_reason(plan, config, database, fake_bb, monkeypatch, behavior, reason):
     monkeypatch.setattr(bb, "CALL_TIMEOUT", 0.3)
     fake_bb.configure(approve=behavior)

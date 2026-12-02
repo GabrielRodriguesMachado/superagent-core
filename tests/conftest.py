@@ -1,13 +1,17 @@
 import json
 import os
 import sqlite3
+import subprocess
 import sys
+import traceback
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 
 import httpx
 import pytest
+from fake_bb import run_fake_bb
 from helpers import (
     CYCLE,
     MODEL,
@@ -35,6 +39,10 @@ from superagent.plans._sync import approve, sync
 from superagent.triage._route import route
 
 BASELINE = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "fake_bb_subprocess: execute as chamadas ao BB como processos filhos")
 
 
 @pytest.hookimpl(wrapper=True)
@@ -191,7 +199,7 @@ class FakeBB:
 
 
 @pytest.fixture(autouse=True)
-def fake_bb(tmp_path, monkeypatch):
+def fake_bb(tmp_path, monkeypatch, request):
     fake = FakeBB(tmp_path)
     executable = tmp_path / "bin" / "bb"
     executable.parent.mkdir()
@@ -200,6 +208,24 @@ def fake_bb(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{executable.parent}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_BB_STATE", str(fake.state_path))
     monkeypatch.setenv("FAKE_BB_CALLS", str(fake.calls_path))
+    if os.environ.get("FAKE_BB_SUBPROCESS") == "1" or request.node.get_closest_marker("fake_bb_subprocess") is not None:
+        return fake
+
+    real_run = subprocess.run
+    lock = Lock()
+
+    def run(*args, **kwargs):
+        command = args[0] if args else kwargs.get("args")
+        if not isinstance(command, list) or command[:1] != ["bb"]:
+            return real_run(*args, **kwargs)
+        try:
+            with lock:
+                status, stdout, stderr = run_fake_bb(command[1:], kwargs.get("input") or "", os.environ)
+        except Exception:
+            status, stdout, stderr = 1, "", traceback.format_exc()
+        return subprocess.CompletedProcess(command, status, stdout, stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
     return fake
 
 

@@ -49,6 +49,16 @@ Sem `PYTEST_XDIST_AUTO_NUM_WORKERS`, `-n auto` usa até quatro processos, confor
 Se a variável estiver definida, `-n auto` usa o valor dela. Se o comando informar `-n N`, o pytest usa `N`.
 Para depurar em série, execute `uv run --frozen --all-groups python -m pytest -q -n 0`.
 
+Por padrão, a fixture `fake_bb` responde às chamadas ao BB dentro do processo do teste.
+A fixture também instala o executável simulado `bb` no `PATH`.
+
+Use `@pytest.mark.fake_bb_subprocess` quando um teste precisar que a chamada ao BB inicie um processo, como nos testes de prazo esgotado.
+Defina `FAKE_BB_SUBPROCESS=1` para usar o executável em toda a suíte.
+
+Os testes que iniciam o núcleo como processo filho usam o executável do `PATH`, incluindo os testes de recuperação com `kill_parent`.
+Os testes de paridade também chamam o executável diretamente.
+Os dois modos usam os mesmos formatos para o estado e para o registro de chamadas.
+
 ### Quem roda cada check
 
 O worker roda antes do commit o linter, a formatação, os ciclos de imports, a verificação de tipos e os testes da área alterada.

@@ -250,6 +250,7 @@ def test_failure_before_tell_returns_pending(following, database, config, fake_b
         ),
     ],
 )
+@pytest.mark.fake_bb_subprocess
 def test_tell_failure_is_uncertain(following, database, config, fake_bb, monkeypatch, behavior, reason):
     monkeypatch.setattr(bb, "CALL_TIMEOUT", 0.3)
     fake_bb.configure(tell=behavior)
