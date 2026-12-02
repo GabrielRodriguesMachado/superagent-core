@@ -4,7 +4,7 @@ import plugin from "../server.js";
 
 const url = "https://superagent.example.invalid/bb";
 const secret = "test-secret";
-const signature = "sha256=2f59040b63b7200598444239da2c9a4f3abc5c434259b23126d72514dab8cd09";
+const signature = "sha256=8a021ce57775c59fc81aabf98fccad5e569b664df6d6e5ecd12e42b79dc8b669";
 const project = "project-example";
 const otherProject = "project-other";
 const threadId = "thread-example";
@@ -32,10 +32,10 @@ async function setup(overrides: { url?: string; secret?: string; projects?: stri
     log: { warn },
   } as unknown as BbPluginApi);
 
-  async function emit(event: Event, projectId = project) {
+  async function emit(event: Event, projectId = project, id = threadId) {
     const handlers = on.mock.calls.filter(([registered]) => registered === event);
     expect(handlers).toHaveLength(1);
-    await handlers[0][1]({ ...events[event], thread: { id: threadId, projectId } });
+    await handlers[0][1]({ ...events[event], thread: { id, projectId } });
   }
 
   return { emit, fetchMock, settings, warn };
@@ -49,11 +49,12 @@ afterEach(() => {
 
 it.each(Object.keys(events) as Event[])("envia um POST para %s", async (event) => {
   const { emit, fetchMock, warn } = await setup();
-  await emit(event);
+  const id = `thread-${event}`;
+  await emit(event, project, id);
 
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
     method: "POST",
-    body: "{}",
+    body: `{"thread_id":"${id}","event":"${event}"}`,
     headers: {
       "Content-Type": "application/json",
       "X-Superagent-Signature-256": expect.stringMatching(/^sha256=[0-9a-f]{64}$/),
@@ -152,6 +153,6 @@ it("lê a configuração nova no segundo evento", async () => {
   expect(fetchMock.mock.calls.map(([address]) => address)).toEqual([url, nextUrl]);
   expect(fetchMock.mock.calls[1][1]?.headers).toHaveProperty(
     "X-Superagent-Signature-256",
-    "sha256=da432b6476ba9957c8748258e23a2ec428477cf7d34137c70b1e31c2e097f6f7",
+    "sha256=911b4123f8b48539b92c7e1175f62402d901afd287a994bbebf7db9e27ae12e6",
   );
 });
