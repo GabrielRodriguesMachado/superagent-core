@@ -164,6 +164,7 @@ class Config:
     bb_offline_minutes: int | None = None
     guardrails: dict[str, tuple[str, ...]] = field(default_factory=dict)
     merge_policy: dict[str, str] = field(default_factory=dict)
+    quick_follow_up: bool = True
 
     @property
     def repository_projects(self) -> tuple[tuple[str, str], ...]:
@@ -212,6 +213,7 @@ class Config:
             portrait_limits = {"every_closed_tasks", "max_interval_days"} | PORTRAIT_SIGNAL_LIMITS
             repositories: dict[str, TomlValue] | _TomlNonTable = data.get("repositories", {})
             page_public_url = data.get("page_public_url")
+            quick_follow_up = data.get("quick_follow_up", True)
             if policy == "router":
                 if (
                     not isinstance(router, dict)
@@ -246,6 +248,7 @@ class Config:
                     and not urlsplit(page_public_url).query
                     and not urlsplit(page_public_url).fragment
                 )
+                and isinstance(quick_follow_up, bool)
                 and isinstance(repositories, dict)
                 and _valid_repository_options(data)
                 and all(
@@ -263,7 +266,7 @@ class Config:
                 and isinstance(authors, list)
                 and all(isinstance(author, str) and re.fullmatch(r"[A-Za-z0-9-]+", author) for author in authors)
                 and policy in ("explicit", "candidate", "ignore", "router")
-                and set(data) - {"guardrails", "merge_policy"}
+                and set(data) - {"guardrails", "merge_policy", "quick_follow_up"}
                 == (
                     {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                     | ({"router"} if policy == "router" else set())
@@ -387,6 +390,7 @@ class Config:
                     turn_minutes=turn_minutes,
                     machine_offline_minutes=machine_offline_minutes,
                     bb_offline_minutes=bb_offline_minutes,
+                    quick_follow_up=quick_follow_up,
                     guardrails={
                         name.casefold(): tuple(settings["guardrails"])
                         for name, settings in ((repository, data), *repository_tables.items())

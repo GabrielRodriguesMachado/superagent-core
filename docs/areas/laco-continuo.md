@@ -24,7 +24,11 @@ A configuração válida vale para todos os passos daquele ciclo e para as novas
 Repositórios que continuam no arquivo conservam seu prazo de reconciliação.
 Um spawn pendente usa o modelo vigente no ciclo do envio. Cada thread já iniciada conserva o modelo recebido no spawn.
 Mudanças nas variáveis de ambiente e nas opções de linha de comando exigem reinício.
-Após o último passo, espera o intervalo informado antes do próximo ciclo.
+Após o último passo, o laço espera o `--interval`.
+Se houver um efeito ainda pendente com `created_at` igual ou posterior ao início do ciclo, a espera é de 1 segundo.
+Após três esperas curtas consecutivas, o laço usa o `--interval`. Qualquer espera pelo `--interval` reinicia a contagem.
+Se a consulta ao SQLite falhar, o laço usa o `--interval` e continua.
+O sinal de parada e o aviso do webhook ou do BB podem antecipar o fim da espera.
 Os comandos individuais continuam disponíveis e podem executar junto do laço, com as transações existentes.
 
 ### Saída de cada passo
@@ -86,6 +90,7 @@ Nessa espera, os sinais encerram o comando em até um segundo. A parada solicita
 ## Configuração
 
 `--interval` é obrigatório, inteiro e maior que zero, sem valor padrão.
+Para usar sempre o `--interval`, configure [`quick_follow_up`](../configuracao.md#quick_follow_up) como `false`.
 As opções de cópia do banco estão em [banco e cópias](banco-e-copias.md#cópias-agendadas).
 As opções de webhook estão em [ingestão e webhook](ingestao-e-webhook.md#recebimento-por-webhook).
 A credencial da API continua somente na variável `SUPERAGENT_GITHUB_TOKEN`.

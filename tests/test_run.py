@@ -18,6 +18,8 @@ from test_publication import pushes
 import superagent.common._backup as backup
 import superagent.common._schema as schema
 import superagent.common._store as store
+import superagent.delivery._effects as delivery_effects
+import superagent.delivery._publication as publication
 import superagent.improvement._changes as changes
 from superagent import cli
 from superagent.intake._ingest import ingest
@@ -132,6 +134,160 @@ def test_wait_preserves_full_interval(config_file, database, monkeypatch):
 
     assert cli.run(config_file, database, 2) == 0
     assert cycles == [0, 2]
+
+
+@pytest.fixture
+def follow_up_run(config_file, database, monkeypatch):
+    class Clock:
+        elapsed = 0.0
+        start = CYCLE
+
+        def wait(self, timeout):
+            self.elapsed += timeout
+            return False
+
+        def now(self, _zone=UTC):
+            return self.start + timedelta(seconds=self.elapsed)
+
+    clock = Clock()
+    monkeypatch.setattr(cli, 'Event', lambda: clock)
+    monkeypatch.setattr(cli, 'monotonic', lambda: clock.elapsed)
+    monkeypatch.setattr(cli, 'sync', lambda *_: {})
+    monkeypatch.setattr(cli.reactions, 'send_pending', lambda *_, **__: [])
+
+    def run(wait_count, dispatch):
+        starts = []
+
+        def ingest(*_):
+            starts.append(clock.elapsed)
+            if len(starts) > wait_count:
+                signal.raise_signal(signal.SIGTERM)
+            return {}
+
+        monkeypatch.setattr(cli, 'ingest', ingest)
+        monkeypatch.setattr(cli, 'dispatch', dispatch)
+        assert cli.run(config_file, database, 60, clock=clock.now) == 0
+        return [end - start for start, end in zip(starts[:-1], starts[1:], strict=True)]
+
+    return clock, run
+
+
+def queue_follow_up_effect(database, effect_id, moment, *, accepted=False):
+    now = moment.isoformat()
+    payload = '{"repository": "owner/project", "number": 7, "body": "Exemplo"}'
+    with closing(store.connect(database)) as db, db:
+        delivery_effects.create_publication(
+            db, effect_id, None, 'comment', now, payload, dedupe_key=effect_id, depends_on=None
+        )
+        if accepted:
+            assert delivery_effects.claim(db, effect_id, now, payload) == 1
+            assert delivery_effects.mark_accepted(db, effect_id, '{"id": 123}', now) == 1
+
+
+@pytest.mark.parametrize('case,wait', [('new', 1), ('old', 60), ('accepted', 60)], ids=['new', 'old', 'accepted'])
+def test_follow_up_waits_for_pending_effects_created_in_cycle(follow_up_run, database, case, wait):
+    clock, run = follow_up_run
+    if case == 'old':
+        queue_follow_up_effect(database, 'comment', clock.now() - timedelta(microseconds=1))
+
+    def dispatch(_config, path):
+        if case != 'old':
+            queue_follow_up_effect(path, 'comment', clock.now(), accepted=case == 'accepted')
+        return {}
+
+    assert run(1, dispatch) == [wait]
+
+
+def test_follow_up_limits_consecutive_short_waits(follow_up_run):
+    clock, run = follow_up_run
+
+    def dispatch(_config, path):
+        queue_follow_up_effect(path, str(clock.elapsed), clock.now())
+        return {}
+
+    assert run(5, dispatch) == [1, 1, 1, 60, 1]
+
+
+def test_follow_up_applies_config_on_next_cycle(follow_up_run, config_file, monkeypatch):
+    clock, run = follow_up_run
+    original = config_file.read_text()
+    config_file.write_text('quick_follow_up = false\n' + original)
+    wait = clock.wait
+    lookup = cli._has_pending_effect_since
+    queries = []
+
+    def wait_and_edit(timeout):
+        if clock.elapsed == 0:
+            config_file.write_text('quick_follow_up = true\n' + original)
+        return wait(timeout)
+
+    def observe_lookup(database, started_at):
+        queries.append(clock.elapsed)
+        return lookup(database, started_at)
+
+    def dispatch(_config, path):
+        queue_follow_up_effect(path, str(clock.elapsed), clock.now())
+        return {}
+
+    monkeypatch.setattr(clock, 'wait', wait_and_edit)
+    monkeypatch.setattr(cli, '_has_pending_effect_since', observe_lookup)
+    assert (run(2, dispatch), queries) == ([60, 1], [60])
+
+
+def test_follow_up_waits_full_interval_on_sqlite_error(follow_up_run, database, monkeypatch):
+    clock, run = follow_up_run
+    read_uri = database.resolve().as_uri() + '?mode=ro'
+    connect = sqlite3.connect
+    attempts = []
+
+    def open_database(path, *args, **kwargs):
+        if path == read_uri:
+            attempts.append(clock.elapsed)
+            raise sqlite3.OperationalError('database is locked')
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(cli.sqlite3, 'connect', open_database)
+    assert (run(1, lambda *_: {}), attempts) == ([60], [0])
+
+
+def test_follow_up_delivers_review_comment_in_next_cycle(
+    follow_up_run, config_file, database, run_cycle, fake_bb, fake_github, monkeypatch
+):
+    clock, run = follow_up_run
+    clock.start = CYCLE - timedelta(seconds=1)
+    monkeypatch.setattr(publication, 'datetime', clock)
+    config_file.write_text(
+        config_file.read_text().replace('before_code', 'at_pr')
+        + '\n[review]\nprovider = "codex"\nmodel = "review-model"\n'
+    )
+    config = cli.Config.load(config_file)
+    dispatch_once = cli.dispatch
+    run_cycle([issue()], selected_config=config, now=clock.now())
+    dispatch_once(config, database, clock=clock.now)
+    completed(fake_bb)
+    monkeypatch.setenv('FAKE_BB_DATABASE', str(database))
+    assert dispatch_once(config, database, clock=clock.now)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    logs = fake_bb.state()['logs']
+    response = '```json\n{"verdict":"approve","findings":[],"suggestions":[]}\n```'
+    logs[reading['thread_id']] = [
+        {'seq': 1, 'type': 'turn/started', 'data': {}},
+        {'seq': 2, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': response}}},
+        {'seq': 3, 'type': 'turn/completed', 'createdAt': CYCLE.timestamp() * 1000, 'data': {'status': 'completed'}},
+    ]
+    fake_bb.configure(logs=logs)
+
+    clock.start = CYCLE
+    snapshots = []
+
+    def dispatch(config, path):
+        result = dispatch_once(config, path, clock=clock.now)
+        (effect,) = [row for row in rows(path, 'effects') if row['dedupe_key'] == 'read:review:comment']
+        snapshots.append((result['reviews_completed'], effect['state'], len(fake_github.posts('/issues/12/comments'))))
+        return result
+
+    assert run(2, dispatch) == [1, 60]
+    assert snapshots == [(1, 'pending', 0), (0, 'accepted', 1)]
 
 
 def test_http_failure_continues_same_and_next_cycle(config_file, database, monkeypatch, capsys):

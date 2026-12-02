@@ -7,7 +7,7 @@ import pytest
 
 import superagent.common._config_cli as config_cli
 from superagent.cli import main
-from superagent.common._config import Config, SuperagentError
+from superagent.common._config import INVALID_CONFIG, Config, SuperagentError
 
 
 def test_show_and_check(config_file, capsys):
@@ -316,6 +316,32 @@ def test_unset(config_file, capsys):
     assert main([*args, "bb.model"]) == 1
     assert "obrigatória" in capsys.readouterr().err
     assert config_file.read_bytes() == before
+
+
+def test_quick_follow_up_set_and_unset(config_file):
+    options = ["--config", str(config_file)]
+    key = "quick_follow_up"
+    assert Config.load(config_file).quick_follow_up is True
+    for text, value in (("false", False), ("true", True)):
+        assert main(["config", "set", *options, key, text]) == 0
+        assert tomllib.loads(config_file.read_text())[key] is value
+        assert Config.load(config_file).quick_follow_up is value
+    assert main(["config", "unset", *options, key]) == 0
+    assert key not in tomllib.loads(config_file.read_text())
+    assert Config.load(config_file).quick_follow_up is True
+
+
+def test_quick_follow_up_rejects_non_boolean_cli(config_file, capsys):
+    original = config_file.read_bytes()
+    assert main(["config", "set", "--config", str(config_file), "quick_follow_up", "1"]) == 1
+    assert capsys.readouterr().err.strip() == "Valor inválido para quick_follow_up."
+    assert config_file.read_bytes() == original
+
+
+def test_quick_follow_up_rejects_non_boolean_toml(config_file, capsys):
+    config_file.write_text("quick_follow_up = 1\n" + config_file.read_text())
+    assert main(["config", "check", "--config", str(config_file)]) == 1
+    assert capsys.readouterr().err.strip() == INVALID_CONFIG
 
 
 def test_set_and_unset_service_tier(config_file, capsys):

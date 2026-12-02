@@ -12,6 +12,7 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `allowed_authors` | sim | Logins que podem entrar pelo GitHub, pedir trabalho, aprovar planos e usar os comandos com `--requester` ou `--approver`. | [Políticas](areas/ingestao-e-webhook.md#políticas) e [página do time](areas/pagina.md) |
 | `approval` | sim | `before_code` ou `at_pr`. | [Planos e aprovação](areas/planos-e-aprovacao.md) |
 | `page_public_url` | não | Endereço público da página, usado no link do fio nos PRs de tarefas `page`. | Abaixo |
+| `quick_follow_up` | não | Encurta para 1 segundo a espera após um ciclo que deixa um efeito novo pendente. Padrão `true`. | [Abaixo](#quick_follow_up) |
 | `[github].policy` | sim | `ignore`, `explicit`, `candidate` ou `router`. | [Políticas](areas/ingestao-e-webhook.md#políticas) |
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
 | `[watchdog]` | sim | Prazos dos avisos do vigia. | [Vigia](areas/vigia.md#configuração) |
@@ -43,7 +44,7 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 | Inteiro | `portrait.investigation_interval_hours` |
 | Inteiro | `review.follow_up_limit` |
 | Decimal | `router.input_price_per_mtok`, `router.output_price_per_mtok` |
-| Booleano (`true` ou `false`) | `review.deliver_findings`, `review.wait_for_ci`, `machines.<nome>.network` |
+| Booleano (`true` ou `false`) | `quick_follow_up`, `review.deliver_findings`, `review.wait_for_ci`, `machines.<nome>.network` |
 
 `review.follow_up_limit` aceita inteiros maiores ou iguais a zero, com padrão `0`.
 Use `config set review.follow_up_limit N` para limitar as [revisões de acompanhamento](areas/revisao-automatica.md#revisão-de-acompanhamento) por tarefa.
@@ -91,6 +92,13 @@ Após a substituição, o núcleo mantém as cinco cópias mais recentes de cada
 A limpeza considera apenas cópias com o nome e a data no formato gerado pelo núcleo. Uma falha ao apagar uma cópia preserva a gravação.
 Se algum argumento, par ou candidato for recusado, o original fica intacto e o comando não cria cópia.
 Os segredos ficam exclusivamente nas variáveis de ambiente.
+
+### quick_follow_up
+
+`quick_follow_up` é uma chave booleana opcional na raiz do TOML. Se a chave estiver ausente, vale `true`.
+Use `config set quick_follow_up false` para usar sempre o `--interval` e dispensar a consulta.
+Use `config set quick_follow_up true` ou `config unset quick_follow_up` para ativar a espera curta.
+O laço aplica a mudança no ciclo seguinte.
 
 ### Mudanças observadas na releitura
 
