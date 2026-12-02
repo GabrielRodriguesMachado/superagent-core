@@ -20,7 +20,7 @@ from ..common import (
     bounded_text,
     redact,
 )
-from ..delivery import effects, publication
+from ..delivery import effects, publication, thread_observations
 from ..improvement import InvestigationReading, PortraitReading, investigation
 from ..memory import NotesReading
 from ._review import ReviewReading, follow_up_count, refuse_pr_review
@@ -187,6 +187,13 @@ def set_read_thread(db: Connection, effect: ReadingRow, receipt: effects.EffectR
     thread_id = cast(str, receipt)
     db.execute(
         "UPDATE read_threads SET thread_id = ?, stop_pending = (state = 'failed') WHERE effect_id = ?",
+        (thread_id, effect["id"]),
+    )
+    db.execute(
+        """DELETE FROM thread_observations WHERE reader = 'reading' AND thread_id = ? AND EXISTS (
+               SELECT 1 FROM read_threads AS current JOIN read_threads AS previous ON previous.effect_id = current.previous_id
+               WHERE current.effect_id = ? AND previous.thread_id = thread_observations.thread_id
+           )""",
         (thread_id, effect["id"]),
     )
 
@@ -358,11 +365,69 @@ def dispatch(
                 ):
                     ci_waiting.add(effect_id)
         investigation.reserve(db, api, clock(), failures, ci_waiting=ci_waiting)
+    listed: dict[str, JSONObject] | None = None
     for reading in _readings(db, config, options):
         if reading['effect_id'] not in processed:
             kind = reading['type']
-            _dispatch_reading(db, reading, config, api, clock, failures, counts[kind], section=options[kind][0])
+            observe = (
+                config.bb.observe == 'list'
+                and reading['state'] == 'running'
+                and reading['thread_id'] is not None
+                and not reading['stop_pending']
+            )
+            if observe and listed is None:
+                project = config.bb.project
+                listed = thread_observations.list_threads((project,)).get(project, {})
+            _dispatch_reading(
+                db,
+                reading,
+                config,
+                api,
+                clock,
+                failures,
+                counts[kind],
+                section=options[kind][0],
+                listed=listed if observe else None,
+            )
+    with db:
+        db.execute(
+            """DELETE FROM thread_observations WHERE reader = 'reading' AND thread_id NOT IN (
+                   SELECT read_threads.thread_id FROM read_threads LEFT JOIN tasks ON tasks.id = read_threads.task_id
+                   WHERE read_threads.state = 'running' AND read_threads.thread_id IS NOT NULL
+                     AND read_threads.pr_closed_at IS NULL AND tasks.closed_at IS NULL
+               )"""
+        )
     return counts
+
+
+def _collect_observed(
+    db: Connection, reading: ReadingRow, config: Config, now: datetime, listed: Mapping[str, JSONObject]
+) -> str | None:
+    thread_id = reading['thread_id']
+    thread = listed.get(thread_id)
+    if thread is not None:
+        deadline = datetime.fromisoformat(reading['dispatched_at']) + timedelta(minutes=config.stale_minutes)
+        observation = db.execute(
+            "SELECT status, bb_updated_at, read_at FROM thread_observations WHERE thread_id = ? AND reader = 'reading'",
+            (thread_id,),
+        ).fetchone()
+        if now < deadline and not thread_observations.needs_read(observation, thread, now):
+            return None
+    try:
+        outcome = collect(db, reading, config, now)
+    except bb.BBError:
+        with db:
+            db.execute("DELETE FROM thread_observations WHERE thread_id = ? AND reader = 'reading'", (thread_id,))
+        raise
+    if outcome is None and thread is not None:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM read_threads WHERE effect_id = ? AND state = 'running' AND thread_id = ?",
+                (reading['effect_id'], thread_id),
+            ).fetchone():
+                thread_observations.save_observation(db, thread, now, reader='reading')
+    return outcome
 
 
 def _dispatch_reading(
@@ -375,11 +440,17 @@ def _dispatch_reading(
     totals: dict[str, int],
     *,
     section: ReadSection,
+    listed: Mapping[str, JSONObject] | None = None,
 ) -> bool | None:
     read_type = _read_type(reading['type'])
     try:
         if reading['state'] in ('running', 'failed'):
-            outcome = collect(db, reading, config, clock())
+            now = clock()
+            outcome = (
+                collect(db, reading, config, now)
+                if listed is None
+                else _collect_observed(db, reading, config, now, listed)
+            )
             if outcome:
                 totals[outcome] += 1
             if outcome == 'failed' and reading['thread_id'] is not None:
