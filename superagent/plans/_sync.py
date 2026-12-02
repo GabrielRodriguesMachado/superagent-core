@@ -480,10 +480,11 @@ def sync(
             thread = listed.get(project, {}).get(task["thread_id"]) if project is not None else None
             if read_at is not None and thread is not None and not thread_observations.needs_read(task, thread, read_at):
                 continue
+            pending = thread_observations.invalidate_pending_observation(db, thread, reader="sync")
             threads_read += 1
             failures_before = len(failures)
             task_created, task_approved, task_answered = _sync_task(db, task, failures, clock)
-            if read_at is not None and thread is not None and len(failures) == failures_before:
+            if not pending and read_at is not None and thread is not None and len(failures) == failures_before:
                 with db:
                     thread_observations.save_observation(db, thread, read_at, reader="sync")
             created += task_created

@@ -86,6 +86,7 @@ def test_unchanged_thread_only_lists(worker, database, config, cycle):
 @pytest.mark.parametrize('condition', ['absent', 'expired', 'at_limit', 'pending', 'status', 'updated'])
 def test_reads_when_only_one_condition_changes(worker, database, config, fake_bb, cycle, condition):
     cycle(config)
+    (initial,) = rows(database, 'thread_observations')
     if condition == 'absent':
         (thread,) = fake_bb.state()['threads']
         fake_bb.configure(threads=[{**thread, 'archivedAt': CYCLE.isoformat()}])
@@ -106,6 +107,16 @@ def test_reads_when_only_one_condition_changes(worker, database, config, fake_bb
     assert commands == [list_command(config.bb.project), *expected]
     assert (result['threads_read'], result['threads_skipped']) == (int(read), int(not read))
     assert result['tasks_failed'] == []
+    if condition == 'pending':
+        pending = rows(database, 'thread_observations')
+        fake_bb.configure(interactions=[])
+        resumed_at = when + timedelta(seconds=1)
+        resumed, commands = cycle(config, resumed_at)
+        assert commands == [list_command(config.bb.project), *expected]
+        assert (resumed['threads_read'], resumed['threads_skipped']) == (1, 0)
+        assert pending == []
+        assert rows(database, 'thread_observations') == [{**initial, 'read_at': resumed_at.isoformat()}]
+        return
     (saved,) = rows(database, 'thread_observations')
     assert saved['read_at'] == (when if read and condition != 'absent' else CYCLE).isoformat()
 

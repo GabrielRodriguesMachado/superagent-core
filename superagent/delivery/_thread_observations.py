@@ -16,6 +16,10 @@ def list_threads(projects: Iterable[str]) -> dict[str, dict[str, JSONObject]]:
     return listed
 
 
+def list_project_threads(project: str) -> dict[str, JSONObject]:
+    return list_threads((project,)).get(project, {})
+
+
 def needs_read(observation: Row | None, thread: JSONObject, read_at: datetime) -> bool:
     return (
         observation is None
@@ -25,6 +29,14 @@ def needs_read(observation: Row | None, thread: JSONObject, read_at: datetime) -
         or thread["status"] != observation["status"]
         or thread["updatedAt"] != observation["bb_updated_at"]
     )
+
+
+def invalidate_pending_observation(db: Connection, thread: JSONObject | None, *, reader: str) -> bool:
+    if thread is None or not thread["hasPendingInteraction"]:
+        return False
+    with db:
+        db.execute("DELETE FROM thread_observations WHERE thread_id = ? AND reader = ?", (thread["id"], reader))
+    return True
 
 
 def save_observation(db: Connection, thread: JSONObject, read_at: datetime, *, reader: str) -> None:

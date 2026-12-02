@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..adapters import PublicationAPI, RateLimited, Transport, bb, linear, pr_event
 from ..common import Config, JSONObject, ReadingRow, SuperagentError, connect, redact, save_event
-from ..delivery import effects, publication
+from ..delivery import effects, publication, thread_observations
 from ..improvement import portrait
 from ..memory import notes
 from ..readings import merge_policy, read_threads
@@ -32,6 +32,12 @@ class _DispatchCycle:
     connected: set[str] | None = None
     base_branch: str | None = None
     base_error: str | None = None
+    listed_threads: dict[str, JSONObject] | None = None
+
+    def list_threads(self) -> dict[str, JSONObject]:
+        if self.listed_threads is None:
+            self.listed_threads = thread_observations.list_project_threads(self.config.bb.project)
+        return self.listed_threads
 
 
 type _Summary = dict[str, int | list[JSONObject] | dict[str, dict[str, int]]]
@@ -46,7 +52,7 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     created = create_tasks(db, config, api, failures=failures)
     create_tells(db, config.ci_fix_attempts, config.repository)
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
-    failures.extend(publication.create_deliveries(db, api))
+    failures.extend(publication.create_deliveries(db, api, list_threads=cycle.list_threads))
     inactivity.reserve(db, config, clock())
     watchdog.evaluate_long_turn(
         db, config.turn_minutes if config.policy == "router" else None, clock(), repository=config.repository
@@ -299,7 +305,7 @@ def _dispatch_readings(cycle: _DispatchCycle) -> dict[str, dict[str, int]]:
     portrait.collect_refusals(db, api, failures)
     if config.portrait is not None:
         portrait.reserve(db, config, clock())
-    readings = read_threads.dispatch(db, config, api, clock, failures)
+    readings = read_threads.dispatch(db, config, api, clock, failures, list_threads=cycle.list_threads)
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     return readings
 

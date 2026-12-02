@@ -11,11 +11,12 @@ O núcleo captura cada plano, publica na conversa e só entrega código depois d
 
 Em `run`, o `sync` lista as threads uma vez por projeto do BB com tarefa aberta e thread.
 Uma thread com cartão pendente ou mudança de estado ou de `updatedAt` recebe leitura completa.
+Com cartão pendente, o `sync` remove a observação para reler a thread assim que o cartão sumir, mesmo sem mudança de estado ou `updatedAt`.
 
 O `sync` também faz a leitura completa se faltar uma observação, se ela tiver mais de 300 segundos ou se a lista falhar.
 Tarefas de repositórios sem projeto configurado e threads ausentes da lista também recebem leitura completa.
 
-Após uma leitura sem falha de uma thread presente na lista, o `sync` guarda o estado e o `updatedAt` da lista.
+Após uma leitura sem falha de uma thread listada sem cartão pendente, o `sync` guarda o estado e o `updatedAt` da lista.
 Também guarda o instante do ciclo. Quando a tarefa encerra, o `sync` remove a observação se nenhuma outra tarefa aberta usar a thread.
 
 Com `bb.observe = "all"` ou no comando avulso `sync`, cada tarefa aberta com thread recebe leitura completa.

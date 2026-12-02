@@ -3417,6 +3417,16 @@ def add_running_reading(config, database, fake_bb):
     return add
 
 
+@pytest.fixture
+def exclude_worker_delivery(reading, ready, config, database):
+    effect_id = 'rejected-worker-tell'
+    moment = CYCLE.isoformat()
+    with store.connect(database) as db:
+        effect_writes.create_tell(db, effect_id, ready['id'], config.bb.machine, moment, tell_plan=False)
+        effect_writes.reject_pending(db, effect_id, 'Mensagem recusada.', moment)
+
+
+@pytest.mark.usefixtures('exclude_worker_delivery')
 def test_read_observation_stable(reading, config, database, observation_cycle, add_running_reading):
     thread_id, other = reading['thread_id'], 'thr_second_read'
     add_running_reading(other)
@@ -3437,6 +3447,7 @@ def test_read_observation_stable(reading, config, database, observation_cycle, a
         assert first[key] == second[key] == 0
 
 
+@pytest.mark.usefixtures('exclude_worker_delivery')
 @pytest.mark.parametrize('condition', ['thread', 'expired', 'limit', 'card', 'status'])
 def test_read_observation_conditions(reading, config, database, fake_bb, observation_cycle, condition):
     thread_id = reading['thread_id']
@@ -3463,6 +3474,15 @@ def test_read_observation_conditions(reading, config, database, fake_bb, observa
     if condition == 'card':
         assert commands[:3] == [listed, *collect_commands[:2]]
         assert len(commands[3:]) == 1 and commands[3:] == question_answers(fake_bb)
+        pending = rows(database, 'thread_observations')
+        fake_bb.configure(interactions=[])
+        resumed_at = moment + timedelta(seconds=1)
+        resumed, commands = observation_cycle(thread_id, moment=resumed_at)
+        assert commands == [listed, *collect_commands]
+        assert resumed['reviews_completed'] == resumed['reviews_failed'] == 0
+        assert pending == []
+        assert rows(database, 'thread_observations') == [{**initial[0], 'read_at': resumed_at.isoformat()}]
+        return
     elif condition == 'limit':
         assert commands == [listed]
     else:
@@ -3491,6 +3511,7 @@ def test_read_observation_deadline(reading, config, database, observation_cycle)
     assert saved['error'] == 'Prazo da revisão vencido.'
 
 
+@pytest.mark.usefixtures('exclude_worker_delivery')
 def test_read_observation_collect_error(reading, config, database, fake_bb, observation_cycle):
     thread_id = reading['thread_id']
     observation_cycle(thread_id)
@@ -3539,6 +3560,32 @@ def test_read_observation_list_error(reading, config, database, observation_cycl
     assert rows(database, 'thread_observations') == observations
 
 
+@pytest.mark.parametrize('listing', ['available', 'failed'])
+def test_delivery_and_reading_share_project_list(reading, config, database, fake_bb, observation_cycle, listing):
+    worker = rows(database, 'tasks')[0]
+    worker_id = worker['thread_id']
+    reading_id = reading['thread_id']
+    if listing == 'failed':
+        fake_bb.configure(
+            threads=[
+                {**thread, 'updatedAt': None} if thread['id'] == worker_id else thread
+                for thread in fake_bb.state()['threads']
+            ],
+        )
+
+    summary, commands = observation_cycle(worker_id, reading_id)
+
+    assert commands == [
+        reading_list_command(config),
+        ['thread', 'log', worker_id, '--after-seq', str(worker['last_evaluated_turn_seq']), '--json'],
+        *reading_collect_commands(reading_id),
+    ]
+    assert summary['tasks_failed'] == []
+    assert summary['reviews_completed'] == summary['reviews_failed'] == 0
+    saved = {(row['reader'], row['thread_id']) for row in rows(database, 'thread_observations')}
+    assert saved == ({('delivery', worker_id), ('reading', reading_id)} if listing == 'available' else set())
+
+
 def test_read_observation_mode_all(reading, config, database, observation_cycle):
     thread_id = reading['thread_id']
     selected = replace(config, bb=replace(config.bb, observe='all'))
@@ -3550,6 +3597,7 @@ def test_read_observation_mode_all(reading, config, database, observation_cycle)
     assert rows(database, 'thread_observations') == []
 
 
+@pytest.mark.usefixtures('exclude_worker_delivery')
 @pytest.mark.parametrize('kind', ['failed', 'no-thread', 'stop-pending'])
 def test_read_observation_special(reading, database, fake_bb, observation_cycle, kind):
     thread_id = reading['thread_id']
@@ -3587,6 +3635,7 @@ def seed_read_observation(database, thread_id, *, reader='reading'):
         )
 
 
+@pytest.mark.usefixtures('exclude_worker_delivery')
 def test_read_observation_ignores_sync_reader(reading, config, database, observation_cycle):
     thread_id = reading['thread_id']
     seed_read_observation(database, thread_id, reader='sync')
@@ -3597,6 +3646,7 @@ def test_read_observation_ignores_sync_reader(reading, config, database, observa
     assert {row['reader'] for row in rows(database, 'thread_observations')} == {'reading', 'sync'}
 
 
+@pytest.mark.usefixtures('exclude_worker_delivery')
 def test_read_observation_cleanup(reading, config, database, fake_bb, observation_cycle, add_running_reading):
     thread_id, other = reading['thread_id'], 'thr_other_repo'
     worker = rows(database, 'tasks')[0]['thread_id']
@@ -3618,6 +3668,34 @@ def test_read_observation_cleanup(reading, config, database, fake_bb, observatio
     assert {(row['thread_id'], row['reader']) for row in rows(database, 'thread_observations')} == {
         (other, 'reading'),
         (worker, 'sync'),
+    }
+
+
+def test_delivery_observation_cleanup(reading, config, database, observation_cycle, add_running_reading):
+    worker = rows(database, 'tasks')[0]
+    thread_id = worker['thread_id']
+    other = 'thr_other_repo'
+    add_running_reading(other, 'acme/other')
+    seed_read_observation(database, other)
+    seed_read_observation(database, thread_id, reader='sync')
+
+    _, commands = observation_cycle(thread_id, reading['thread_id'], other)
+    assert commands == [
+        reading_list_command(config),
+        ['thread', 'log', thread_id, '--after-seq', str(worker['last_evaluated_turn_seq']), '--json'],
+        *reading_collect_commands(reading['thread_id']),
+    ]
+    assert (thread_id, 'delivery') in {
+        (row['thread_id'], row['reader']) for row in rows(database, 'thread_observations')
+    }
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (CYCLE.isoformat(),))
+
+    _, commands = observation_cycle(thread_id, reading['thread_id'], other, moment=CYCLE + timedelta(seconds=1))
+    assert commands == []
+    assert {(row['thread_id'], row['reader']) for row in rows(database, 'thread_observations')} == {
+        (thread_id, 'sync'),
+        (other, 'reading'),
     }
 
 
@@ -3673,6 +3751,7 @@ def test_read_observation_overlapping_reuse(
     assert commands == [reading_list_command(config), *reading_collect_commands(thread_id)]
 
 
+@pytest.mark.usefixtures('exclude_worker_delivery')
 def test_read_observation_snapshot(reading, config, database, fake_bb, observation_cycle, monkeypatch):
     thread_id = reading['thread_id']
     threads = fake_bb.state()['threads']
