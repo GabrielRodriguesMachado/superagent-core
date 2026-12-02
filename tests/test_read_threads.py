@@ -3578,13 +3578,23 @@ def test_read_observation_special(reading, database, fake_bb, observation_cycle,
     assert bool(saved['stop_pending']) == (kind == 'stop-pending')
 
 
-def seed_read_observation(database, thread_id):
+def seed_read_observation(database, thread_id, *, reader='reading'):
     with store.connect(database) as db:
         db.execute(
             "INSERT INTO thread_observations (thread_id, reader, status, bb_updated_at, read_at) "
-            "VALUES (?, 'reading', 'idle', 0, ?)",
-            (thread_id, CYCLE.isoformat()),
+            "VALUES (?, ?, 'idle', 0, ?)",
+            (thread_id, reader, CYCLE.isoformat()),
         )
+
+
+def test_read_observation_ignores_sync_reader(reading, config, database, observation_cycle):
+    thread_id = reading['thread_id']
+    seed_read_observation(database, thread_id, reader='sync')
+
+    _, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == [reading_list_command(config), *reading_collect_commands(thread_id)]
+    assert {row['reader'] for row in rows(database, 'thread_observations')} == {'reading', 'sync'}
 
 
 def test_read_observation_cleanup(reading, config, database, fake_bb, observation_cycle, add_running_reading):
@@ -3635,6 +3645,32 @@ def test_read_observation_reuse(reading, config, database, fake_bb, observation_
     listed = reading_list_command(config)
     assert commands == [listed, *reading_collect_commands(thread_id)]
     assert observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=2))[1] == [listed]
+
+
+def test_read_observation_overlapping_reuse(
+    reading, config, database, fake_bb, observation_cycle, run_cycle, monkeypatch
+):
+    thread_id = reading['thread_id']
+    response(fake_bb, reading)
+    fake_bb.configure(tell={'delivery': 'queued'})
+    show_thread = bb.show_thread
+
+    def show(requested):
+        if requested == thread_id:
+            monkeypatch.setattr(bb, 'show_thread', show_thread)
+            assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 1
+            run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+            assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+        return show_thread(requested)
+
+    monkeypatch.setattr(bb, 'show_thread', show)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_completed'] == 0
+    (current,) = [item for item in rows(database, 'read_threads') if item['state'] == 'running']
+    assert (current['thread_id'], current['previous_id']) == (thread_id, reading['effect_id'])
+
+    _, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1))
+
+    assert commands == [reading_list_command(config), *reading_collect_commands(thread_id)]
 
 
 def test_read_observation_snapshot(reading, config, database, fake_bb, observation_cycle, monkeypatch):
