@@ -260,7 +260,7 @@ def _create_observed_delivery(
         "SELECT status, bb_updated_at, read_at FROM thread_observations WHERE thread_id = ? AND reader = 'delivery'",
         (task["thread_id"],),
     ).fetchone()
-    if not needs_read(observation, thread, read_at):
+    if not needs_read(db, observation, thread, read_at):
         return
     pending = invalidate_pending_observation(db, thread, reader="delivery")
     _create_task_delivery(db, api, task, router)

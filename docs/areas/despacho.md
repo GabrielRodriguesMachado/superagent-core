@@ -38,6 +38,10 @@ A entrega faz a leitura completa se a lista falhar, se a thread estiver ausente 
 Também lê se a observação tiver mais de 300 segundos, se houver cartão pendente ou se o estado ou `updatedAt` mudar.
 Com cartão pendente, a entrega remove sua observação para reler a thread quando o cartão sumir, mesmo sem mudança de estado ou `updatedAt`.
 
+Com `bb.observe = "list"`, a entrega também faz a leitura completa se `thread_notices.received_at` for igual ou
+posterior ao `read_at` da sua observação.
+A entrega registra o instante anterior à leitura. Um aviso recebido durante a leitura provoca nova leitura no ciclo seguinte.
+
 Se a lista trouxer a thread sem cartão pendente, a entrega pode guardar o estado e o `updatedAt` da lista inicial.
 Para isso, a leitura deve terminar sem erro nem efeito.
 Se criar um efeito, remove a observação para poder procurar outro turno quando a tarefa voltar à consulta.

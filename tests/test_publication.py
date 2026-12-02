@@ -3,6 +3,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 
@@ -794,6 +795,22 @@ def test_delivery_stable_thread_only_lists(ready, config, database, fake_bb):
     assert commands == [listed]
     assert second['tasks_failed'] == []
     assert rows(database, 'thread_observations') == [observation]
+
+
+@pytest.mark.parametrize('offset', [-1, 0, 1], ids=['older', 'equal', 'newer'])
+def test_delivery_notice(ready, config, database, fake_bb, offset):
+    fake_bb.configure(logs={})
+    thread_id = ready['thread_id']
+    delivery_cycle(config, database, fake_bb)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            'INSERT INTO thread_notices VALUES (?, ?)',
+            (thread_id, (CYCLE + timedelta(seconds=offset)).isoformat()),
+        )
+
+    _, commands = delivery_cycle(config, database, fake_bb, CYCLE + timedelta(seconds=2))
+    expected = first_revision_commands(thread_id) if offset >= 0 else []
+    assert commands == [delivery_list(config), *expected]
 
 
 @pytest.mark.parametrize('condition', ['wrong-reader', 'expired', 'exact-limit', 'pending', 'status'])

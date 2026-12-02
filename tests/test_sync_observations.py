@@ -83,6 +83,51 @@ def test_unchanged_thread_only_lists(worker, database, config, cycle):
     assert rows(database, 'thread_observations') == [observation]
 
 
+@pytest.mark.parametrize(
+    'offset, same_thread, read',
+    [(-1, True, False), (0, True, True), (1, True, True), (1, False, False)],
+    ids=['older', 'equal', 'newer', 'other-thread'],
+)
+def test_sync_notice(worker, database, config, cycle, offset, same_thread, read):
+    thread_id = worker['thread_id']
+    cycle(config)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            'INSERT INTO thread_notices VALUES (?, ?)',
+            (thread_id if same_thread else 'thr_other', (CYCLE + timedelta(seconds=offset)).isoformat()),
+        )
+
+    _, commands = cycle(config, CYCLE + timedelta(seconds=2))
+    expected = read_commands(thread_id) if read else []
+    assert commands == [list_command(config.bb.project), *expected]
+
+
+def test_notice_during_sync(worker, database, config, monkeypatch, cycle):
+    thread_id = worker['thread_id']
+    show_thread = bb.show_thread
+    moment = CYCLE
+
+    def show(requested):
+        nonlocal moment
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute(
+                'INSERT INTO thread_notices VALUES (?, ?)',
+                (requested, (CYCLE + timedelta(seconds=1)).isoformat()),
+            )
+        moment = CYCLE + timedelta(seconds=2)
+        return show_thread(requested)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bb, 'show_thread', show)
+        sync(database, config, clock=lambda: moment)
+
+    listed = list_command(config.bb.project)
+    _, commands = cycle(config, CYCLE + timedelta(seconds=3))
+    assert commands == [listed, *read_commands(thread_id)]
+    _, commands = cycle(config, CYCLE + timedelta(seconds=4))
+    assert commands == [listed]
+
+
 @pytest.mark.parametrize('condition', ['absent', 'expired', 'at_limit', 'pending', 'status', 'updated'])
 def test_reads_when_only_one_condition_changes(worker, database, config, fake_bb, cycle, condition):
     cycle(config)
@@ -306,6 +351,29 @@ def test_migrates_v63_with_existing_data(worker, database):
         }
     assert {table: rows(database, table) for table in before} == before
     assert rows(database, 'thread_observations') == []
+
+
+def test_migrates_v64_with_existing_data(worker, database):
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('DROP TABLE thread_notices')
+        db.execute('PRAGMA user_version = 64')
+        db.execute(
+            'INSERT INTO thread_observations VALUES (?, ?, ?, ?, ?)',
+            (worker['thread_id'], 'sync', 'idle', 0, CYCLE.isoformat()),
+        )
+    tables = ('tasks', 'conversations', 'effects', 'thread_observations')
+    before = {table: rows(database, table) for table in tables}
+
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        columns = {
+            column['name']: (column['type'], column['notnull'], column['pk'])
+            for column in db.execute('PRAGMA table_info(thread_notices)')
+        }
+        assert columns == {'thread_id': ('TEXT', 1, 1), 'received_at': ('TEXT', 1, 0)}
+    assert {table: rows(database, table) for table in tables} == before
+    assert rows(database, 'thread_notices') == []
 
 
 def test_run_skips_unchanged_worker_on_next_cycle(worker, config, config_file, database, fake_bb, monkeypatch, capsys):

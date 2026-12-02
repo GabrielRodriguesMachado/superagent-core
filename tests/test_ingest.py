@@ -373,6 +373,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "loop_heartbeats",
             "bb_health",
             "thread_observations",
+            "thread_notices",
         }
 
 

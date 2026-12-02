@@ -69,6 +69,7 @@ from ._schema import (
     MIGRATION_V62,
     MIGRATION_V63,
     MIGRATION_V64,
+    MIGRATION_V65,
     SCHEMA_V1,
     SCHEMA_VERSION,
 )
@@ -313,6 +314,9 @@ def connect(path: Path) -> sqlite3.Connection:  # noqa: C901, PLR0915 - migraç�
             version = 63
         if version == 63:
             db.executescript(MIGRATION_V64)
+            version = 64
+        if version == 64:
+            db.executescript(MIGRATION_V65)
         elif version != SCHEMA_VERSION:
             raise SuperagentError("Versão do banco não suportada.")
         return db

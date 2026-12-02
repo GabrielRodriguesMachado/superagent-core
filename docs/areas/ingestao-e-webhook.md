@@ -118,9 +118,21 @@ Com a entrada ligada, o receptor aplica as seguintes verificações em ordem.
 4. Se a assinatura divergir do HMAC SHA-256 hexadecimal do corpo com `SUPERAGENT_BB_SECRET`, responde 401.
 
 Os avisos do BB e as entregas do GitHub usam segredos independentes.
-O receptor usa o corpo para conferir a assinatura. Ele não interpreta o conteúdo, não grava o aviso, não escreve em log e não tenta novamente.
-Se o aviso for válido, o receptor sinaliza o laço e responde 202. Todas as respostas de `/bb` têm corpo vazio.
-Se o aviso chegar durante um ciclo, o próximo começa sem esperar `--interval`. Sem aviso, o ciclo periódico continua lendo o BB.
+Após validar a assinatura, o receptor interpreta o corpo como JSON.
+Se o corpo for um objeto com `thread_id` textual de 1 a 200 caracteres, o receptor registra o aviso.
+O receptor ignora o campo `event`.
+
+A tabela `thread_notices` usa `thread_id` como chave primária.
+O campo `received_at` guarda o instante de recebimento do aviso mais recente em formato ISO, em UTC.
+Na mesma transação, o receptor remove avisos com mais de uma hora.
+
+Um corpo vazio, binário ou com JSON inválido apenas sinaliza o laço.
+O mesmo vale quando o JSON não contém um identificador válido.
+O receptor sinaliza o laço e responde 202. Se a gravação falhar no SQLite, sinaliza o laço e responde 500.
+As respostas de `/bb` têm corpo vazio. O receptor opera sem registro em log.
+
+Se um aviso chegar durante um ciclo, o próximo começa sem esperar `--interval`.
+O ciclo periódico continua lendo o BB na ausência de avisos.
 
 ### Processamento das entregas
 
