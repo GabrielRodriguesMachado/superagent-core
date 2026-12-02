@@ -25,6 +25,20 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+  bb-plugin:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: bb-plugin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
   ruff:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:

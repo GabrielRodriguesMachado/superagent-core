@@ -1,0 +1,26 @@
+{
+  "name": "bb-plugin-superagent-wake",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bb": ">=0.50",
+    "bbPluginSdk": ">=0.6.157"
+  },
+  "bb": {
+    "name": "Avisos do BB para o Superagent",
+    "description": "Avisa o núcleo quando um turno termina, falha ou abre um cartão no BB.",
+    "branding": { "icon": "Zap" },
+    "server": "./server.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.0",
+    "@types/node": "24.13.2",
+    "@get-bb/plugin-sdk": "0.6.157"
+  }
+}
