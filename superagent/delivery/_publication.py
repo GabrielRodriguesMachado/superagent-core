@@ -9,7 +9,7 @@ from uuid import uuid4
 from ..adapters import PublicationAPI, RateLimited, bb, issue_state
 from ..common import Config, JSONObject, ReadingRow, SuperagentError, bounded_text, redact
 from ._effects import EffectReceipt, PublicationReceipt, create_publication
-from ._thread_observations import invalidate_pending_observation, needs_read, save_observation
+from ._thread_observations import invalidate_pending_observation, mode, needs_read, save_observation
 from ._worker_summary import FINAL_TEXT_LIMIT
 
 KINDS = ("comment", "push", "pr", "issue", "close_issue", "merge", "update_branch")
@@ -198,10 +198,14 @@ class _Delivery:
 
 
 def create_deliveries(
-    db: Connection, api: PublicationAPI, *, list_threads: Callable[[], Mapping[str, JSONObject]]
+    db: Connection,
+    api: PublicationAPI,
+    *,
+    list_threads: Callable[[], Mapping[str, JSONObject]],
+    notice_enabled: bool = False,
 ) -> list[dict[str, str]]:
-    observe = api.config.bb.observe == "list"
-    before = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM effects").fetchone()[0] if observe else 0
+    observe = mode(api.config.bb.observe, notice_enabled=notice_enabled)
+    before = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM effects").fetchone()[0] if observe != "all" else 0
     tasks = db.execute(
         """
         SELECT tasks.*, plan.revision, plan.plan, plan.interaction_id, conversations.number, conversations.channel,
@@ -232,15 +236,15 @@ def create_deliveries(
     failures: list[dict[str, str]] = []
     router = api.config.policy == "router"
     listed: Mapping[str, JSONObject] = {}
-    if tasks and observe:
+    if tasks and observe == "list":
         listed = list_threads()
     for task in tasks:
         try:
             thread = listed.get(task["thread_id"])
-            if thread is None:
-                _create_task_delivery(db, api, task, router)
-            else:
+            if observe == "notice" or thread is not None:
                 _create_observed_delivery(db, api, task, router, thread, before)
+            else:
+                _create_task_delivery(db, api, task, router)
         except RateLimited:
             break
         except SuperagentError as failure:
@@ -253,14 +257,15 @@ def create_deliveries(
 
 
 def _create_observed_delivery(
-    db: Connection, api: PublicationAPI, task: ReadingRow, router: bool, thread: JSONObject, before: int
+    db: Connection, api: PublicationAPI, task: ReadingRow, router: bool, thread: JSONObject | None, before: int
 ) -> None:
     read_at = api.clock()
+    thread_id = task["thread_id"]
     observation = db.execute(
         "SELECT status, bb_updated_at, read_at FROM thread_observations WHERE thread_id = ? AND reader = 'delivery'",
-        (task["thread_id"],),
+        (thread_id,),
     ).fetchone()
-    if not needs_read(db, observation, thread, read_at):
+    if not needs_read(db, observation, thread_id, read_at, thread=thread):
         return
     pending = invalidate_pending_observation(db, thread, reader="delivery")
     _create_task_delivery(db, api, task, router)
@@ -272,7 +277,7 @@ def _create_observed_delivery(
             "SELECT 1 FROM effects WHERE rowid > ? AND task_id = ? AND kind IN ('push', 'pr', 'comment') LIMIT 1",
             (before, task["id"]),
         ).fetchone():
-            save_observation(db, thread, read_at, reader="delivery")
+            save_observation(db, thread_id, read_at, reader="delivery", thread=thread)
 
 
 def _create_task_delivery(db: Connection, api: PublicationAPI, task: ReadingRow, router: bool) -> None:

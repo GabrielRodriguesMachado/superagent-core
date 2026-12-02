@@ -756,9 +756,9 @@ def test_preparation_rate_limit_keeps_deadline_and_blocks_spawn(
     assert fake_github.posts('/pulls') == []
 
 
-def delivery_cycle(config, database, fake_bb, moment=CYCLE):
+def delivery_cycle(config, database, fake_bb, moment=CYCLE, *, notice_enabled=False):
     offset = len(fake_bb.calls())
-    summary = dispatch(config, database, clock=lambda: moment)
+    summary = dispatch(config, database, clock=lambda: moment, notice_enabled=notice_enabled)
     return summary, [call['args'] for call in fake_bb.calls()[offset:]]
 
 
@@ -811,6 +811,25 @@ def test_delivery_notice(ready, config, database, fake_bb, offset):
     _, commands = delivery_cycle(config, database, fake_bb, CYCLE + timedelta(seconds=2))
     expected = first_revision_commands(thread_id) if offset >= 0 else []
     assert commands == [delivery_list(config), *expected]
+
+
+def test_delivery_notice_mode(ready, config, database, fake_bb):
+    selected = replace(config, bb=replace(config.bb, observe='notice'))
+    thread_id = ready['thread_id']
+    fake_bb.configure(logs={})
+    wanted = first_revision_commands(thread_id)
+    assert delivery_cycle(selected, database, fake_bb, notice_enabled=True)[1] == wanted
+    (observation,) = rows(database, 'thread_observations')
+    assert (observation['status'], observation['bb_updated_at']) == ('', 0)
+
+    _, commands = delivery_cycle(selected, database, fake_bb, CYCLE + timedelta(seconds=1), notice_enabled=True)
+    assert commands == []
+    assert rows(database, 'thread_observations') == [observation]
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('INSERT INTO thread_notices VALUES (?, ?)', (thread_id, (CYCLE + timedelta(seconds=2)).isoformat()))
+
+    _, commands = delivery_cycle(selected, database, fake_bb, CYCLE + timedelta(seconds=3), notice_enabled=True)
+    assert commands == wanted
 
 
 @pytest.mark.parametrize('condition', ['wrong-reader', 'expired', 'exact-limit', 'pending', 'status'])

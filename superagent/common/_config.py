@@ -345,7 +345,7 @@ class Config:
                 == {"project", "machine", "provider", "model"}
                 and all(isinstance(value, str) and value.strip() for value in bb.values())
                 and all(key not in bb or re.fullmatch(r"\S+", bb[key]) for key in ("reasoning_level", "service_tier"))
-                and bb.get("observe", "list") in ("all", "list")
+                and bb.get("observe", "list") in ("all", "list", "notice")
                 and approval in ("before_code", "at_pr")
                 and isinstance(machines, dict)
                 and bb["machine"] in machines

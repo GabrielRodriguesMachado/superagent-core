@@ -189,9 +189,20 @@ O nível vale para a thread inteira, inclusive os turnos seguintes.
 A chave opcional `service_tier` aceita texto não vazio, sem espaços. Por exemplo, `service_tier = "fast"`.
 O BB decide quais modos o modelo aceita. Sem a chave, o BB usa o modo padrão.
 
-`bb.observe` aceita `list` e `all`. Quando a chave está ausente, vale `list`.
+`bb.observe` aceita `all`, `list` e `notice`. O padrão é `list`.
 Em `run`, `list` consulta os projetos com tarefas abertas e seleciona as threads que precisam de leitura completa.
 `all` lê todas as threads de tarefas abertas.
+
+Use `config set bb.observe notice` para selecionar `notice`.
+`notice` vale em `run` quando `--webhook-port` está configurado e `SUPERAGENT_BB_SECRET` está preenchida.
+Se faltar a porta ou o segredo do BB, vale `list`.
+O `dispatch` avulso também usa `list` quando a configuração pede `notice`.
+
+Com `notice` ativo, os leitores dispensam a lista do projeto.
+Uma mudança sem aviso aparece na leitura de segurança, no primeiro ciclo em que a observação tiver mais de 300 segundos.
+Na partida, `run` apaga as observações dos leitores em qualquer modo.
+O laço aplica mudanças da chave no ciclo seguinte.
+Aprovações, reconciliação de recibos, arquivamento e paradas consultam o BB quando seus fluxos exigem.
 
 Use `config set bb.observe all` para ativar a leitura completa em todos os ciclos.
 Use `config unset bb.observe` para voltar ao padrão. O comando avulso `sync` sempre faz a leitura completa.

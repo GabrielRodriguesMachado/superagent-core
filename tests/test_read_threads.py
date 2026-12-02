@@ -3378,9 +3378,9 @@ def reading_collect_commands(thread_id):
 
 @pytest.fixture
 def observation_cycle(config, database, fake_bb):
-    def run(*thread_ids, moment=CYCLE, selected=config):
+    def run(*thread_ids, moment=CYCLE, selected=config, notice_enabled=False):
         offset = len(fake_bb.calls())
-        summary = dispatch(selected, database, clock=lambda: moment)
+        summary = dispatch(selected, database, clock=lambda: moment, notice_enabled=notice_enabled)
         commands = [
             args
             for call in fake_bb.calls()[offset:]
@@ -3465,6 +3465,23 @@ def test_reading_notice(reading, config, database, observation_cycle, offset):
 
 
 @pytest.mark.usefixtures('exclude_worker_delivery')
+def test_reading_notice_mode(reading, config, database, observation_cycle):
+    selected = replace(config, bb=replace(config.bb, observe='notice'))
+    thread_id = reading['thread_id']
+    options = {'selected': selected, 'notice_enabled': True}
+    wanted = reading_collect_commands(thread_id)
+    assert observation_cycle(thread_id, **options)[1] == wanted
+    (observation,) = rows(database, 'thread_observations')
+    assert (observation['status'], observation['bb_updated_at']) == ('', 0)
+
+    assert observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=1), **options)[1] == []
+    assert rows(database, 'thread_observations') == [observation]
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('INSERT INTO thread_notices VALUES (?, ?)', (thread_id, (CYCLE + timedelta(seconds=2)).isoformat()))
+    assert observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=3), **options)[1] == wanted
+
+
+@pytest.mark.usefixtures('exclude_worker_delivery')
 @pytest.mark.parametrize('condition', ['thread', 'expired', 'limit', 'card', 'status'])
 def test_read_observation_conditions(reading, config, database, fake_bb, observation_cycle, condition):
     thread_id = reading['thread_id']
@@ -3526,6 +3543,21 @@ def test_read_observation_deadline(reading, config, database, observation_cycle)
     assert expired['reviews_failed'] == 1
     (saved,) = rows(database, 'read_threads')
     assert saved['error'] == 'Prazo da revisão vencido.'
+
+
+@pytest.mark.usefixtures('exclude_worker_delivery')
+def test_notice_reads_at_deadline(reading, config, observation_cycle):
+    selected = replace(config, bb=replace(config.bb, observe='notice'))
+    options = {'selected': selected, 'notice_enabled': True}
+    thread_id = reading['thread_id']
+    deadline = CYCLE + timedelta(minutes=config.stale_minutes)
+    wanted = reading_collect_commands(thread_id)
+    assert observation_cycle(thread_id, moment=deadline - timedelta(seconds=2), **options)[1] == wanted
+    assert observation_cycle(thread_id, moment=deadline - timedelta(seconds=1), **options)[1] == []
+
+    summary, commands = observation_cycle(thread_id, moment=deadline, **options)
+    assert commands == [*wanted, *wanted[:2]]
+    assert summary['reviews_failed'] == 1
 
 
 @pytest.mark.usefixtures('exclude_worker_delivery')

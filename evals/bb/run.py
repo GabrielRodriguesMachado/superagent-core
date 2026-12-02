@@ -118,7 +118,7 @@ class Rehearsal:
             ('plano', 'Plano legível pelo caminho de captura do núcleo.', self.plan),
             (
                 'pergunta',
-                'Cartão pendente na lista e respondido com texto livre, ou turno concluído sem cartão.',
+                'Cartão pendente respondido com texto livre e thread ociosa após o turno, ou turno sem cartão.',
                 self.question,
             ),
             ('limpeza', 'A pasta existe antes da limpeza e desaparece depois.', self.storage),
@@ -493,6 +493,7 @@ class Rehearsal:
             return None
 
         (final,) = wait_for('resposta final após a pergunta', final_answer)
+        self.wait_idle(thread_id)
         return checked(
             'ensaio-bb-pergunta' in (final or ''),
             {

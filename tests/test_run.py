@@ -500,6 +500,85 @@ def test_loop_ingests_spawns_and_delivers(config_file, database, run_cycle, fake
     assert TOKEN.encode() not in database.read_bytes()
 
 
+def set_observe(config_file, mode):
+    assert cli.main(['config', 'set', '--config', str(config_file), 'bb.observe', mode]) == 0
+
+
+@pytest.mark.parametrize('receiver', ['no-port', 'no-secret', 'dispatch'])
+def test_notice_without_receiver_lists(worker, config, config_file, database, fake_bb, monkeypatch, receiver):
+    set_observe(config_file, 'notice')
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-webhook-secret')
+    if receiver == 'no-secret':
+        monkeypatch.delenv('SUPERAGENT_BB_SECRET', raising=False)
+    else:
+        monkeypatch.setenv('SUPERAGENT_BB_SECRET', 'test-bb-secret')
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE tasks SET approval = 'at_pr' WHERE id = ?", (worker['id'],))
+    fake_bb.configure(logs={})
+    offset = len(fake_bb.calls(['thread', 'list']))
+
+    if receiver == 'dispatch':
+        assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 0
+    else:
+        monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
+        monkeypatch.setattr(cli, '_wait_for_cycle', lambda state, *_: state.stop(0, None))
+        port = 0 if receiver == 'no-secret' else None
+        assert cli.run(config_file, database, 60, webhook_port=port, reconcile_interval=600) == 0
+
+    listed = ['thread', 'list', '--project', config.bb.project, '--json']
+    commands = [call['args'] for call in fake_bb.calls(['thread', 'list'])[offset:]]
+    assert commands == [listed] * (1 if receiver == 'dispatch' else 2)
+
+
+@pytest.mark.parametrize('mode', ['all', 'list', 'notice'])
+def test_run_clears_thread_observations(worker, config_file, database, fake_bb, monkeypatch, mode):
+    set_observe(config_file, mode)
+    thread_id = worker['thread_id']
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executemany(
+            "INSERT INTO thread_observations VALUES (?, ?, 'idle', 0, ?)",
+            [(thread_id, reader, datetime.now(UTC).isoformat()) for reader in ('sync', 'reading', 'delivery')],
+        )
+
+    def first_step(*_):
+        assert rows(database, 'thread_observations') == []
+        return {}
+
+    offset = len(fake_bb.calls())
+    monkeypatch.setattr(cli, 'ingest', first_step)
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    assert cli.run(config_file, database, 60) == 0
+    assert ['thread', 'show', thread_id, '--json'] in [call['args'] for call in fake_bb.calls()[offset:]]
+
+
+def test_run_reloads_notice_as_list(worker, config, config_file, database, fake_bb, monkeypatch):
+    set_observe(config_file, 'notice')
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-webhook-secret')
+    monkeypatch.setenv('SUPERAGENT_BB_SECRET', 'test-bb-secret')
+    monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
+    offset = len(fake_bb.calls())
+    commands = []
+
+    def after_cycle(state, *_):
+        nonlocal offset
+        calls = fake_bb.calls()[offset:]
+        offset += len(calls)
+        commands.append([call['args'] for call in calls])
+        if len(commands) == 1:
+            (observation,) = rows(database, 'thread_observations')
+            assert (observation['status'], observation['bb_updated_at']) == ('', 0)
+            set_observe(config_file, 'list')
+        else:
+            state.stop(0, None)
+
+    monkeypatch.setattr(cli, '_wait_for_cycle', after_cycle)
+    assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
+    listed = ['thread', 'list', '--project', config.bb.project, '--json']
+    shown = ['thread', 'show', worker['thread_id'], '--json']
+    assert shown in commands[0] and listed not in commands[0]
+    assert commands[1][:2] == [listed, shown]
+
+
 @pytest.mark.parametrize('option', ['--backup-interval', '--backup-keep'])
 @pytest.mark.parametrize('value', ['0', '-1', '1.5', 'texto'])
 def test_backup_options_require_positive_integers(config_file, database, tmp_path, capsys, option, value):

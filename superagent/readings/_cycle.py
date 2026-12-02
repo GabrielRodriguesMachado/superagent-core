@@ -350,6 +350,7 @@ def dispatch(
     failures: list[JSONObject],
     *,
     list_threads: Callable[[], Mapping[str, JSONObject]],
+    notice_enabled: bool = False,
 ) -> dict[str, dict[str, int]]:
     options = {kind: handler().dispatch_options(config) for kind, handler in _READ_TYPES.items()}
     counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in options}
@@ -367,15 +368,11 @@ def dispatch(
                 ):
                     ci_waiting.add(effect_id)
         investigation.reserve(db, api, clock(), failures, ci_waiting=ci_waiting)
+    mode = thread_observations.mode(config.bb.observe, notice_enabled=notice_enabled)
     for reading in _readings(db, config, options):
         if reading['effect_id'] not in processed:
             kind = reading['type']
-            observe = (
-                config.bb.observe == 'list'
-                and reading['state'] == 'running'
-                and reading['thread_id'] is not None
-                and not reading['stop_pending']
-            )
+            observe = reading['state'] == 'running' and reading['thread_id'] is not None and not reading['stop_pending']
             _dispatch_reading(
                 db,
                 reading,
@@ -385,7 +382,8 @@ def dispatch(
                 failures,
                 counts[kind],
                 section=options[kind][0],
-                listed=list_threads() if observe else None,
+                listed=list_threads() if observe and mode == 'list' else None,
+                notice=observe and mode == 'notice',
             )
     with db:
         db.execute(
@@ -399,17 +397,18 @@ def dispatch(
 
 
 def _collect_observed(
-    db: Connection, reading: ReadingRow, config: Config, now: datetime, listed: Mapping[str, JSONObject]
+    db: Connection, reading: ReadingRow, config: Config, now: datetime, listed: Mapping[str, JSONObject] | None
 ) -> str | None:
     thread_id = reading['thread_id']
-    thread = listed.get(thread_id)
-    if thread is not None:
+    thread = listed.get(thread_id) if listed is not None else None
+    observe = listed is None or thread is not None
+    if observe:
         deadline = datetime.fromisoformat(reading['dispatched_at']) + timedelta(minutes=config.stale_minutes)
         observation = db.execute(
             "SELECT status, bb_updated_at, read_at FROM thread_observations WHERE thread_id = ? AND reader = 'reading'",
             (thread_id,),
         ).fetchone()
-        if now < deadline and not thread_observations.needs_read(db, observation, thread, now):
+        if not thread_observations.needs_read(db, observation, thread_id, now, thread=thread, deadline=deadline):
             return None
     pending = thread_observations.invalidate_pending_observation(db, thread, reader='reading')
     try:
@@ -418,14 +417,14 @@ def _collect_observed(
         with db:
             db.execute("DELETE FROM thread_observations WHERE thread_id = ? AND reader = 'reading'", (thread_id,))
         raise
-    if not pending and outcome is None and thread is not None:
+    if not pending and outcome is None and observe:
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
                 "SELECT 1 FROM read_threads WHERE effect_id = ? AND state = 'running' AND thread_id = ?",
                 (reading['effect_id'], thread_id),
             ).fetchone():
-                thread_observations.save_observation(db, thread, now, reader='reading')
+                thread_observations.save_observation(db, thread_id, now, reader='reading', thread=thread)
     return outcome
 
 
@@ -440,6 +439,7 @@ def _dispatch_reading(
     *,
     section: ReadSection,
     listed: Mapping[str, JSONObject] | None = None,
+    notice: bool = False,
 ) -> bool | None:
     read_type = _read_type(reading['type'])
     try:
@@ -447,7 +447,7 @@ def _dispatch_reading(
             now = clock()
             outcome = (
                 collect(db, reading, config, now)
-                if listed is None
+                if listed is None and not notice
                 else _collect_observed(db, reading, config, now, listed)
             )
             if outcome:

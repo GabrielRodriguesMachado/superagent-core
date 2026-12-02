@@ -22,6 +22,7 @@ from .common import (
     SuperagentError,
     backup,
     config_cli,
+    connect,
     list_deliveries,
     list_effects,
     list_plans,
@@ -254,10 +255,11 @@ def _queue_reactions(state: _RunState, config: Config, database: Path, outcome: 
         outcome.setdefault("result", {})["reactions_failed"] = errors
 
 
-def _run_cycle(state: _RunState, database: Path, wake: Event) -> None:
+def _run_cycle(state: _RunState, database: Path, wake: Event, *, server: WebhookServer | None) -> None:
     config = state.config
     configs = state.repository_configs
     reconciliations = state.reconciliations
+    notice_enabled = config.bb.observe == "notice" and server is not None and bool(server.bb_secret)
     if reconciliations:
         wake.clear()
     step: str
@@ -273,11 +275,9 @@ def _run_cycle(state: _RunState, database: Path, wake: Event) -> None:
             break
         repository: JSONObject = {} if step == "sync" else {"repository": args[0].repository}
         try:
-            kwargs: JSONObject = (
-                {"reconciliation": reconciliations[args[0].repository.casefold()]}
-                if step == "ingest" and reconciliations
-                else {}
-            )
+            kwargs: JSONObject = {"notice_enabled": True} if notice_enabled and step in ("sync", "dispatch") else {}
+            if step == "ingest" and reconciliations:
+                kwargs["reconciliation"] = reconciliations[args[0].repository.casefold()]
             outcome: HeartbeatOutcome = {"result": function(*args, **kwargs)}
         except SuperagentError as error:
             outcome = {"error": str(error)}
@@ -352,6 +352,12 @@ def _shutdown_run(
         signal.signal(sig, handler)
 
 
+def _clear_thread_observations(database: Path) -> None:
+    if database.exists():
+        with closing(connect(database)) as db, db:
+            db.execute("DELETE FROM thread_observations")
+
+
 def run(
     config_path: Path,
     database: Path,
@@ -381,6 +387,7 @@ def run(
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         _backup_step(database, backup_dir, backup_interval, backup_keep, clock, before_migration=True)
+        _clear_thread_observations(database)
         if webhook_port is not None:
             try:
                 server = WebhookServer(webhook_port, database, config, cast(str, secret), wake)
@@ -410,7 +417,7 @@ def run(
                 clock=clock,
             )
             _backup_step(database, backup_dir, backup_interval, backup_keep, clock)
-            _run_cycle(state, database, wake)
+            _run_cycle(state, database, wake, server=server)
             next_wait = interval
             if (
                 not state.stopped
