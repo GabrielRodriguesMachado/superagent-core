@@ -1,7 +1,9 @@
 # Avisos do BB para o Superagent
 
 O plugin avisa o núcleo quando um turno do BB termina, falha ou abre um cartão pendente em um projeto configurado.
-Cada aviso envia um `POST` assinado para a entrada `/bb` e leva apenas o corpo `{}`.
+Cada aviso envia um `POST` assinado para `/bb` com um corpo como `{"thread_id":"thr_abc","event":"thread.idle"}`.
+O campo `thread_id` fornece ao núcleo o ID para ler só a thread avisada.
+O receptor atual valida a assinatura do corpo e sinaliza um ciclo.
 
 ## Instalar e configurar
 
