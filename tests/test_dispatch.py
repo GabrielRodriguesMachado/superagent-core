@@ -307,6 +307,7 @@ def test_uncertain_with_duplicate_threads_keeps_error(uncertain, config, fake_bb
         ({"exit": 1, "raw": "Host is not connected"}, "JSON"),
     ],
 )
+@pytest.mark.fake_bb_subprocess
 def test_spawn_failures_are_uncertain(pending_task, config, fake_bb, monkeypatch, behavior, error):
     monkeypatch.setattr(bb, "CALL_TIMEOUT", 0.3)
     fake_bb.configure(spawn=behavior)

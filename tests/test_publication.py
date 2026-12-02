@@ -403,6 +403,7 @@ def test_retry_new_effect_checks_receipt(ready, database, config, fake_bb, fake_
         assert result['retry_requested_at']
 
 
+@pytest.mark.fake_bb_subprocess
 def test_push_timeout_is_uncertain_without_repeat(ready, database, config, fake_bb, monkeypatch):
     monkeypatch.setattr(bb, 'CALL_TIMEOUT', 0.3)
     fake_bb.configure(push={'deliver': False, 'delay': 1})
