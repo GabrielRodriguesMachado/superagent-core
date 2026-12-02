@@ -81,8 +81,10 @@ quando há rodada em andamento com thread e sem parada pendente.
 O núcleo faz a leitura completa se a lista falhar, se a thread estiver ausente ou se não houver observação da rodada.
 Também lê quando a observação tiver mais de 300 segundos, houver cartão pendente,
 o estado ou `updatedAt` mudar, ou o prazo vencer.
+Com cartão pendente, o núcleo remove a observação da rodada para reler quando o cartão sumir, mesmo sem mudança de estado ou `updatedAt`.
 
-Se a coleta terminar sem erro e a rodada continuar em andamento, o núcleo guarda o estado e o `updatedAt` da lista inicial.
+Se a lista trouxer a thread sem cartão pendente, o núcleo pode guardar o estado e o `updatedAt` da lista inicial.
+Para isso, a coleta deve terminar sem erro e a rodada deve continuar em andamento.
 Quando a thread é reutilizada, a nova rodada começa sem a observação anterior.
 O núcleo remove a observação quando a thread deixa de ter uma rodada em andamento.
 

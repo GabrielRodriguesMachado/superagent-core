@@ -348,6 +348,8 @@ def dispatch(
     api: PublicationAPI,
     clock: Callable[[], datetime],
     failures: list[JSONObject],
+    *,
+    list_threads: Callable[[], Mapping[str, JSONObject]],
 ) -> dict[str, dict[str, int]]:
     options = {kind: handler().dispatch_options(config) for kind, handler in _READ_TYPES.items()}
     counts = {kind: {'dispatched': 0, 'completed': 0, 'failed': 0} for kind in options}
@@ -365,7 +367,6 @@ def dispatch(
                 ):
                     ci_waiting.add(effect_id)
         investigation.reserve(db, api, clock(), failures, ci_waiting=ci_waiting)
-    listed: dict[str, JSONObject] | None = None
     for reading in _readings(db, config, options):
         if reading['effect_id'] not in processed:
             kind = reading['type']
@@ -375,9 +376,6 @@ def dispatch(
                 and reading['thread_id'] is not None
                 and not reading['stop_pending']
             )
-            if observe and listed is None:
-                project = config.bb.project
-                listed = thread_observations.list_threads((project,)).get(project, {})
             _dispatch_reading(
                 db,
                 reading,
@@ -387,7 +385,7 @@ def dispatch(
                 failures,
                 counts[kind],
                 section=options[kind][0],
-                listed=listed if observe else None,
+                listed=list_threads() if observe else None,
             )
     with db:
         db.execute(
@@ -413,13 +411,14 @@ def _collect_observed(
         ).fetchone()
         if now < deadline and not thread_observations.needs_read(observation, thread, now):
             return None
+    pending = thread_observations.invalidate_pending_observation(db, thread, reader='reading')
     try:
         outcome = collect(db, reading, config, now)
     except bb.BBError:
         with db:
             db.execute("DELETE FROM thread_observations WHERE thread_id = ? AND reader = 'reading'", (thread_id,))
         raise
-    if outcome is None and thread is not None:
+    if not pending and outcome is None and thread is not None:
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(

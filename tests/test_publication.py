@@ -3,6 +3,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import timedelta
 
 import httpx
@@ -751,3 +752,133 @@ def test_preparation_rate_limit_keeps_deadline_and_blocks_spawn(
     assert len(fake_bb.calls(['thread', 'spawn'])) == 1
     assert effects(database, 'push') == []
     assert fake_github.posts('/pulls') == []
+
+
+def delivery_cycle(config, database, fake_bb, moment=CYCLE):
+    offset = len(fake_bb.calls())
+    summary = dispatch(config, database, clock=lambda: moment)
+    return summary, [call['args'] for call in fake_bb.calls()[offset:]]
+
+
+def delivery_list(config):
+    return ['thread', 'list', '--project', config.bb.project, '--json']
+
+
+def first_revision_commands(thread_id):
+    return [
+        ['thread', 'show', thread_id, '--json'],
+        ['thread', 'interactions', 'list', thread_id, '--json'],
+        ['thread', 'log', thread_id, '--after-seq', '0', '--json'],
+    ]
+
+
+def test_delivery_stable_thread_only_lists(ready, config, database, fake_bb):
+    fake_bb.configure(logs={})
+    thread_id = ready['thread_id']
+    listed = delivery_list(config)
+
+    first, commands = delivery_cycle(config, database, fake_bb)
+    assert commands == [listed, *first_revision_commands(thread_id)]
+    assert first['tasks_failed'] == []
+    (observation,) = rows(database, 'thread_observations')
+    assert observation == {
+        'thread_id': thread_id,
+        'reader': 'delivery',
+        'status': 'idle',
+        'bb_updated_at': 0,
+        'read_at': CYCLE.isoformat(),
+    }
+
+    second, commands = delivery_cycle(config, database, fake_bb, CYCLE + timedelta(seconds=1))
+    assert commands == [listed]
+    assert second['tasks_failed'] == []
+    assert rows(database, 'thread_observations') == [observation]
+
+
+@pytest.mark.parametrize('condition', ['wrong-reader', 'expired', 'exact-limit', 'pending', 'status'])
+def test_delivery_observation_conditions(ready, config, database, fake_bb, condition):
+    fake_bb.configure(logs={})
+    delivery_cycle(config, database, fake_bb)
+    (observation,) = rows(database, 'thread_observations')
+    thread_id = ready['thread_id']
+    expected = first_revision_commands(thread_id)
+    if condition == 'wrong-reader':
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE thread_observations SET reader = 'sync' WHERE reader = 'delivery'")
+    elif condition == 'pending':
+        fake_bb.configure(interactions=[interaction(kind='command', text='git status')])
+        expected = expected[:2]
+    elif condition == 'status':
+        fake_bb.configure(thread_status='active')
+        expected = expected[:1]
+    elif condition == 'exact-limit':
+        expected = []
+    elapsed = {'expired': 301, 'exact-limit': 300}.get(condition, 1)
+    moment = CYCLE + timedelta(seconds=elapsed)
+
+    summary, commands = delivery_cycle(config, database, fake_bb, moment)
+    assert commands == [delivery_list(config), *expected]
+    assert summary['tasks_failed'] == []
+    if condition == 'pending':
+        assert rows(database, 'thread_observations') == []
+        return
+    (saved,) = [item for item in rows(database, 'thread_observations') if item['reader'] == 'delivery']
+    assert saved['read_at'] == (moment.isoformat() if expected else observation['read_at'])
+
+
+@pytest.mark.parametrize('failure', ['bb', 'rate-limit'])
+def test_delivery_observation_error(ready, config, database, fake_bb, fake_github, failure):
+    if failure == 'bb':
+        fake_bb.configure(logs={}, thread_show={'exit': 1})
+    else:
+        fake_github.failures[('GET', '')] = httpx.Response(429, headers={'retry-after': '1'})
+    expected = first_revision_commands(ready['thread_id'])
+    listed = delivery_list(config)
+
+    summary, commands = delivery_cycle(config, database, fake_bb)
+    assert [args for args in commands if args[0] == 'thread'] == [
+        listed,
+        *(expected[:1] if failure == 'bb' else expected),
+    ]
+    assert bool(summary['tasks_failed']) is (failure == 'bb')
+    assert rows(database, 'thread_observations') == []
+
+    fake_bb.configure(thread_show={})
+    fake_github.failures.clear()
+    summary, commands = delivery_cycle(config, database, fake_bb, CYCLE + timedelta(seconds=2))
+    assert commands[:4] == [listed, *expected]
+    assert summary['tasks_failed'] == []
+    if failure == 'rate-limit':
+        assert rows(database, 'tasks')[0]['last_evaluated_turn_seq'] == 1
+
+
+def test_delivery_observation_mode_all(ready, config, database, fake_bb):
+    fake_bb.configure(logs={})
+    selected = replace(config, bb=replace(config.bb, observe='all'))
+    for elapsed in (0, 1):
+        summary, commands = delivery_cycle(selected, database, fake_bb, CYCLE + timedelta(seconds=elapsed))
+        assert commands == first_revision_commands(ready['thread_id'])
+        assert summary['tasks_failed'] == []
+    assert rows(database, 'thread_observations') == []
+
+
+def test_delivery_observation_uses_initial_list(ready, config, database, fake_bb, monkeypatch):
+    fake_bb.configure(logs={})
+    (thread,) = fake_bb.state()['threads']
+    show_thread = bb.show_thread
+
+    def show(requested):
+        fake_bb.configure(threads=[{**thread, 'status': 'active', 'updatedAt': 1}])
+        return show_thread(requested)
+
+    monkeypatch.setattr(bb, 'show_thread', show)
+    expected = [delivery_list(config), *first_revision_commands(ready['thread_id'])[:1]]
+    _, commands = delivery_cycle(config, database, fake_bb)
+    (saved,) = rows(database, 'thread_observations')
+    assert (saved['status'], saved['bb_updated_at']) == ('idle', 0)
+    assert commands == expected
+
+    _, commands = delivery_cycle(config, database, fake_bb, CYCLE + timedelta(seconds=1))
+    assert commands == expected
+    (saved,) = rows(database, 'thread_observations')
+    assert (saved['status'], saved['bb_updated_at']) == ('active', 1)

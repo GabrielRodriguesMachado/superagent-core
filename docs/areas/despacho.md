@@ -29,6 +29,23 @@ Cada execução de `dispatch` realiza um ciclo:
 
 Se um `spawn` gravar a thread neste ciclo, os eventos seguintes dessa tarefa serão agrupados no próximo ciclo.
 
+### Leitura das threads para entrega
+
+Com `bb.observe = "list"`, a entrega e as rodadas de leitura compartilham uma lista do projeto do BB por despacho.
+O núcleo pede a lista quando o primeiro consumidor precisa dela.
+
+A entrega faz a leitura completa se a lista falhar, se a thread estiver ausente ou se faltar uma observação da entrega.
+Também lê se a observação tiver mais de 300 segundos, se houver cartão pendente ou se o estado ou `updatedAt` mudar.
+Com cartão pendente, a entrega remove sua observação para reler a thread quando o cartão sumir, mesmo sem mudança de estado ou `updatedAt`.
+
+Se a lista trouxer a thread sem cartão pendente, a entrega pode guardar o estado e o `updatedAt` da lista inicial.
+Para isso, a leitura deve terminar sem erro nem efeito.
+Se criar um efeito, remove a observação para poder procurar outro turno quando a tarefa voltar à consulta.
+Se a leitura falhar, a entrega não grava uma observação.
+
+A entrega remove suas observações de threads sem tarefa aberta.
+Com `bb.observe = "all"`, faz a leitura completa de cada tarefa elegível sem consultar a lista.
+
 ### Canal da página
 
 Uma conversa `page` pertence a um repositório configurado e não tem número de issue.
