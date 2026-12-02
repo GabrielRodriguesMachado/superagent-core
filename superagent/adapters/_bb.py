@@ -115,6 +115,22 @@ def threads(project: str) -> list[JSONObject]:
     return cast(list[JSONObject], result)
 
 
+def live_threads(project: str) -> list[JSONObject]:
+    result: JSONValue = call(["thread", "list", "--project", project])
+    if not isinstance(result, list) or not all(
+        isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and item["id"]
+        and isinstance(item.get("status"), str)
+        and item["status"]
+        and type(item.get("updatedAt")) is int
+        and isinstance(item.get("hasPendingInteraction"), bool)
+        for item in result
+    ):
+        raise BBError("Lista de threads do BB inválida.")
+    return cast(list[JSONObject], result)
+
+
 def spawn(
     config: BBConfig, machine: str, title: str, prompt: str, *, base_branch: str, permission_mode: str, plan: bool
 ) -> str:

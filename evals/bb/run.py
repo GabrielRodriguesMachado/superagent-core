@@ -100,6 +100,11 @@ class Rehearsal:
             ('terminal', 'Saída, código de erro, argumento com espaço e diretório sob plugins/.', self.terminal),
             ('turno', 'Pedido sem marcador, início, conclusão, resposta final e efeito inicial.', self.turn),
             (
+                'lista-de-threads',
+                'Thread na lista, sem cartão antes do pedido e com updatedAt diferente após o turno.',
+                self.thread_list,
+            ),
+            (
                 'modo-de-servico',
                 'Os dois pedidos registram o modo solicitado. Sem opção, apenas observa os modos.',
                 self.service_tier,
@@ -113,7 +118,7 @@ class Rehearsal:
             ('plano', 'Plano legível pelo caminho de captura do núcleo.', self.plan),
             (
                 'pergunta',
-                'Cartão de pergunta respondido com texto livre, ou turno concluído sem cartão.',
+                'Cartão pendente na lista e respondido com texto livre, ou turno concluído sem cartão.',
                 self.question,
             ),
             ('limpeza', 'A pasta existe antes da limpeza e desaparece depois.', self.storage),
@@ -313,6 +318,33 @@ class Rehearsal:
             observed,
         )
 
+    def listed_thread(self, thread_id):
+        threads = bb.live_threads(self.settings.project)
+        thread = next((item for item in threads if item['id'] == thread_id), None)
+        checked(thread is not None, f'Thread {thread_id} ausente da lista.')
+        return thread
+
+    def thread_list(self):
+        thread_id = self.thread()
+        cursor = self.idle_cursor(thread_id)
+        before = self.listed_thread(thread_id)
+        checked(not before['hasPendingInteraction'], 'Thread do ensaio tem cartão pendente antes do pedido.')
+        effect = str(uuid4())
+        bb.tell(thread_id, f'superagent-effect: {effect}\nResponda apenas BB_OK.', plan=False)
+        wait_for(
+            'término do turno do pedido da lista de threads',
+            lambda: any(
+                status == 'completed' and effect in effects
+                for _, status, _, effects in bb.turn_results(thread_id, cursor)
+            ),
+        )
+        self.wait_idle(thread_id)
+        after = self.listed_thread(thread_id)
+        return checked(
+            before['updatedAt'] != after['updatedAt'],
+            {'updatedAt_before': before['updatedAt'], 'updatedAt_after': after['updatedAt']},
+        )
+
     def service_tier(self):
         thread_id = self.thread()
         self.wait_idle(thread_id)
@@ -450,6 +482,8 @@ class Rehearsal:
             return {'cartao': False, 'resposta final': output_text(found)}
         free_text = bb.accepts_free_text(found)
         checked(free_text, {'cartao': True, 'texto livre': free_text})
+        pending = self.listed_thread(thread_id)['hasPendingInteraction']
+        checked(pending, {'cartao': True, 'hasPendingInteraction': pending})
         receipt = bb.answer_questions(found, thread_id, EVAL_QUESTION_TEXT)
 
         def final_answer():
@@ -461,7 +495,12 @@ class Rehearsal:
         (final,) = wait_for('resposta final após a pergunta', final_answer)
         return checked(
             'ensaio-bb-pergunta' in (final or ''),
-            {'cartao': True, 'recibo': receipt['status'], 'resposta final': output_text(final)},
+            {
+                'cartao': True,
+                'hasPendingInteraction': pending,
+                'recibo': receipt['status'],
+                'resposta final': output_text(final),
+            },
         )
 
     def quiesce(self, thread_id, status):
