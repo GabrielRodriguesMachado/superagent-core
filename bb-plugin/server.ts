@@ -16,7 +16,7 @@ export default async function plugin(bb: BbPluginApi) {
         return;
       }
 
-      const body = "{}";
+      const body = JSON.stringify({ thread_id: thread.id, event });
       const signature = createHmac("sha256", secret).update(body).digest("hex");
       const notice = `${event} (${thread.id})`;
       try {
