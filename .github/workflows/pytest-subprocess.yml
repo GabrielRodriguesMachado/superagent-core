@@ -1,0 +1,40 @@
+name: Pytest subprocess
+
+on:
+  pull_request:
+    paths:
+      - tests/fake_bb.py
+      - tests/conftest.py
+      - tests/test_fake_bb_parity.py
+      - tests/test_fake_bb_fixture.py
+      - superagent/adapters/_bb.py
+      - .github/workflows/pytest-subprocess.yml
+
+permissions:
+  contents: read
+
+env:
+  UV_MANAGED_PYTHON: 'true'
+
+jobs:
+  pytest-subprocess:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: '0.12.19'
+          python-version: '3.12'
+          enable-cache: false
+      - name: Install dependencies
+        run: uv sync --frozen --all-groups
+      - name: Run tests
+        env:
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '8'
+          FAKE_BB_SUBPROCESS: '1'
+        run: |
+          TMPDIR=$(mktemp -d /dev/shm/pytest.XXXXXX)
+          export TMPDIR
+          trap 'rm -rf -- "$TMPDIR"' EXIT
+          uv run --frozen --all-groups python -m pytest -q

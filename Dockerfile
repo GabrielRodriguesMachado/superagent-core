@@ -61,4 +61,5 @@ COPY docs/configuracao.md docs/comandos.md ./docs/
 COPY docs/areas/publicacao-e-entrega.md ./docs/areas/
 COPY config.example.toml README.md ./
 COPY Dockerfile .bb-env-teardown.sh ./
+COPY .github/workflows/pytest-subprocess.yml ./.github/workflows/
 CMD ["uv", "run", "--frozen", "--all-groups", "python", "-m", "pytest", "-q"]
