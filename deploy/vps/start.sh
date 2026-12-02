@@ -14,7 +14,7 @@ if [ ! -f "$BB_DATA_DIR/auth.json" ]; then
 fi
 unset BB_BOOTSTRAP_B64
 # O daemon não precisa dos segredos do núcleo.
-env -u SUPERAGENT_GITHUB_TOKEN -u ANTHROPIC_API_KEY -u SUPERAGENT_WEBHOOK_SECRET \
+env -u SUPERAGENT_GITHUB_TOKEN -u ANTHROPIC_API_KEY -u SUPERAGENT_WEBHOOK_SECRET -u SUPERAGENT_BB_SECRET \
   -u SUPERAGENT_MEMORY_READ_TOKEN -u SUPERAGENT_OAUTH_CLIENT_SECRET -u SUPERAGENT_LINEAR_API_KEY \
   bb-app host-daemon --supervise --host-daemon-port "$BB_HOST_DAEMON_PORT" --server-url "$BB_REMOTE_URL" &
 tries=0

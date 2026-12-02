@@ -104,6 +104,24 @@ Um identificador já gravado recebe 202 sem nova linha, inclusive após o proces
 Com `SUPERAGENT_MEMORY_READ_TOKEN` preenchida, o mesmo servidor atende a API da memória, nas rotas `/memory/` (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
 Com as duas variáveis OAuth preenchidas, ele também atende a [entrada de pessoas pelo GitHub](pagina.md).
 
+### Aviso do BB
+
+O receptor aceita avisos do BB de término de turno, falha de turno ou abertura de cartão para antecipar o próximo ciclo.
+O receptor lê `SUPERAGENT_BB_SECRET` na partida. Se o segredo estiver ausente ou vazio, `POST /bb` responde 404.
+Outros métodos em `/bb` respondem 404 com ou sem o segredo.
+
+Com a entrada ligada, o receptor aplica as seguintes verificações em ordem.
+
+1. Se `X-Superagent-Signature-256` estiver ausente ou sem o prefixo `sha256=`, responde 401.
+2. Se `Content-Length` estiver ausente, inválido ou negativo, ou se `Transfer-Encoding` tiver valor, responde 400.
+3. Se o tamanho declarado exceder 1.000 bytes, responde 413.
+4. Se a assinatura divergir do HMAC SHA-256 hexadecimal do corpo com `SUPERAGENT_BB_SECRET`, responde 401.
+
+Os avisos do BB e as entregas do GitHub usam segredos independentes.
+O receptor usa o corpo para conferir a assinatura. Ele não interpreta o conteúdo, não grava o aviso, não escreve em log e não tenta novamente.
+Se o aviso for válido, o receptor sinaliza o laço e responde 202. Todas as respostas de `/bb` têm corpo vazio.
+Se o aviso chegar durante um ciclo, o próximo começa sem esperar `--interval`. Sem aviso, o ciclo periódico continua lendo o BB.
+
 ### Processamento das entregas
 
 `ingest` processa entregas pendentes na sequência de recebimento, usando a normalização, identidade e decisão do Fast Path existentes:

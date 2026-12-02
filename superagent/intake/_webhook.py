@@ -23,6 +23,7 @@ from ..page import write as write_page
 from ..tasks import search_tasks, task_documents
 
 BODY_LIMIT = 5_000_000
+BB_BODY_LIMIT = 1_000
 
 
 class WebhookServer(ThreadingHTTPServer):
@@ -30,6 +31,7 @@ class WebhookServer(ThreadingHTTPServer):
         self.database = database
         self.config = config
         self.secret = secret.encode()
+        self.bb_secret = os.environ.get('SUPERAGENT_BB_SECRET', '').encode()
         self.memory_token = os.environ.get('SUPERAGENT_MEMORY_READ_TOKEN', '')
         self.oauth_client_id = os.environ.get('SUPERAGENT_OAUTH_CLIENT_ID', '')
         self.oauth_client_secret = os.environ.get('SUPERAGENT_OAUTH_CLIENT_SECRET', '')
@@ -212,6 +214,28 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
         self.respond_json(200, {'ok': True})
 
+    def _read_signed_body(self, signature_header: str, secret: bytes, limit: int) -> tuple[bytes, int] | None:
+        signature = self.headers.get(signature_header, "")
+        if not signature.startswith("sha256="):
+            self.respond(401)
+            return None
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+            if length < 0 or self.headers.get("Transfer-Encoding"):
+                raise ValueError
+        except ValueError:
+            self.respond(400)
+            return None
+        if length > limit:
+            self.respond(413)
+            return None
+        body = self.rfile.read(length)
+        expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature.encode(), expected.encode()):
+            self.respond(401)
+            return None
+        return body, length
+
     def do_POST(self) -> None:
         if self.path.startswith('/api/'):
             write_page(cast(PageHandler, self))
@@ -219,29 +243,19 @@ class WebhookHandler(BaseHTTPRequestHandler):
         if self.path.startswith('/auth/'):
             auth.handle(cast(PageHandler, self))
             return
+        server = cast(WebhookServer, self.server)
+        if self.path == "/bb" and server.bb_secret:
+            if self._read_signed_body("X-Superagent-Signature-256", server.bb_secret, BB_BODY_LIMIT) is not None:
+                server.wake.set()
+                self.respond(202)
+            return
         if self.path != "/github":
             self.respond(404)
             return
-        signature = self.headers.get("X-Hub-Signature-256", "")
-        if not signature.startswith("sha256="):
-            self.respond(401)
+        signed = self._read_signed_body("X-Hub-Signature-256", server.secret, BODY_LIMIT)
+        if signed is None:
             return
-        try:
-            length = int(self.headers.get("Content-Length", ""))
-            if length < 0 or self.headers.get("Transfer-Encoding"):
-                raise ValueError
-        except ValueError:
-            self.respond(400)
-            return
-        if length > BODY_LIMIT:
-            self.respond(413)
-            return
-        body = self.rfile.read(length)
-        server = cast(WebhookServer, self.server)
-        expected = "sha256=" + hmac.new(server.secret, body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(signature.encode(), expected.encode()):
-            self.respond(401)
-            return
+        body, length = signed
         try:
             content = body.decode("utf-8")
             payload = json.loads(content)
