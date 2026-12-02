@@ -2,6 +2,7 @@ repository = "dsh-superagent-local/tests"
 approval = "at_pr"
 agent_login = "dsh-superagent-local"
 allowed_authors = ["gabrielbren"]
+# quick_follow_up = true
 # guardrails = ["pyproject.toml", ".github", "*conftest.py"]
 # merge_policy = "report"
 

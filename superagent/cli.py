@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -300,6 +301,18 @@ def _run_cycle(state: _RunState, database: Path, wake: Event) -> None:
             pass
 
 
+def _has_pending_effect_since(database: Path, started_at: datetime) -> bool:
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
+            pending = db.execute(
+                "SELECT 1 FROM effects WHERE state = 'pending' AND created_at >= ? LIMIT 1",
+                (started_at.isoformat(),),
+            ).fetchone()
+            return pending is not None
+    except sqlite3.Error:
+        return False
+
+
 def _wait_for_cycle(state: _RunState, wake: Event, interval: int) -> None:
     deadline = monotonic() + interval
     while not state.stopped:
@@ -383,7 +396,9 @@ def run(
                 json.dumps({"time": startup_at.isoformat(), "step": "config", **outcome}, ensure_ascii=False),
                 flush=True,
             )
+        short_waits = 0
         while not state.stopped:
+            cycle_started_at = clock()
             version = _reload_config(
                 state,
                 config_path,
@@ -396,7 +411,18 @@ def run(
             )
             _backup_step(database, backup_dir, backup_interval, backup_keep, clock)
             _run_cycle(state, database, wake)
-            _wait_for_cycle(state, wake, interval)
+            next_wait = interval
+            if (
+                not state.stopped
+                and state.config.quick_follow_up
+                and _has_pending_effect_since(database, cycle_started_at)
+                and short_waits < 3
+            ):
+                next_wait = 1
+                short_waits += 1
+            else:
+                short_waits = 0
+            _wait_for_cycle(state, wake, next_wait)
     finally:
         _shutdown_run(state, server, thread, previous, clock)
     return 0

@@ -28,6 +28,7 @@ BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
 SCALAR_TYPES = {
     "approval": str,
     "page_public_url": str,
+    "quick_follow_up": bool,
     "github.policy": str,
     "github.ci_fix_attempts": int,
     "bb.provider": str,
@@ -66,6 +67,7 @@ SCALAR_TYPES = {
 }
 OPTIONAL = {
     "page_public_url",
+    "quick_follow_up",
     "bb.reasoning_level",
     "bb.service_tier",
     "review.reasoning_level",
