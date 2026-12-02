@@ -8,3 +8,5 @@ __pycache__/
 eval-results/
 web/node_modules/
 web/dist/
+bb-plugin/node_modules/
+bb-plugin/dist/

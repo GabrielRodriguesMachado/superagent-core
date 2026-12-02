@@ -22,6 +22,10 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 - O comando `version` informa o commit em execução: veja [comandos](comandos.md#version).
 - Quando a versão do BB mudar, execute manualmente o [ensaio dos contratos do BB](areas/avaliacao.md#ensaio-dos-contratos-do-bb) em um projeto de ensaio.
 
+## Receber avisos do BB
+
+Quando o núcleo tiver a entrada `/bb` ativa, o plugin pode avisá-lo entre ciclos sobre turnos encerrados, falhas e cartões pendentes. Veja [instalação e configuração do plugin](../bb-plugin/README.md).
+
 ## Acrescentar um repositório
 
 Um núcleo atende vários repositórios, cada um com o seu projeto do BB ([configuração](configuracao.md#repositórios)).
