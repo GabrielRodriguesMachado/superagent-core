@@ -28,6 +28,7 @@ class _DispatchCycle:
     config: Config
     api: PublicationAPI
     clock: Callable[[], datetime]
+    notice_enabled: bool = False
     failures: list[JSONObject] = field(default_factory=list)
     connected: set[str] | None = None
     base_branch: str | None = None
@@ -52,7 +53,9 @@ def _prepare_dispatch(cycle: _DispatchCycle) -> int:
     created = create_tasks(db, config, api, failures=failures)
     create_tells(db, config.ci_fix_attempts, config.repository)
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
-    failures.extend(publication.create_deliveries(db, api, list_threads=cycle.list_threads))
+    failures.extend(
+        publication.create_deliveries(db, api, list_threads=cycle.list_threads, notice_enabled=cycle.notice_enabled)
+    )
     inactivity.reserve(db, config, clock())
     watchdog.evaluate_long_turn(
         db, config.turn_minutes if config.policy == "router" else None, clock(), repository=config.repository
@@ -305,7 +308,9 @@ def _dispatch_readings(cycle: _DispatchCycle) -> dict[str, dict[str, int]]:
     portrait.collect_refusals(db, api, failures)
     if config.portrait is not None:
         portrait.reserve(db, config, clock())
-    readings = read_threads.dispatch(db, config, api, clock, failures, list_threads=cycle.list_threads)
+    readings = read_threads.dispatch(
+        db, config, api, clock, failures, list_threads=cycle.list_threads, notice_enabled=cycle.notice_enabled
+    )
     watchdog.evaluate(db, config.stale_minutes, clock(), config.pr_stale_minutes, repository=config.repository)
     return readings
 
@@ -355,11 +360,12 @@ def dispatch(
     *,
     transport: Transport | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    notice_enabled: bool = False,
 ) -> _Summary:
     db = connect(database)
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
-        cycle = _DispatchCycle(db, config, api, clock)
+        cycle = _DispatchCycle(db, config, api, clock, notice_enabled=notice_enabled)
         created = _prepare_dispatch(cycle)
         bb_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)

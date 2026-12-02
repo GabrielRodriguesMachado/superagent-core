@@ -140,6 +140,20 @@ def test_question_contract_answers_card_with_free_text(monkeypatch):
     ] in calls
 
 
+def test_question_contract_requires_idle_after_answer(monkeypatch):
+    calls = fake_question_thread(monkeypatch, [question_interaction(threadId='thr_test_1')], 'Ok, ensaio-bb-pergunta.')
+    show_thread = bb.show_thread
+
+    def show_after_answer(thread_id):
+        if any(args[:3] == ['thread', 'interactions', 'answer'] for args in calls):
+            return {'thread': {'id': thread_id, 'status': 'error'}}
+        return show_thread(thread_id)
+
+    monkeypatch.setattr(bb, 'show_thread', show_after_answer)
+    with pytest.raises(Mismatch, match='Thread em erro'):
+        question_rehearsal().question()
+
+
 def test_question_contract_refuses_card_without_free_text(monkeypatch):
     card = question_interaction(threadId='thr_test_1', questions=(('toolu_1:q1', False),))
     calls = fake_question_thread(monkeypatch, [card], 'Ok, ensaio-bb-pergunta.')

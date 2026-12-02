@@ -8,6 +8,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta
+from functools import partial
 from http.client import HTTPConnection, HTTPResponse
 from threading import Event
 from time import monotonic
@@ -853,6 +854,63 @@ def test_bb_wakes_run_without_lost_signal(config_file, database, monkeypatch, du
         assert cli.run(config_file, database, 3600, webhook_port=0, reconcile_interval=600) == 0
         assert response.result(timeout=3) == 202
     assert cycles == 2
+
+
+def test_run_notice_reads_only_notified_thread(config_file, database, run_cycle, fake_bb, monkeypatch, bb_notice_clock):
+    options = ['--config', str(config_file), 'bb.observe', 'notice', 'approval', 'at_pr']
+    assert cli.main(['config', 'set', *options]) == 0
+    config = cli.Config.load(config_file)
+    other = issue(id=124, number=8, url='https://api.github.com/repos/owner/project/issues/8')
+    run_cycle([issue(), other], selected_config=config)
+    cli.dispatch(config, database, clock=lambda: CYCLE)
+    with closing(sqlite3.connect(database)) as db:
+        (first,), (second,) = db.execute('SELECT thread_id FROM tasks ORDER BY rowid')
+    fake_bb.configure(logs={})
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', SECRET)
+    monkeypatch.setenv('SUPERAGENT_BB_SECRET', BB_SECRET)
+    monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
+    for step in ('sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, partial(getattr(cli, step), clock=lambda: bb_notice_clock.current))
+
+    ports = []
+    start = webhook.WebhookServer.start
+
+    def capture_port(server):
+        ports.append(server.server_port)
+        return start(server)
+
+    offset = len(fake_bb.calls())
+    commands = []
+
+    def after_cycle(state, wake, _interval):
+        nonlocal offset
+        calls = fake_bb.calls()[offset:]
+        offset += len(calls)
+        commands.append([call['args'] for call in calls])
+        bb_notice_clock.current += timedelta(seconds=1)
+        if len(commands) == 2:
+            payload = json.dumps({'thread_id': second, 'event': 'thread.idle'}).encode()
+            assert bb_request(ports[0], payload) == (202, b'')
+            assert wake.is_set()
+            bb_notice_clock.current += timedelta(seconds=1)
+        if len(commands) == 3:
+            state.stop(0, None)
+
+    monkeypatch.setattr(webhook.WebhookServer, 'start', capture_port)
+    monkeypatch.setattr(cli, '_wait_for_cycle', after_cycle)
+    assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
+
+    def sync_commands(thread_id):
+        return [['thread', 'show', thread_id, '--json'], ['thread', 'interactions', 'list', thread_id, '--json']]
+
+    def delivery_command(thread_id):
+        return ['thread', 'log', thread_id, '--after-seq', '0', '--json']
+
+    assert commands == [
+        [*sync_commands(first), *sync_commands(second), delivery_command(first), delivery_command(second)],
+        [],
+        [*sync_commands(second), delivery_command(second)],
+    ]
 
 
 def test_migration_24_preserves_existing_rows(tmp_path):

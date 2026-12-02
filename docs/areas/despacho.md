@@ -50,6 +50,9 @@ Se a leitura falhar, a entrega não grava uma observação.
 A entrega remove suas observações de threads sem tarefa aberta.
 Com `bb.observe = "all"`, faz a leitura completa de cada tarefa elegível sem consultar a lista.
 
+Com `notice` ativo, a entrega lê a thread elegível se faltar sua observação, se ela tiver mais de 300 segundos ou se houver aviso igual ou posterior a `read_at`.
+Se a leitura terminar sem erro nem efeito, a entrega grava estado vazio e `bb_updated_at` igual a `0`.
+
 ### Canal da página
 
 Uma conversa `page` pertence a um repositório configurado e não tem número de issue.

@@ -15,6 +15,7 @@ from superagent.adapters import _bb as bb
 from superagent.common._config import Config
 from superagent.common._schema import SCHEMA_VERSION
 from superagent.common._store import connect
+from superagent.delivery._thread_observations import needs_read
 from superagent.plans._sync import sync
 
 
@@ -34,9 +35,9 @@ def read_commands(thread_id, *, log=True):
 
 @pytest.fixture
 def cycle(database, fake_bb):
-    def run(config, when=CYCLE):
+    def run(config, when=CYCLE, *, notice_enabled=False):
         before = len(fake_bb.calls())
-        result = sync(database, config, clock=lambda: when)
+        result = sync(database, config, clock=lambda: when, notice_enabled=notice_enabled)
         return result, [call['args'] for call in fake_bb.calls()[before:]]
 
     return run
@@ -326,6 +327,65 @@ def test_bb_observe(config_file):
     assert cli.main(['config', 'unset', *options, 'bb.observe']) == 0
     assert 'observe' not in tomllib.loads(config_file.read_text())['bb']
     assert Config.load(config_file).bb.observe == 'list'
+
+
+def test_config_sets_notice(config_file):
+    assert cli.main(['config', 'set', '--config', str(config_file), 'bb.observe', 'notice']) == 0
+    assert tomllib.loads(config_file.read_text())['bb']['observe'] == 'notice'
+    assert Config.load(config_file).bb.observe == 'notice'
+
+
+def test_sync_notice_mode(worker, database, config, fake_bb, cycle):
+    selected = replace(config, bb=replace(config.bb, observe='notice'))
+    thread_id = worker['thread_id']
+    wanted = read_commands(thread_id)
+    assert cycle(selected, notice_enabled=True)[1] == wanted
+    (observation,) = rows(database, 'thread_observations')
+    assert (observation['status'], observation['bb_updated_at']) == ('', 0)
+
+    fake_bb.configure(interactions=[interaction(kind='command', text='git status')])
+    assert cycle(selected, CYCLE + timedelta(seconds=1), notice_enabled=True)[1] == []
+    assert rows(database, 'thread_observations') == [observation]
+    fake_bb.configure(interactions=[])
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('INSERT INTO thread_notices VALUES (?, ?)', (thread_id, (CYCLE + timedelta(seconds=2)).isoformat()))
+    assert cycle(selected, CYCLE + timedelta(seconds=3), notice_enabled=True)[1] == wanted
+
+
+@pytest.mark.parametrize(
+    ('elapsed', 'absent', 'notice', 'expected'),
+    [(1, True, False, True), (301, False, False, True), (300, False, False, False), (1, False, True, True)],
+    ids=['absent', 'expired', 'boundary', 'equal'],
+)
+def test_notice_observation_rule(database, elapsed, absent, notice, expected):
+    thread_id = 'thr_observed'
+    with closing(connect(database)) as db, db:
+        observation = None if absent else db.execute('SELECT ? AS read_at', (CYCLE.isoformat(),)).fetchone()
+        if notice:
+            db.execute('INSERT INTO thread_notices VALUES (?, ?)', (thread_id, CYCLE.isoformat()))
+        assert needs_read(db, observation, thread_id, CYCLE + timedelta(seconds=elapsed)) is expected
+
+
+def test_notice_read_error_retries(worker, database, config, fake_bb, cycle):
+    selected = replace(config, bb=replace(config.bb, observe='notice'))
+    thread_id = worker['thread_id']
+    cycle(selected, notice_enabled=True)
+    previous = rows(database, 'thread_observations')
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('INSERT INTO thread_notices VALUES (?, ?)', (thread_id, (CYCLE + timedelta(seconds=1)).isoformat()))
+
+    fake_bb.configure(thread_show={'exit': 1})
+    failed, commands = cycle(selected, CYCLE + timedelta(seconds=2), notice_enabled=True)
+    assert commands == read_commands(thread_id)[:1]
+    assert [failure['task_id'] for failure in failed['tasks_failed']] == [worker['id']]
+    assert rows(database, 'thread_observations') == previous
+
+    fake_bb.configure(thread_show={})
+    recovered, commands = cycle(selected, CYCLE + timedelta(seconds=3), notice_enabled=True)
+    assert commands == read_commands(thread_id)
+    assert recovered['tasks_failed'] == []
+    (observation,) = rows(database, 'thread_observations')
+    assert observation['read_at'] == (CYCLE + timedelta(seconds=3)).isoformat()
 
 
 def test_migrates_v63_with_existing_data(worker, database):

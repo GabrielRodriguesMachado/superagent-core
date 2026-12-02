@@ -92,6 +92,10 @@ Para isso, a coleta deve terminar sem erro e a rodada deve continuar em andament
 Quando a thread é reutilizada, a nova rodada começa sem a observação anterior.
 O núcleo remove a observação quando a thread deixa de ter uma rodada em andamento.
 
+Com `notice` ativo, revisão, notas, retrato e investigação coletam a rodada se faltar sua observação ou se ela tiver mais de 300 segundos.
+Também coletam se houver aviso igual ou posterior a `read_at` ou se o prazo vencer.
+Se a coleta terminar sem erro e a rodada continuar em andamento, a observação guarda estado vazio e `bb_updated_at` igual a `0`.
+
 Com `all`, o núcleo faz a leitura completa a cada ciclo sem consultar a lista.
 Rodadas com falha, sem thread ou com parada pendente seguem os caminhos de prazo e parada.
 

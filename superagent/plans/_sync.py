@@ -452,6 +452,7 @@ def sync(
     config: Config | None = None,
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    notice_enabled: bool = False,
 ) -> _SyncResult:
     db = connect(database)
     try:
@@ -468,29 +469,32 @@ def sync(
             LEFT JOIN thread_observations ON thread_observations.thread_id = tasks.thread_id AND reader = 'sync'
             WHERE tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL ORDER BY tasks.rowid
         """).fetchall()
+        mode = thread_observations.mode(
+            config.bb.observe if config is not None else "all", notice_enabled=notice_enabled
+        )
         projects = (
             {repository.casefold(): project for repository, project in config.repository_projects}
-            if config is not None and config.bb.observe == "list"
+            if config is not None and mode == "list"
             else {}
         )
         task_projects = [(task, projects.get(task["repository"].casefold())) for task in tasks]
-        read_at = clock() if projects and tasks else None
+        read_at = clock() if tasks and (projects or mode == "notice") else None
         listed = thread_observations.list_threads(project for _, project in task_projects if project is not None)
         for task, project in task_projects:
-            thread = listed.get(project, {}).get(task["thread_id"]) if project is not None else None
-            if (
-                read_at is not None
-                and thread is not None
-                and not thread_observations.needs_read(db, task, thread, read_at)
+            thread_id = task["thread_id"]
+            thread = listed.get(project, {}).get(thread_id) if project is not None else None
+            observed_at = read_at if mode == "notice" or thread is not None else None
+            if observed_at is not None and not thread_observations.needs_read(
+                db, task, thread_id, observed_at, thread=thread
             ):
                 continue
             pending = thread_observations.invalidate_pending_observation(db, thread, reader="sync")
             threads_read += 1
             failures_before = len(failures)
             task_created, task_approved, task_answered = _sync_task(db, task, failures, clock)
-            if not pending and read_at is not None and thread is not None and len(failures) == failures_before:
+            if not pending and observed_at is not None and len(failures) == failures_before:
                 with db:
-                    thread_observations.save_observation(db, thread, read_at, reader="sync")
+                    thread_observations.save_observation(db, thread_id, observed_at, reader="sync", thread=thread)
             created += task_created
             file_changes_approved += task_approved
             questions_answered += task_answered
