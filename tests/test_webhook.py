@@ -111,6 +111,112 @@ def test_bb_accepts_opaque_notice(bb_receiver, database, capsys, payload):
     assert capsys.readouterr() == ('', '')
 
 
+@pytest.fixture
+def bb_notice_clock(monkeypatch):
+    class Clock(datetime):
+        current = CYCLE
+
+        @classmethod
+        def now(cls, timezone=None):
+            return cls.current.astimezone(timezone)
+
+    monkeypatch.setattr(webhook, 'datetime', Clock)
+    return Clock
+
+
+@pytest.mark.parametrize('thread_id', ['thr_x', 'é' * 200], ids=['example', '200-characters'])
+def test_bb_records_notice(bb_receiver, database, bb_notice_clock, capsys, thread_id):
+    port, wake = bb_receiver
+    payload = json.dumps({'thread_id': thread_id, 'event': 'thread.idle'}, ensure_ascii=False).encode()
+    assert bb_request(port, payload) == (202, b'')
+    assert wake.is_set()
+    assert rows(database, 'thread_notices') == [{'thread_id': thread_id, 'received_at': CYCLE.isoformat()}]
+
+    wake.clear()
+    bb_notice_clock.current += timedelta(seconds=1)
+    payload = json.dumps({'thread_id': thread_id}, ensure_ascii=False).encode()
+    assert bb_request(port, payload) == (202, b'')
+    assert wake.is_set()
+    assert rows(database, 'thread_notices') == [
+        {'thread_id': thread_id, 'received_at': bb_notice_clock.current.isoformat()}
+    ]
+    assert capsys.readouterr() == ('', '')
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        pytest.param(b'[{"thread_id":"thr_x"}]', id='array'),
+        pytest.param(b'{"event":"thread.idle"}', id='missing'),
+        pytest.param(b'{"thread_id":""}', id='empty-id'),
+        pytest.param(b'{"thread_id":42}', id='number'),
+        pytest.param(b'{"thread_id":null}', id='null'),
+        pytest.param(json.dumps({'thread_id': 'x' * 201}).encode(), id='201-characters'),
+        pytest.param(rb'{"thread_id":"\ud800"}', id='invalid-unicode'),
+        pytest.param(b'{"thread_id":"thr_x","event":NaN}', id='invalid-json'),
+    ],
+)
+def test_bb_ignores_invalid_notice(bb_receiver, database, bb_notice_clock, payload):
+    port, wake = bb_receiver
+    expired = (CYCLE - timedelta(hours=2)).isoformat()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("INSERT INTO thread_notices VALUES ('thr_old', ?)", (expired,))
+
+    assert bb_request(port, payload) == (202, b'')
+    assert wake.is_set()
+    assert rows(database, 'thread_notices') == [{'thread_id': 'thr_old', 'received_at': expired}]
+
+
+def test_bb_expires_old_notices(bb_receiver, database, bb_notice_clock):
+    port, wake = bb_receiver
+    limit = CYCLE - timedelta(hours=1)
+    before = {
+        'thr_expired': limit - timedelta(microseconds=1),
+        'thr_limit': limit,
+        'thr_recent': limit + timedelta(microseconds=1),
+    }
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executemany(
+            'INSERT INTO thread_notices VALUES (?, ?)',
+            [(thread_id, received_at.isoformat()) for thread_id, received_at in before.items()],
+        )
+
+    assert bb_request(port, b'{"thread_id":"thr_x"}') == (202, b'')
+    assert wake.is_set()
+    assert {row['thread_id']: row['received_at'] for row in rows(database, 'thread_notices')} == {
+        'thr_limit': limit.isoformat(),
+        'thr_recent': before['thr_recent'].isoformat(),
+        'thr_x': CYCLE.isoformat(),
+    }
+
+
+def test_bb_notice_rolls_back(bb_receiver, database, bb_notice_clock, capsys):
+    port, wake = bb_receiver
+    expired = (CYCLE - timedelta(hours=2)).isoformat()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("INSERT INTO thread_notices VALUES ('thr_old', ?)", (expired,))
+        db.execute(
+            """CREATE TRIGGER reject_cleanup BEFORE DELETE ON thread_notices
+               BEGIN SELECT RAISE(ABORT, 'falha na limpeza'); END"""
+        )
+
+    assert bb_request(port, b'{"thread_id":"thr_x"}') == (500, b'')
+    assert wake.is_set()
+    assert rows(database, 'thread_notices') == [{'thread_id': 'thr_old', 'received_at': expired}]
+    assert capsys.readouterr() == ('', '')
+
+
+def test_bb_preserves_newer_notice(bb_receiver, database, bb_notice_clock):
+    port, wake = bb_receiver
+    newer = (CYCLE + timedelta(seconds=1)).isoformat()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("INSERT INTO thread_notices VALUES ('thr_x', ?)", (newer,))
+
+    assert bb_request(port, b'{"thread_id":"thr_x"}') == (202, b'')
+    assert wake.is_set()
+    assert rows(database, 'thread_notices') == [{'thread_id': 'thr_x', 'received_at': newer}]
+
+
 @pytest.mark.parametrize(
     'signature, length',
     [

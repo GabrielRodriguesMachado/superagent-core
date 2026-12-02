@@ -701,6 +701,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         db.execute('DROP TABLE loop_heartbeats')
         db.execute('DROP TABLE bb_health')
         db.execute('DROP TABLE thread_observations')
+        db.execute('DROP TABLE thread_notices')
         drop_worker_columns(db)
         db.execute('PRAGMA user_version = 10')
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]

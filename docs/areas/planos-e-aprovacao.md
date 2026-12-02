@@ -16,8 +16,13 @@ Com cartão pendente, o `sync` remove a observação para reler a thread assim q
 O `sync` também faz a leitura completa se faltar uma observação, se ela tiver mais de 300 segundos ou se a lista falhar.
 Tarefas de repositórios sem projeto configurado e threads ausentes da lista também recebem leitura completa.
 
+Com `bb.observe = "list"`, o `sync` também faz a leitura completa se `thread_notices.received_at` for igual ou
+posterior ao `read_at` da sua observação.
+O `sync` guarda o instante anterior à leitura, portanto um aviso recebido durante a leitura provoca nova leitura
+no ciclo seguinte.
+
 Após uma leitura sem falha de uma thread listada sem cartão pendente, o `sync` guarda o estado e o `updatedAt` da lista.
-Também guarda o instante do ciclo. Quando a tarefa encerra, o `sync` remove a observação se nenhuma outra tarefa aberta usar a thread.
+Quando a tarefa encerra, o `sync` remove a observação se nenhuma outra tarefa aberta usar a thread.
 
 Com `bb.observe = "all"` ou no comando avulso `sync`, cada tarefa aberta com thread recebe leitura completa.
 `threads_read` conta as leituras completas tentadas e `threads_skipped` conta as tarefas ignoradas.

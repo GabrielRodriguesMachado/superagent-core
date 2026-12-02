@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 64
+SCHEMA_VERSION = 65
 
 
 SCHEMA_V1 = """
@@ -1645,5 +1645,16 @@ CREATE TABLE IF NOT EXISTS thread_observations (
     PRIMARY KEY (thread_id, reader)
 );
 PRAGMA user_version = 64;
+COMMIT;
+"""
+
+
+MIGRATION_V65 = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS thread_notices (
+    thread_id TEXT NOT NULL PRIMARY KEY,
+    received_at TEXT NOT NULL
+);
+PRAGMA user_version = 65;
 COMMIT;
 """

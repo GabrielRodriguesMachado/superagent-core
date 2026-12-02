@@ -7,12 +7,12 @@ import re
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socket import socket
 from threading import Event, Thread
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..common import Config, connect
@@ -24,6 +24,22 @@ from ..tasks import search_tasks, task_documents
 
 BODY_LIMIT = 5_000_000
 BB_BODY_LIMIT = 1_000
+
+
+def _reject_json_constant(value: str) -> NoReturn:
+    raise ValueError(value)
+
+
+def _bb_notice_thread(body: bytes) -> str | None:
+    try:
+        payload = json.loads(body, parse_constant=_reject_json_constant)
+        thread_id = cast(dict[str, object], payload).get("thread_id") if isinstance(payload, dict) else None
+        if not isinstance(thread_id, str) or not 1 <= len(thread_id) <= 200:
+            return None
+        thread_id.encode("utf-8")
+    except (ValueError, RecursionError):
+        return None
+    return thread_id
 
 
 class WebhookServer(ThreadingHTTPServer):
@@ -236,6 +252,31 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return None
         return body, length
 
+    def _handle_bb_notice(self, server: WebhookServer) -> None:
+        signed = self._read_signed_body("X-Superagent-Signature-256", server.bb_secret, BB_BODY_LIMIT)
+        if signed is None:
+            return
+        received_at = datetime.now(UTC)
+        thread_id = _bb_notice_thread(signed[0])
+        status = 202
+        if thread_id is not None:
+            try:
+                with closing(connect(server.database)) as db, db:
+                    db.execute(
+                        """INSERT INTO thread_notices (thread_id, received_at) VALUES (?, ?)
+                           ON CONFLICT(thread_id) DO UPDATE SET received_at = excluded.received_at
+                           WHERE excluded.received_at > thread_notices.received_at""",
+                        (thread_id, received_at.isoformat()),
+                    )
+                    db.execute(
+                        "DELETE FROM thread_notices WHERE received_at < ?",
+                        ((received_at - timedelta(hours=1)).isoformat(),),
+                    )
+            except sqlite3.Error:
+                status = 500
+        server.wake.set()
+        self.respond(status)
+
     def do_POST(self) -> None:
         if self.path.startswith('/api/'):
             write_page(cast(PageHandler, self))
@@ -245,9 +286,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
         server = cast(WebhookServer, self.server)
         if self.path == "/bb" and server.bb_secret:
-            if self._read_signed_body("X-Superagent-Signature-256", server.bb_secret, BB_BODY_LIMIT) is not None:
-                server.wake.set()
-                self.respond(202)
+            self._handle_bb_notice(server)
             return
         if self.path != "/github":
             self.respond(404)

@@ -20,15 +20,19 @@ def list_project_threads(project: str) -> dict[str, JSONObject]:
     return list_threads((project,)).get(project, {})
 
 
-def needs_read(observation: Row | None, thread: JSONObject, read_at: datetime) -> bool:
-    return (
-        observation is None
-        or observation["read_at"] is None
-        or read_at - datetime.fromisoformat(observation["read_at"]) > timedelta(seconds=300)
+def needs_read(db: Connection, observation: Row | None, thread: JSONObject, read_at: datetime) -> bool:
+    if observation is None or observation["read_at"] is None:
+        return True
+    previous_read_at = datetime.fromisoformat(observation["read_at"])
+    if (
+        read_at - previous_read_at > timedelta(seconds=300)
         or bool(thread["hasPendingInteraction"])
         or thread["status"] != observation["status"]
         or thread["updatedAt"] != observation["bb_updated_at"]
-    )
+    ):
+        return True
+    notice = db.execute("SELECT received_at FROM thread_notices WHERE thread_id = ?", (thread["id"],)).fetchone()
+    return notice is not None and datetime.fromisoformat(notice["received_at"]) >= previous_read_at
 
 
 def invalidate_pending_observation(db: Connection, thread: JSONObject | None, *, reader: str) -> bool:

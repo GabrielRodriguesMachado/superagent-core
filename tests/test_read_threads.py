@@ -2,6 +2,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -3445,6 +3446,22 @@ def test_read_observation_stable(reading, config, database, observation_cycle, a
     assert rows(database, 'thread_observations') == observations
     for key in ('reviews_dispatched', 'reviews_completed', 'reviews_failed'):
         assert first[key] == second[key] == 0
+
+
+@pytest.mark.usefixtures('exclude_worker_delivery')
+@pytest.mark.parametrize('offset', [-1, 0, 1], ids=['older', 'equal', 'newer'])
+def test_reading_notice(reading, config, database, observation_cycle, offset):
+    thread_id = reading['thread_id']
+    observation_cycle(thread_id)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            'INSERT INTO thread_notices VALUES (?, ?)',
+            (thread_id, (CYCLE + timedelta(seconds=offset)).isoformat()),
+        )
+
+    _, commands = observation_cycle(thread_id, moment=CYCLE + timedelta(seconds=2))
+    expected = reading_collect_commands(thread_id) if offset >= 0 else []
+    assert commands == [reading_list_command(config), *expected]
 
 
 @pytest.mark.usefixtures('exclude_worker_delivery')

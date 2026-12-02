@@ -478,7 +478,11 @@ def sync(
         listed = thread_observations.list_threads(project for _, project in task_projects if project is not None)
         for task, project in task_projects:
             thread = listed.get(project, {}).get(task["thread_id"]) if project is not None else None
-            if read_at is not None and thread is not None and not thread_observations.needs_read(task, thread, read_at):
+            if (
+                read_at is not None
+                and thread is not None
+                and not thread_observations.needs_read(db, task, thread, read_at)
+            ):
                 continue
             pending = thread_observations.invalidate_pending_observation(db, thread, reader="sync")
             threads_read += 1

@@ -83,6 +83,10 @@ Também lê quando a observação tiver mais de 300 segundos, houver cartão pen
 o estado ou `updatedAt` mudar, ou o prazo vencer.
 Com cartão pendente, o núcleo remove a observação da rodada para reler quando o cartão sumir, mesmo sem mudança de estado ou `updatedAt`.
 
+Com `bb.observe = "list"`, o núcleo também faz a leitura completa da rodada se `thread_notices.received_at` for igual
+ou posterior ao `read_at` da observação da rodada.
+A observação usa o instante anterior à coleta. Um aviso recebido durante a coleta provoca nova leitura no ciclo seguinte.
+
 Se a lista trouxer a thread sem cartão pendente, o núcleo pode guardar o estado e o `updatedAt` da lista inicial.
 Para isso, a coleta deve terminar sem erro e a rodada deve continuar em andamento.
 Quando a thread é reutilizada, a nova rodada começa sem a observação anterior.

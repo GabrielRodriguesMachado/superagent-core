@@ -409,7 +409,7 @@ def _collect_observed(
             "SELECT status, bb_updated_at, read_at FROM thread_observations WHERE thread_id = ? AND reader = 'reading'",
             (thread_id,),
         ).fetchone()
-        if now < deadline and not thread_observations.needs_read(observation, thread, now):
+        if now < deadline and not thread_observations.needs_read(db, observation, thread, now):
             return None
     pending = thread_observations.invalidate_pending_observation(db, thread, reader='reading')
     try:
