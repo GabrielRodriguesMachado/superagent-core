@@ -5,3 +5,6 @@ EXTENSIONS = (".png", ".jpg", ".jpeg")
 MAX_NAME_LENGTH = 80
 NAME_START = "A-Za-z0-9"
 NAME_REST = NAME_START + "._-"
+CAPTIONS_FILE = "captions.txt"
+MAX_CAPTIONS_BYTES = 4_000
+MAX_CAPTION_LENGTH = 200

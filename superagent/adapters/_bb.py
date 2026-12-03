@@ -576,7 +576,17 @@ for path in "$root"/* "$root"/.[!.]* "$root"/..?*; do
     reason=ok
     digest=-
 """
-    f"""    case "$name" in [!{evidence.NAME_START}]*|*[!{evidence.NAME_REST}]*) reason=nome ;; esac
+    f"""    if [ "$name" = {evidence.CAPTIONS_FILE} ]; then
+        if [ -L "$path" ]; then reason=link
+        elif [ ! -f "$path" ]; then reason=tipo
+        elif ! size=$(wc -c 2>/dev/null < "$path"); then reason=leitura
+        elif [ "$size" -lt {evidence.MIN_BYTES} ] || [ "$size" -gt {evidence.MAX_CAPTIONS_BYTES} ]; then reason=tamanho
+        else reason=legendas
+        fi
+        printf '%s %s -\\n' "$(encode "$name")" "$reason"
+        continue
+    fi
+    case "$name" in [!{evidence.NAME_START}]*|*[!{evidence.NAME_REST}]*) reason=nome ;; esac
     [ "${{#name}}" -le {evidence.MAX_NAME_LENGTH} ] || reason=nome
     if [ "$reason" = ok ]; then
         case "$name" in {'|'.join(f'*{extension}' for extension in evidence.EXTENSIONS)}) ;; *) reason=tipo ;; esac
@@ -629,7 +639,10 @@ def list_evidence(environment: str, thread_id: str) -> tuple[str, list[JSONObjec
                 or re.fullmatch(r"[a-f0-9]{64}", digest) is None
             ):
                 raise ValueError
-            if reason not in ("ok", "nome", "tipo", "link", "tamanho"):
+            reasons: tuple[str, ...] = ("ok", "nome", "tipo", "link", "tamanho")
+            if name == evidence.CAPTIONS_FILE:
+                reasons = ("legendas", "tipo", "link", "tamanho", "leitura") if digest == "-" else ()
+            if reason not in reasons:
                 raise ValueError
             entries.append({"name": name, "reason": reason, "sha256": digest})
     except ValueError:

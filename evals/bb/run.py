@@ -536,7 +536,14 @@ class Rehearsal:
             bb.read_evidence_file(env['hostId'], root, '../fora.txt')
         except bb.BBError:
             expected = {'name': 'captura.png', 'reason': 'ok', 'sha256': hashlib.sha256(b'BB').hexdigest()}
-            return checked(root == path and data == b'BB' and entries == [expected], entries)
+            checked(root == path and data == b'BB' and entries == [expected], entries)
+            caption = 'captura.png: Ação'
+            prepare_caption = 'printf "%s" "$2" > "$1/captions.txt"'
+            bb.terminal(env['id'], ['sh', '-c', prepare_caption, 'ensaio-bb', path, caption])
+            root, entries = bb.list_evidence(env['id'], thread_id)
+            data = bb.read_evidence_file(env['hostId'], root, 'captions.txt')
+            metadata = {'name': 'captions.txt', 'reason': 'legendas', 'sha256': '-'}
+            return checked(entries == [metadata, expected] and data == caption.encode(), entries)
         raise Mismatch('BB permitiu ler fora da pasta evidence.')
 
     def dispose(self, thread_id):
