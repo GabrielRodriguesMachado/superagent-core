@@ -277,8 +277,7 @@ def _dispatch_pending(cycle: _DispatchCycle) -> None:
                              CASE WHEN effects.kind IN ('issue', 'close_issue', 'comment')
                                  THEN json_extract(effects.payload, '$.repository') END)) = ?
             AND effects.state = 'pending' AND effects.kind != 'read_spawn'
-        ORDER BY COALESCE(effects.dedupe_key LIKE 'evidence:%', 0),
-                 COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
+        ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
     """,
         (config.repository.casefold(),),
     ).fetchall()
