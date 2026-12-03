@@ -119,6 +119,14 @@ A entrega seguinte usa a mesma branch por push sem força. Outras falhas seguem 
 
 ### Pedido ao worker
 
+Se `evidence = true` no repositório da tarefa, o pedido inicial e o de `recover` incluem instruções para capturas.
+Isso vale para os dois modos de aprovação e para PR adotado.
+Se a mudança alterar uma tela e o `AGENTS.md` ensinar a subi-la, o worker usa dados de exemplo e captura as telas alteradas.
+O worker abre só endereços locais no navegador do BB, em sessão local sem janela na máquina indicada no pedido.
+O worker salva até seis imagens em `$BB_THREAD_STORAGE/evidence/`, dentro dos limites da publicação, e confere cada imagem.
+O worker deixa as imagens fora dos commits, encerra o servidor e fecha o navegador ao terminar.
+Na resposta final, lista o que cada captura mostra ou informa por que dispensou as capturas.
+
 O pedido de spawn e de `recover` inclui os eventos disponíveis da conversa de origem até o evento que iniciou a tarefa, inclusive.
 Os eventos seguem `created_at` e, em empate, a ordem de gravação.
 Entram somente autores de `allowed_authors` e a própria conta do agente, sem diferenciar maiúsculas.

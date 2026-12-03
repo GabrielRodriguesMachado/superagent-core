@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal, NotRequired, TypedDict, cast, overload
 
-from ..common import BBConfig, DecodedJSON, JSONList, JSONObject, JSONValue, SuperagentError
+from ..common import BBConfig, DecodedJSON, JSONList, JSONObject, JSONValue, SuperagentError, evidence
 
 CALL_TIMEOUT = 30
 WORKER_REQUEST_LIMIT = 64000
@@ -552,7 +552,8 @@ fi
     )
 
 
-_LIST_EVIDENCE = r"""
+_LIST_EVIDENCE = (
+    r"""
 set -eu
 export LC_ALL=C
 fail() { printf '%s\n' "$1"; exit 64; }
@@ -574,17 +575,19 @@ for path in "$root"/* "$root"/.[!.]* "$root"/..?*; do
     name=${path##*/}
     reason=ok
     digest=-
-    case "$name" in [!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) reason=nome ;; esac
-    [ "${#name}" -le 80 ] || reason=nome
+"""
+    f"""    case "$name" in [!{evidence.NAME_START}]*|*[!{evidence.NAME_REST}]*) reason=nome ;; esac
+    [ "${{#name}}" -le {evidence.MAX_NAME_LENGTH} ] || reason=nome
     if [ "$reason" = ok ]; then
-        case "$name" in *.png|*.jpg|*.jpeg) ;; *) reason=tipo ;; esac
+        case "$name" in {'|'.join(f'*{extension}' for extension in evidence.EXTENSIONS)}) ;; *) reason=tipo ;; esac
         [ -f "$path" ] || reason=tipo
         [ ! -L "$path" ] || reason=link
     fi
     if [ "$reason" = ok ]; then
         size=$(wc -c 2>/dev/null < "$path") || fail 'Falha ao medir arquivo em evidence.'
-        if [ "$size" -lt 1 ] || [ "$size" -gt 1000000 ]; then
-            reason=tamanho
+        if [ "$size" -lt {evidence.MIN_BYTES} ] || [ "$size" -gt {evidence.MAX_BYTES} ]; then
+"""
+    r"""            reason=tamanho
         elif command -v sha256sum >/dev/null; then
             digest=$(sha256sum -b 2>/dev/null < "$path") || fail 'Falha no SHA-256 em evidence.'
         elif command -v shasum >/dev/null; then
@@ -596,6 +599,7 @@ for path in "$root"/* "$root"/.[!.]* "$root"/..?*; do
     printf '%s %s %s\n' "$(encode "$name")" "$reason" "${digest%% *}"
 done
 """
+)
 
 
 def list_evidence(environment: str, thread_id: str) -> tuple[str, list[JSONObject]]:
@@ -618,7 +622,10 @@ def list_evidence(environment: str, thread_id: str) -> tuple[str, list[JSONObjec
             encoded, reason, digest = line.split()
             name = base64.b64decode(encoded, validate=True).decode(errors="backslashreplace")
             if reason == "ok" and (
-                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", name) is None
+                re.fullmatch(
+                    rf"[{evidence.NAME_START}][{evidence.NAME_REST}]{{0,{evidence.MAX_NAME_LENGTH - 1}}}", name
+                )
+                is None
                 or re.fullmatch(r"[a-f0-9]{64}", digest) is None
             ):
                 raise ValueError
