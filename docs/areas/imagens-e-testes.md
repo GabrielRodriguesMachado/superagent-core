@@ -102,6 +102,7 @@ Os testes de queda encerram o despacho após criar a thread ou entregar a mensag
 ### Imagens
 
 O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.50.1`.
+O alvo `runtime` inclui `gh` 2.101.0 para anexar capturas a comentários. A construção confere o SHA-256 do arquivo oficial.
 Ele mantém as dependências do grupo `router` e suporta todas as políticas.
 O alvo `app-core` contém os mesmos executáveis, mas não instala o grupo `router`; use as políticas `explicit`, `candidate` ou `ignore`.
 Nos dois alvos, `uv` e `npm` ficam nos estágios de construção; as imagens finais recebem os artefatos instalados, sem essas ferramentas.

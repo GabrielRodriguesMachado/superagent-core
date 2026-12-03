@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 import subprocess
@@ -549,6 +550,97 @@ fi
         ],
         message_exit_code=validation_exit_code,
     )
+
+
+_LIST_EVIDENCE = r"""
+set -eu
+export LC_ALL=C
+fail() { printf '%s\n' "$1"; exit 64; }
+case "$1" in thr_??????????) ;; *) fail 'ID da thread inválido.' ;; esac
+case "${1#thr_}" in *[!0-9a-z]*) fail 'ID da thread inválido.' ;; esac
+cwd=$(pwd -P)
+case "$cwd" in /*/plugins/*) storage="${cwd%/plugins/*}/thread-storage" ;;
+    *) fail 'Ambiente fora de <base>/plugins/.' ;; esac
+root="$storage/$1/evidence"
+for path in "$storage" "$storage/$1" "$root"; do
+    [ ! -L "$path" ] || fail 'Link simbólico no caminho de evidence.'
+done
+encode() { printf '%s' "$1" | base64 | tr -d '\n'; }
+printf '%s\n' "$(encode "$root")"
+[ -e "$root" ] || exit 0
+[ -d "$root" ] && [ -r "$root" ] && [ -x "$root" ] || fail 'Pasta evidence inacessível.'
+for path in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    name=${path##*/}
+    reason=ok
+    digest=-
+    case "$name" in [!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) reason=nome ;; esac
+    [ "${#name}" -le 80 ] || reason=nome
+    if [ "$reason" = ok ]; then
+        case "$name" in *.png|*.jpg|*.jpeg) ;; *) reason=tipo ;; esac
+        [ -f "$path" ] || reason=tipo
+        [ ! -L "$path" ] || reason=link
+    fi
+    if [ "$reason" = ok ]; then
+        size=$(wc -c 2>/dev/null < "$path") || fail 'Falha ao medir arquivo em evidence.'
+        if [ "$size" -lt 1 ] || [ "$size" -gt 1000000 ]; then
+            reason=tamanho
+        elif command -v sha256sum >/dev/null; then
+            digest=$(sha256sum -b 2>/dev/null < "$path") || fail 'Falha no SHA-256 em evidence.'
+        elif command -v shasum >/dev/null; then
+            digest=$(shasum -a 256 -b 2>/dev/null < "$path") || fail 'Falha no SHA-256 em evidence.'
+        else
+            fail 'A máquina precisa de sha256sum ou shasum.'
+        fi
+    fi
+    printf '%s %s %s\n' "$(encode "$name")" "$reason" "${digest%% *}"
+done
+"""
+
+
+def list_evidence(environment: str, thread_id: str) -> tuple[str, list[JSONObject]]:
+    command = ["sh", "-c", _LIST_EVIDENCE, "list-evidence", thread_id]
+    result: JSONValue = call(["terminal", "run", "--environment", environment, "--timeout", "15s", "--", *command])
+    if not isinstance(result, dict) or result.get("status") != "exited":
+        raise BBError("Listagem de evidence no BB não concluiu.")
+    output = result.get("output")
+    if not isinstance(output, str) or not output.strip() or result.get("truncated"):
+        raise BBError("Saída da listagem de evidence ausente ou truncada.")
+    lines = output.strip().splitlines()
+    if result.get("exitCode") != 0:
+        raise BBError(
+            f"Listagem de evidence: {lines[-1]}" if result.get("exitCode") == 64 else "Falha ao listar evidence."
+        )
+    try:
+        root = base64.b64decode(lines[0], validate=True).decode()
+        entries: list[JSONObject] = []
+        for line in lines[1:]:
+            encoded, reason, digest = line.split()
+            name = base64.b64decode(encoded, validate=True).decode(errors="backslashreplace")
+            if reason == "ok" and (
+                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", name) is None
+                or re.fullmatch(r"[a-f0-9]{64}", digest) is None
+            ):
+                raise ValueError
+            if reason not in ("ok", "nome", "tipo", "link", "tamanho"):
+                raise ValueError
+            entries.append({"name": name, "reason": reason, "sha256": digest})
+    except ValueError:
+        raise BBError("Resposta inválida na listagem de evidence.") from None
+    return root, entries
+
+
+def read_evidence_file(host_id: str, root: str, name: str) -> bytes:
+    result: JSONValue = call(["file", "read", f"{root}/{name}", "--host", host_id, "--root", root])
+    if isinstance(result, dict) and isinstance(content := result.get("content"), str):
+        if result.get("contentEncoding") == "utf8":
+            return content.encode()
+        if result.get("contentEncoding") == "base64":
+            try:
+                return base64.b64decode(content, validate=True)
+            except ValueError:
+                pass
+    raise BBError("Conteúdo inválido na leitura de evidence pelo BB.")
 
 
 def commit_count(environment: str, start: str | None) -> int:

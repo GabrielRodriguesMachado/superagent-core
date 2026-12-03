@@ -1,0 +1,167 @@
+import hashlib
+import json
+import os
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from sqlite3 import Connection
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from ..adapters import PublicationAPI, bb, post_evidence_comment
+from ..common import JSONObject, ReadingRow, SuperagentError, redact
+from ._effects import PublicationReceipt, create_publication, set_payload
+
+_REFUSALS = {"nome": "nome inválido", "tipo": "tipo", "link": "tipo (link simbólico)", "tamanho": "tamanho"}
+
+
+def is_evidence(effect: ReadingRow) -> bool:
+    return effect["kind"] == "comment" and (effect["dedupe_key"] or "").startswith("evidence:")
+
+
+def _unavailable(push: ReadingRow) -> str | None:
+    if push["closed_at"] is not None:
+        return "Tarefa encerrada antes da listagem de evidence."
+    if push["dependency_state"] == "rejected" or push["state"] == "rejected":
+        return "Dependência rejeitada antes da listagem de evidence."
+    return None
+
+
+_SCANS = """SELECT push.*, tasks.closed_at,
+                   COALESCE(pr.id, push.id) AS dependency, pr.state AS dependency_state
+            FROM effects AS push JOIN tasks ON tasks.id = push.task_id
+            JOIN conversations ON conversations.url = tasks.conversation_url
+            LEFT JOIN effects AS pr ON pr.kind = 'pr' AND pr.depends_on = push.id
+            WHERE push.kind = 'push' AND json_extract(push.payload, '$.evidence_scan.status') = 'pending'"""
+
+
+def scan_deliveries(db: Connection, repository: str, failures: list[JSONObject]) -> None:
+    for push in db.execute(_SCANS + " AND lower(conversations.repository) = ?", (repository.casefold(),)).fetchall():
+        payload = json.loads(push["payload"])
+        scan = payload["evidence_scan"]
+        error, listing, status = None, None, "done"
+        host_id = scan["host_id"]
+        if not _unavailable(push):
+            if not isinstance(host_id, str) or not host_id.strip():
+                error, status = "Ambiente da thread sem hostId para listar evidence.", "failed"
+            else:
+                try:
+                    listing = bb.list_evidence(payload["environment"], scan["thread_id"])
+                except bb.BBError as failure:
+                    error = redact(str(failure))
+                    status = "failed" if scan["attempts"] >= 2 else "pending"
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(_SCANS + " AND push.id = ?", (push["id"],)).fetchone()
+            if current is None or current["payload"] != push["payload"]:
+                continue
+            if cause := _unavailable(current):
+                scan.update(status="cancelled", reason=cause)
+            else:
+                scan.update(status=status, attempts=scan["attempts"] + 1, error=error)
+                if listing is not None:
+                    _reserve(db, current, host_id, *listing)
+                if error:
+                    failures.append({"task_id": push["task_id"], "thread_id": scan["thread_id"], "error": error})
+            set_payload(db, push["id"], json.dumps(payload))
+
+
+def _reserve(db: Connection, push: ReadingRow, host_id: str, root: str, entries: list[JSONObject]) -> None:
+    seen: set[str] = set()
+    for row in db.execute(
+        """SELECT state, payload, receipt FROM effects WHERE task_id = ? AND kind = 'comment'
+           AND dedupe_key LIKE 'evidence:%' AND state != 'rejected'""",
+        (push["task_id"],),
+    ):
+        seen.update(
+            json.loads(row["receipt"])["published_sha256"].split()
+            if row["state"] == "accepted"
+            else json.loads(row["payload"])["evidence"]["accepted"].values()
+        )
+    accepted: dict[str, str] = {}
+    refused: list[tuple[str, str]] = []
+    for entry in sorted(entries, key=lambda entry: str(entry["name"])):
+        name, reason, digest = str(entry["name"]), str(entry["reason"]), str(entry["sha256"])
+        if reason != "ok":
+            refused.append((name, _REFUSALS[reason]))
+        elif digest not in seen:
+            if len(accepted) < 6:
+                accepted[name] = digest
+            else:
+                refused.append((name, "acima de 6"))
+    if accepted:
+        payload = {"evidence": {"host_id": host_id, "root": root, "accepted": accepted, "refused": refused}}
+        create_publication(
+            db,
+            str(uuid4()),
+            push["task_id"],
+            "comment",
+            datetime.now(UTC).isoformat(),
+            json.dumps(payload),
+            dedupe_key=f"evidence:{push['id']}",
+            depends_on=push["dependency"],
+        )
+
+
+def _pr_number(api: PublicationAPI, effect: ReadingRow) -> int:
+    number = api.db.execute("SELECT pr_number FROM tasks WHERE id = ?", (effect["task_id"],)).fetchone()[0]
+    if not isinstance(number, int):
+        raise SuperagentError("PR da tarefa ainda não registrado.")
+    return number
+
+
+def find_receipt(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationReceipt | None:
+    receipt = api.comment_receipt({"number": _pr_number(api, effect)}, marker, include_body=True)
+    if receipt is None:
+        return None
+    body = receipt.pop("body")
+    accepted = json.loads(effect["payload"])["evidence"]["accepted"]
+    receipt["published_sha256"] = " ".join(
+        digest for index, digest in enumerate(accepted.values(), 1) if f"\n![Captura {index}](https://" in str(body)
+    )
+    return receipt
+
+
+def _literal(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", lambda match: f"&#{ord(match[0])};", name)
+
+
+def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationReceipt:
+    if receipt := find_receipt(api, effect, marker):
+        return receipt
+    number = _pr_number(api, effect)
+    evidence = json.loads(effect["payload"])["evidence"]
+    refused = evidence["refused"]
+    files: list[Path] = []
+    published: list[str] = []
+    references: list[str] = []
+    try:
+        with TemporaryDirectory(dir=os.environ.get("BB_THREAD_STORAGE")) as directory:
+            root = Path(directory)
+            for index, (name, digest) in enumerate(evidence["accepted"].items(), 1):
+                data = bb.read_evidence_file(evidence["host_id"], evidence["root"], name)
+                if not 1 <= len(data) <= 1_000_000:
+                    refused.append((name, "tamanho"))
+                elif not data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+                    refused.append((name, "conteúdo que não é imagem"))
+                elif hashlib.sha256(data).hexdigest() != digest:
+                    raise SuperagentError("Arquivo de evidence mudou após a listagem.")
+                else:
+                    file = root / name
+                    file.write_bytes(data)
+                    files.append(file)
+                    published.append(digest)
+                    references.append(f"![Captura {index}](./{name})")
+            body = root / "comentario.md"
+            reasons = [f"- {_literal(redact(name))} — {reason}" for name, reason in refused]
+            lines = ["Capturas enviadas pelo worker.", *references, *reasons, marker]
+            body.write_text("\n\n".join(lines), encoding="utf-8")
+            url = post_evidence_comment(api.config.repository, number, body, files)
+    except OSError:
+        raise SuperagentError("Falha ao gravar ou limpar a pasta temporária de evidence.") from None
+    match = re.fullmatch(
+        rf"https://github\.com/{re.escape(api.config.repository)}/pull/{number}#issuecomment-(\d+)", url
+    )
+    if match is None:
+        raise SuperagentError("O gh não retornou a URL do comentário de evidence.")
+    return {"id": int(match[1]), "html_url": url, "published_sha256": " ".join(published)}

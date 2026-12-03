@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..adapters import PublicationAPI, RateLimited, Transport, bb, linear, pr_event
 from ..common import Config, JSONObject, ReadingRow, SuperagentError, connect, redact, save_event
-from ..delivery import effects, publication, thread_observations
+from ..delivery import effects, evidence, publication, thread_observations
 from ..improvement import portrait
 from ..memory import notes
 from ..readings import merge_policy, read_threads
@@ -216,6 +216,11 @@ def _send_spawn(cycle: _DispatchCycle, effect: ReadingRow, permission_mode: str,
 
 def _dispatch_publication(cycle: _DispatchCycle, effect: ReadingRow) -> None:
     kind = effect["kind"]
+    if evidence.is_evidence(effect):
+        if cycle.config.evidence.get(cycle.config.repository.casefold()) and _publication_ready(cycle, effect):
+            if _claim_effect(cycle, effect):
+                _send_publication(cycle, effect, comment_suffix="")
+        return
     if kind in ("merge", "update_branch"):
         if (
             _publication_ready(cycle, effect)
@@ -272,7 +277,8 @@ def _dispatch_pending(cycle: _DispatchCycle) -> None:
                              CASE WHEN effects.kind IN ('issue', 'close_issue', 'comment')
                                  THEN json_extract(effects.payload, '$.repository') END)) = ?
             AND effects.state = 'pending' AND effects.kind != 'read_spawn'
-        ORDER BY COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
+        ORDER BY COALESCE(effects.dedupe_key LIKE 'evidence:%', 0),
+                 COALESCE(effects.dedupe_key LIKE 'read:%', 0), effects.kind = 'spawn', effects.created_at, effects.rowid
     """,
         (config.repository.casefold(),),
     ).fetchall()
@@ -369,6 +375,8 @@ def dispatch(
         created = _prepare_dispatch(cycle)
         bb_offline.observe(db, api, cycle.failures)
         _dispatch_pending(cycle)
+        if config.evidence.get(config.repository.casefold()):
+            evidence.scan_deliveries(db, config.repository, cycle.failures)
         inactivity.finish_page_tasks(db, config, clock())
         readings = _dispatch_readings(cycle)
         return _dispatch_summary(cycle, created, readings)

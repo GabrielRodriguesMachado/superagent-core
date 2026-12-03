@@ -42,6 +42,19 @@ def test_config_guardrails_set_and_unset(multi_config):
     assert tomllib.loads(path.read_text())["repositories"]["acme/other"] == {"project": "proj_other"}
 
 
+def test_evidence_config(multi_config):
+    data = tomllib.loads(multi_config.path.read_text())
+    for repository, settings in (("owner/project", data), ("acme/other", data["repositories"]["acme/other"])):
+        assert Config.from_toml(data).evidence.get(repository, False) is False
+        for enabled in (True, False):
+            settings["evidence"] = enabled
+            assert Config.from_toml(data).evidence[repository] is enabled
+        settings["evidence"] = 1
+        with pytest.raises(SuperagentError, match="evidence"):
+            Config.from_toml(data)
+        del settings["evidence"]
+
+
 @pytest.mark.parametrize("value", [".github", ["ok", False], [""], ["  "], None])
 def test_config_guardrails_rejects_invalid_list(multi_config, value):
     data = tomllib.loads(multi_config.path.read_text())

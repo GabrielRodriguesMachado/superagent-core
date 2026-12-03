@@ -7,7 +7,8 @@ from typing import Protocol, cast
 from uuid import uuid4
 
 from ..adapters import PublicationAPI, RateLimited, bb, issue_state
-from ..common import Config, JSONObject, ReadingRow, SuperagentError, bounded_text, redact
+from ..common import Config, JSONObject, JSONValue, ReadingRow, SuperagentError, bounded_text, redact
+from . import _evidence
 from ._effects import EffectReceipt, PublicationReceipt, create_publication
 from ._thread_observations import invalidate_pending_observation, mode, needs_read, save_observation
 from ._worker_summary import FINAL_TEXT_LIMIT
@@ -195,6 +196,7 @@ class _Delivery:
     payload: JSONObject
     no_change: bool
     base: str | None
+    host_id: JSONValue
 
 
 def create_deliveries(
@@ -226,6 +228,7 @@ def create_deliveries(
         AND NOT EXISTS (SELECT 1 FROM effects WHERE task_id = tasks.id
                         AND kind IN ('push', 'pr', 'comment')
                         AND dedupe_key NOT LIKE 'read:%' AND dedupe_key NOT LIKE 'plan:%' AND dedupe_key NOT LIKE 'watchdog:%'
+                        AND dedupe_key NOT LIKE 'evidence:%'
                         AND (kind != 'comment' OR (dedupe_key NOT LIKE 'merge:refusal:%'
                                                    AND dedupe_key NOT GLOB 'update_branch:refusal:*'))
                         AND state NOT IN ('accepted', 'rejected'))
@@ -346,6 +349,7 @@ def _create_task_delivery(db: Connection, api: PublicationAPI, task: ReadingRow,
         payload=payload,
         no_change=no_change,
         base=base,
+        host_id=env.get("hostId"),
     )
     _record_delivery(db, api, task, router, delivery)
 
@@ -446,6 +450,9 @@ def _enqueue_delivery(
             push_payload = {**payload, "pr_number": task["pr_number"]}
             if task["last_delivered_commit"] is None and api.config.review is not None:
                 push_payload["review"] = read_payload(api.config, api.config.review)
+        if api.config.evidence.get(api.config.repository.casefold()):
+            scan = dict(status="pending", attempts=0, host_id=delivery.host_id, thread_id=task["thread_id"])
+            push_payload = {**push_payload, "evidence_scan": scan}
         dependency = enqueue(db, task["id"], "push", f"push:{delivery.key}", push_payload)
         if task["pr_number"] is None:
             dependency = enqueue(
@@ -515,6 +522,8 @@ def set_delivered_commit(db: Connection, effect: ReadingRow, _receipt: EffectRec
 
 
 def find_receipt(api: PublicationAPI, effect: ReadingRow) -> PublicationReceipt | None:
+    if _evidence.is_evidence(effect):
+        return _evidence.find_receipt(api, effect, marker(effect))
     if effect["kind"] == "issue":
         receipt = api.find_issue_receipt(marker(effect))
         if (
@@ -572,6 +581,8 @@ def _comment_body(db: Connection, api: PublicationAPI, effect: ReadingRow, paylo
 
 
 def send(db: Connection, api: PublicationAPI, effect: ReadingRow, *, comment_suffix: str = '') -> PublicationReceipt:
+    if _evidence.is_evidence(effect):
+        return _evidence.send(api, effect, marker(effect))
     payload = json.loads(effect["payload"])
     if effect["kind"] == "issue":
         if effect["retry_requested_at"] and (receipt := find_receipt(api, effect)):

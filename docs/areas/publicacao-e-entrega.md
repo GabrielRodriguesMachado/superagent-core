@@ -71,6 +71,16 @@ Se o Git recusar o push porque a branch do PR assumido avançou, o núcleo marca
 Dentro do limite de correções, o worker recebe o aviso para incorporar os commits por merge. A próxima entrega usa a mesma branch, sem push forçado.
 Outras falhas de publicação e prazos esgotados deixam o efeito `uncertain`, sem repetição automática.
 
+### Capturas do worker
+
+Se `evidence = true` e a entrega reserva um `push`, o núcleo lista `evidence/` no armazenamento da thread após despachar os efeitos normais.
+A listagem tenta uma vez por ciclo e termina após três falhas com a causa registrada. Se a tarefa encerrar, o núcleo cancela a listagem.
+O núcleo aceita até seis arquivos regulares diretamente nessa pasta, sem links simbólicos, em ordem de nome.
+O nome deve seguir `[A-Za-z0-9][A-Za-z0-9._-]*`, com até 80 caracteres e extensão `.png`, `.jpg` ou `.jpeg`.
+Na leitura, o núcleo confere a assinatura do conteúdo e o limite de 1 a 1.000.000 bytes.
+Se houver candidatos, o núcleo usa o `gh` para publicar um comentário no PR com as imagens e os motivos das recusas.
+O marcador evita repetir o comentário e o SHA-256 no recibo evita repetir imagens. As imagens não passam por `redact`.
+
 ### Entrega do canal da página
 
 O PR de uma tarefa `page` não contém `Closes #N`.

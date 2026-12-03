@@ -166,6 +166,11 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
             else:
                 stdout = json.dumps(behavior.get("response", response)) + "\n"
             raise SystemExit(behavior.get("exit", 0))
+        elif args[:2] == ["file", "read"]:
+            assert args[3:] == ["--host", "host_test", "--root", str(Path(args[2]).parent), "--json"]
+            response = state.get("evidence_files", {}).get(Path(args[2]).name)
+            if response is None:
+                response = {"ok": False, "error": {"code": "ENOENT", "message": "Arquivo sumiu."}}
         elif args[:2] in (["thread", "show"], ["terminal", "run"]):
             if args[:2] == ["thread", "show"]:
                 behavior = state.get("thread_show", {})
@@ -195,8 +200,13 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                     environment["id"] for environment in state.get("environments", {}).values()
                 }
                 command = args[args.index("--") + 1 :]
-                assert args[:8] == ["terminal", "run", "--environment", args[3], "--timeout", "120s", "--json", "--"]
-                if command == ["git", "rev-parse", "HEAD"]:
+                listing = command[3:4] == ["list-evidence"]
+                timeout = "15s" if listing else "120s"
+                assert args[:8] == ["terminal", "run", "--environment", args[3], "--timeout", timeout, "--json", "--"]
+                if listing:
+                    behavior = state["evidence_listing"]
+                    output = behavior.get("output", "")
+                elif command == ["git", "rev-parse", "HEAD"]:
                     behavior = state.get("head", {})
                     output = state.get("commits", {}).get(args[3], state.get("commit", "a" * 40))
                 elif command[:3] == ["git", "rev-list", "--count"] and command[3].endswith("..HEAD"):

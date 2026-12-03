@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -98,6 +99,7 @@ class Rehearsal:
                 self.missing_base,
             ),
             ('terminal', 'Saída, código de erro, argumento com espaço e diretório sob plugins/.', self.terminal),
+            ('capturas', 'Listagem, SHA-256 e leitura confinada no host da thread.', self.evidence),
             ('turno', 'Pedido sem marcador, início, conclusão, resposta final e efeito inicial.', self.turn),
             (
                 'lista-de-threads',
@@ -520,6 +522,22 @@ class Rehearsal:
         bb.clean_thread_storage(env, thread_id)
         bb.terminal(env, ['sh', '-c', '[ ! -e "$1" ] && [ ! -L "$1" ]', 'ensaio-bb', path])
         return {'path': redact(path), 'existed_before': True, 'exists_after': False}
+
+    def evidence(self):
+        thread_id = self.thread()
+        env = self.wait_environment()
+        path = f"{self.cwd(env['id']).rpartition('/plugins/')[0]}/thread-storage/{thread_id}/evidence"
+        checked(bb.list_evidence(env['id'], thread_id) == (path, []), 'Pasta de capturas de ensaio já contém arquivos.')
+        prepare = 'mkdir -p "$1" && printf BB > "$1/captura.png" && printf BB > "$1/../fora.txt"'
+        bb.terminal(env['id'], ['sh', '-c', prepare, 'ensaio-bb', path])
+        root, entries = bb.list_evidence(env['id'], thread_id)
+        data = bb.read_evidence_file(env['hostId'], root, 'captura.png')
+        try:
+            bb.read_evidence_file(env['hostId'], root, '../fora.txt')
+        except bb.BBError:
+            expected = {'name': 'captura.png', 'reason': 'ok', 'sha256': hashlib.sha256(b'BB').hexdigest()}
+            return checked(root == path and data == b'BB' and entries == [expected], entries)
+        raise Mismatch('BB permitiu ler fora da pasta evidence.')
 
     def dispose(self, thread_id):
         shown = None

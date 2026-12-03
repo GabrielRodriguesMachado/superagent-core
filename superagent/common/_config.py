@@ -17,6 +17,7 @@ INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também guardrails (lista opcional de textos não vazios por repositório). "
     'Confira também merge_policy (opcional por repositório, com valor "report" ou "merge"). '
+    "Confira também evidence (booleano opcional por repositório). "
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais, "
@@ -56,6 +57,7 @@ def _valid_repository_options(settings: _TomlMapping) -> bool:
         isinstance(values, list)
         and all(isinstance(value, str) and value.strip() for value in values)
         and settings.get("merge_policy", "report") in ("report", "merge")
+        and isinstance(settings.get("evidence", False), bool)
     )
 
 
@@ -166,6 +168,7 @@ class Config:
     guardrails: dict[str, tuple[str, ...]] = field(default_factory=dict)
     merge_policy: dict[str, str] = field(default_factory=dict)
     quick_follow_up: bool = True
+    evidence: dict[str, bool] = field(default_factory=dict)
 
     @property
     def repository_projects(self) -> tuple[tuple[str, str], ...]:
@@ -255,7 +258,7 @@ class Config:
                 and all(
                     re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
                     and isinstance(settings, dict)
-                    and set(settings) - {"guardrails", "merge_policy"} == {"project"}
+                    and set(settings) - {"guardrails", "merge_policy", "evidence"} == {"project"}
                     and isinstance(settings["project"], str)
                     and settings["project"].strip()
                     and _valid_repository_options(settings)
@@ -267,7 +270,7 @@ class Config:
                 and isinstance(authors, list)
                 and all(isinstance(author, str) and re.fullmatch(r"[A-Za-z0-9-]+", author) for author in authors)
                 and policy in ("explicit", "candidate", "ignore", "router")
-                and set(data) - {"guardrails", "merge_policy", "quick_follow_up"}
+                and set(data) - {"guardrails", "merge_policy", "quick_follow_up", "evidence"}
                 == (
                     {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                     | ({"router"} if policy == "router" else set())
@@ -403,6 +406,11 @@ class Config:
                         name.casefold(): settings["merge_policy"]
                         for name, settings in ((repository, data), *repository_tables.items())
                         if "merge_policy" in settings
+                    },
+                    evidence={
+                        name.casefold(): settings["evidence"]
+                        for name, settings in ((repository, data), *repository_tables.items())
+                        if "evidence" in settings
                     },
                     **close_settings,
                 )
