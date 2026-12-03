@@ -1,4 +1,5 @@
 from . import _config_cli as config_cli
+from . import _evidence as evidence
 from ._backup import backup
 from ._config import BBConfig, Config, NotesConfig, PortraitConfig, ReviewConfig, RouterConfig, SuperagentError
 from ._reading import FOLLOW_UP_REVIEW_PREFIX, ReadAPI, ReadingRow, ReadPR, ReadRequest, ReadSection, ReadType
@@ -59,6 +60,7 @@ __all__ = [
     "config_cli",
     "connect",
     "daily_calls",
+    "evidence",
     "estimated_cost",
     "json_result",
     "limited",

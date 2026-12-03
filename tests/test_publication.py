@@ -1,3 +1,4 @@
+import hashlib
 import json
 import signal
 import sqlite3
@@ -260,6 +261,17 @@ def test_evidence_delivery(ready, database, config, fake_bb, evidence_io):
             assert len(evidence_effects(database)) == 1
             configure({**images, "a.png": b"\x89PNG\r\n\x1a\nnova"})
     assert evidence_effects(database)[-1]["depends_on"] == effects(database, "push")[-1]["id"]
+
+
+def test_evidence_listing_script_bytes(fake_bb, evidence_io):
+    evidence_io[0]({})
+    bb.list_evidence("env_test", "thr_evidence00")
+    (call,) = fake_bb.calls(["terminal", "run"])
+    args = call["args"]
+    script = args[args.index("-c") + 1]
+    assert hashlib.sha256(script.encode("utf-8")).hexdigest() == (
+        "149c0409e1e5a4e1d5d7730654f12de389fafa0db6f2257b1d4cea6ccccd8fa6"
+    )
 
 
 def test_evidence_refusals(ready, database, config, evidence_io, tmp_path):

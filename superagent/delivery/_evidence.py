@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from ..adapters import PublicationAPI, bb, post_evidence_comment
-from ..common import JSONObject, ReadingRow, SuperagentError, redact
+from ..common import JSONObject, ReadingRow, SuperagentError, evidence, redact
 from ._effects import PublicationReceipt, create_publication, set_payload
 
 _REFUSALS = {"nome": "nome inválido", "tipo": "tipo", "link": "tipo (link simbólico)", "tamanho": "tamanho"}
@@ -84,10 +84,10 @@ def _reserve(db: Connection, push: ReadingRow, host_id: str, root: str, entries:
         if reason != "ok":
             refused.append((name, _REFUSALS[reason]))
         elif digest not in seen:
-            if len(accepted) < 6:
+            if len(accepted) < evidence.MAX_FILES:
                 accepted[name] = digest
             else:
-                refused.append((name, "acima de 6"))
+                refused.append((name, f"acima de {evidence.MAX_FILES}"))
     if accepted:
         payload = {"evidence": {"host_id": host_id, "root": root, "accepted": accepted, "refused": refused}}
         create_publication(
@@ -129,17 +129,17 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
     if receipt := find_receipt(api, effect, marker):
         return receipt
     number = _pr_number(api, effect)
-    evidence = json.loads(effect["payload"])["evidence"]
-    refused = evidence["refused"]
+    captures = json.loads(effect["payload"])["evidence"]
+    refused = captures["refused"]
     files: list[Path] = []
     published: list[str] = []
     references: list[str] = []
     try:
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            for index, (name, digest) in enumerate(evidence["accepted"].items(), 1):
-                data = bb.read_evidence_file(evidence["host_id"], evidence["root"], name)
-                if not 1 <= len(data) <= 1_000_000:
+            for index, (name, digest) in enumerate(captures["accepted"].items(), 1):
+                data = bb.read_evidence_file(captures["host_id"], captures["root"], name)
+                if not evidence.MIN_BYTES <= len(data) <= evidence.MAX_BYTES:
                     refused.append((name, "tamanho"))
                 elif not data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
                     refused.append((name, "conteúdo que não é imagem"))

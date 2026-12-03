@@ -1,0 +1,7 @@
+MAX_FILES = 6
+MIN_BYTES = 1
+MAX_BYTES = 1_000_000
+EXTENSIONS = (".png", ".jpg", ".jpeg")
+MAX_NAME_LENGTH = 80
+NAME_START = "A-Za-z0-9"
+NAME_REST = NAME_START + "._-"
