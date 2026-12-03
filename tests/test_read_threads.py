@@ -1,6 +1,7 @@
 import hashlib
 import json
 import secrets
+import shlex
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
@@ -34,7 +35,7 @@ from superagent.improvement._metrics import metrics
 from superagent.intake._reactions import send_pending
 from superagent.plans._sync import approve, sync
 from superagent.readings._cycle import READING_QUESTION_TEXT, reserve, reserve_follow_up
-from superagent.readings._review import EVIDENCE_RULE, REVIEW_RULES, prompt, review_environment
+from superagent.readings._review import EVIDENCE_RULE, REVIEW_RULES, SCREENS_RULE, prompt, review_environment
 from superagent.watchdog._status import status
 
 HEAD = 'a' * 40
@@ -2085,6 +2086,166 @@ def test_review_base_uses_pr_ref(ready, config, database, fake_bb, fake_github, 
     assert data['base'] == f'origin/{ref}' and data['base'] != BASE
     assert rows(database, 'read_threads')[0]['base_sha'] == f'origin/{ref}'
     assert len([call for call in fake_github.calls if call['method'] == 'GET' and call['suffix'] == '/pulls/12']) == 1
+
+
+@pytest.fixture
+def screen_config(config):
+    return replace(config, screen_paths={config.repository: ('web', 'assets/*.css')})
+
+
+def screen_patch(*files):
+    text = ''.join(f'diff --git a/{path} b/{path}\nold mode 100644\nnew mode 100755\n' for path in files)
+    return httpx.Response(200, text=text)
+
+
+def review_comparisons(fake_github):
+    return [call['suffix'] for call in fake_github.calls if call['suffix'].startswith('/compare/')]
+
+
+def test_review_uses_changed_screens(ready, screen_config, database, fake_bb, fake_github, monkeypatch):
+    monkeypatch.delenv('SUPERAGENT_MEMORY_READ_TOKEN', raising=False)
+    name = "host d'água"
+    fake_bb.configure(machines=[*fake_bb.state()['machines'], {'name': name, 'status': 'connected'}])
+    config = replace(
+        screen_config, bb=replace(screen_config.bb, machine=name), machines=screen_config.machines | {name: 'full'}
+    )
+    files = ['assets/site.css', *(f'web/{number:02}.tsx' for number in range(47)), 'web/antiga', 'web/nova']
+    patch = screen_patch('web/zz', 'web-old/index', 'assets/ajuda.txt', *reversed(files[:-2]))
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = httpx.Response(
+        200, text=patch.text + 'diff --git a/web/antiga b/web/nova\nrename from web/antiga\nrename to web/nova\n'
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    rules, payload = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')
+    assert json.loads(payload)['screens'] == {'files': files}
+    escaped = r"host d'\''água"
+    assert SCREENS_RULE.format(machine=escaped) + '\n\nFormato da resposta:' in rules
+    browser = next(part for part in rules.split('`') if part.startswith('bb browser-automation open '))
+    assert shlex.split(browser) == 'bb browser-automation open --backend local --headless --machine'.split() + [
+        name,
+        '--json',
+    ]
+    assert (
+        'Não execute testes. Use apenas consultas do git e os comandos necessários para subir o produto e usar as telas.'
+        in rules
+    )
+    assert 'Não execute testes nem outros comandos além de consultas do git.' not in rules
+
+
+@pytest.mark.parametrize('paths', [None, (), ('other',)], ids=['absent', 'empty', 'unmatched'])
+def test_review_without_matching_screens_keeps_request(ready, config, database, fake_bb, fake_github, paths):
+    selected = replace(config, screen_paths={} if paths is None else {config.repository: paths})
+    comparison = f'/compare/main...{HEAD}'
+    fake_github.failures['GET', comparison] = screen_patch('web/index.tsx')
+    assert dispatch(selected, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    with closing(store.connect(database)) as db:
+        baseline = prompt(db, reading, config, 'origin/main')
+    assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == baseline
+    assert 'screens' not in json.loads(baseline.split('Dados (JSON):\n')[1])
+    assert review_comparisons(fake_github) == ([comparison] if paths else [])
+
+
+def test_unowned_review_ignores_screen_paths(screen_config, database, fake_bb, fake_github, run_cycle, standalone_pr):
+    config = replace(screen_config, guardrails={screen_config.repository: ('web',)})
+    comparison = f'/compare/{BASE}...{HEAD}'
+    fake_github.failures['GET', comparison] = screen_patch('web/index.tsx')
+    run_cycle(comments=[comment(body='@robot /revisar')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    contract = {'title': 'Tradução', 'body': 'Traduzir os nomes', 'author': 'outsider'}
+    guardrails = {'touched': ['web/index.tsx'], 'new_suppressions': []}
+    with closing(store.connect(database)) as db:
+        baseline = prompt(db, reading, replace(config, screen_paths={}), BASE, pr=contract, guardrails=guardrails)
+    assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == baseline
+    assert review_comparisons(fake_github) == [f'/compare/serie/base...{HEAD}', comparison]
+
+
+def test_review_shares_patch_between_guardrails_and_screens(ready, screen_config, database, fake_bb, fake_github):
+    config = replace(screen_config, guardrails={screen_config.repository: ('ci.py',)})
+    comparison = f'/compare/main...{HEAD}'
+    fake_github.failures['GET', comparison] = screen_patch('ci.py', 'web/index.tsx')
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[1])
+    assert data['guardrails'] == {'touched': ['ci.py'], 'new_suppressions': []}
+    assert data['screens'] == {'files': ['web/index.tsx']}
+    assert review_comparisons(fake_github) == [comparison]
+
+
+def test_review_allows_memory_and_screen_commands(ready, screen_config, database, fake_bb, fake_github, monkeypatch):
+    monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', secrets.token_hex())
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = screen_patch('web/index.tsx')
+    assert dispatch(screen_config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    rules = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[0]
+    assert MEMORY_READ_INSTRUCTION in rules
+    assert (
+        'Não execute testes. Use apenas consultas do git, o comando memoria '
+        'e os comandos necessários para subir o produto e usar as telas.'
+    ) in rules
+    assert rules.count('Não execute testes') == 1
+
+
+@pytest.mark.parametrize('manual', [False, True], ids=['follow-up', 'manual'])
+def test_reused_screen_review_uses_full_pr_diff(
+    ready, screen_config, database, fake_bb, fake_github, run_cycle, manual
+):
+    review = replace(screen_config.review, deliver_findings=True, follow_up_limit=int(not manual))
+    config = replace(screen_config, review=review)
+    old, new = 'web/antes.tsx', 'web/depois.tsx'
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = screen_patch(old)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (first,) = rows(database, 'read_threads')
+    response(fake_bb, first, result([finding()], verdict='changes'))
+    assert settle(config, database)['reviews_completed'] == 1
+    updated = 'c' * 40
+    fake_github.failures['GET', f'/compare/main...{updated}'] = screen_patch(old, new)
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, ready['thread_id'])
+    if manual:
+        assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+        run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'tell'])[-1]
+    rules, payload = sent['stdin'].split('Dados (JSON):\n')
+    assert sent['args'][2] == first['thread_id']
+    data = json.loads(payload)
+    assert data['head'] == updated and data['screens'] == {'files': [old, new]}
+    assert SCREENS_RULE.format(machine=config.bb.machine) + '\n\nFormato da resposta:' in rules
+    assert review_comparisons(fake_github) == [f'/compare/main...{HEAD}', f'/compare/main...{updated}']
+
+
+@pytest.mark.parametrize('status_code', [422, 503])
+@pytest.mark.parametrize('guardrails', [False, True])
+def test_screen_review_handles_unavailable_patch(
+    ready, screen_config, database, fake_bb, fake_github, status_code, guardrails
+):
+    config = replace(screen_config, guardrails={screen_config.repository: ()} if guardrails else {})
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = httpx.Response(status_code)
+    pending = guardrails and status_code == 503
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == int(not pending)
+    if pending:
+        assert rows(database, 'read_threads')[0]['state'] == 'pending'
+    else:
+        rules, payload = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')
+        data = json.loads(payload)
+        assert 'screens' not in data and 'screens.files' not in rules
+        assert data.get('guardrails') == (
+            {'touched': [], 'new_suppressions': [], 'incomplete': True, 'incomplete_files': []} if guardrails else None
+        )
+
+
+def test_review_cut_preserves_screens(screen_config, database, fake_bb, fake_github, run_cycle, save_review_plans):
+    save_review_plans((1, 'P' * 147_000, 'accepted'))
+    author = {'login': screen_config.agent_login}
+    comments = [comment(id=number, body='C' * 9000, user=author) for number in range(100, 108)]
+    run_cycle(comments=comments, selected_config=screen_config)
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = screen_patch('web/index.tsx')
+    assert dispatch(screen_config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    rules, payload = message.split('Dados (JSON):\n')
+    data = json.loads(payload)
+    assert len(message) <= 200_000 and data['issue']['omitted_events'] > 0
+    assert SCREENS_RULE.format(machine=screen_config.bb.machine) + '\n\nFormato da resposta:' in rules
+    assert data['screens'] == {'files': ['web/index.tsx']}
 
 
 def test_review_guardrails_reports_protected_paths_and_added_suppressions(

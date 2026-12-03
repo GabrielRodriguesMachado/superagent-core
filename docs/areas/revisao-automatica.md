@@ -310,6 +310,20 @@ As marcas `pytest.mark.skip`, `it.skip`, `test.skip` e `describe.skip` também i
 O revisor confere os itens no diff e usa `weakened_guardrail` para registrar os achados desse relatório.
 O núcleo preserva o relatório quando corta o pedido por tamanho.
 
+### Uso das telas alteradas
+
+Se uma revisão de tarefa tiver [`screen_paths`](../configuracao.md#repositórios) preenchido, o núcleo lê o diff inteiro do PR até o commit revisado.
+O núcleo compartilha essa leitura com `guardrails` quando o repositório configura as duas listas.
+A mesma regra vale para a revisão automática, a de acompanhamento e a solicitada por `/revisar`.
+O campo `screens.files` lista até 50 caminhos únicos, em ordem alfabética, com a mesma regra de casamento de `guardrails`.
+
+Com esse campo, o pedido permite os comandos necessários para subir o produto e usar as telas.
+Antes do formato da resposta, o trecho manda subir o commit `head` com dados de exemplo e abrir o navegador na máquina do revisor.
+O revisor usa o formulário com o caso do pedido e pelo menos quatro entradas adicionais.
+O trecho orienta como registrar resultados, encerrar o servidor, fechar a sessão e apagar os temporários.
+
+O campo, o trecho e a permissão ficam ausentes em PR sem tarefa, com lista ausente ou vazia, ou quando nenhum caminho casa.
+
 ### Condições do merge pelo núcleo
 
 Se o repositório configurar [`merge_policy`](../configuracao.md#repositórios) como `report` ou `merge`, o núcleo avalia a revisão válida de uma tarefa antes de enviar o comentário.
@@ -392,6 +406,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
 
 - **O revisor só lê.** As regras do pedido proíbem alterar arquivos versionados, fazer commit, publicar e rodar testes.
   Elas permitem consultas do git e, com a API da memória ligada, o comando `memoria`.
+  Com `screens`, também permitem os comandos necessários para subir o produto e usar as telas.
   Um arquivo temporário só pode ficar dentro da pasta de trabalho.
   O modo de permissão não é uma proteção de arquivos somente para leitura: mesmo que o revisor faça um commit,
   o núcleo não gera push, PR nem comentário de entrega dessa thread.
@@ -399,7 +414,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
 - **Tamanho do pedido de revisão.** O teto de 200.000 caracteres vale apenas para pedidos de revisão de tarefa ou de PR sem tarefa.
   Se o pedido exceder o teto, o núcleo remove `memory_index` primeiro.
   Na revisão de tarefa, remove depois os eventos mais antigos e conta as remoções em `issue.omitted_events`.
-  O núcleo preserva a issue, o evento de origem, os planos aprovados, `guardrails` e `evidence` com suas instruções.
+  O núcleo preserva a issue, o evento de origem, os planos aprovados, `guardrails`, `evidence` e `screens` com suas instruções.
   Na revisão de PR sem tarefa, o núcleo corta o corpo do PR.
   Se o pedido ainda exceder o teto, o núcleo registra a falha da revisão e continua o despacho.
 - **Causas de falha.** Erro da thread, interação pendente (cartão de pergunta com texto livre não conta), término sem resultado válido ou nenhum turno concluído
@@ -416,6 +431,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
   sem valores de segredo, e não mudam os contadores. Antes do disparo, `thread_id` é `null` e a revisão continua pendente.
   Máquina desconectada ou bloqueio de taxa já conhecido só adiam o disparo, sem registro em `tasks_failed`.
   Depois dele, o prazo conta até o instante em que o turno concluiu, mesmo que a coleta atrase.
+  Se só a verificação de telas exigir o patch, uma falha nessa leitura permite enviar a revisão sem `screens`.
 - **Disparo sem recibo.** O disparo tem registro antes do envio, chave de deduplicação e recibo com o id da thread.
   Se a resposta da criação se perder, o núcleo procura o id do efeito no título da thread.
   Na thread reutilizada, o núcleo procura o marcador do pedido na fila ou no histórico da thread registrada.

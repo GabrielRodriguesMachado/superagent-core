@@ -153,7 +153,7 @@ Consulte as [marcas detectadas e o formato do relatório](areas/revisao-automati
 
 `screen_paths` declara quais arquivos fazem parte do front. Use a chave na raiz para o repositório principal ou na tabela do repositório adicional.
 O valor deve ser uma lista de textos não vazios. Use caminhos de arquivos, diretórios e padrões `fnmatchcase`, como em `guardrails`.
-Se a chave estiver ausente, o repositório fica sem telas declaradas. A chave serve apenas como declaração.
+Se a chave estiver ausente, o repositório fica sem telas declaradas. Se um arquivo do diff de uma tarefa casar com a lista, o revisor deve [usar as telas alteradas](areas/revisao-automatica.md#uso-das-telas-alteradas).
 `config screen-paths set DONO/NOME [CAMINHO ...]` substitui a lista. `config screen-paths unset DONO/NOME` remove a chave.
 
 Use `merge_policy = "report"` ou `merge_policy = "merge"` na raiz para o repositório principal ou na tabela do repositório adicional.
