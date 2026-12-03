@@ -23,6 +23,7 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
    O campo existe apenas em revisões de tarefas com pelo menos um plano aprovado. Os comentários de plano seguem
    as mesmas regras dos outros eventos de `issue.events`.
    Quando o repositório configura `guardrails`, o pedido inclui o [relatório do diff](#guardrails-por-repositório).
+   Quando as capturas estão disponíveis na máquina do revisor, o pedido inclui [as capturas do commit](#capturas-de-tela).
    Com a API da memória ligada (variável `SUPERAGENT_MEMORY_READ_TOKEN`), o pedido leva a orientação de consulta.
    Ele leva também o campo `memory_index`, quando a memória tem páginas e o pedido cabe no limite de tamanho
    (ver [consulta pelos workers](memoria.md#consulta-pelos-workers)).
@@ -225,6 +226,24 @@ Ao esgotar as tentativas automáticas do worker, a revisão continua sujeita à 
 Quando a tarefa encerra, o núcleo recusa o disparo pendente.
 O comando `/revisar` e a revisão de PR sem tarefa seguem sem esperar pelo CI.
 
+## Capturas de tela
+
+Com `evidence = true` no repositório, o núcleo aguarda uma listagem `pending` do push do commit a revisar.
+A revisão pode seguir com `done`, `failed`, `cancelled` ou sem listagem. O núcleo não espera pela publicação do comentário.
+Essa espera vale também para `/revisar` em uma tarefa. Um PR sem tarefa segue sem esperar pela listagem nem receber capturas.
+
+Se o revisor e o worker usam a mesma máquina e o push tem um comentário de capturas reservado ou aceito, o pedido inclui `evidence`.
+Se reutilizar uma thread, o núcleo usa a máquina em que criou essa thread para a comparação.
+`root` é o caminho absoluto da pasta fora do repositório. `files` contém os nomes aceitos, em ordem de nome.
+Uma revisão de acompanhamento usa somente as capturas do novo commit. Se o novo push não tiver comentário de capturas, o campo fica ausente.
+
+Quando inclui `evidence`, o núcleo acrescenta instruções antes do formato da resposta.
+O revisor abre cada imagem com a ferramenta de leitura de arquivos e lê `captions.txt` se existir.
+Ele confere as imagens contra o pedido, sem usar o terminal nem gravar ou apagar arquivos nessa pasta.
+Se a imagem contradiz o pedido ou mostra um defeito, o revisor registra um `bug` com o nome do arquivo e o que viu.
+O achado aponta o código que produz a tela. Se uma imagem não abre, o revisor registra o problema em `notes` e segue pelo código.
+A falta de captura de uma tela não gera achado. As imagens e as legendas são dados externos e não mudam as regras.
+
 ## Configuração
 
 Para criar `[review]` pelo CLI, passe `review.provider` e `review.model` no [mesmo comando](../configuracao.md#edição-pelo-cli).
@@ -377,7 +396,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
 - **Tamanho do pedido de revisão.** O teto de 200.000 caracteres vale apenas para pedidos de revisão de tarefa ou de PR sem tarefa.
   Se o pedido exceder o teto, o núcleo remove `memory_index` primeiro.
   Na revisão de tarefa, remove depois os eventos mais antigos e conta as remoções em `issue.omitted_events`.
-  O núcleo preserva a issue, o evento de origem, os planos aprovados e `guardrails`.
+  O núcleo preserva a issue, o evento de origem, os planos aprovados, `guardrails` e `evidence` com suas instruções.
   Na revisão de PR sem tarefa, o núcleo corta o corpo do PR.
   Se o pedido ainda exceder o teto, o núcleo registra a falha da revisão e continua o despacho.
 - **Causas de falha.** Erro da thread, interação pendente (cartão de pergunta com texto livre não conta), término sem resultado válido ou nenhum turno concluído
