@@ -5,6 +5,8 @@ Os comandos que leem a configuração recebem `--config`. Os comandos que abrem 
 O CLI usa `SUPERAGENT_CONFIG` e `SUPERAGENT_DATABASE` quando você omite a opção correspondente.
 Se você informar a opção, o CLI usa o caminho da opção.
 
+Para rodar `python -m evals.rehearsal.run` manualmente, veja as [opções do ensaio do piloto](areas/avaliacao.md#ensaio-do-piloto).
+
 | Comando | O que faz | Detalhes |
 | --- | --- | --- |
 | `config` | Mostra, confere e altera o arquivo TOML. | [Abaixo](#config) |
