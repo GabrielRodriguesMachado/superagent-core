@@ -881,10 +881,14 @@ def test_follow_up_review_captures(ready, capture_config, database, fake_bb, evi
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
     sent = fake_bb.calls(['thread', 'tell'])[-1]
     assert sent['args'][2] == first['thread_id']
-    data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    rules, payload = sent['stdin'].split('Dados (JSON):\n')
+    data = json.loads(payload)
     assert data['head'] == updated
     assert data.get('evidence') == (
         {'root': '/bb/thread-storage/evidence', 'files': ['nova.jpg']} if scenario == 'new' else None
+    )
+    assert ('Abra cada imagem de novo nesta revisão com a ferramenta de leitura de arquivos.' in rules) == (
+        scenario == 'new'
     )
 
 

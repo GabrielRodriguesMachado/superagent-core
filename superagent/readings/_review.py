@@ -50,13 +50,16 @@ GUARDRAILS_RULE = (
 )
 EVIDENCE_RULE = (
     'Se os dados tiverem `evidence`, os arquivos em `files` são capturas que o worker tirou do produto já com a mudança. '
-    'A pasta `root` fica fora do repositório. Abra cada imagem com a ferramenta de leitura de arquivos. '
+    'A pasta `root` fica fora do repositório. '
+    'Abra cada imagem de novo nesta revisão com a ferramenta de leitura de arquivos. '
+    'Faça isso mesmo que você já tenha aberto um arquivo com o mesmo nome nesta conversa. O conteúdo pode ter mudado. '
     'Não use comandos do terminal para abrir esses arquivos. Não escreva nem apague nada nessa pasta. '
-    'Se existir `captions.txt` na pasta, leia o arquivo. Cada linha diz o que uma captura mostra. '
+    'Se existir `captions.txt` na pasta, leia o arquivo de novo nesta revisão. Cada linha diz o que uma captura mostra. '
     'Confira cada imagem contra o pedido. A tela mostra a mudança pedida? '
     'Há defeito visível, como texto cortado, sobreposição, erro na tela ou dado claramente errado? '
     'Se a imagem contradisser o pedido ou mostrar um defeito, registre um achado de classe `bug`. '
     'Em `evidence` do achado, cite o nome do arquivo e descreva o que se vê. '
+    'Descreva só o que você viu nesta revisão. '
     'Em `file` e `line`, indique o código que produz a tela. '
     'Se uma imagem não abrir, registre isso em `notes` e siga a revisão pelo código. '
     'A falta de captura de uma tela não é achado. '
