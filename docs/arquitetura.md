@@ -96,6 +96,7 @@ As reações ficam em `plans`, `dispatch`, `readings`, `delivery` e `improvement
 
 Cada arquivo de [areas/](areas/) descreve uma área com o mesmo modelo: para que serve, como funciona hoje, configuração, falhas e limites, e onde está no código.
 
+- Uso: [mapa das funcionalidades](funcionalidades.md).
 - Entrada: [ingestão e webhook](areas/ingestao-e-webhook.md), [triagem](areas/triagem.md), [página do time](areas/pagina.md).
 - Execução: [despacho](areas/despacho.md), [planos e aprovação](areas/planos-e-aprovacao.md), [publicação e entrega](areas/publicacao-e-entrega.md), [acompanhamento do PR](areas/acompanhamento-do-pr.md), [revisão automática](areas/revisao-automatica.md).
 - Memória e custo: [memória](areas/memoria.md), [custo e uso](areas/custo-e-uso.md), [avaliação](areas/avaliacao.md).

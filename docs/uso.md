@@ -2,6 +2,8 @@
 
 Este guia é para quem pede trabalho ao Superagent pelo GitHub. Só os logins de `allowed_authors` são atendidos.
 
+Consulte o [mapa das funcionalidades](funcionalidades.md) para ver os nomes e as evidências de cada passo.
+
 ## 1. Pedir
 
 Abra uma issue ou comente em uma issue de um repositório configurado. A política de `[github].policy` define o que vira tarefa:

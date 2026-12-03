@@ -110,6 +110,9 @@ common
 
 ## Documentação e segredos
 
+- O mapa das funcionalidades fica em `docs/funcionalidades.md`.
+- Se uma tela ou um cenário for criado, renomeado ou removido, atualize o mapa no mesmo PR.
+- Use o nome da entrada do mapa no nome do cenário, no nome do arquivo de captura e na legenda.
 - Mudança de comportamento entra no arquivo da área, em `docs/areas/`. Uma área nova ganha um arquivo `docs/areas/<área>.md`. Chave de configuração nova entra também em `docs/configuracao.md`, e comando novo em `docs/comandos.md`.
 - A documentação descreve o estado atual: como funciona agora. Não conte o que mudou, nem migrações, nem versões do banco. O histórico fica nos pull requests.
 - O `README.md` é a porta de entrada e tem no máximo 150 linhas. Ele só muda quando muda a visão geral do fluxo, o primeiro uso ou o mapa dos documentos.
