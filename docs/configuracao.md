@@ -17,8 +17,9 @@ O arquivo [config.example.toml](../config.example.toml) é o ponto de partida.
 | `[github].ci_fix_attempts` | sim | Limite de avisos de CI ou de conflito por tarefa. Inteiro maior que zero. | [Acompanhamento do PR](areas/acompanhamento-do-pr.md#limite-de-tentativas-de-correção) |
 | `[watchdog]` | sim | Prazos dos avisos do vigia. | [Vigia](areas/vigia.md#configuração) |
 | `[bb]` | sim | Projeto do primeiro repositório; máquina, provedor e modelo compartilhados. | Abaixo |
-| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB e as chaves opcionais `guardrails` e `merge_policy`. | Abaixo |
+| `[repositories."dono/nome"]` | não | Repositório adicional, com seu `project` do BB e as chaves opcionais descritas abaixo. | [Repositórios](#repositórios) |
 | `guardrails` | não | Lista de caminhos protegidos do repositório principal. | [Repositórios](#repositórios) |
+| `screen_paths` | não | Lista de caminhos do front do repositório principal. | [Repositórios](#repositórios) |
 | `merge_policy` | não | Aceita `"report"` para publicar as condições de merge e `"merge"` para também habilitar o merge pelo núcleo. | [Repositórios](#repositórios) |
 | `[machines.<nome>]` | sim | Modo de permissão e rede de cada máquina. | Abaixo |
 | `[router]` | só com `policy = "router"` | Modelo, limites e preços da triagem. | [Triagem](areas/triagem.md#configuração) |
@@ -128,7 +129,7 @@ A tabela opcional acrescenta repositórios:
 project = "proj_abc"
 ```
 
-Cada entrada exige `project`, com texto não vazio, e aceita `guardrails`, `merge_policy` e `evidence`.
+Cada entrada exige `project`, com texto não vazio, e aceita `guardrails`, `screen_paths`, `merge_policy` e `evidence`.
 Use `evidence = true` na raiz para o repositório principal ou na tabela do repositório adicional.
 A chave aceita booleanos, vale `false` por padrão e habilita [capturas do worker](areas/publicacao-e-entrega.md#capturas-do-worker).
 `config evidence set DONO/NOME true` liga as capturas e `config evidence set DONO/NOME false` desliga as capturas.
@@ -149,6 +150,11 @@ Um caminho literal casa com o caminho exato e com os arquivos dentro dele. Por e
 Itens com `*`, `?` ou `[` usam `fnmatchcase`. A comparação distingue maiúsculas de minúsculas e `*` inclui `/`.
 Se a chave existir, o núcleo inclui `guardrails` no pedido de revisão. Uma lista vazia ativa o relatório de supressões sem proteger caminhos.
 Consulte as [marcas detectadas e o formato do relatório](areas/revisao-automatica.md#guardrails-por-repositório).
+
+`screen_paths` declara quais arquivos fazem parte do front. Use a chave na raiz para o repositório principal ou na tabela do repositório adicional.
+O valor deve ser uma lista de textos não vazios. Use caminhos de arquivos, diretórios e padrões `fnmatchcase`, como em `guardrails`.
+Se a chave estiver ausente, o repositório fica sem telas declaradas. A chave serve apenas como declaração.
+`config screen-paths set DONO/NOME [CAMINHO ...]` substitui a lista. `config screen-paths unset DONO/NOME` remove a chave.
 
 Use `merge_policy = "report"` ou `merge_policy = "merge"` na raiz para o repositório principal ou na tabela do repositório adicional.
 Use `config merge-policy set DONO/NOME report` ou `config merge-policy set DONO/NOME merge` para gravar a chave.

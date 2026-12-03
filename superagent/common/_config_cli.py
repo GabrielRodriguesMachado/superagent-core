@@ -24,7 +24,7 @@ from ._config import (
 )
 
 BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
-_REPOSITORY_OPTIONS = ("guardrails", "merge-policy", "evidence")
+_REPOSITORY_OPTIONS = ("guardrails", "screen-paths", "merge-policy", "evidence")
 
 SCALAR_TYPES = {
     "approval": str,
@@ -121,7 +121,7 @@ def add_commands(commands: _ConfigCommands, config_option: _ConfigOption) -> Non
                 command.add_argument("name", metavar="LOGIN" if action == "authors" else "DONO/NOME")
                 if action == "repositories" and operation == "add":
                     command.add_argument("--project", required=True)
-                if action == "guardrails" and operation == "set":
+                if action in ("guardrails", "screen-paths") and operation == "set":
                     command.add_argument("value", nargs="*", metavar="CAMINHO")
                 if action == "merge-policy" and operation == "set":
                     command.add_argument("value", metavar="POLÍTICA")
