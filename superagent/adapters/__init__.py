@@ -20,7 +20,7 @@ from ._github import (
     pr_event,
 )
 from ._github_oauth import fetch_oauth_login
-from ._github_publication import PublicationAPI, Transport
+from ._github_publication import PublicationAPI, Transport, post_evidence_comment
 
 __all__ = [
     "BBError",
@@ -46,5 +46,6 @@ __all__ = [
     "linear",
     "normalize",
     "normalize_delivery",
+    "post_evidence_comment",
     "pr_event",
 ]

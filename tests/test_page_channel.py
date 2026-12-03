@@ -259,6 +259,18 @@ def test_page_delivery_and_pr_closure(database, config_file, fake_bb, fake_githu
     assert task['closed_at'] is not None and task['closed_reason'] == ('merged' if merged else 'closed')
 
 
+def test_evidence_targets_page_pr(database, config, fake_bb, evidence_io):
+    configure, calls, _ = evidence_io
+    config = replace(config, approval="at_pr", evidence={"owner/project": True})
+    page_event(database)
+    dispatch(config, database)
+    configure({"captura.jpeg": b"\xff\xd8\xffBB"})
+    finish(fake_bb, "Implementação concluída")
+    dispatch(config, database)
+    dispatch(config, database)
+    assert calls[0][0][3] == "12" and rows(database, "page_comments")
+
+
 def test_follow_up_review_after_page_delivery(database, config, fake_bb, fake_github):
     config = replace(config, approval='at_pr', review=ReviewConfig('codex', 'review-model', follow_up_limit=1))
     page_event(database)

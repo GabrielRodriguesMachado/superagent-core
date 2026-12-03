@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import os
 import sqlite3
@@ -292,6 +294,42 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
     monkeypatch.setattr(PublicationAPI, '__init__', initialize)
     return fake
+
+
+@pytest.fixture
+def evidence_io(fake_bb, monkeypatch):
+    def configure(captures, listing=None):
+        def encode(data):
+            return base64.b64encode(data).decode()
+
+        output = [encode(b"/bb/thread-storage/evidence")]
+        output.extend(
+            f"{encode(name.encode())} ok {hashlib.sha256(data).hexdigest()}" for name, data in captures.items()
+        )
+        env = {"id": "env_test", "branchName": "bb/worker", "path": "/work", "hostId": "host_test"}
+        fake_bb.configure(
+            environments={"thr_test_1": env},
+            evidence_listing={"output": "\n".join(output)} if listing is None else listing,
+            evidence_files={
+                name: {"content": encode(data), "contentEncoding": "base64"} for name, data in captures.items()
+            },
+        )
+
+    calls, run = [], subprocess.run
+    outcome = {"returncode": 0, "stderr": ""}
+
+    def execute(command, **options):
+        if command[0] != "gh":
+            return run(command, **options)
+        root = options["cwd"]
+        files = [argument for argument in command if argument.startswith("./")]
+        assert all((root / name).is_file() for name in files)
+        calls.append((command, (root / command[7]).read_text(), options["env"]["GH_TOKEN"], root))
+        url = f"https://github.com/Owner/Project/pull/{command[3]}#issuecomment-25"
+        return subprocess.CompletedProcess(command, stdout=url, **outcome)
+
+    monkeypatch.setattr(subprocess, "run", execute)
+    return configure, calls, outcome
 
 
 @pytest.fixture

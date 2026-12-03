@@ -6,6 +6,7 @@ import sys
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
+from html import unescape
 
 import httpx
 import pytest
@@ -21,6 +22,7 @@ from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._schema import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION
 from superagent.common._store import connect, list_tasks
 from superagent.delivery import _publication as publication
+from superagent.delivery._effects import reject_inflight_or_uncertain
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.dispatch._tasks import create_tells
@@ -146,6 +148,275 @@ def test_delivery_contract_and_saved_receipts(ready, database, config, fake_bb, 
         dispatch(config, database)
     assert len(pushes(fake_bb)) == len(fake_github.posts('/pulls')) == 1
     assert len(fake_github.posts('/issues/7/comments')) == 2
+
+
+def evidence_effects(database):
+    return [item for item in effects(database, "comment") if item["dedupe_key"].startswith("evidence:")]
+
+
+@pytest.mark.parametrize("push", [False, True])
+def test_evidence_disabled_or_without_push(ready, database, config, fake_bb, evidence_io, push):
+    evidence_io[0]({})
+    config = replace(config, evidence={"owner/project": not push, "acme/other": True})
+    fake_bb.configure(commit_count=int(push))
+    dispatch(config, database)
+    assert len(pushes(fake_bb)) == push
+    assert effects(database, "comment")[-1]["dedupe_key"] == "delivery:1"
+    assert all("list-evidence" not in call["args"] for call in fake_bb.calls())
+
+
+def test_evidence_empty(ready, database, config, evidence_io):
+    evidence_io[0]({})
+    dispatch(replace(config, evidence={"owner/project": True}), database)
+    assert not evidence_effects(database)
+    assert json.loads(effects(database, "push")[0]["payload"])["evidence_scan"]["status"] == "done"
+
+
+def test_evidence_rejects_untrusted_listing_name(ready, database, config, fake_bb, evidence_io):
+    evidence_io[0]({"../fora.png": b"\x89PNG\r\n\x1a\nBB"})
+    result = dispatch(replace(config, evidence={"owner/project": True}), database)
+    assert "Resposta inválida" in result["tasks_failed"][0]["error"]
+    assert not evidence_effects(database)
+    assert not fake_bb.calls(["file", "read"])
+
+
+@pytest.mark.parametrize("pr_state", ["pending", "uncertain"])
+def test_evidence_waits_for_pr(ready, database, config, fake_bb, fake_github, evidence_io, pr_state):
+    configure, calls, _ = evidence_io
+    configure({"captura.jpg": b"\xff\xd8\xffBB"})
+    if pr_state == "pending":
+        fake_bb.configure(push={"deliver": False, "raw": "resposta perdida"})
+    else:
+        fake_github.failures[("POST", "/pulls")] = httpx.Response(500, text="PR indisponível")
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    dispatch(config, database)
+    (pr,) = effects(database, "pr")
+    (evidence,) = evidence_effects(database)
+    assert pr["state"] == pr_state
+    assert evidence["state"] == "pending" and evidence["depends_on"] == pr["id"]
+    assert not calls
+
+
+def test_evidence_changed_file_fails(ready, database, config, fake_bb, evidence_io):
+    configure, calls, _ = evidence_io
+    configure({"captura.jpg": b"\xff\xd8\xfforiginal"})
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    configure({"captura.jpg": b"\xff\xd8\xffalterada"})
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    assert effect["state"] == "uncertain"
+    assert effect["error"] == "Arquivo de evidence mudou após a listagem."
+    assert len(fake_bb.calls(["file", "read"])) == 1 and not calls
+
+
+def test_evidence_rejects_oversized_download(ready, database, config, evidence_io):
+    configure, calls, _ = evidence_io
+    configure({"captura.jpg": b"\xff\xd8\xffBB"})
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    configure({"captura.jpg": b"\xff\xd8\xff" + b"x" * 1_000_000})
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    assert effect["state"] == "accepted"
+    assert "captura.jpg — tamanho" in unescape(calls[0][1])
+    assert "--attach" not in calls[0][0]
+
+
+def test_evidence_disabled_after_reservation(ready, database, config, fake_bb, evidence_io):
+    configure, calls, _ = evidence_io
+    configure({"captura.jpg": b"\xff\xd8\xffBB"})
+    enabled = replace(config, evidence={"owner/project": True})
+    dispatch(enabled, database)
+    dispatch(replace(config, evidence={"owner/project": False}), database)
+    (effect,) = evidence_effects(database)
+    assert effect["state"] == "pending"
+    assert not fake_bb.calls(["file", "read"]) and not calls
+    dispatch(enabled, database)
+    assert evidence_effects(database)[0]["state"] == "accepted" and len(calls) == 1
+
+
+def test_evidence_delivery(ready, database, config, fake_bb, evidence_io):
+    configure, calls, _ = evidence_io
+    images = {"b.jpg": b"\xff\xd8\xffBB", "a.png": b"\x89PNG\r\n\x1a\nBB"}
+    configure(images)
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    assert effect["depends_on"] == effects(database, "pr")[0]["id"] and effect["state"] == "pending"
+    dispatch(config, database)
+    ((args, body, token, root),) = calls
+    assert args[3:6] == ["12", "--repo", "owner/project"]
+    assert args[8:] == ["--attach", "./a.png", "--attach", "./b.jpg"]
+    assert body.endswith(publication.marker(effect)) and "worker" in body and not root.exists()
+    assert token == TOKEN and TOKEN not in repr(args) + repr(fake_bb.calls())
+    assert evidence_effects(database)[0]["state"] == "accepted"
+    for seq in (2, 3):
+        fake_bb.configure(commit=str(seq) * 40)
+        completed(fake_bb, seq=seq)
+        dispatch(config, database)
+        if seq == 2:
+            assert len(evidence_effects(database)) == 1
+            configure({**images, "a.png": b"\x89PNG\r\n\x1a\nnova"})
+    assert evidence_effects(database)[-1]["depends_on"] == effects(database, "push")[-1]["id"]
+
+
+def test_evidence_refusals(ready, database, config, evidence_io, tmp_path):
+    directory = tmp_path / "thread-storage/thr_evidence00/evidence"
+    work = tmp_path / "plugins/work"
+    work.mkdir(parents=True)
+    directory.mkdir(parents=True)
+    images = {f"{index}.png": b"\x89PNG\r\n\x1a\nBB" for index in range(7)}
+    images["0.png"] = b"texto"
+    rejected = {"a[link].png": b"n", "a.txt": b"n", "vazio.png": b"", "grande.png": b"x" * 1_000_001}
+    for name, data in (images | rejected).items():
+        (directory / name).write_bytes(data)
+    (directory / "link.png").symlink_to(directory / "1.png")
+    command = ["sh", "-c", bb._LIST_EVIDENCE, "list-evidence", "thr_evidence00"]
+    listing = subprocess.run(command, cwd=work, check=True, capture_output=True, text=True)
+    configure, calls, _ = evidence_io
+    configure(images | rejected, {"output": listing.stdout})
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    dispatch(config, database)
+    raw = calls[0][1]
+    assert "a[link].png" not in raw
+    assert all(
+        f"{name} — {reason}" in unescape(raw)
+        for name, reason in [
+            ("a[link].png", "nome inválido"),
+            ("a.txt", "tipo"),
+            ("vazio.png", "tamanho"),
+            ("grande.png", "tamanho"),
+            ("6.png", "acima de 6"),
+            ("link.png", "tipo (link simbólico)"),
+            ("0.png", "conteúdo que não é imagem"),
+        ]
+    )
+
+
+def test_evidence_failure_and_retry(ready, database, config, fake_bb, fake_github, evidence_io):
+    configure, calls, outcome = evidence_io
+    images = {"a.jpg": b"\xff\xd8\xffa", "b.jpg": b"\xff\xd8\xffb"}
+    configure(images)
+    outcome.update(returncode=1, stderr=f"Permissão recusada {TOKEN}")
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    fake_bb.configure(evidence_files={})
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    assert effect["state"] == "uncertain" and "Arquivo sumiu" in effect["error"] and not calls
+    configure(images)
+    retry_effect(config, database, effect["id"], "alice")
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    assert effect["state"] == "uncertain" and "Permissão recusada" in effect["error"] and TOKEN not in effect["error"]
+    assert not calls[0][3].exists()
+    assert all(item["state"] == "accepted" for item in effects(database) if item["id"] != effect["id"])
+    fake_bb.configure(commit="b" * 40)
+    completed(fake_bb, seq=2)
+    dispatch(config, database)
+    assert len(effects(database, "push")) == 2 and len(evidence_effects(database)) == 1
+    retry_effect(config, database, effect["id"], "alice")
+    body = calls[0][1].replace("(./a.jpg)", "(https://github.com/user-attachments/assets/test)")
+    url = "https://api.github.com/repos/owner/project/issues/12/comments"
+    fake_github.respond(httpx.Request("POST", url, json={"body": body}))
+    dispatch(config, database)
+    receipt = json.loads(evidence_effects(database)[0]["receipt"])
+    assert (
+        len(calls) == 1
+        and receipt["published_sha256"] == json.loads(effect["payload"])["evidence"]["accepted"]["a.jpg"]
+    )
+
+
+def test_evidence_next_delivery_after_partial_upload(ready, database, config, fake_bb, fake_github, evidence_io):
+    configure, calls, outcome = evidence_io
+    configure({"a.jpg": b"\xff\xd8\xffa", "b.jpg": b"\xff\xd8\xffb"})
+    outcome.update(returncode=1)
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    dispatch(config, database)
+    (first,) = evidence_effects(database)
+    assert first["state"] == "uncertain"
+    body = calls[0][1].replace("(./a.jpg)", "(https://github.com/user-attachments/assets/test)")
+    url = "https://api.github.com/repos/owner/project/issues/12/comments"
+    fake_github.respond(httpx.Request("POST", url, json={"body": body}))
+
+    outcome.update(returncode=0)
+    fake_bb.configure(commit="b" * 40)
+    completed(fake_bb, seq=2)
+    dispatch(config, database)
+    first, next_effect = evidence_effects(database)
+    assert first["state"] == "accepted"
+    assert list(json.loads(next_effect["payload"])["evidence"]["accepted"]) == ["b.jpg"]
+    dispatch(config, database)
+    assert len(calls) == 2 and calls[-1][0][8:] == ["--attach", "./b.jpg"]
+
+
+def test_evidence_listing_requires_host_id(ready, database, config, fake_bb, evidence_io):
+    evidence_io[0]({"captura.jpg": b"\xff\xd8\xffBB"})
+    fake_bb.configure(environments={})
+    result = dispatch(replace(config, evidence={"owner/project": True}), database)
+    scan = json.loads(effects(database, "push")[0]["payload"])["evidence_scan"]
+    assert scan["status"] == "failed"
+    assert "sem hostId" in scan["error"]
+    assert scan["error"] == result["tasks_failed"][0]["error"]
+    assert not any("list-evidence" in call["args"] for call in fake_bb.calls(["terminal", "run"]))
+    assert not evidence_effects(database)
+    assert all(effect["state"] == "accepted" for effect in effects(database))
+
+
+def test_evidence_rejects_truncated_listing(ready, database, config, fake_bb, evidence_io):
+    evidence_io[0]({"captura.jpg": b"\xff\xd8\xffBB"})
+    output = fake_bb.state()["evidence_listing"]["output"]
+    response = {"output": output, "status": "exited", "exitCode": 0, "truncated": True}
+    fake_bb.configure(evidence_listing={"response": response})
+    result = dispatch(replace(config, evidence={"owner/project": True}), database)
+    assert "truncada" in result["tasks_failed"][0]["error"]
+    assert not evidence_effects(database)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_evidence_scan_stops(ready, database, config, fake_bb, evidence_io, closed):
+    evidence_io[0]({}, {"exit": 64, "output": "A máquina precisa de sha256sum ou shasum."})
+    config = replace(config, evidence={"owner/project": True})
+    result = dispatch(config, database)
+    assert "sha256sum" in result["tasks_failed"][0]["error"]
+    if closed:
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE tasks SET closed_at = 'agora' WHERE id = ?", (ready["id"],))
+    for _ in range(3):
+        dispatch(config, database)
+    scan = json.loads(effects(database, "push")[0]["payload"])["evidence_scan"]
+    assert scan["status"] == ("cancelled" if closed else "failed") and "sha256sum" in scan["error"]
+    assert sum("list-evidence" in call["args"] for call in fake_bb.calls()) == (1 if closed else 3)
+
+
+@pytest.mark.parametrize("rejected_kind", ["pr", "push"])
+def test_evidence_scan_stops_after_rejection(ready, database, config, fake_bb, fake_github, evidence_io, rejected_kind):
+    if rejected_kind == "push":
+        dispatch(config, database)
+        fake_bb.configure(commit="b" * 40, push={"deliver": False, "raw": "resposta perdida"})
+        completed(fake_bb, seq=2)
+    else:
+        fake_github.failures[("POST", "/pulls")] = httpx.Response(500, text="PR indisponível")
+
+    configure, _, _ = evidence_io
+    images = {"captura.jpg": b"\xff\xd8\xffBB"}
+    configure(images, {"exit": 64, "output": "Pasta evidence inacessível."})
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    dependency = effects(database, rejected_kind)[-1]
+    with closing(connect(database)) as db, db:
+        assert reject_inflight_or_uncertain(db, dependency["id"], "Recusado.", CYCLE.isoformat()) == 1
+
+    configure(images)
+    dispatch(config, database)
+    scan = json.loads(effects(database, "push")[-1]["payload"])["evidence_scan"]
+    assert scan["status"] == "cancelled" and "Dependência rejeitada" in scan["reason"]
+    assert sum("list-evidence" in call["args"] for call in fake_bb.calls(["terminal", "run"])) == 1
+    assert not evidence_effects(database)
 
 
 @pytest.mark.parametrize(

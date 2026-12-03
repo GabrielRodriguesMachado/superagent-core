@@ -25,6 +25,19 @@ COPY --from=bb-build /usr/local/lib/node_modules/bb-app /usr/local/lib/node_modu
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libstdc++6 libatomic1 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) sum=9bca2d1c16825f109907a23307628a2f0698fbf99662b73a5cf0b020293072b8 ;; \
+        arm64) sum=b57e8063f18862647c9d22727c32e9da1b963f8bf9db648fe123a6975695640f ;; \
+        *) exit 1 ;; \
+    esac; \
+    release="gh_2.101.0_linux_$TARGETARCH"; \
+    python -c 'import sys; from urllib.request import urlretrieve; urlretrieve(sys.argv[1], "gh.tar.gz")' \
+        "https://github.com/cli/cli/releases/download/v2.101.0/$release.tar.gz"; \
+    printf '%s  gh.tar.gz\n' "$sum" | sha256sum --check; \
+    tar -xzf gh.tar.gz -C /usr/local/bin --strip-components=2 "$release/bin/gh"; \
+    rm gh.tar.gz
 ENV BB_DATA_DIR=/var/lib/superagent/bb
 RUN mkdir -p "$BB_DATA_DIR" \
     && for executable in bb bb-app bb-server bb-host-daemon; do \

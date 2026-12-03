@@ -1,16 +1,18 @@
 import json
 import os
 import re
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from sqlite3 import Connection
 from typing import Literal, cast
 from urllib.parse import quote
 
 import httpx
 
-from ..common import Config, DecodedJSON, JSONObject, JSONValue, ReadPR, SuperagentError
+from ..common import Config, DecodedJSON, JSONObject, JSONValue, ReadPR, SuperagentError, redact
 from ._github import (
     Clock,
     QueryParams,
@@ -27,6 +29,36 @@ from ._github import (
 
 type _Receipt = dict[str, str | int | None]
 type Transport = httpx.BaseTransport
+
+
+def post_evidence_comment(repository: str, number: int, body_file: Path, files: list[Path]) -> str:
+    token = os.environ.get("SUPERAGENT_GITHUB_TOKEN")
+    if not token:
+        raise SuperagentError("Defina SUPERAGENT_GITHUB_TOKEN para enviar as capturas.")
+    command = ["gh", "pr", "comment", str(number), "--repo", repository, "--body-file", body_file.name]
+    for file in files:
+        command.extend(("--attach", f"./{file.name}"))
+    try:
+        result = subprocess.run(
+            command,
+            cwd=body_file.parent,
+            env={**os.environ, "GH_TOKEN": token, "GH_PROMPT_DISABLED": "1", "GH_HOST": "github.com"},
+            capture_output=True,
+            errors="replace",
+            timeout=60,
+        )
+    except FileNotFoundError:
+        raise SuperagentError("Executável gh ausente.") from None
+    except subprocess.TimeoutExpired:
+        raise SuperagentError("Prazo de 60 segundos do gh esgotado.") from None
+    except OSError:
+        raise SuperagentError("Falha ao iniciar o executável gh.") from None
+    if result.returncode:
+        if "unknown flag: --attach" in result.stderr:
+            raise SuperagentError("A versão do gh não oferece --attach.")
+        detail = redact(result.stderr).strip().partition("\n")[0][:300] or "GitHub não confirmou o envio."
+        raise SuperagentError(f"gh não publicou todas as capturas (código {result.returncode}): {detail}")
+    return result.stdout.strip()
 
 
 def _diff_too_large(response: httpx.Response) -> bool:
@@ -463,7 +495,9 @@ class PublicationAPI:
         comments.sort(key=lambda comment: comment[0], reverse=True)
         return [body for _, body in comments[:3]]
 
-    def comment_receipt(self, payload: JSONObject, marker: str, *, include_created_at: bool = False) -> _Receipt | None:
+    def comment_receipt(
+        self, payload: JSONObject, marker: str, *, include_created_at: bool = False, include_body: bool = False
+    ) -> _Receipt | None:
         suffix = f"/issues/{payload['number']}/comments"
         params: QueryParams = {"per_page": 100}
         items: JSONValue
@@ -480,7 +514,10 @@ class PublicationAPI:
                     and isinstance(item.get("body"), str)
                     and item["body"].endswith(marker)
                 ):
-                    return self.receipt(item, "id", include_created_at=include_created_at)
+                    receipt = self.receipt(item, "id", include_created_at=include_created_at)
+                    if include_body:
+                        receipt["body"] = item["body"]
+                    return receipt
             next_url = links.get("next", {}).get("url")
             if not next_url:
                 return None
