@@ -55,6 +55,50 @@ def test_evidence_config(multi_config):
         del settings["evidence"]
 
 
+@pytest.mark.parametrize("repository", ["owner/project", "acme/other"])
+def test_config_evidence_set_and_unset(multi_config, repository, capsys):
+    path = multi_config.path
+    args = ["config", "evidence"]
+    target = ["--config", str(path), repository.upper()]
+    expected = tomllib.loads(path.read_text())
+    settings = expected if repository == "owner/project" else expected["repositories"][repository]
+
+    for value, before, after in (("true", None, True), ("false", True, False)):
+        assert main([*args, "set", *target, value]) == 0
+        assert json.loads(capsys.readouterr().out) == {"antes": before, "depois": after}
+        settings["evidence"] = after
+        assert tomllib.loads(path.read_text()) == expected
+        assert Config.load(path).evidence == {repository: after}
+
+    assert main([*args, "set", *target, "false"]) == 0
+    assert capsys.readouterr().out == "Nada mudou.\n"
+
+    assert main([*args, "unset", *target]) == 0
+    assert json.loads(capsys.readouterr().out) == {"antes": False, "depois": None}
+    del settings["evidence"]
+    assert tomllib.loads(path.read_text()) == expected
+    assert Config.load(path).evidence == {}
+
+
+def test_config_evidence_rejects_invalid_value(multi_config):
+    path = multi_config.path
+    original = path.read_bytes()
+    with pytest.raises(SystemExit) as error:
+        main(["config", "evidence", "set", "--config", str(path), "acme/other", "1"])
+    assert error.value.code == 2
+    assert path.read_bytes() == original
+
+
+def test_config_evidence_rejects_unknown_repository(multi_config, capsys):
+    path = multi_config.path
+    original = path.read_bytes()
+    target = ["--config", str(path), "acme/unknown"]
+    for operation in (["set", *target, "true"], ["unset", *target]):
+        assert main(["config", "evidence", *operation]) == 1
+        assert "Repositório não configurado." in capsys.readouterr().err
+        assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("value", [".github", ["ok", False], [""], ["  "], None])
 def test_config_guardrails_rejects_invalid_list(multi_config, value):
     data = tomllib.loads(multi_config.path.read_text())
