@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import comment, rows
-from helpers import BASE, CYCLE, DELIVERED, decision, interaction, issue, turns
+from helpers import BASE, CYCLE, DELIVERED, UPDATED, decision, interaction, issue
 
 from superagent.common._config import ReviewConfig
 from superagent.dispatch._cycle import dispatch
@@ -19,10 +19,7 @@ from superagent.triage._route import route
 
 EXPECTED = Path(__file__).with_name('expected')
 UPDATE = 'SUPERAGENT_UPDATE_SCENARIOS'
-REGENERATE = (
-    f'{UPDATE}=1 uv run --frozen --all-groups python -m pytest -q '
-    'tests/scenarios/test_scenarios.py -k issue_ate_o_merge'
-)
+REGENERATE = f'{UPDATE}=1 uv run --frozen --all-groups python -m pytest -q tests/scenarios/test_scenarios.py'
 EFFECT_MARKER = re.compile(
     r'(?P<prefix>(?:<!-- )?superagent-effect: )'
     r'(?P<identifier>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b(?P<suffix> -->)?'
@@ -30,6 +27,24 @@ EFFECT_MARKER = re.compile(
 BODY_LIMIT = 1500
 CUT_NOTICE = '… [corpo cortado]'
 MERGED = 'd' * 40
+PROTECTED_PATH = 'tests/conftest.py'
+PROTECTED_DIFF = f'''diff --git a/{PROTECTED_PATH} b/{PROTECTED_PATH}
+--- a/{PROTECTED_PATH}
++++ b/{PROTECTED_PATH}
+@@ -1 +1 @@
+-total = 0
++total = 1
+'''
+APPROVED_REVIEW = {'verdict': 'approve', 'findings': [], 'suggestions': []}
+FINDING = {
+    'id': 'total',
+    'class': 'bug',
+    'title': 'O cálculo ignora o último item',
+    'file': 'calculo.py',
+    'line': 8,
+    'evidence': 'O laço termina antes de somar o último item.',
+    'request': 'Some todos os itens da lista.',
+}
 
 
 def stable_effect_ids(transcript):
@@ -50,6 +65,10 @@ def body_text(body):
         BODY_LIMIT,
     )
     return f'{body[:cutoff]}\n\n{CUT_NOTICE}'
+
+
+def quote_body(body):
+    return '\n'.join(f'> {line}' for line in body_text(body).split('\n'))
 
 
 def compare_reference(path, actual):
@@ -79,7 +98,7 @@ def new_github_entries(calls, comments, prs, pr_offset):
         if method == 'POST' and suffix == '/pulls':
             pr = next(opened)
             body = call['body']
-            yield f"PR #{pr['number']} · {body['title']} · base `{body['base']}`\n\n{body_text(body['body'])}"
+            yield f"PR #{pr['number']} · {body['title']} · base `{body['base']}`\n\n{quote_body(body['body'])}"
         elif method == 'POST' and suffix.endswith('/reactions'):
             reaction_target = suffix.removesuffix('/reactions')
             number = reaction_target.rsplit('/', 1)[-1]
@@ -90,14 +109,15 @@ def new_github_entries(calls, comments, prs, pr_offset):
             item = next(published)
             number = int(suffix.split('/')[2])
             target = 'no PR' if number in pr_numbers else 'na issue'
-            yield f"Comentário {target} #{number} · {item['user']['login']}\n\n{body_text(item['body'])}"
+            yield f"Comentário {target} #{number} · {item['user']['login']}\n\n{quote_body(item['body'])}"
         elif method == 'PUT' and suffix.endswith('/merge'):
             number = suffix.split('/')[2]
             yield f"Merge do PR #{number} · {call['body']['merge_method']} · commit `{call['body']['sha']}`"
 
 
-def new_bb_messages(calls, threads, reviewer_ids):
+def new_bb_messages(calls, threads, reviewer_ids, finding_ids):
     reviewer_titles = {thread['title'] for thread in threads if thread['id'] in reviewer_ids}
+    worker_ids = {thread['id'] for thread in threads} - reviewer_ids
     for call in calls:
         args = call['args']
         if args[:3] == ['thread', 'interactions', 'approve']:
@@ -106,6 +126,14 @@ def new_bb_messages(calls, threads, reviewer_ids):
             reviewer = (
                 args[args.index('--title') + 1] in reviewer_titles if args[1] == 'spawn' else (args[2] in reviewer_ids)
             )
+            prefix, _, body = call['stdin'].partition('\n')
+            if (
+                args[1] == 'tell'
+                and args[2] in worker_ids
+                and prefix.removeprefix('superagent-effect: ') in finding_ids
+            ):
+                yield f'Worker · Pedido de correção\n\n{quote_body(body)}'
+                continue
             line = next(
                 (
                     line.strip()
@@ -119,17 +147,17 @@ def new_bb_messages(calls, threads, reviewer_ids):
                 yield f'{role} · {line}'
 
 
-def transcribe(steps, fake_bb, fake_github, database):
-    sections = ['# Da issue ao merge']
+def transcribe(title, steps, fake_bb, fake_github, database):
+    sections = [f'# {title}']
     github_offset = bb_offset = comment_offset = pr_offset = 0
     closed_issues = set()
     remote = None
-    for title, action in steps:
+    for step_title, action in steps:
         visible = action()
         calls = fake_bb.calls()
         state = fake_bb.state()
         reviewers = {reading['thread_id'] for reading in rows(database, 'read_threads') if reading['type'] == 'review'}
-        entries = [f'## {title}', *(visible or [])]
+        entries = [f'## {step_title}', *(visible or [])]
         if state.get('remote_commit') != remote:
             remote = state['remote_commit']
             entries.append(f'Push do commit `{remote}`')
@@ -138,7 +166,8 @@ def transcribe(steps, fake_bb, fake_github, database):
                 fake_github.calls[github_offset:], fake_github.comments[comment_offset:], fake_github.prs, pr_offset
             )
         )
-        entries.extend(new_bb_messages(calls[bb_offset:], state['threads'], reviewers))
+        findings = {effect['id'] for effect in rows(database, 'effects') if effect['dedupe_key'] == 'review:tell'}
+        entries.extend(new_bb_messages(calls[bb_offset:], state['threads'], reviewers, findings))
         for repository, issues in fake_github.issues.items():
             for item in issues:
                 key = repository, item['number']
@@ -151,14 +180,27 @@ def transcribe(steps, fake_bb, fake_github, database):
     return stable_effect_ids('\n\n'.join(sections)) + '\n'
 
 
-def test_issue_ate_o_merge(router_config, database, run_cycle, fake_bb, fake_github):
+@pytest.mark.parametrize(
+    ('scenario', 'title'),
+    [
+        ('issue-ate-o-merge', 'Da issue ao merge'),
+        ('revisao-automatica-com-achado', 'Revisão automática com achado'),
+        ('merge-com-arquivo-protegido', 'Merge com arquivo protegido'),
+    ],
+    ids=['issue-ate-o-merge', 'revisao-automatica-com-achado', 'merge-com-arquivo-protegido'],
+)
+def test_scenario(scenario, title, router_config, database, run_cycle, fake_bb, fake_github):
+    with_finding = scenario == 'revisao-automatica-com-achado'
+    protected = scenario == 'merge-com-arquivo-protegido'
     config = replace(
         router_config,
-        review=ReviewConfig('codex', 'review-model', wait_for_ci=True),
+        review=ReviewConfig(
+            'codex', 'review-model', wait_for_ci=True, deliver_findings=with_finding, follow_up_limit=int(with_finding)
+        ),
         merge_policy={router_config.repository: 'merge'},
-        guardrails={router_config.repository: ('*.toml',)},
+        guardrails={router_config.repository: (PROTECTED_PATH if protected else '*.toml',)},
     )
-    request = issue(body='Corrija o cálculo.')
+    request = issue(body='Ajuste a preparação dos testes.' if protected else 'Corrija o cálculo.')
     fake_github.issues[config.repository] = [request]
     fake_bb.configure(commit=BASE, commit_count=0, spawn={'valid_thread_ids': True})
     moment = CYCLE
@@ -195,7 +237,7 @@ def test_issue_ate_o_merge(router_config, database, run_cycle, fake_bb, fake_git
     def open_issue():
         ingest_events()
         heading = f"Issue #{request['number']} · {request['user']['login']} · {request['title']}"
-        return [f"{heading}\n\n{body_text(request['body'])}"]
+        return [f"{heading}\n\n{quote_body(request['body'])}"]
 
     def create_task():
         route_events()
@@ -213,20 +255,43 @@ def test_issue_ate_o_merge(router_config, database, run_cycle, fake_bb, fake_git
         ingest_events(comments=[command])
         assert sync_bb()['approvals_accepted'] == 1
         heading = f"Comentário na issue #{request['number']} · {command['user']['login']}"
-        return [f"{heading}\n\n{body_text(command['body'])}"]
+        return [f"{heading}\n\n{quote_body(command['body'])}"]
 
-    def deliver_commit():
-        turns(fake_bb, 'Corrigi o cálculo e validei os testes.')
+    def complete_turn(thread_id, text):
+        logs = fake_bb.state().get('logs', {})
+        events = logs.setdefault(thread_id, [])
+        seq = events[-1]['seq'] + 1 if events else 1
+        events.extend(
+            [
+                {'seq': seq, 'type': 'turn/started', 'data': {}},
+                {'seq': seq + 1, 'type': 'item/completed', 'data': {'item': {'type': 'agentMessage', 'text': text}}},
+                {
+                    'seq': seq + 2,
+                    'type': 'turn/completed',
+                    'createdAt': int(moment.timestamp() * 1000),
+                    'data': {'status': 'completed'},
+                },
+            ]
+        )
+        fake_bb.configure(logs=logs)
+
+    def deliver_commit(commit=DELIVERED):
         (task,) = rows(database, 'tasks')
-        events = fake_bb.state()['logs']['thr_test_1']
-        fake_bb.configure(commit=DELIVERED, commit_count=1, logs={task['thread_id']: events})
+        if commit == UPDATED:
+            final = 'total: corrigido. Somei todos os itens.'
+        elif protected:
+            final = 'Ajustei a preparação dos testes.'
+        else:
+            final = 'Corrigi o cálculo e validei os testes.'
+        complete_turn(task['thread_id'], final)
+        fake_bb.configure(commit=commit, commit_count=1 if commit == DELIVERED else 2)
         dispatch_effects()
 
     def publish_delivery():
         route_events()
         dispatch_effects()
 
-    def approve_review():
+    def review_commit(result, commit=DELIVERED):
         (pr,) = fake_github.prs
         pull = f"/pulls/{pr['number']}"
         fake_github.failures['GET', pull] = httpx.Response(
@@ -239,35 +304,28 @@ def test_issue_ate_o_merge(router_config, database, run_cycle, fake_bb, fake_git
                 'base': {'ref': 'main', 'sha': BASE},
             },
         )
-        fake_github.failures['GET', f'/commits/{DELIVERED}/check-runs'] = httpx.Response(
+        fake_github.failures['GET', f'/commits/{commit}/check-runs'] = httpx.Response(
             200, json={'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
         )
-        comparison = f'/compare/main...{DELIVERED}'
+        comparison = f'/compare/main...{commit}'
         fake_github.failures['GET', comparison] = httpx.Response(200, json={'behind_by': 0})
-        fake_github.failures['GET', comparison, 'application/vnd.github.diff'] = httpx.Response(200, text='')
-        dispatch_effects()
-        (review,) = rows(database, 'read_threads')
-        result = json.dumps({'verdict': 'approve', 'findings': [], 'suggestions': []})
-        message = {'type': 'agentMessage', 'text': f'```json\n{result}\n```'}
-        fake_bb.configure(
-            logs={
-                **fake_bb.state()['logs'],
-                review['thread_id']: [
-                    {'seq': 1, 'type': 'turn/started', 'data': {}},
-                    {'seq': 2, 'type': 'item/completed', 'data': {'item': message}},
-                    {
-                        'seq': 3,
-                        'type': 'turn/completed',
-                        'createdAt': int(moment.timestamp() * 1000),
-                        'data': {'status': 'completed'},
-                    },
-                ],
-            }
+        fake_github.failures['GET', comparison, 'application/vnd.github.diff'] = httpx.Response(
+            200, text=PROTECTED_DIFF if protected else ''
         )
+        dispatch_effects()
+        readings = rows(database, 'read_threads')
+        (review,) = readings if commit == DELIVERED else [row for row in readings if row['commit_sha'] == commit]
+        complete_turn(review['thread_id'], f'```json\n{json.dumps(result)}\n```')
 
     def publish_review():
         dispatch_effects()
         dispatch_effects()
+
+    def close_merged_pr(pull):
+        state = fake_github.failures['GET', pull].json()
+        state.update(state='closed', merged=True, merge_commit_sha=MERGED)
+        fake_github.failures['GET', pull] = httpx.Response(200, json=state)
+        request.update(state='closed', closed_at=moment.isoformat(), updated_at=moment.isoformat())
 
     def merge():
         (pr,) = fake_github.prs
@@ -276,10 +334,20 @@ def test_issue_ate_o_merge(router_config, database, run_cycle, fake_bb, fake_git
         dispatch_effects()
         (effect,) = [item for item in rows(database, 'effects') if item['kind'] == 'merge']
         assert effect['state'] == 'accepted', effect
-        state = fake_github.failures['GET', pull].json()
-        state.update(state='closed', merged=True, merge_commit_sha=MERGED)
-        fake_github.failures['GET', pull] = httpx.Response(200, json=state)
-        request.update(state='closed', closed_at=moment.isoformat(), updated_at=moment.isoformat())
+        close_merged_pr(pull)
+
+    def assert_no_merge(pull):
+        assert not any(call['method'] == 'PUT' and call['suffix'] == f'{pull}/merge' for call in fake_github.calls)
+
+    def human_merge():
+        (pr,) = fake_github.prs
+        pull = f"/pulls/{pr['number']}"
+        dispatch_effects()
+        assert fake_github.failures['GET', pull].json()['state'] == 'open'
+        assert not [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
+        assert_no_merge(pull)
+        close_merged_pr(pull)
+        return [f"Merge do PR #{pr['number']} · Alice no GitHub"]
 
     def finish_task():
         ingest_events()
@@ -287,23 +355,47 @@ def test_issue_ate_o_merge(router_config, database, run_cycle, fake_bb, fake_git
         dispatch_effects()
         (task,) = rows(database, 'tasks')
         assert task['closed_reason'] == 'merged'
+        if protected:
+            (pr,) = fake_github.prs
+            assert_no_merge(f"/pulls/{pr['number']}")
         return [f"Tarefa encerrada · {task['closed_reason']}"]
 
-    steps = [
+    preparation = [
         ('A pessoa abre a issue', open_issue),
         ('O núcleo cria a tarefa', create_task),
         ('O worker apresenta o plano', propose_plan),
         ('O núcleo publica o plano', dispatch_effects),
         ('A pessoa comenta `/aprovar`', approve_plan),
+    ]
+
+    def prepare():
+        return [entry for _, action in preparation for entry in (action() or [])]
+
+    steps = preparation if scenario == 'issue-ate-o-merge' else [('A pessoa abre a issue e aprova o plano', prepare)]
+    steps += [
         ('O worker entrega um commit', deliver_commit),
         ('O núcleo publica a entrega', publish_delivery),
-        ('A revisão automática aprova', approve_review),
-        ('O núcleo publica a revisão', publish_review),
-        ('O núcleo faz o merge', merge),
+    ]
+    if with_finding:
+        steps += [
+            (
+                'A revisão automática encontra um defeito',
+                lambda: review_commit({**APPROVED_REVIEW, 'verdict': 'changes', 'findings': [FINDING]}),
+            ),
+            ('O núcleo publica a revisão e envia o achado ao worker', publish_review),
+            ('O worker corrige o defeito com um novo commit', lambda: deliver_commit(UPDATED)),
+            ('O núcleo publica a nova entrega', publish_delivery),
+            ('A revisão automática aprova a correção', lambda: review_commit(APPROVED_REVIEW, UPDATED)),
+        ]
+    else:
+        steps.append(('A revisão automática aprova', lambda: review_commit(APPROVED_REVIEW)))
+    steps += [
+        ('O núcleo publica a nova revisão' if with_finding else 'O núcleo publica a revisão', publish_review),
+        ('A pessoa faz o merge no GitHub', human_merge) if protected else ('O núcleo faz o merge', merge),
         ('A tarefa encerra', finish_task),
     ]
-    actual = transcribe(steps, fake_bb, fake_github, database)
-    compare_reference(EXPECTED / 'issue-ate-o-merge.md', actual)
+    actual = transcribe(title, steps, fake_bb, fake_github, database)
+    compare_reference(EXPECTED / f'{scenario}.md', actual)
 
 
 def test_effect_ids_preserve_values_and_reuse_markers():
@@ -325,6 +417,12 @@ def test_body_cut():
     prefix = body[: BODY_LIMIT - 30]
     marked = prefix + '<!-- superagent-effect: fc593a7f-d0cf-4f62-8a5b-c9ebf8f9050c -->'
     assert body_text(marked) == f'{prefix}\n\n{CUT_NOTICE}'
+
+
+def test_quote_body_with_blank_line_and_heading():
+    assert quote_body('Primeira linha\n\n## Título no corpo\nÚltima linha') == (
+        '> Primeira linha\n> \n> ## Título no corpo\n> Última linha'
+    )
 
 
 def test_update_reference(tmp_path, monkeypatch):
