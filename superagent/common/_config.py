@@ -16,6 +16,7 @@ class SuperagentError(Exception):
 INVALID_CONFIG = (
     "Confira também repositories (repositórios únicos, com project obrigatório e texto não vazio). "
     "Confira também guardrails (lista opcional de textos não vazios por repositório). "
+    "Confira também screen_paths (lista opcional de textos não vazios por repositório). "
     'Confira também merge_policy (opcional por repositório, com valor "report" ou "merge"). '
     "Confira também evidence (booleano opcional por repositório). "
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
@@ -43,6 +44,9 @@ type _TomlMapping = Mapping[str, Any]
 type _TomlNonTable = date | time | str | int | float | bool | list[Any]
 type TomlValue = _TomlNonTable | TomlTable
 
+_REPOSITORY_PATH_KEYS = ("guardrails", "screen_paths")
+_REPOSITORY_OPTION_KEYS = {*_REPOSITORY_PATH_KEYS, "merge_policy", "evidence"}
+
 
 def _valid_close_settings(settings: _TomlMapping) -> bool:
     notice = settings.get("close_notice_minutes", DEFAULT_CLOSE_NOTICE_MINUTES)
@@ -52,13 +56,17 @@ def _valid_close_settings(settings: _TomlMapping) -> bool:
 
 
 def _valid_repository_options(settings: _TomlMapping) -> bool:
-    values: TomlValue = settings.get("guardrails", [])
-    return (
-        isinstance(values, list)
-        and all(isinstance(value, str) and value.strip() for value in values)
-        and settings.get("merge_policy", "report") in ("report", "merge")
-        and isinstance(settings.get("evidence", False), bool)
+    for key in _REPOSITORY_PATH_KEYS:
+        values: TomlValue = settings.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(value, str) and value.strip() for value in values):
+            return False
+    return settings.get("merge_policy", "report") in ("report", "merge") and isinstance(
+        settings.get("evidence", False), bool
     )
+
+
+def _repository_paths(key: str, *repositories: tuple[str, _TomlMapping]) -> dict[str, tuple[str, ...]]:
+    return {name.casefold(): tuple(settings[key]) for name, settings in repositories if key in settings}
 
 
 def read_toml(path: Path) -> TomlTable:
@@ -169,6 +177,7 @@ class Config:
     merge_policy: dict[str, str] = field(default_factory=dict)
     quick_follow_up: bool = True
     evidence: dict[str, bool] = field(default_factory=dict)
+    screen_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def repository_projects(self) -> tuple[tuple[str, str], ...]:
@@ -258,7 +267,7 @@ class Config:
                 and all(
                     re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
                     and isinstance(settings, dict)
-                    and set(settings) - {"guardrails", "merge_policy", "evidence"} == {"project"}
+                    and set(settings) - _REPOSITORY_OPTION_KEYS == {"project"}
                     and isinstance(settings["project"], str)
                     and settings["project"].strip()
                     and _valid_repository_options(settings)
@@ -270,7 +279,7 @@ class Config:
                 and isinstance(authors, list)
                 and all(isinstance(author, str) and re.fullmatch(r"[A-Za-z0-9-]+", author) for author in authors)
                 and policy in ("explicit", "candidate", "ignore", "router")
-                and set(data) - {"guardrails", "merge_policy", "quick_follow_up", "evidence"}
+                and set(data) - (_REPOSITORY_OPTION_KEYS | {"quick_follow_up"})
                 == (
                     {"repository", "agent_login", "allowed_authors", "github", "bb", "approval", "machines", "watchdog"}
                     | ({"router"} if policy == "router" else set())
@@ -397,11 +406,8 @@ class Config:
                     machine_offline_minutes=machine_offline_minutes,
                     bb_offline_minutes=bb_offline_minutes,
                     quick_follow_up=quick_follow_up,
-                    guardrails={
-                        name.casefold(): tuple(settings["guardrails"])
-                        for name, settings in ((repository, data), *repository_tables.items())
-                        if "guardrails" in settings
-                    },
+                    guardrails=_repository_paths("guardrails", (repository, data), *repository_tables.items()),
+                    screen_paths=_repository_paths("screen_paths", (repository, data), *repository_tables.items()),
                     merge_policy={
                         name.casefold(): settings["merge_policy"]
                         for name, settings in ((repository, data), *repository_tables.items())

@@ -42,6 +42,65 @@ def test_config_guardrails_set_and_unset(multi_config):
     assert tomllib.loads(path.read_text())["repositories"]["acme/other"] == {"project": "proj_other"}
 
 
+@pytest.mark.parametrize("repository", ["owner/project", "acme/other"])
+def test_config_screen_paths_set_and_unset(multi_config, repository, capsys):
+    path = multi_config.path
+    path.write_text(path.read_text().replace(repository, repository.upper()))
+    args = ["config", "screen-paths"]
+    target = ["--config", str(path), repository]
+    expected = tomllib.loads(path.read_text())
+    settings = expected if repository == "owner/project" else expected["repositories"][repository.upper()]
+
+    for paths in (["web", "*.tsx"], []):
+        before = settings.get("screen_paths")
+        assert main([*args, "set", *target, *paths]) == 0
+        assert json.loads(capsys.readouterr().out) == {"antes": before, "depois": paths}
+        settings["screen_paths"] = paths
+        assert tomllib.loads(path.read_text()) == expected
+        assert Config.load(path).screen_paths == {repository: tuple(paths)}
+
+    assert main([*args, "unset", *target]) == 0
+    assert json.loads(capsys.readouterr().out) == {"antes": [], "depois": None}
+    del settings["screen_paths"]
+    assert tomllib.loads(path.read_text()) == expected
+    assert Config.load(path).screen_paths == {}
+
+    assert main([*args, "unset", *target]) == 0
+    assert capsys.readouterr().out == "Nada mudou.\n"
+
+
+@pytest.mark.parametrize("root", [True, False])
+@pytest.mark.parametrize("value", ['"web"', '["web", false]', '[""]', '["  "]'])
+def test_config_screen_paths_rejects_invalid_toml(multi_config, root, value, capsys):
+    path = multi_config.path
+    entry = f"screen_paths = {value}\n"
+    content = path.read_text()
+    path.write_text(entry + content if root else content + entry)
+    original = path.read_bytes()
+    assert main(["config", "check", "--config", str(path)]) == 1
+    assert "screen_paths" in capsys.readouterr().err
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_config_screen_paths_rejects_invalid_cli_value(multi_config, value, capsys):
+    path = multi_config.path
+    original = path.read_bytes()
+    assert main(["config", "screen-paths", "set", "--config", str(path), "acme/other", value]) == 1
+    assert "screen_paths" in capsys.readouterr().err
+    assert path.read_bytes() == original
+
+
+def test_config_screen_paths_rejects_unknown_repository(multi_config, capsys):
+    path = multi_config.path
+    original = path.read_bytes()
+    target = ["--config", str(path), "acme/unknown"]
+    for operation, paths in (("set", ["web"]), ("unset", [])):
+        assert main(["config", "screen-paths", operation, *target, *paths]) == 1
+        assert "Repositório não configurado." in capsys.readouterr().err
+        assert path.read_bytes() == original
+
+
 def test_evidence_config(multi_config):
     data = tomllib.loads(multi_config.path.read_text())
     for repository, settings in (("owner/project", data), ("acme/other", data["repositories"]["acme/other"])):
