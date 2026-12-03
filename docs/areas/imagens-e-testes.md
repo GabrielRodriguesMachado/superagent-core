@@ -99,6 +99,17 @@ A suíte usa `httpx.MockTransport`; uma fixture impede transporte HTTP real.
 O executável `bb` simulado entra no `PATH`, registra argumentos e entrada padrão, e recebe subprocessos reais.
 Os testes de queda encerram o despacho após criar a thread ou entregar a mensagem simulada e verificam a recuperação do recibo.
 
+### Cenários
+
+Um cenário executa o núcleo com o GitHub e o BB simulados e compara a conversa com um arquivo Markdown em `tests/scenarios/expected/`.
+Quando uma mudança intencional alterar a conversa esperada, regenere a referência e revise o diff no mesmo PR.
+
+```sh
+SUPERAGENT_UPDATE_SCENARIOS=1 uv run --frozen --all-groups python -m pytest -q tests/scenarios/test_scenarios.py -k issue_ate_o_merge
+```
+
+O CI lê as referências sem regravá-las.
+
 ### Imagens
 
 O alvo `app` contém Python 3.12, Node 22.19.0 e `bb-app@0.50.1`.
