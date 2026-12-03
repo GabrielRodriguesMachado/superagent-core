@@ -1,6 +1,5 @@
 import hashlib
 import json
-import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -136,7 +135,7 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
     published: list[str] = []
     references: list[str] = []
     try:
-        with TemporaryDirectory(dir=os.environ.get("BB_THREAD_STORAGE")) as directory:
+        with TemporaryDirectory() as directory:
             root = Path(directory)
             for index, (name, digest) in enumerate(evidence["accepted"].items(), 1):
                 data = bb.read_evidence_file(evidence["host_id"], evidence["root"], name)
@@ -159,9 +158,8 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
             url = post_evidence_comment(api.config.repository, number, body, files)
     except OSError:
         raise SuperagentError("Falha ao gravar ou limpar a pasta temporária de evidence.") from None
-    match = re.fullmatch(
-        rf"https://github\.com/{re.escape(api.config.repository)}/pull/{number}#issuecomment-(\d+)", url
-    )
+    pattern = rf"https://github\.com/{re.escape(api.config.repository)}/pull/{number}#issuecomment-(\d+)"
+    match = re.fullmatch(pattern, url, flags=re.IGNORECASE)
     if match is None:
         raise SuperagentError("O gh não retornou a URL do comentário de evidence.")
     return {"id": int(match[1]), "html_url": url, "published_sha256": " ".join(published)}

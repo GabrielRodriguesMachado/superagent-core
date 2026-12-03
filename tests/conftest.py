@@ -297,7 +297,7 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def evidence_io(fake_bb, monkeypatch, tmp_path):
+def evidence_io(fake_bb, monkeypatch):
     def configure(captures, listing=None):
         def encode(data):
             return base64.b64encode(data).decode()
@@ -325,10 +325,9 @@ def evidence_io(fake_bb, monkeypatch, tmp_path):
         files = [argument for argument in command if argument.startswith("./")]
         assert all((root / name).is_file() for name in files)
         calls.append((command, (root / command[7]).read_text(), options["env"]["GH_TOKEN"], root))
-        url = f"https://github.com/owner/project/pull/{command[3]}#issuecomment-25"
+        url = f"https://github.com/Owner/Project/pull/{command[3]}#issuecomment-25"
         return subprocess.CompletedProcess(command, stdout=url, **outcome)
 
-    monkeypatch.setenv("BB_THREAD_STORAGE", str(tmp_path))
     monkeypatch.setattr(subprocess, "run", execute)
     return configure, calls, outcome
 
