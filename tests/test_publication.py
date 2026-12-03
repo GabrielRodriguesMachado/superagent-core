@@ -385,6 +385,26 @@ def test_caption_errors_publish_images(ready, database, config, evidence_io, fak
     assert len(reads) == (1 if status == "legendas" else 0)
 
 
+@pytest.mark.parametrize("missing_key", [True, False], ids=["ausente", "nula"])
+def test_evidence_reserved_without_caption_status(ready, database, config, evidence_io, missing_key):
+    configure, calls, _ = evidence_io
+    configure({"a.jpg": b"\xff\xd8\xffa"})
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    payload = json.loads(effect["payload"])
+    if missing_key:
+        del payload["evidence"]["captions"]
+    else:
+        payload["evidence"]["captions"] = None
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE effects SET payload = ? WHERE id = ?", (json.dumps(payload), effect["id"]))
+    dispatch(config, database)
+    ((args, body, _, _),) = calls
+    assert args[8:] == ["--attach", "./a.jpg"]
+    assert "![Captura 1](./a.jpg)\n\n`a.jpg`\n\nLegendas ignoradas: arquivo ausente.\n\n" in body
+
+
 def test_caption_partial_receipt_and_deduplication(ready, database, config, fake_bb, fake_github, evidence_io):
     configure, calls, outcome = evidence_io
     images = {"a.jpg": b"\xff\xd8\xffa", "b.jpg": b"\xff\xd8\xffb"}

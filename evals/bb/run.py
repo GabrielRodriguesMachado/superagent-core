@@ -543,8 +543,21 @@ class Rehearsal:
             root, entries = bb.list_evidence(env['id'], thread_id)
             data = bb.read_evidence_file(env['hostId'], root, 'captions.txt')
             metadata = {'name': 'captions.txt', 'reason': 'legendas', 'sha256': '-'}
-            return checked(entries == [metadata, expected] and data == caption.encode(), entries)
-        raise Mismatch('BB permitiu ler fora da pasta evidence.')
+            checked(entries == [metadata, expected] and data == caption.encode(), entries)
+        else:
+            raise Mismatch('BB permitiu ler fora da pasta evidence.')
+        try:
+            bb.read_evidence_file(env['hostId'], root, 'ausente.txt')
+        except bb.BBError as error:
+            checked(str(error).startswith('BB ENOENT:'), redact(str(error)))
+        else:
+            raise Mismatch('BB permitiu ler um arquivo ausente em evidence.')
+        prepare_invalid = r'printf "\377" > "$1/captions.txt"'
+        bb.terminal(env['id'], ['sh', '-c', prepare_invalid, 'ensaio-bb', path])
+        checked(
+            bb.read_evidence_file(env['hostId'], root, 'captions.txt') == b'\xff', 'BB alterou bytes fora de UTF-8.'
+        )
+        return entries
 
     def dispose(self, thread_id):
         shown = None
