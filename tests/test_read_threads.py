@@ -2219,8 +2219,9 @@ def test_screen_review_handles_unavailable_patch(
     ready, screen_config, database, fake_bb, fake_github, status_code, guardrails
 ):
     config = replace(screen_config, guardrails={screen_config.repository: ()} if guardrails else {})
-    fake_github.failures['GET', f'/compare/main...{HEAD}'] = httpx.Response(status_code)
-    pending = guardrails and status_code == 503
+    comparison = f'/compare/main...{HEAD}'
+    fake_github.failures['GET', comparison] = httpx.Response(status_code)
+    pending = status_code == 503
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == int(not pending)
     if pending:
         assert rows(database, 'read_threads')[0]['state'] == 'pending'
@@ -2231,6 +2232,11 @@ def test_screen_review_handles_unavailable_patch(
         assert data.get('guardrails') == (
             {'touched': [], 'new_suppressions': [], 'incomplete': True, 'incomplete_files': []} if guardrails else None
         )
+    if pending and not guardrails:
+        fake_github.failures['GET', comparison] = screen_patch('web/index.tsx')
+        assert dispatch(config, database, clock=lambda: CYCLE + timedelta(seconds=1))['reviews_dispatched'] == 1
+        data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[1])
+        assert data['screens'] == {'files': ['web/index.tsx']}
 
 
 def test_review_cut_preserves_screens(screen_config, database, fake_bb, fake_github, run_cycle, save_review_plans):

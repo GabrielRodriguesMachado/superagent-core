@@ -425,13 +425,8 @@ def _diff_reports(
 ) -> tuple[GuardrailsReport | None, list[str]]:
     if guardrail_paths is None and not screen_paths:
         return None, []
-    try:
-        patch = api.comparison_patch(base, head)
-        files = screen_files(patch, screen_paths) if screen_paths else []
-    except SuperagentError:
-        if guardrail_paths is not None:
-            raise
-        return None, []
+    patch = api.comparison_patch(base, head)
+    files = screen_files(patch, screen_paths) if screen_paths else []
     return guardrails_report(patch, guardrail_paths) if guardrail_paths is not None else None, files
 
 
