@@ -276,7 +276,8 @@ e, sem o comando `/revisar`, não faz nenhuma chamada a mais ao BB ou ao GitHub.
 ### Guardrails por repositório
 
 Quando o repositório tem a [lista `guardrails`](../configuracao.md#repositórios), o núcleo consulta o diff entre a base e o commit revisado.
-Sem a chave, o núcleo dispensa essa consulta e omite o campo do pedido. Com a lista vazia, o núcleo ainda busca supressões.
+Sem a chave, o núcleo omite o campo e só consulta o diff se a revisão de tarefa tiver `screen_paths` preenchido.
+Com a lista vazia, o núcleo ainda busca supressões.
 Uma revisão pendente usa a lista vigente no momento do disparo.
 
 **Campos de `guardrails`**
@@ -431,7 +432,8 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
   sem valores de segredo, e não mudam os contadores. Antes do disparo, `thread_id` é `null` e a revisão continua pendente.
   Máquina desconectada ou bloqueio de taxa já conhecido só adiam o disparo, sem registro em `tasks_failed`.
   Depois dele, o prazo conta até o instante em que o turno concluiu, mesmo que a coleta atrase.
-  Se só a verificação de telas exigir o patch, uma falha nessa leitura permite enviar a revisão sem `screens`.
+  A mesma política vale quando só `screen_paths` exige o diff.
+  Se o GitHub recusar o diff por tamanho, o núcleo dispara a revisão sem `screens`.
 - **Disparo sem recibo.** O disparo tem registro antes do envio, chave de deduplicação e recibo com o id da thread.
   Se a resposta da criação se perder, o núcleo procura o id do efeito no título da thread.
   Na thread reutilizada, o núcleo procura o marcador do pedido na fila ou no histórico da thread registrada.
