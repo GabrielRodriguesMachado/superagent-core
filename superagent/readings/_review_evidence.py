@@ -39,14 +39,10 @@ def request_evidence(
                ORDER BY read_threads.rowid LIMIT 1""",
             (target,),
         ).fetchone()
-        if original is None or original[0] is None:
+        if original is None:
             return None
         machine = original[0]
     if captures['worker_machine'] != machine:
         return None
     data = json.loads(captures['captures'])
-    root = data.get('root')
-    accepted: dict[str, str] | None = data.get('accepted')
-    if isinstance(root, str) and root and isinstance(accepted, dict) and accepted:
-        return {'root': root, 'files': sorted(accepted)}
-    return None
+    return {'root': data['root'], 'files': sorted(data['accepted'])}
