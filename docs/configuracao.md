@@ -131,6 +131,8 @@ project = "proj_abc"
 Cada entrada exige `project`, com texto não vazio, e aceita `guardrails`, `merge_policy` e `evidence`.
 Use `evidence = true` na raiz para o repositório principal ou na tabela do repositório adicional.
 A chave aceita booleanos, vale `false` por padrão e habilita [capturas do worker](areas/publicacao-e-entrega.md#capturas-do-worker).
+`config evidence set DONO/NOME true` liga as capturas e `config evidence set DONO/NOME false` desliga as capturas.
+`config evidence unset DONO/NOME` remove a chave e restaura o padrão.
 Chaves desconhecidas, projeto ausente ou vazio e repositórios repetidos são recusados.
 A comparação de repositórios ignora maiúsculas e inclui o valor de `repository`.
 A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.

@@ -73,6 +73,8 @@ Outras falhas de publicação e prazos esgotados deixam o efeito `uncertain`, se
 
 ### Capturas do worker
 
+Use [`config evidence`](../configuracao.md#repositórios) para configurar a publicação de capturas por repositório.
+
 Se `evidence = true` e a entrega reserva um `push`, o núcleo lista `evidence/` no armazenamento da thread após despachar os efeitos normais.
 A listagem tenta uma vez por ciclo e termina após três falhas com a causa registrada. Se a tarefa encerrar, o núcleo cancela a listagem.
 O núcleo aceita até seis arquivos regulares diretamente nessa pasta, sem links simbólicos, em ordem de nome.
