@@ -30,6 +30,7 @@ def entry(body, login='Agent', date=DATE, **fields):
         ('head', 7, 'A ponta do PR mudou'),
         ('missing', 0, TOKEN_ENV),
         ('error', 0, 'Falha de comunicação'),
+        ('post-limit', 0, 'HTTP 429'),
     ],
 )
 def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
@@ -42,14 +43,11 @@ def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
     args += ['--timeout-minutes', '1']
     if case != 'optional':
         args += ['--merge', '--expect-captures', '2' if case == 'count' else '1']
-    calls, elapsed, checks = [], 0, 0
-
-    def pause(seconds):
-        nonlocal elapsed
-        elapsed += seconds
+    calls, waits, checks = [], [], 0
 
     def respond(request):
         nonlocal checks
+        elapsed = sum(waits)
         path = request.url.path.removeprefix('/repos/owner/repo')
         calls.append((request.method, path, elapsed))
         payload = json.loads(request.content) if request.content else None
@@ -58,6 +56,8 @@ def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
                 assert payload == {'title': 'Piloto', 'body': 'Corpo'}
                 if case == 'error':
                     raise httpx.ReadError(TOKEN)
+                if case == 'post-limit':
+                    return httpx.Response(429, headers={'Retry-After': '7'})
                 return httpx.Response(201, json={'number': 7, 'created_at': DATE})
             assert path == '/issues/7/comments' and payload == {'body': '/aprovar'}
             return httpx.Response(201, json={})
@@ -72,7 +72,8 @@ def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
             return httpx.Response(200, json=[*comments, entry(progress), entry('Entrega da revisão 1')])
         if path == '/pulls' and request.url.params.get('page') is None:
             link = '<https://api.github.com/repositories/9/pulls?base=main&page=2>; rel="next"'
-            return httpx.Response(200, headers={'Link': link}, json=[entry('Closes #70', number=70)])
+            quota = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1014'} if case == 'complete' else {}
+            return httpx.Response(200, headers={'Link': link, **quota}, json=[entry('Closes #70', number=70)])
         if path.endswith('/check-runs'):
             checks += 1
             conclusion = 'failure' if case == 'check' else 'success'
@@ -89,18 +90,17 @@ def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
             '/pulls': [entry('Closes #7', number=12)],
             '/pulls/12': {'head': {'sha': 'b' * 40 if case == 'head' and checks else SHA}},
             '/issues/12/comments': [entry(captures), entry(revision)],
-            '/issues/7': {'state': 'open' if elapsed == 12 else 'closed'},
+            '/issues/7': {'state': 'open' if elapsed == 19 else 'closed'},
         }
         return httpx.Response(200, json=data[path])
 
-    status = main(args, transport=httpx.MockTransport(respond), clock=lambda: elapsed, pause=pause)
-    output = capsys.readouterr().out
+    clocks = {'clock': lambda: sum(waits), 'wall': lambda: 1000 + sum(waits), 'pause': waits.append}
+    assert main(args, transport=httpx.MockTransport(respond), **clocks) == int(failed is not None)
     raw = (tmp_path / 'report.json').read_text(encoding='utf-8')
     report = json.loads(raw)
     results = [step['result'] for step in report['steps']]
-    assert TOKEN not in raw + output
+    assert TOKEN not in raw + (output := capsys.readouterr().out)
     assert len(output.splitlines()) == len(results) == 9
-    assert status == int(failed is not None)
     if failed is not None:
         assert results[failed:] == ['FALHOU'] + ['NÃO EXECUTADO'] * (8 - failed)
         assert detail in report['steps'][failed]['detail']
@@ -108,13 +108,13 @@ def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
     if case == 'complete':
         assert results == ['PASSOU'] * 9
         assert (report['issue'], report['pr'], report['plan']) == (7, 12, 'Plano — revisão 1\n[OCULTO]')
-        assert [step['seconds'] for step in report['steps']] == [0, 7, 7, 7, 7, 7, 7, 12, 17]
-        assert calls[-3:] == [('PUT', '/pulls/12/merge', 12), ('GET', '/issues/7', 12), ('GET', '/issues/7', 17)]
+        assert [step['seconds'] for step in report['steps']] == [0, 7, 7, 14, 14, 14, 14, 19, 24]
+        assert calls[-3:] == [('PUT', '/pulls/12/merge', 19), ('GET', '/issues/7', 19), ('GET', '/issues/7', 24)]
     if case == 'optional':
         assert results == ['PASSOU'] * 5 + ['NÃO EXECUTADO', 'PASSOU', 'PASSOU', 'NÃO EXECUTADO']
     if case == 'timeout':
         assert report['steps'][1]['seconds'] == 60
     if case == 'changes':
-        assert elapsed == checks == 0
-    if case == 'missing':
-        assert calls == []
+        assert not waits and checks == 0
+    if failed == 0:
+        assert calls == ([] if case == 'missing' else [('POST', '/issues', 0)])
