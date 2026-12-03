@@ -78,19 +78,19 @@ Os nomes deste mapa valem para issues, cenários, capturas de tela e legendas.
 
 - **Como chegar** — Abra o comentário de entrega na conversa do GitHub.
 - **O que a pessoa faz** — Lê o resumo e abre o PR para conferir a entrega.
-- **Evidência** — cenário `issue-ate-o-merge`
+- **Evidência** — cenário `issue-ate-o-merge`, cenário `revisao-automatica-com-achado`, cenário `merge-com-arquivo-protegido`
 
 ## 4. Revisão automática
 
 - **Como chegar** — Abra o PR no GitHub quando o repositório tiver a revisão automática configurada.
 - **O que a pessoa faz** — Lê o parecer publicado no PR e pode pedir uma revisão com `/revisar`.
-- **Evidência** — cenário `issue-ate-o-merge`
+- **Evidência** — cenário `issue-ate-o-merge`, cenário `revisao-automatica-com-achado`, cenário `merge-com-arquivo-protegido`
 
 ## 5. Merge e encerramento
 
 - **Como chegar** — Abra o PR da tarefa no GitHub.
 - **O que a pessoa faz** — Decide se mescla ou fecha o PR e pode conferir o encerramento da tarefa.
-- **Evidência** — cenário `issue-ate-o-merge`
+- **Evidência** — cenário `issue-ate-o-merge`, cenário `revisao-automatica-com-achado`, cenário `merge-com-arquivo-protegido`
 
 ## Avisos
 

@@ -4,7 +4,7 @@
 
 Issue #7 · Alice · Pedido
 
-Corrija o cálculo.
+> Corrija o cálculo.
 
 Reação de robot na issue #7 · 👀
 
@@ -20,19 +20,19 @@ Cartão plan-1 · Implementar o pedido
 
 Comentário na issue #7 · robot
 
-Plano — revisão 1
-
-Implementar o pedido
-
-A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. Depois disso, o Superagent envia a aprovação ao worker. Qualquer outro comentário é tratado como pedido de revisão do plano.
-
-<!-- superagent-effect: <efeito 1> -->
+> Plano — revisão 1
+> 
+> Implementar o pedido
+> 
+> A execução aguarda aprovação. Um autor permitido pode aprovar com um comentário que contém somente `/aprovar`. Depois disso, o Superagent envia a aprovação ao worker. Qualquer outro comentário é tratado como pedido de revisão do plano.
+> 
+> <!-- superagent-effect: <efeito 1> -->
 
 ## A pessoa comenta `/aprovar`
 
 Comentário na issue #7 · Alice
 
-/aprovar
+> /aprovar
 
 Reação de robot no comentário #456 · 👀
 
@@ -44,23 +44,23 @@ Push do commit `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
 
 PR #12 · Pedido · base `main`
 
-Closes #7
-
-Implementar o pedido
-
-PR aberto pelo Superagent.
+> Closes #7
+> 
+> Implementar o pedido
+> 
+> PR aberto pelo Superagent.
 
 ## O núcleo publica a entrega
 
 Comentário na issue #7 · robot
 
-Entrega da revisão 1: https://github.com/owner/project/pull/12
-
-Commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-
-Resumo: Corrigi o cálculo e validei os testes.
-
-<!-- superagent-effect: <efeito 2> -->
+> Entrega da revisão 1: https://github.com/owner/project/pull/12
+> 
+> Commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+> 
+> Resumo: Corrigi o cálculo e validei os testes.
+> 
+> <!-- superagent-effect: <efeito 2> -->
 
 ## A revisão automática aprova
 
@@ -70,26 +70,26 @@ Revisor · Você é o revisor de um pull request. Você só lê o repositório: 
 
 Comentário no PR #12 · robot
 
-Revisão automática em modo sombra. O worker não recebeu os achados.
-
-Modelo: review-model
-Commit revisado: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-
-Veredito: approve
-
-Sem achados e sem sugestões.
-
-## Condições do merge pelo núcleo
-
-- CI do commit revisado: atendida.
-- Revisão aprovada, sem achado nem sugestão, na ponta do PR: atendida.
-- Nenhum arquivo de guardrail tocado: atendida.
-- Nenhuma supressão nova: atendida.
-- Branch atualizada com a base: atendida.
-
-Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.
-
-<!-- superagent-effect: <efeito 3> -->
+> Revisão automática em modo sombra. O worker não recebeu os achados.
+> 
+> Modelo: review-model
+> Commit revisado: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+> 
+> Veredito: approve
+> 
+> Sem achados e sem sugestões.
+> 
+> ## Condições do merge pelo núcleo
+> 
+> - CI do commit revisado: atendida.
+> - Revisão aprovada, sem achado nem sugestão, na ponta do PR: atendida.
+> - Nenhum arquivo de guardrail tocado: atendida.
+> - Nenhuma supressão nova: atendida.
+> - Branch atualizada com a base: atendida.
+> 
+> Resultado: 5 de 5 condições atendidas. O núcleo vai fazer o merge deste commit.
+> 
+> <!-- superagent-effect: <efeito 3> -->
 
 ## O núcleo faz o merge
 

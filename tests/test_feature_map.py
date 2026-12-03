@@ -38,6 +38,7 @@ ITEMS = re.compile(
 MAP_ROUTE = re.compile(r'`(#/[^`\n]*)`')
 MAP_PARAMETER = re.compile(r'(?<=/)<[^/<>]+>(?=/|$)')
 SCENARIO = re.compile(r'cenário `([^`/]+)`')
+SCENARIO_LIST = re.compile(rf'{SCENARIO.pattern}(?:, {SCENARIO.pattern})*')
 
 
 def _navigation_routes(source):
@@ -74,12 +75,11 @@ def _map_entries(markdown):
         items = ITEMS.fullmatch(body.strip())
         assert items, f'{FEATURE_MAP}: {title} deve ter Como chegar, O que a pessoa faz e Evidência, nessa ordem.'
         evidence = items[2]
-        scenario = SCENARIO.fullmatch(evidence)
-        assert scenario or evidence in {'captura da tela', 'sem evidência ainda'}, (
+        assert SCENARIO_LIST.fullmatch(evidence) or evidence in {'captura da tela', 'sem evidência ainda'}, (
             f'{FEATURE_MAP}: evidência inválida em {title}. '
-            'Use cenário `nome-do-arquivo`, captura da tela ou sem evidência ainda.'
+            'Use um ou mais itens cenário `nome-do-arquivo` separados por vírgula, captura da tela ou sem evidência ainda.'
         )
-        yield items[1], scenario[1] if scenario else None
+        yield items[1], SCENARIO.findall(evidence)
 
 
 def _check_feature_map(root):
@@ -92,7 +92,7 @@ def _check_feature_map(root):
     unknown_routes = {
         route for route in MAP_ROUTE.findall(markdown) if MAP_PARAMETER.sub(PARAMETER, route) not in routes
     }
-    cited_scenarios = {scenario for _, scenario in entries if scenario is not None}
+    cited_scenarios = {scenario for _, scenarios in entries for scenario in scenarios}
     scenarios = {file.stem for file in (root / EXPECTED).glob('*.md') if file.is_file()}
     violations = []
     for mismatched, message in (

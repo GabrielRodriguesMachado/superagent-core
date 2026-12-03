@@ -102,10 +102,15 @@ Os testes de queda encerram o despacho após criar a thread ou entregar a mensag
 ### Cenários
 
 Um cenário executa o núcleo com o GitHub e o BB simulados e compara a conversa com um arquivo Markdown em `tests/scenarios/expected/`.
+
+- `issue-ate-o-merge` acompanha a tarefa da abertura da issue até o merge pelo núcleo.
+- `revisao-automatica-com-achado` mostra o achado enviado ao worker, a correção em outro commit e o merge após a segunda revisão.
+- `merge-com-arquivo-protegido` mostra o núcleo informar que o merge fica com uma pessoa e encerrar a tarefa após o merge no GitHub.
+
 Quando uma mudança intencional alterar a conversa esperada, regenere a referência e revise o diff no mesmo PR.
 
 ```sh
-SUPERAGENT_UPDATE_SCENARIOS=1 uv run --frozen --all-groups python -m pytest -q tests/scenarios/test_scenarios.py -k issue_ate_o_merge
+SUPERAGENT_UPDATE_SCENARIOS=1 uv run --frozen --all-groups python -m pytest -q tests/scenarios/test_scenarios.py
 ```
 
 O CI lê as referências sem regravá-las.
