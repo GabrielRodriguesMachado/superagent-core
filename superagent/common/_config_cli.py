@@ -24,6 +24,7 @@ from ._config import (
 )
 
 BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
+_REPOSITORY_OPTIONS = ("guardrails", "merge-policy", "evidence")
 
 SCALAR_TYPES = {
     "approval": str,
@@ -109,9 +110,9 @@ type _Edits = dict[str | None, _Edit]
 def add_commands(commands: _ConfigCommands, config_option: _ConfigOption) -> None:
     config = commands.add_parser("config", help="Consulta e altera a configuração TOML")
     actions = config.add_subparsers(dest="action", required=True)
-    for action in ("show", "check", "set", "unset", "authors", "repositories", "guardrails", "merge-policy"):
+    for action in ("show", "check", "set", "unset", "authors", "repositories", *_REPOSITORY_OPTIONS):
         parser = actions.add_parser(action)
-        repository_option = action in ("guardrails", "merge-policy")
+        repository_option = action in _REPOSITORY_OPTIONS
         if repository_option or action in ("authors", "repositories"):
             operations = parser.add_subparsers(dest="operation", required=True)
             for operation in ("set", "unset") if repository_option else ("add", "remove"):
@@ -124,6 +125,8 @@ def add_commands(commands: _ConfigCommands, config_option: _ConfigOption) -> Non
                     command.add_argument("value", nargs="*", metavar="CAMINHO")
                 if action == "merge-policy" and operation == "set":
                     command.add_argument("value", metavar="POLÍTICA")
+                if action == "evidence" and operation == "set":
+                    command.add_argument("value", choices=("true", "false"))
         else:
             parser.add_argument("--config", **config_option)
             if action == "set":
@@ -204,7 +207,7 @@ def edit_repository_option(data: TomlTable, args: Namespace) -> _Edit:
     key = args.action.replace("-", "_")
     before = settings.get(key)
     if args.operation == "set":
-        settings[key] = args.value
+        settings[key] = (args.value == "true") if key == "evidence" else args.value
     else:
         settings.pop(key, None)
     return before, settings.get(key)
@@ -276,7 +279,7 @@ def execute(args: Namespace) -> None:
         if len(set(keys)) != len(keys):
             raise SuperagentError("A mesma chave foi informada mais de uma vez.")
         edits, changed = set_values(path, zip(keys, args.pairs[1::2], strict=True))
-    elif args.action in ("guardrails", "merge-policy"):
+    elif args.action in _REPOSITORY_OPTIONS:
         edits, changed = write_changes(path, lambda data: {None: edit_repository_option(data, args)})
     else:
         edits, changed = write_changes(
