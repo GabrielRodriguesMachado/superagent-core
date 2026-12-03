@@ -70,8 +70,9 @@ COPY superagent ./superagent
 COPY tests ./tests
 COPY deploy ./deploy
 COPY evals ./evals
-COPY docs/configuracao.md docs/comandos.md ./docs/
+COPY docs/configuracao.md docs/comandos.md docs/funcionalidades.md ./docs/
 COPY docs/areas/publicacao-e-entrega.md ./docs/areas/
+COPY web/src/App.tsx ./web/src/
 COPY config.example.toml README.md ./
 COPY Dockerfile .bb-env-teardown.sh ./
 COPY .github/workflows/pytest-subprocess.yml ./.github/workflows/

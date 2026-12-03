@@ -371,6 +371,8 @@ Não há tela para esse pedido nem criação de parte nova por essa rota.
 
 ## Front
 
+Consulte o [mapa das funcionalidades](../funcionalidades.md) para ver os nomes e as rotas das telas.
+
 O projeto `web/` usa React, TypeScript e Vite. A navegação oferece Conversa, Início, Tarefas, Assuntos e Fichas, nessa ordem, e busca.
 A tela inicial é `#/conversa`; `#/` também abre a conversa. Início fica em `#/inicio`. As tarefas usam `#/tarefas` e `#/t/<id>`; recarregar a página mantém a tela.
 O tema segue a preferência do sistema, com cores da maquete e fonte Inter Variable local.
