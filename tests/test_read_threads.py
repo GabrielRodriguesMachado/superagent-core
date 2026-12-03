@@ -34,7 +34,7 @@ from superagent.improvement._metrics import metrics
 from superagent.intake._reactions import send_pending
 from superagent.plans._sync import approve, sync
 from superagent.readings._cycle import READING_QUESTION_TEXT, reserve, reserve_follow_up
-from superagent.readings._review import REVIEW_RULES, prompt, review_environment
+from superagent.readings._review import EVIDENCE_RULE, REVIEW_RULES, prompt, review_environment
 from superagent.watchdog._status import status
 
 HEAD = 'a' * 40
@@ -46,6 +46,11 @@ PR_URL = 'https://api.github.com/repos/owner/project/issues/12'
 @pytest.fixture
 def config(config):
     return replace(config, approval='at_pr', review=ReviewConfig('codex', 'review-model', 'high'))
+
+
+@pytest.fixture
+def capture_config(config):
+    return replace(config, evidence={config.repository: True})
 
 
 def result(findings=(), suggestions=(), verdict='approve'):
@@ -736,6 +741,151 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert len(fake_github.posts('/pulls')) == 1
     assert rows(database, 'tasks')[0]['last_delivered_commit'] == 'c' * 40
     assert fake_bb.calls(['thread', 'tell']) == []
+
+
+def capture_effect(database):
+    (capture,) = [
+        effect for effect in rows(database, 'effects') if (effect['dedupe_key'] or '').startswith('evidence:')
+    ]
+    return capture
+
+
+@pytest.mark.parametrize('comment_state', ['pending', 'accepted'])
+def test_review_sends_captures(ready, capture_config, database, fake_bb, evidence_io, comment_state):
+    config = capture_config
+    evidence_io[0]({'z.png': b'\x89PNG\r\n\x1a\nBB', 'a.jpg': b'\xff\xd8\xffBB'})
+    if comment_state == 'accepted':
+        waiting = replace(config, review=replace(config.review, wait_for_ci=True))
+        assert settle(waiting, database)['reviews_dispatched'] == 0
+        capture = capture_effect(database)
+        payload = json.loads(capture['payload'])
+        accepted = payload['evidence']['accepted']
+        payload['evidence']['accepted'] = {name: accepted[name] for name in ('z.png', 'a.jpg')}
+        with closing(store.connect(database)) as db, db:
+            effect_writes.set_payload(db, capture['id'], json.dumps(payload))
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    assert capture_effect(database)['state'] == comment_state
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    rules, payload = message.split('Dados (JSON):\n')
+    assert rules.count(EVIDENCE_RULE) == 1 and f'{EVIDENCE_RULE}\n\nFormato da resposta:' in rules
+    assert json.loads(payload)['evidence'] == {'root': '/bb/thread-storage/evidence', 'files': ['a.jpg', 'z.png']}
+
+
+def other_review_machine(config, fake_bb):
+    machine = {'name': 'review-host', 'status': 'connected'}
+    fake_bb.configure(machines=[*fake_bb.state()['machines'], machine])
+    return replace(
+        config, bb=replace(config.bb, machine=machine['name']), machines=config.machines | {'review-host': 'full'}
+    )
+
+
+@pytest.mark.parametrize('condition', ['disabled', 'other-machine', 'other-sha', 'rejected'])
+def test_review_omits_captures(ready, capture_config, database, fake_bb, evidence_io, condition):
+    config = other_review_machine(capture_config, fake_bb) if condition == 'other-machine' else capture_config
+    waiting = replace(config, review=replace(config.review, wait_for_ci=True))
+    evidence_io[0]({'tela.jpg': b'\xff\xd8\xffBB'})
+    assert dispatch(waiting, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    capture = capture_effect(database)
+    if condition == 'disabled':
+        config = replace(config, evidence={config.repository: False})
+    with closing(store.connect(database)) as db, db:
+        if condition == 'other-sha':
+            db.execute("UPDATE effects SET payload = json_set(payload, '$.commit', ?) WHERE kind = 'push'", (BASE,))
+        if condition == 'rejected':
+            effect_writes.reject_pending(db, capture['id'], 'Recusado.', CYCLE.isoformat())
+
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    with closing(store.connect(database)) as db:
+        baseline = prompt(db, reading, config, 'origin/main')
+    assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == baseline
+
+
+@pytest.mark.parametrize('manual', [False, True], ids=['automatic', 'manual'])
+def test_review_waits_for_captures(ready, capture_config, database, fake_bb, evidence_io, run_cycle, manual):
+    config = replace(capture_config, review=replace(capture_config.review, wait_for_ci=manual))
+    images = {'tela.jpg': b'\xff\xd8\xffBB'}
+    evidence_io[0](images, {'exit': 64, 'output': 'Pasta evidence inacessível.'})
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    if manual:
+        run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+        assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (reading,) = rows(database, 'read_threads')
+    assert (reading['state'], reading['requester']) == ('pending', 'Alice' if manual else None)
+    assert len(fake_bb.calls(['thread', 'spawn'])) == 1
+    evidence_io[0](images)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[1])
+    assert data['evidence']['files'] == ['tela.jpg']
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled', None], ids=['failed', 'cancelled', 'absent'])
+def test_review_sends_without_completed_scan(ready, capture_config, database, fake_bb, evidence_io, status):
+    waiting = replace(capture_config, review=replace(capture_config.review, wait_for_ci=True))
+    evidence_io[0]({}, {'exit': 64, 'output': 'Pasta evidence inacessível.'})
+    initial = replace(waiting, evidence={}) if status is None else waiting
+    assert dispatch(initial, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    if status is not None:
+        with closing(store.connect(database)) as db, db:
+            db.execute(
+                "UPDATE effects SET payload = json_set(payload, '$.evidence_scan.status', ?) WHERE kind = 'push'",
+                (status,),
+            )
+    assert dispatch(capture_config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    assert EVIDENCE_RULE not in message and 'evidence' not in json.loads(message.split('Dados (JSON):\n')[1])
+
+
+def test_review_captures_follow_ci_head(ready, capture_config, database, fake_bb, fake_github, evidence_io):
+    config = replace(capture_config, review=replace(capture_config.review, wait_for_ci=True))
+    old_images = {'anterior.jpg': b'\xff\xd8\xffBB'}
+    evidence_io[0](old_images)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    (reserved,) = rows(database, 'read_threads')
+    assert reserved['commit_sha'] == HEAD
+
+    updated = 'c' * 40
+    images = old_images | {'nova.jpg': b'\xff\xd8\xffnova'}
+    evidence_io[0](images, {'exit': 64, 'output': 'Pasta evidence inacessível.'})
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, ready['thread_id'])
+    fake_github.failures['GET', f'/commits/{updated}/check-runs'] = httpx.Response(
+        200, json={'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
+    )
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert rows(database, 'tasks')[0]['last_delivered_commit'] == updated
+    evidence_io[0](images)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[1])
+    assert data['head'] == updated and data['evidence']['files'] == ['nova.jpg']
+
+
+@pytest.mark.parametrize('scenario', ['new', 'duplicate', 'other-machine'])
+def test_follow_up_review_captures(ready, capture_config, database, fake_bb, evidence_io, scenario):
+    config = replace(capture_config, review=replace(capture_config.review, follow_up_limit=1, deliver_findings=True))
+    initial = other_review_machine(config, fake_bb) if scenario == 'other-machine' else config
+    images = {'anterior.jpg': b'\xff\xd8\xffBB'}
+    evidence_io[0](images)
+    assert dispatch(initial, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (first,) = rows(database, 'read_threads')
+    response(fake_bb, first, result([finding()], verdict='changes'))
+    assert settle(initial, database)['reviews_completed'] == 1
+
+    if scenario != 'duplicate':
+        images['nova.jpg'] = b'\xff\xd8\xffnova'
+    evidence_io[0](images)
+    updated = 'c' * 40
+    fake_bb.configure(commit=updated)
+    complete(fake_bb, ready['thread_id'])
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    sent = fake_bb.calls(['thread', 'tell'])[-1]
+    assert sent['args'][2] == first['thread_id']
+    data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
+    assert data['head'] == updated
+    assert data.get('evidence') == (
+        {'root': '/bb/thread-storage/evidence', 'files': ['nova.jpg']} if scenario == 'new' else None
+    )
 
 
 @pytest.mark.parametrize('wait_for_ci', [False, True])
@@ -1839,6 +1989,23 @@ def test_review_omits_old_events_but_preserves_approved_plan(config, database, f
     assert [event['body'] for event in data['issue']['events'] if event['kind'] == 'comment'] == [
         event['body'] for event in comments[3:]
     ]
+
+
+def test_review_cut_preserves_captures(capture_config, database, fake_bb, evidence_io, run_cycle, save_review_plans):
+    save_review_plans((1, 'P' * 147_000, 'accepted'))
+    comments = [
+        comment(id=number, body='C' * 9000, user={'login': capture_config.agent_login}) for number in range(100, 108)
+    ]
+    run_cycle(comments=comments, selected_config=capture_config)
+    evidence_io[0]({'tela.jpg': b'\xff\xd8\xffBB'})
+
+    assert dispatch(capture_config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    rules, payload = message.split('Dados (JSON):\n')
+    data = json.loads(payload)
+    assert len(message) <= 200_000 and data['issue']['omitted_events'] > 0
+    assert f'{EVIDENCE_RULE}\n\nFormato da resposta:' in rules
+    assert data['evidence'] == {'root': '/bb/thread-storage/evidence', 'files': ['tela.jpg']}
 
 
 def test_review_fails_if_approved_plans_exceed_limit(config, database, fake_bb, save_review_plans):
@@ -3264,6 +3431,31 @@ def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, st
     assert finding()['title'] in published['body']
     assert rows(database, 'tasks') == [] and fake_bb.calls(['thread', 'tell']) == []
     assert {effect['kind'] for effect in rows(database, 'effects')} == {'read_spawn', 'comment', 'reaction'}
+
+
+def test_unowned_review_ignores_captures(
+    ready, capture_config, database, fake_bb, fake_github, evidence_io, run_cycle, existing_pr
+):
+    evidence_io[0]({'tela.jpg': b'\xff\xd8\xffBB'})
+    assert dispatch(replace(capture_config, review=None), database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+    assert capture_effect(database)['state'] == 'pending'
+    existing_pr(8, head=HEAD)
+    pr = fake_github.failures['GET', '/pulls/8'].json()
+    contract = {'title': 'Tradução', 'body': 'Traduzir os nomes', 'author': 'outsider'}
+    fake_github.failures['GET', '/pulls/8'] = httpx.Response(200, json=pr | contract | {'user': {'login': 'outsider'}})
+    fake_github.failures['GET', f'/compare/main...{HEAD}'] = httpx.Response(
+        200, json={'merge_base_commit': {'sha': BASE}}
+    )
+    run_cycle(
+        comments=[comment(issue_url=PR_URL.replace('/12', '/8'), body='@robot /revisar')],
+        selected_config=capture_config,
+    )
+    assert dispatch(capture_config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    assert reading['task_id'] is None
+    with closing(store.connect(database)) as db:
+        baseline = prompt(db, reading, capture_config, BASE, pr=contract)
+    assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == baseline
 
 
 def test_unowned_review_includes_guardrails(config, database, fake_bb, fake_github, run_cycle, standalone_pr):

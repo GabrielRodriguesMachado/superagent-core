@@ -24,6 +24,7 @@ from ..delivery import effects, publication, thread_observations
 from ..improvement import InvestigationReading, PortraitReading, investigation
 from ..memory import NotesReading
 from ._review import ReviewReading, follow_up_count, refuse_pr_review
+from ._review_evidence import review_captures
 
 _READ_TYPES: dict[str, type[ReadType]] = {
     'review': ReviewReading,
@@ -495,6 +496,10 @@ def _dispatch_pending(
         if not api.ci_completed_without_failure(expected_commit):
             return True
         reading = dict(reading, commit_sha=expected_commit)
+    if reading['type'] == 'review' and (captures := review_captures(db, reading, config)) is not None:
+        if captures['scan_status'] == 'pending':
+            return
+        reading = dict(reading, review_captures=captures)
     prepared = read_type.prepare(db, reading, config, api, settings=settings, payload=payload, target=target, pr=pr)
     if isinstance(prepared, str):
         if finish(db, reading, config, error=prepared):

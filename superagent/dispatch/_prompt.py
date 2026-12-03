@@ -113,6 +113,7 @@ def _worker_rules(
     if include_evidence:
         quoted_machine = effect["machine"].replace("'", r"'\''")
         max_bytes = f"{evidence.MAX_BYTES:,}".replace(",", ".")
+        max_captions_bytes = f"{evidence.MAX_CAPTIONS_BYTES:,}".replace(",", ".")
         extensions = [f"`{extension}`" for extension in evidence.EXTENSIONS]
         rules += (
             "\nSe a mudança alterar o que aparece em uma tela, suba a tela como o `AGENTS.md` do repositório ensina. "
@@ -124,6 +125,8 @@ def _worker_rules(
             f"cada um com {evidence.MIN_BYTES} a {max_bytes} bytes. "
             f"Use nomes de até {evidence.MAX_NAME_LENGTH} caracteres que correspondam a "
             f"`[{evidence.NAME_START}][{evidence.NAME_REST}]*`.\n\n"
+            f"Grave `{evidence.CAPTIONS_FILE}` na mesma pasta, em UTF-8, com até {max_captions_bytes} bytes "
+            f"e uma linha por captura no formato `arquivo: frase`, com até {evidence.MAX_CAPTION_LENGTH} caracteres por frase.\n\n"
             "Abra cada captura e confira que ela mostra a mudança. Deixe as imagens fora dos commits. "
             "Ao terminar, encerre o servidor e feche a sessão do navegador.\n\n"
             "Na resposta final, liste cada captura com uma frase sobre o que ela mostra. "

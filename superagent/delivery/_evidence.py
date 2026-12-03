@@ -79,9 +79,12 @@ def _reserve(db: Connection, push: ReadingRow, host_id: str, root: str, entries:
         )
     accepted: dict[str, str] = {}
     refused: list[tuple[str, str]] = []
+    captions = "ausente"
     for entry in sorted(entries, key=lambda entry: str(entry["name"])):
         name, reason, digest = str(entry["name"]), str(entry["reason"]), str(entry["sha256"])
-        if reason != "ok":
+        if name == evidence.CAPTIONS_FILE:
+            captions = reason
+        elif reason != "ok":
             refused.append((name, _REFUSALS[reason]))
         elif digest not in seen:
             if len(accepted) < evidence.MAX_FILES:
@@ -89,7 +92,15 @@ def _reserve(db: Connection, push: ReadingRow, host_id: str, root: str, entries:
             else:
                 refused.append((name, f"acima de {evidence.MAX_FILES}"))
     if accepted:
-        payload = {"evidence": {"host_id": host_id, "root": root, "accepted": accepted, "refused": refused}}
+        payload = {
+            "evidence": {
+                "host_id": host_id,
+                "root": root,
+                "accepted": accepted,
+                "refused": refused,
+                "captions": captions,
+            }
+        }
         create_publication(
             db,
             str(uuid4()),
@@ -125,11 +136,52 @@ def _literal(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", lambda match: f"&#{ord(match[0])};", name)
 
 
+def _read_captions(captures: JSONObject) -> tuple[dict[str, str], str | None]:
+    status = captures.get("captions") or "ausente"
+    max_bytes = f"{evidence.MAX_CAPTIONS_BYTES:,}".replace(",", ".")
+    size_error = f"arquivo fora do limite de {evidence.MIN_BYTES} a {max_bytes} bytes"
+    if status != "legendas":
+        return {}, {
+            "ausente": "arquivo ausente",
+            "link": "link simbólico",
+            "tipo": "arquivo não regular",
+            "tamanho": size_error,
+        }.get(status, "falha ao ler o arquivo")
+    try:
+        data = bb.read_evidence_file(captures["host_id"], captures["root"], evidence.CAPTIONS_FILE)
+        if not evidence.MIN_BYTES <= len(data) <= evidence.MAX_CAPTIONS_BYTES:
+            return {}, size_error
+        content = data.decode("utf-8")
+    except UnicodeError:
+        return {}, "arquivo não está em UTF-8"
+    except bb.BBError as error:
+        return {}, "arquivo desapareceu após a listagem" if str(error).startswith(
+            "BB ENOENT:"
+        ) else "falha ao ler o arquivo"
+    captions: dict[str, str] = {}
+    for line in content.splitlines():
+        name, separator, phrase = line.partition(":")
+        phrase = phrase.strip()
+        if separator and name in captures["accepted"] and 1 <= len(phrase) <= evidence.MAX_CAPTION_LENGTH:
+            captions.setdefault(name, phrase)
+    return captions, None
+
+
+def _caption(name: str, phrase: str | None) -> str:
+    filename = f"`{name}`"
+    if phrase is None:
+        return filename
+    phrase = redact(phrase)
+    delimiter = "`" * (1 + max(map(len, re.findall(r"`+", phrase)), default=0))
+    return f"{filename} — {delimiter} {phrase} {delimiter}"
+
+
 def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationReceipt:
     if receipt := find_receipt(api, effect, marker):
         return receipt
     number = _pr_number(api, effect)
     captures = json.loads(effect["payload"])["evidence"]
+    captions, caption_error = _read_captions(captures)
     refused = captures["refused"]
     files: list[Path] = []
     published: list[str] = []
@@ -150,10 +202,11 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
                     file.write_bytes(data)
                     files.append(file)
                     published.append(digest)
-                    references.append(f"![Captura {index}](./{name})")
+                    references.extend((f"![Captura {index}](./{name})", _caption(name, captions.get(name))))
             body = root / "comentario.md"
             reasons = [f"- {_literal(redact(name))} — {reason}" for name, reason in refused]
-            lines = ["Capturas enviadas pelo worker.", *references, *reasons, marker]
+            warning = [f"Legendas ignoradas: {caption_error}."] if caption_error else []
+            lines = ["Capturas enviadas pelo worker.", *references, *reasons, *warning, marker]
             body.write_text("\n\n".join(lines), encoding="utf-8")
             url = post_evidence_comment(api.config.repository, number, body, files)
     except OSError:

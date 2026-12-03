@@ -14,6 +14,7 @@ import pytest
 from conftest import comment, rows
 from fake_github import Crash
 from helpers import CYCLE, TOKEN, completed, interaction
+from markdown_it import MarkdownIt
 
 import superagent.common._schema as schema
 from superagent import cli
@@ -22,6 +23,7 @@ from superagent.adapters._github import RateLimited
 from superagent.adapters._github_publication import PublicationAPI
 from superagent.common._schema import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1, SCHEMA_VERSION
 from superagent.common._store import connect, list_tasks
+from superagent.delivery import _evidence as evidence
 from superagent.delivery import _publication as publication
 from superagent.delivery._effects import reject_inflight_or_uncertain
 from superagent.dispatch._cycle import dispatch
@@ -270,8 +272,166 @@ def test_evidence_listing_script_bytes(fake_bb, evidence_io):
     args = call["args"]
     script = args[args.index("-c") + 1]
     assert hashlib.sha256(script.encode("utf-8")).hexdigest() == (
-        "149c0409e1e5a4e1d5d7730654f12de389fafa0db6f2257b1d4cea6ccccd8fa6"
+        "979084df6f861e3715ddc8b9e438e164d9b8a5e5ee70ebc7dfd47d264e1bce64"
     )
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"), [(b"a.jpg: A", "legendas"), (b"x" * 4_001, "tamanho"), (b"", "tamanho"), (None, "link")]
+)
+def test_caption_listing(evidence_io, tmp_path, content, reason):
+    directory = tmp_path / "thread-storage/thr_evidence00/evidence"
+    work = tmp_path / "plugins/work"
+    work.mkdir(parents=True)
+    directory.mkdir(parents=True)
+    other = directory / "outro.txt"
+    other.write_text("Outros arquivos de texto são recusados.", encoding="utf-8")
+    caption = directory / "captions.txt"
+    if content is None:
+        caption.symlink_to(other)
+    else:
+        caption.write_bytes(content)
+    command = ["sh", "-c", bb._LIST_EVIDENCE, "list-evidence", "thr_evidence00"]
+    output = subprocess.run(command, cwd=work, check=True, capture_output=True, text=True).stdout
+    evidence_io[0]({}, {"output": output})
+    assert bb.list_evidence("env_test", "thr_evidence00") == (
+        str(directory),
+        [
+            {"name": "captions.txt", "reason": reason, "sha256": "-"},
+            {"name": "outro.txt", "reason": "tipo", "sha256": "-"},
+        ],
+    )
+
+
+def test_evidence_with_captions(ready, database, config, evidence_io, fake_bb):
+    configure, calls, _ = evidence_io
+    images = {"a.jpg": b"\xff\xd8\xffa", "b.jpg": b"\xff\xd8\xffb"}
+    configure(
+        {**images, "captions.txt": "a.jpg: A seleção exibe três opções, com acentuação!".encode()}, captions="legendas"
+    )
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    ((args, body, _, _),) = calls
+    assert args[8:] == ["--attach", "./a.jpg", "--attach", "./b.jpg"]
+    assert body == (
+        "Capturas enviadas pelo worker.\n\n"
+        "![Captura 1](./a.jpg)\n\n`a.jpg` — ` A seleção exibe três opções, com acentuação! `\n\n"
+        "![Captura 2](./b.jpg)\n\n`b.jpg`\n\n" + publication.marker(effect)
+    )
+    (read,) = [call for call in fake_bb.calls(["file", "read"]) if call["args"][2].endswith("/captions.txt")]
+    root = "/bb/thread-storage/evidence"
+    assert read["args"][2:] == [f"{root}/captions.txt", "--host", "host_test", "--root", root, "--json"]
+
+
+def test_caption_escape(monkeypatch):
+    monkeypatch.setenv("EVIDENCE_TEST_TOKEN", "credencial-fora-da-legenda")
+    phrase = "<b> @pessoa #12 [x](http://a) ` credencial-fora-da-legenda"
+    line = evidence._caption("a.jpg", phrase)
+    assert line == "`a.jpg` — `` <b> @pessoa #12 [x](http://a) ` [credencial omitida] ``"
+    assert MarkdownIt().render(line) == (
+        "<p><code>a.jpg</code> — <code>&lt;b&gt; @pessoa #12 [x](http://a) ` [credencial omitida]</code></p>\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "ignored",
+    ["b.jpg", "outra.jpg: frase", "b.jpg: \t", "b.jpg: " + "x" * 201, "a.jpg: frase repetida"],
+    ids=["sem-separador", "nome-desconhecido", "vazia", "longa", "repetida"],
+)
+def test_caption_ignores_lines(evidence_io, ignored):
+    phrase = "x" * 200
+    evidence_io[0]({"captions.txt": f"a.jpg:  {phrase}  \n{ignored}".encode()}, captions="legendas")
+    captures = {
+        "host_id": "host_test",
+        "root": "/bb/thread-storage/evidence",
+        "captions": "legendas",
+        "accepted": {"a.jpg": "digest-a", "b.jpg": "digest-b"},
+    }
+    assert evidence._read_captions(captures) == ({"a.jpg": phrase}, None)
+
+
+@pytest.mark.parametrize(
+    ("status", "data", "reason"),
+    [
+        (None, None, "arquivo ausente"),
+        ("tamanho", None, "arquivo fora do limite de 1 a 4.000 bytes"),
+        ("legendas", b"x" * 4_001, "arquivo fora do limite de 1 a 4.000 bytes"),
+        ("link", None, "link simbólico"),
+        ("tipo", None, "arquivo não regular"),
+        ("leitura", None, "falha ao ler o arquivo"),
+        ("legendas", b"\xff", "arquivo não está em UTF-8"),
+        ("legendas", None, "arquivo desapareceu após a listagem"),
+        ("legendas", b"erro", "falha ao ler o arquivo"),
+    ],
+)
+def test_caption_errors_publish_images(ready, database, config, evidence_io, fake_bb, status, data, reason):
+    configure, calls, _ = evidence_io
+    images = {"a.jpg": b"\xff\xd8\xffa"}
+    configure({**images, "captions.txt": b"a.jpg: A"}, captions=status)
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    configure(images if data is None else {**images, "captions.txt": data}, captions=status)
+    if data == b"erro":
+        files = fake_bb.state()["evidence_files"]
+        files["captions.txt"] = {"ok": False, "error": {"code": "EACCES", "message": "Permissão recusada"}}
+        fake_bb.configure(evidence_files=files)
+    dispatch(config, database)
+    ((args, body, _, _),) = calls
+    assert args[8:] == ["--attach", "./a.jpg"]
+    assert f"![Captura 1](./a.jpg)\n\n`a.jpg`\n\nLegendas ignoradas: {reason}.\n\n" in body
+    reads = [call for call in fake_bb.calls(["file", "read"]) if call["args"][2].endswith("/captions.txt")]
+    assert len(reads) == (1 if status == "legendas" else 0)
+
+
+@pytest.mark.parametrize("missing_key", [True, False], ids=["ausente", "nula"])
+def test_evidence_reserved_without_caption_status(ready, database, config, evidence_io, missing_key):
+    configure, calls, _ = evidence_io
+    configure({"a.jpg": b"\xff\xd8\xffa"})
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    (effect,) = evidence_effects(database)
+    payload = json.loads(effect["payload"])
+    if missing_key:
+        del payload["evidence"]["captions"]
+    else:
+        payload["evidence"]["captions"] = None
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE effects SET payload = ? WHERE id = ?", (json.dumps(payload), effect["id"]))
+    dispatch(config, database)
+    ((args, body, _, _),) = calls
+    assert args[8:] == ["--attach", "./a.jpg"]
+    assert "![Captura 1](./a.jpg)\n\n`a.jpg`\n\nLegendas ignoradas: arquivo ausente.\n\n" in body
+
+
+def test_caption_partial_receipt_and_deduplication(ready, database, config, fake_bb, fake_github, evidence_io):
+    configure, calls, outcome = evidence_io
+    images = {"a.jpg": b"\xff\xd8\xffa", "b.jpg": b"\xff\xd8\xffb"}
+    configure({**images, "captions.txt": b"a.jpg: A\nb.jpg: B"}, captions="legendas")
+    outcome.update(returncode=1)
+    config = replace(config, evidence={"owner/project": True})
+    dispatch(config, database)
+    dispatch(config, database)
+    body = calls[0][1].replace("(./a.jpg)", "(https://github.com/user-attachments/assets/test)")
+    url = "https://api.github.com/repos/owner/project/issues/12/comments"
+    fake_github.respond(httpx.Request("POST", url, json={"body": body}))
+
+    outcome.update(returncode=0)
+    fake_bb.configure(commit="b" * 40)
+    completed(fake_bb, seq=2)
+    dispatch(config, database)
+    first, _ = evidence_effects(database)
+    assert json.loads(first["receipt"])["published_sha256"] == hashlib.sha256(images["a.jpg"]).hexdigest()
+    dispatch(config, database)
+    assert calls[-1][0][8:] == ["--attach", "./b.jpg"]
+    assert "`b.jpg` — ` B `" in calls[-1][1]
+
+    configure({**images, "captions.txt": b"a.jpg: Nova A\nb.jpg: Nova B"}, captions="legendas")
+    fake_bb.configure(commit="c" * 40)
+    completed(fake_bb, seq=3)
+    dispatch(config, database)
+    assert len(evidence_effects(database)) == len(calls) == 2
 
 
 def test_evidence_refusals(ready, database, config, evidence_io, tmp_path):

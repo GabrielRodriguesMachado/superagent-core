@@ -298,14 +298,18 @@ def fake_github(fake_bb, tmp_path, monkeypatch):
 
 @pytest.fixture
 def evidence_io(fake_bb, monkeypatch):
-    def configure(captures, listing=None):
+    def configure(captures, listing=None, *, captions=None):
         def encode(data):
             return base64.b64encode(data).decode()
 
         output = [encode(b"/bb/thread-storage/evidence")]
         output.extend(
-            f"{encode(name.encode())} ok {hashlib.sha256(data).hexdigest()}" for name, data in captures.items()
+            f"{encode(name.encode())} ok {hashlib.sha256(data).hexdigest()}"
+            for name, data in captures.items()
+            if name != "captions.txt"
         )
+        if captions:
+            output.append(f"{encode(b'captions.txt')} {captions} -")
         env = {"id": "env_test", "branchName": "bb/worker", "path": "/work", "hostId": "host_test"}
         fake_bb.configure(
             environments={"thr_test_1": env},
