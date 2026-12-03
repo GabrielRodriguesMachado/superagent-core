@@ -151,6 +151,27 @@ def _file_suppressions(hunks: list[str], path: str | None) -> tuple[list[tuple[i
     return found, complete
 
 
+def _diff_files(diff: str) -> Iterator[tuple[str | None, str | None, str, list[str]]]:
+    if not diff.startswith(FILE_HEADER):
+        raise SuperagentError('Resposta inválida do GitHub.')
+    for section in diff[len(FILE_HEADER) :].split('\n' + FILE_HEADER):
+        header, _, rest = section.partition('\n')
+        metadata, *hunks = rest.split('\n@@ ')
+        old, new = _file_paths(header, metadata)
+        yield old, new, metadata, hunks
+
+
+def _matching_paths(old: str | None, new: str | None, patterns: tuple[str, ...]) -> Iterator[str]:
+    return (path for path in (old, new) if path and any(_matches(path, item) for item in patterns))
+
+
+def screen_files(diff: str | None, patterns: tuple[str, ...]) -> list[str]:
+    if not diff:
+        return []
+    files = {path for old, new, _, _ in _diff_files(diff) for path in _matching_paths(old, new, patterns)}
+    return sorted(files)[:ENTRY_LIMIT]
+
+
 def guardrails_report(diff: str | None, patterns: tuple[str, ...]) -> GuardrailsReport:
     touched: set[str] = set()
     suppressions: list[JSONObject] = []
@@ -158,13 +179,8 @@ def guardrails_report(diff: str | None, patterns: tuple[str, ...]) -> Guardrails
     incomplete_files: set[str] = set()
     incomplete = diff is None
     if diff:
-        if not diff.startswith(FILE_HEADER):
-            raise SuperagentError('Resposta inválida do GitHub.')
-        for section in diff[len(FILE_HEADER) :].split('\n' + FILE_HEADER):
-            header, _, rest = section.partition('\n')
-            metadata, *hunks = rest.split('\n@@ ')
-            old, new = _file_paths(header, metadata)
-            touched.update(path for path in (old, new) if path and any(_matches(path, item) for item in patterns))
+        for old, new, metadata, hunks in _diff_files(diff):
+            touched.update(_matching_paths(old, new, patterns))
             found, complete = _file_suppressions(hunks, new)
             capacity = ENTRY_LIMIT - len(suppressions)
             suppressions.extend({'file': new, 'line': number, 'text': text} for number, text in found[:capacity])
