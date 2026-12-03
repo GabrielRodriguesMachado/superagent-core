@@ -124,6 +124,8 @@ Isso vale para os dois modos de aprovação e para PR adotado.
 Se a mudança alterar uma tela e o `AGENTS.md` ensinar a subi-la, o worker usa dados de exemplo e captura as telas alteradas.
 O worker abre só endereços locais no navegador do BB, em sessão local sem janela na máquina indicada no pedido.
 O worker salva até seis imagens em `$BB_THREAD_STORAGE/evidence/`, dentro dos limites da publicação, e confere cada imagem.
+Na mesma pasta, o worker grava `captions.txt` em UTF-8, com até 4.000 bytes.
+Cada linha segue o formato `arquivo: frase`, com até 200 caracteres por frase.
 O worker deixa as imagens fora dos commits, encerra o servidor e fecha o navegador ao terminar.
 Na resposta final, lista o que cada captura mostra ou informa por que dispensou as capturas.
 

@@ -15,6 +15,7 @@ from helpers import CYCLE, issue
 from superagent import cli
 from superagent.adapters import _bb as bb
 from superagent.adapters._github_publication import PublicationAPI
+from superagent.common import _evidence as evidence_limits
 from superagent.common._config import Config, SuperagentError
 from superagent.common._schema import MIGRATION_V2, SCHEMA_V1, SCHEMA_VERSION
 from superagent.common._store import connect, list_triggers
@@ -235,6 +236,8 @@ def test_evidence_in_spawn_and_recover(
         "Salve até 6 capturas em `$BB_THREAD_STORAGE/evidence/`. "
         "Use arquivos `.png`, `.jpg` ou `.jpeg`, cada um com 1 a 1.000.000 bytes. "
         "Use nomes de até 80 caracteres que correspondam a `[A-Za-z0-9][A-Za-z0-9._-]*`.\n\n"
+        "Grave `captions.txt` na mesma pasta, em UTF-8, com até 4.000 bytes "
+        "e uma linha por captura no formato `arquivo: frase`, com até 200 caracteres por frase.\n\n"
         "Abra cada captura e confira que ela mostra a mudança. Deixe as imagens fora dos commits. "
         "Ao terminar, encerre o servidor e feche a sessão do navegador.\n\n"
         "Na resposta final, liste cada captura com uma frase sobre o que ela mostra. "
@@ -271,6 +274,17 @@ def test_evidence_does_not_change_request_for_main_repository(pending_task, mult
     dispatch(replace(multi_config, evidence=evidence), comparison)
     baseline, configured = fake_bb.calls(["thread", "spawn"])
     assert configured["stdin"] == baseline["stdin"]
+
+
+def test_caption_prompt_uses_limits(pending_task, config, fake_bb, monkeypatch):
+    monkeypatch.setattr(evidence_limits, "MAX_CAPTIONS_BYTES", 1_234)
+    monkeypatch.setattr(evidence_limits, "MAX_CAPTION_LENGTH", 87)
+    dispatch(replace(config, evidence={"owner/project": True}), pending_task)
+    (spawn,) = fake_bb.calls(["thread", "spawn"])
+    assert (
+        "Grave `captions.txt` na mesma pasta, em UTF-8, com até 1.234 bytes "
+        "e uma linha por captura no formato `arquivo: frase`, com até 87 caracteres por frase."
+    ) in spawn["stdin"]
 
 
 @pytest.mark.parametrize(
