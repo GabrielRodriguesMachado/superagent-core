@@ -191,6 +191,19 @@ O executor avança após falhas quando o contrato seguinte tem seus pré-requisi
 Na finalização, o executor tenta limpar o armazenamento das threads com ambiente e arquivar todas as threads que criou.
 O executor imprime uma linha por contrato. Retorna `0` se todos os contratos passarem ou `1` se algum falhar.
 
+### Ensaio do piloto
+
+Execute manualmente `python -m evals.rehearsal.run --repository DONO/NOME --agent LOGIN --issue-file ARQUIVO --output DIRETÓRIO`.
+Use um diretório sem `report.json` e um arquivo com `Título: …` na primeira linha e o corpo nas linhas seguintes.
+Forneça `SUPERAGENT_REHEARSAL_TOKEN` pelo ambiente. Use o token de um autor permitido com acesso à issue, ao PR e aos checks.
+O roteiro abre a issue, salva o plano do agente, envia `/aprovar`, identifica o PR que fecha a issue e espera a entrega do agente.
+Com `--expect-captures N`, ele exige N ou mais imagens com legenda em um comentário de capturas, sem `Legendas ignoradas`.
+O roteiro exige `Veredito: approve` e checks com sucesso no SHA da ponta. O veredito `changes` encerra a rodada.
+Com `--merge`, o token precisa de permissão de merge. O roteiro envia o SHA conferido e espera o GitHub fechar a issue.
+`--timeout-minutes N` limita a rodada inteira e tem padrão 15. O roteiro consulta em intervalos de pelo menos cinco segundos e respeita os limites da API.
+Em caso de falha, consulte `report.json` e abra a issue ou o PR indicado para investigar. O roteiro preserva o estado no GitHub.
+O terminal e o relatório registram estado, tempo desde a criação da issue e detalhe por passo. Uma falha retorna `1`. Uma rodada bem-sucedida retorna `0`.
+
 ## Configuração
 
 A avaliação da triagem recebe `--cases`, `--model`, `--repetitions` e `--output`, e lê `ANTHROPIC_API_KEY` do ambiente.
