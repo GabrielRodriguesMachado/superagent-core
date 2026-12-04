@@ -118,7 +118,7 @@ Com a entrada ligada, o receptor aplica as seguintes verificações em ordem.
 4. Se a assinatura divergir do HMAC SHA-256 hexadecimal do corpo com `SUPERAGENT_BB_SECRET`, responde 401.
 
 Os avisos do BB e as entregas do GitHub usam segredos independentes.
-Após validar a assinatura, o receptor interpreta o corpo como JSON e registra o sinal no SQLite, em UTC.
+Todo pedido assinado aceito registra o sinal no SQLite, em UTC, mesmo com corpo vazio, binário ou JSON inválido.
 Se `event` for `heartbeat`, o receptor grava apenas o sinal e responde 202, sem acordar o laço.
 Nos demais eventos, um objeto com `thread_id` textual de 1 a 200 caracteres também registra o aviso da thread.
 
@@ -126,7 +126,6 @@ A tabela `thread_notices` usa `thread_id` como chave primária.
 O campo `received_at` guarda o instante de recebimento do aviso mais recente em formato ISO, em UTC.
 Na mesma transação, o receptor remove avisos com mais de uma hora.
 
-Corpos vazios, binários, JSON inválido e objetos sem identificador válido também registram o sinal e acordam o laço, exceto `heartbeat`.
 O receptor responde 202 após gravar e 500 se a gravação falhar. Em ambos os casos, os pedidos que não são `heartbeat` acordam o laço.
 As respostas de `/bb` têm corpo vazio. O receptor opera sem registro em log.
 
