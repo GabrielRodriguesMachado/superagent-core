@@ -65,8 +65,8 @@ Os nomes deste mapa valem para issues, cenários, capturas de tela e legendas.
 ## 1. Pedir
 
 - **Como chegar** — Abra uma issue ou comente em uma conversa do GitHub no repositório configurado.
-- **O que a pessoa faz** — Descreve o trabalho e segue a política de menções do repositório.
-- **Evidência** — cenário `issue-ate-o-merge`
+- **O que a pessoa faz** — Descreve o trabalho e segue a política de menções do repositório. Com `require_mention`, menciona o agente para enviar a issue à triagem.
+- **Evidência** — cenário `issue-ate-o-merge`, cenário `issue-parada-ate-a-mencao`
 
 ## 2. Aprovar o plano
 

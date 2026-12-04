@@ -19,6 +19,7 @@ INVALID_CONFIG = (
     "Confira também screen_paths (lista opcional de textos não vazios por repositório). "
     'Confira também merge_policy (opcional por repositório, com valor "report" ou "merge"). '
     "Confira também evidence (booleano opcional por repositório). "
+    'Confira também require_mention (booleano opcional por repositório; true exige github.policy = "router"). '
     "Confira também notes (provider, model, reasoning_level opcional e every_merged_tasks inteiro positivo). "
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais, "
@@ -45,7 +46,8 @@ type _TomlNonTable = date | time | str | int | float | bool | list[Any]
 type TomlValue = _TomlNonTable | TomlTable
 
 _REPOSITORY_PATH_KEYS = ("guardrails", "screen_paths")
-_REPOSITORY_OPTION_KEYS = {*_REPOSITORY_PATH_KEYS, "merge_policy", "evidence"}
+_REPOSITORY_BOOLEAN_KEYS = ("evidence", "require_mention")
+_REPOSITORY_OPTION_KEYS = {*_REPOSITORY_PATH_KEYS, *_REPOSITORY_BOOLEAN_KEYS, "merge_policy"}
 
 
 def _valid_close_settings(settings: _TomlMapping) -> bool:
@@ -55,13 +57,15 @@ def _valid_close_settings(settings: _TomlMapping) -> bool:
     )
 
 
-def _valid_repository_options(settings: _TomlMapping) -> bool:
+def _valid_repository_options(settings: _TomlMapping, policy: str) -> bool:
     for key in _REPOSITORY_PATH_KEYS:
         values: TomlValue = settings.get(key, [])
         if not isinstance(values, list) or not all(isinstance(value, str) and value.strip() for value in values):
             return False
-    return settings.get("merge_policy", "report") in ("report", "merge") and isinstance(
-        settings.get("evidence", False), bool
+    return (
+        settings.get("merge_policy", "report") in ("report", "merge")
+        and all(isinstance(settings.get(key, False), bool) for key in _REPOSITORY_BOOLEAN_KEYS)
+        and (policy == "router" or not settings.get("require_mention", False))
     )
 
 
@@ -178,6 +182,7 @@ class Config:
     quick_follow_up: bool = True
     evidence: dict[str, bool] = field(default_factory=dict)
     screen_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    require_mention: dict[str, bool] = field(default_factory=dict)
 
     @property
     def repository_projects(self) -> tuple[tuple[str, str], ...]:
@@ -263,14 +268,14 @@ class Config:
                 )
                 and isinstance(quick_follow_up, bool)
                 and isinstance(repositories, dict)
-                and _valid_repository_options(data)
+                and _valid_repository_options(data, policy)
                 and all(
                     re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", name)
                     and isinstance(settings, dict)
                     and set(settings) - _REPOSITORY_OPTION_KEYS == {"project"}
                     and isinstance(settings["project"], str)
                     and settings["project"].strip()
-                    and _valid_repository_options(settings)
+                    and _valid_repository_options(settings, policy)
                     for name, settings in repositories.items()
                 )
                 and len({name.casefold() for name in (repository, *repositories)}) == len(repositories) + 1
@@ -417,6 +422,11 @@ class Config:
                         name.casefold(): settings["evidence"]
                         for name, settings in ((repository, data), *repository_tables.items())
                         if "evidence" in settings
+                    },
+                    require_mention={
+                        name.casefold(): settings["require_mention"]
+                        for name, settings in ((repository, data), *repository_tables.items())
+                        if "require_mention" in settings
                     },
                     **close_settings,
                 )

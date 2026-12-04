@@ -11,15 +11,20 @@ from ..delivery import publication
 
 
 def enqueue(db: Connection, event: Event) -> None:
-    if event.kind == 'issue' and not event.is_pull_request:
-        target = f'/issues/{event.number}'
-    elif event.kind in ('comment', 'pr_comment'):
-        target = f'/issues/comments/{event.external_id}'
-    elif event.kind == 'review_comment':
-        target = f'/pulls/comments/{event.external_id}'
+    if event.kind != 'issue' or not event.is_pull_request:
+        enqueue_item(db, event.repository, event.kind, event.number, event.external_id)
+
+
+def enqueue_item(db: Connection, repository: str, kind: str, number: int | None, external_id: int) -> None:
+    if kind == 'issue':
+        target = f'/issues/{number}'
+    elif kind in ('comment', 'pr_comment'):
+        target = f'/issues/comments/{external_id}'
+    elif kind == 'review_comment':
+        target = f'/pulls/comments/{external_id}'
     else:
         return
-    repository = event.repository.casefold()
+    repository = repository.casefold()
     if not db.execute(
         """SELECT 1 FROM effects WHERE kind = 'reaction'
            AND json_extract(payload, '$.repository') = ? AND dedupe_key = ?""",

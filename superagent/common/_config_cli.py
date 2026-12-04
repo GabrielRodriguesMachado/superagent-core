@@ -24,7 +24,8 @@ from ._config import (
 )
 
 BACKUP_TIMESTAMP = "%Y%m%dT%H%M%S.%fZ"
-_REPOSITORY_OPTIONS = ("guardrails", "screen-paths", "merge-policy", "evidence")
+_REPOSITORY_BOOLEAN_OPTIONS = ("evidence", "require-mention")
+_REPOSITORY_OPTIONS = ("guardrails", "screen-paths", "merge-policy", *_REPOSITORY_BOOLEAN_OPTIONS)
 
 SCALAR_TYPES = {
     "approval": str,
@@ -125,7 +126,7 @@ def add_commands(commands: _ConfigCommands, config_option: _ConfigOption) -> Non
                     command.add_argument("value", nargs="*", metavar="CAMINHO")
                 if action == "merge-policy" and operation == "set":
                     command.add_argument("value", metavar="POLÍTICA")
-                if action == "evidence" and operation == "set":
+                if action in _REPOSITORY_BOOLEAN_OPTIONS and operation == "set":
                     command.add_argument("value", choices=("true", "false"))
         else:
             parser.add_argument("--config", **config_option)
@@ -207,7 +208,7 @@ def edit_repository_option(data: TomlTable, args: Namespace) -> _Edit:
     key = args.action.replace("-", "_")
     before = settings.get(key)
     if args.operation == "set":
-        settings[key] = (args.value == "true") if key == "evidence" else args.value
+        settings[key] = (args.value == "true") if args.action in _REPOSITORY_BOOLEAN_OPTIONS else args.value
     else:
         settings.pop(key, None)
     return before, settings.get(key)

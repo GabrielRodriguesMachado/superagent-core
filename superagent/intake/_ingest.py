@@ -160,6 +160,26 @@ def _prepare_event(db: Connection, config: Config, event: Event) -> tuple[Event,
     return event, owner, task
 
 
+def _admit_issue_event(db: Connection, event: Event, *, mentioned: bool) -> tuple[str, str | None]:
+    if mentioned:
+        promoted = db.execute(
+            """UPDATE triggers SET decision = 'router_pending', reason = NULL
+               WHERE conversation_url = ? AND decision = 'ignored' AND reason = 'mention'
+               RETURNING rowid, kind, external_id""",
+            (event.conversation_url,),
+        ).fetchall()
+        for _, kind, external_id in sorted(promoted, key=lambda row: row[0]):
+            reactions.enqueue_item(db, event.repository, kind, event.number, external_id)
+    elif not db.execute(
+        """SELECT 1 FROM triggers WHERE conversation_url = ?
+           AND (decision IN ('candidate', 'router_pending')
+                OR reason IN ('router_ask', 'router_ignore', 'router_invalid', 'router_grouped')) LIMIT 1""",
+        (event.conversation_url,),
+    ).fetchone():
+        return 'ignored', 'mention'
+    return 'router_pending', None
+
+
 def _decide_event(
     db: Connection, config: Config, event: Event, baseline: datetime, owner: Row | None, task: Row | None
 ) -> tuple[str, str | None] | None:
@@ -184,6 +204,17 @@ def _decide_event(
             if portrait_issue is not None and portrait_issue['position'] < 0:
                 return None
         decision, reason = decide(event, config, baseline, has_task=task is not None or portrait_issue is not None)
+        if (
+            reason is None
+            and task is None
+            and portrait_issue is None
+            and event.kind in ('issue', 'comment')
+            and event.is_pull_request is not None
+            and not event.is_pull_request
+            and config.policy == 'router'
+            and config.require_mention.get(config.repository.casefold(), False)
+        ):
+            return _admit_issue_event(db, event, mentioned=decision == 'candidate')
     if (
         decision == "candidate"
         and event.kind in ("comment", "pr_comment")
@@ -558,6 +589,7 @@ def _resolve_comment_types(
             (repository,),
         )
     )
+    require_mention = config.policy == 'router' and config.require_mention.get(repository, False)
     for index, event in enumerate(events):
         if event.kind != "comment" or event.repository.casefold() != repository:
             continue
@@ -568,6 +600,12 @@ def _resolve_comment_types(
             and (
                 read_threads.review_command(event.body, config.agent_login)
                 or (config.policy in ("explicit", "router") and not has_mention(event.body, config.agent_login))
+                or (
+                    require_mention
+                    and not db.execute(
+                        'SELECT 1 FROM tasks WHERE conversation_url = ?', (event.conversation_url,)
+                    ).fetchone()
+                )
             )
             and not db.execute("SELECT 1 FROM triggers WHERE identity = ?", (event.identity,)).fetchone()
             and not db.execute(

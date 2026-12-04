@@ -9,8 +9,11 @@ Consulte o [mapa das funcionalidades](funcionalidades.md) para ver os nomes e as
 Abra uma issue ou comente em uma issue de um repositório configurado. A política de `[github].policy` define o que vira tarefa:
 
 - `explicit`: o pedido precisa mencionar a conta do agente, por exemplo `@conta-do-agente`. Depois que a conversa tem tarefa, a menção é dispensada.
-- `router`: um pedido com menção segue como em `explicit`. Um pedido sem menção passa pela [triagem](areas/triagem.md), que inicia a tarefa, publica uma pergunta na conversa ou ignora.
+- `router`: por padrão, um pedido com menção segue como em `explicit`. Um pedido sem menção passa pela [triagem](areas/triagem.md), que inicia a tarefa, publica uma pergunta na conversa ou ignora.
 - `candidate`: todo pedido de autor permitido vira candidato, sem menção.
+
+Com `require_mention = true`, uma issue nova espera uma menção no título, no corpo ou em um comentário de autor permitido.
+Você pode abrir a issue como ideia e depois comentar `@conta-do-agente implemente esta ideia` para enviar a conversa à triagem.
 
 Quando o agente aceita uma issue ou um comentário do GitHub para tratamento, marca o item com 👀.
 Isso inclui pedidos enviados à triagem, aprovações de plano e pedidos de revisão.
