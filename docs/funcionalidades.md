@@ -95,5 +95,6 @@ Os nomes deste mapa valem para issues, cenários, capturas de tela e legendas.
 ## Avisos
 
 - **Como chegar** — Abra o comentário do vigia na issue quando a tarefa ficar parada à espera de uma pessoa.
+- Abra a issue **Plugin de avisos do BB sem sinal** no repositório principal quando o vigia detectar a ausência do sinal.
 - **O que a pessoa faz** — Lê a situação e executa a ação indicada no aviso.
 - **Evidência** — sem evidência ainda

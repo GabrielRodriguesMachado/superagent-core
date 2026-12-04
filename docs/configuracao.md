@@ -204,8 +204,8 @@ Em `run`, `list` consulta os projetos com tarefas abertas e seleciona as threads
 `all` lê todas as threads de tarefas abertas.
 
 Use `config set bb.observe notice` para selecionar `notice`.
-`notice` vale em `run` quando `--webhook-port` está configurado e `SUPERAGENT_BB_SECRET` está preenchida.
-Se faltar a porta ou o segredo do BB, vale `list`.
+`notice` vale em `run` com receptor ativo, `SUPERAGENT_BB_SECRET` preenchida e sinal do plugin recebido há até 180 segundos.
+Se faltar uma dessas condições, o núcleo usa `list`. O núcleo reavalia o sinal no início de cada ciclo.
 O `dispatch` avulso também usa `list` quando a configuração pede `notice`.
 
 Com `notice` ativo, os leitores dispensam a lista do projeto.

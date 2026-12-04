@@ -18,7 +18,7 @@ Se a data da publicação estiver indisponível, o despacho usa a data da confir
 ### Servidor do BB sem resposta
 
 Com `watchdog.bb_offline_minutes` configurado, o despacho do repositório principal consulta o BB uma vez por ciclo para avaliar sua resposta.
-Os dois avisos do vigia usam a mesma consulta à lista de máquinas. Uma lista válida conta como sucesso, mesmo sem a máquina configurada.
+Os avisos de servidor, máquina e plugin usam a mesma consulta. Uma lista válida conta como sucesso, mesmo sem a máquina configurada.
 Se todas as consultas falharem por mais que o prazo, o núcleo abre uma issue no repositório principal do GitHub.
 O aviso informa a primeira falha da queda e o último erro sem credenciais, com até 300 caracteres.
 O núcleo guarda o estado da consulta no SQLite e mantém uma issue por queda para toda a instalação.
@@ -30,6 +30,13 @@ Quando o BB voltar de forma estável, o núcleo comenta o horário do primeiro s
 Se uma pessoa já tiver fechado a issue, o núcleo registra o fechamento sem comentar.
 
 Ao remover a chave, o núcleo suspende novas aberturas e fechamentos do aviso. Os efeitos já enfileirados seguem o fluxo comum de publicação.
+
+### Plugin de avisos do BB sem sinal
+
+Com receptor ativo, segredo do BB e `watchdog.bb_offline_minutes`, o vigia verifica o último sinal do plugin no SQLite.
+Se o BB responder e a ausência de sinal exceder o prazo, o núcleo abre uma issue no repositório principal.
+O vigia inicia a contagem após o primeiro sinal. Após uma queda do BB, a contagem recomeça na primeira resposta.
+Se o sinal voltar, o núcleo comenta o horário do primeiro retorno e fecha a issue. O despacho avulso suspende a publicação desse aviso.
 
 ### Máquina dos workers desconectada
 

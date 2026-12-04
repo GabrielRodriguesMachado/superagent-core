@@ -507,6 +507,7 @@ def set_observe(config_file, mode):
 @pytest.mark.parametrize('receiver', ['no-port', 'no-secret', 'dispatch'])
 def test_notice_without_receiver_lists(worker, config, config_file, database, fake_bb, monkeypatch, receiver):
     set_observe(config_file, 'notice')
+    assert cli.main(['config', 'set', '--config', str(config_file), 'watchdog.bb_offline_minutes', '5']) == 0
     monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-webhook-secret')
     if receiver == 'no-secret':
         monkeypatch.delenv('SUPERAGENT_BB_SECRET', raising=False)
@@ -514,6 +515,7 @@ def test_notice_without_receiver_lists(worker, config, config_file, database, fa
         monkeypatch.setenv('SUPERAGENT_BB_SECRET', 'test-bb-secret')
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET approval = 'at_pr' WHERE id = ?", (worker['id'],))
+        db.execute('INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)', (CYCLE.isoformat(),))
     fake_bb.configure(logs={})
     offset = len(fake_bb.calls(['thread', 'list']))
 
@@ -528,6 +530,7 @@ def test_notice_without_receiver_lists(worker, config, config_file, database, fa
     listed = ['thread', 'list', '--project', config.bb.project, '--json']
     commands = [call['args'] for call in fake_bb.calls(['thread', 'list'])[offset:]]
     assert commands == [listed] * (1 if receiver == 'dispatch' else 2)
+    assert rows(database, 'bb_plugin_health')[0]['notice_key'] is None
 
 
 @pytest.mark.parametrize('mode', ['all', 'list', 'notice'])
@@ -555,6 +558,8 @@ def test_run_reloads_notice_as_list(worker, config, config_file, database, fake_
     set_observe(config_file, 'notice')
     monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-webhook-secret')
     monkeypatch.setenv('SUPERAGENT_BB_SECRET', 'test-bb-secret')
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)', (datetime.now(UTC).isoformat(),))
     monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
     offset = len(fake_bb.calls())
     commands = []

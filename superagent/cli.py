@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
@@ -255,11 +255,19 @@ def _queue_reactions(state: _RunState, config: Config, database: Path, outcome: 
         outcome.setdefault("result", {})["reactions_failed"] = errors
 
 
-def _run_cycle(state: _RunState, database: Path, wake: Event, *, server: WebhookServer | None) -> None:
+def _recent_bb_signal(database: Path, now: datetime) -> bool:
+    deadline = (now.astimezone(UTC) - timedelta(seconds=180)).isoformat()
+    with closing(connect(database)) as db:
+        return db.execute("SELECT 1 FROM bb_plugin_health WHERE received_at >= ?", (deadline,)).fetchone() is not None
+
+
+def _run_cycle(state: _RunState, database: Path, wake: Event, *, server: WebhookServer | None, now: datetime) -> None:
     config = state.config
     configs = state.repository_configs
     reconciliations = state.reconciliations
-    notice_enabled = config.bb.observe == "notice" and server is not None and bool(server.bb_secret)
+    needs_bb_receiver = config.bb.observe == "notice" or config.bb_offline_minutes is not None
+    bb_receiver = needs_bb_receiver and server is not None and bool(server.bb_secret)
+    notice_enabled = bb_receiver and config.bb.observe == "notice" and _recent_bb_signal(database, now)
     if reconciliations:
         wake.clear()
     step: str
@@ -276,6 +284,8 @@ def _run_cycle(state: _RunState, database: Path, wake: Event, *, server: Webhook
         repository: JSONObject = {} if step == "sync" else {"repository": args[0].repository}
         try:
             kwargs: JSONObject = {"notice_enabled": True} if notice_enabled and step in ("sync", "dispatch") else {}
+            if step == "dispatch" and bb_receiver and config.bb_offline_minutes is not None:
+                kwargs["bb_receiver"] = True
             if step == "ingest" and reconciliations:
                 kwargs["reconciliation"] = reconciliations[args[0].repository.casefold()]
             outcome: HeartbeatOutcome = {"result": function(*args, **kwargs)}
@@ -417,7 +427,7 @@ def run(
                 clock=clock,
             )
             _backup_step(database, backup_dir, backup_interval, backup_keep, clock)
-            _run_cycle(state, database, wake, server=server)
+            _run_cycle(state, database, wake, server=server, now=cycle_started_at)
             next_wait = interval
             if (
                 not state.stopped

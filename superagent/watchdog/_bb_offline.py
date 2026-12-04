@@ -5,6 +5,7 @@ from sqlite3 import Connection
 from ..adapters import PublicationAPI, bb
 from ..common import Config, JSONObject, ReadingRow, redact
 from ..delivery import effects, publication
+from ._bb_plugin import observe as observe_plugin
 from ._machine import observe as observe_machine
 from ._notice import UTC_FORMAT, effect_exists, recover
 
@@ -103,20 +104,28 @@ def _recover_notices(db: Connection, api: PublicationAPI, failures: list[JSONObj
         recover(api, notice, body, failures)
 
 
-def observe(db: Connection, api: PublicationAPI, failures: list[JSONObject]) -> None:
+def observe(db: Connection, api: PublicationAPI, failures: list[JSONObject], *, plugin_enabled: bool = False) -> bool:
     config = api.config
     minutes = config.bb_offline_minutes
     if config.repository.casefold() != config.repository_names[0] or (
         minutes is None and config.machine_offline_minutes is None
     ):
-        return
+        return False
+    stable_since = None
+    machines = None
     try:
         machines = bb.machines()
     except bb.BBError as error:
-        _record_failure(db, config, api.clock().astimezone(UTC), error)
+        now = api.clock().astimezone(UTC)
+        _record_failure(db, config, now, error)
     else:
         now = api.clock().astimezone(UTC)
         stable_since = _record_success(db, minutes, now)
         observe_machine(db, api, failures, machines, now, stable_since)
     if minutes is not None:
         _recover_notices(db, api, failures)
+        if plugin_enabled:
+            return observe_plugin(
+                db, api, failures, now, minutes, responding=machines is not None, stable_since=stable_since
+            )
+    return False

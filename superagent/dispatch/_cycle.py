@@ -13,7 +13,7 @@ from ..delivery import effects, evidence, publication, thread_observations
 from ..improvement import portrait
 from ..memory import notes
 from ..readings import merge_policy, read_threads
-from ..watchdog import bb_offline, inactivity, watchdog
+from ..watchdog import bb_offline, bb_plugin, inactivity, watchdog
 from ._effects import EFFECT_REACTIONS, accept_effect, reconcile, reject_closed_pending, reject_failed_pending_readings
 from ._issue_truncation import enqueue_issue_truncation
 from ._merge import claim_review_comment, merge_ready, send_review_action
@@ -265,7 +265,7 @@ def _dispatch_publication(cycle: _DispatchCycle, effect: ReadingRow) -> None:
         _send_publication(cycle, effect, comment_suffix=comment_suffix)
 
 
-def _dispatch_pending(cycle: _DispatchCycle) -> None:
+def _dispatch_pending(cycle: _DispatchCycle, *, plugin_enabled: bool, plugin_can_open: bool) -> None:
     db, config = cycle.db, cycle.config
     pending = db.execute(
         """
@@ -282,6 +282,8 @@ def _dispatch_pending(cycle: _DispatchCycle) -> None:
         (config.repository.casefold(),),
     ).fetchall()
     for effect in pending:
+        if bb_plugin.is_notice(effect) and (not plugin_enabled or (effect['kind'] == 'issue' and not plugin_can_open)):
+            continue
         if effect["kind"] in publication.KINDS:
             _dispatch_publication(cycle, effect)
             continue
@@ -366,14 +368,16 @@ def dispatch(
     transport: Transport | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     notice_enabled: bool = False,
+    bb_receiver: bool = False,
 ) -> _Summary:
     db = connect(database)
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         cycle = _DispatchCycle(db, config, api, clock, notice_enabled=notice_enabled)
         created = _prepare_dispatch(cycle)
-        bb_offline.observe(db, api, cycle.failures)
-        _dispatch_pending(cycle)
+        plugin_enabled = bb_receiver and config.bb_offline_minutes is not None
+        plugin_can_open = bb_offline.observe(db, api, cycle.failures, plugin_enabled=plugin_enabled)
+        _dispatch_pending(cycle, plugin_enabled=plugin_enabled, plugin_can_open=plugin_can_open)
         if config.evidence.get(config.repository.casefold()):
             evidence.scan_deliveries(db, config.repository, cycle.failures)
         inactivity.finish_page_tasks(db, config, clock())

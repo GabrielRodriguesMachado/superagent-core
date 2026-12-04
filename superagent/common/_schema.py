@@ -1,4 +1,4 @@
-SCHEMA_VERSION = 65
+SCHEMA_VERSION = 66
 
 
 SCHEMA_V1 = """
@@ -1656,5 +1656,17 @@ CREATE TABLE IF NOT EXISTS thread_notices (
     received_at TEXT NOT NULL
 );
 PRAGMA user_version = 65;
+COMMIT;
+"""
+
+MIGRATION_V66 = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS bb_plugin_health (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    received_at TEXT NOT NULL,
+    notice_key TEXT,
+    recovered_at TEXT
+);
+PRAGMA user_version = 66;
 COMMIT;
 """

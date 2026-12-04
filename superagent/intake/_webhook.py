@@ -30,16 +30,19 @@ def _reject_json_constant(value: str) -> NoReturn:
     raise ValueError(value)
 
 
-def _bb_notice_thread(body: bytes) -> str | None:
+def _bb_notice(body: bytes) -> tuple[bool, str | None]:
     try:
         payload = json.loads(body, parse_constant=_reject_json_constant)
-        thread_id = cast(dict[str, object], payload).get("thread_id") if isinstance(payload, dict) else None
+        data = cast(dict[str, object], payload) if isinstance(payload, dict) else {}
+        if data.get("event") == "heartbeat":
+            return True, None
+        thread_id = data.get("thread_id")
         if not isinstance(thread_id, str) or not 1 <= len(thread_id) <= 200:
-            return None
+            return False, None
         thread_id.encode("utf-8")
     except (ValueError, RecursionError):
-        return None
-    return thread_id
+        return False, None
+    return False, thread_id
 
 
 class WebhookServer(ThreadingHTTPServer):
@@ -257,24 +260,33 @@ class WebhookHandler(BaseHTTPRequestHandler):
         if signed is None:
             return
         received_at = datetime.now(UTC)
-        thread_id = _bb_notice_thread(signed[0])
+        heartbeat, thread_id = _bb_notice(signed[0])
         status = 202
-        if thread_id is not None:
-            try:
-                with closing(connect(server.database)) as db, db:
+        try:
+            with closing(connect(server.database)) as db, db:
+                stamp = received_at.isoformat()
+                db.execute(
+                    """INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)
+                       ON CONFLICT(id) DO UPDATE SET received_at = excluded.received_at,
+                           recovered_at = CASE WHEN notice_key IS NOT NULL THEN COALESCE(recovered_at, excluded.received_at) END
+                       WHERE excluded.received_at > bb_plugin_health.received_at""",
+                    (stamp,),
+                )
+                if thread_id is not None:
                     db.execute(
                         """INSERT INTO thread_notices (thread_id, received_at) VALUES (?, ?)
                            ON CONFLICT(thread_id) DO UPDATE SET received_at = excluded.received_at
                            WHERE excluded.received_at > thread_notices.received_at""",
-                        (thread_id, received_at.isoformat()),
+                        (thread_id, stamp),
                     )
                     db.execute(
                         "DELETE FROM thread_notices WHERE received_at < ?",
                         ((received_at - timedelta(hours=1)).isoformat(),),
                     )
-            except sqlite3.Error:
-                status = 500
-        server.wake.set()
+        except sqlite3.Error:
+            status = 500
+        if not heartbeat:
+            server.wake.set()
         self.respond(status)
 
     def do_POST(self) -> None:
