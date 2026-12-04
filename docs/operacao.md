@@ -22,6 +22,18 @@ Se outro ciclo já gravou um cursor mais recente, o núcleo mantém esse cursor.
 - O comando `version` informa o commit em execução: veja [comandos](comandos.md#version).
 - Quando a versão do BB mudar, execute manualmente o [ensaio dos contratos do BB](areas/avaliacao.md#ensaio-dos-contratos-do-bb) em um projeto de ensaio.
 
+## Conferir a saúde
+
+Use `status --config ARQUIVO --database BANCO` para conferir o commit, as contagens, as últimas batidas do laço e suas falhas.
+Passe o mesmo `--interval` de `run` para destacar as batidas atrasadas. Veja [estado do núcleo](areas/laco-continuo.md#estado-do-núcleo).
+
+## Mudar a configuração
+
+Use `config show` para consultar o TOML em JSON e `config check` para validar o arquivo.
+Use `config set` para mudar valores e `config repositories add` para cadastrar outro repositório. Veja os [exemplos de `config`](comandos.md#config).
+Para rodar esses comandos pelo terminal do BB, use [`deploy/remoto/superagent-remoto`](../deploy/remoto/superagent-remoto).
+O atalho usa os caminhos da instalação cadastrada. Por exemplo, `superagent-remoto piloto config check`. Veja [uso remoto pelo BB](comandos.md#uso-remoto-pelo-bb).
+
 ## Receber avisos do BB
 
 Quando o núcleo tiver a entrada `/bb` ativa, o plugin pode avisá-lo entre ciclos sobre turnos encerrados, falhas e cartões pendentes. Veja [instalação e configuração do plugin](../bb-plugin/README.md).
@@ -33,7 +45,9 @@ Um núcleo atende vários repositórios, cada um com o seu projeto do BB ([confi
 1. Dê à conta do agente acesso de escrita ao repositório. Confira que o token de `SUPERAGENT_GITHUB_TOKEN` lê e escreve nesse repositório.
 2. Na máquina dos workers, faça um clone próprio do repositório, com credencial git válida para buscar a base remota e para enviar a branch da entrega.
 3. Crie um projeto do BB para esse clone e defina nele as variáveis de commit do worker ([ambiente do BB](configuracao.md#ambiente-do-bb-para-os-workers)).
-4. Acrescente `[repositories."dono/nome"]`, com o `project`, ao TOML, e reinicie o núcleo. O comando `run` lê a configuração uma vez, na partida.
+4. Acrescente `[repositories."dono/nome"]`, com o `project`, ao TOML e salve o arquivo. O `run` relê a configuração no próximo ciclo.
+   Procure no log a linha com `"step": "config"` e `"result": "Configuração relida."`.
+   Se o arquivo for inválido, o núcleo registra o erro e mantém a configuração anterior.
 5. No modo webhook, crie o webhook do repositório com o mesmo endereço, os mesmos tipos de evento e o mesmo `SUPERAGENT_WEBHOOK_SECRET`.
 
 O repositório novo começa na própria referência inicial: issues e comentários anteriores a ela não viram tarefa.
@@ -49,7 +63,7 @@ O [vigia](areas/vigia.md) comenta na issue de origem quando uma tarefa precisa d
 | Situação | Ação |
 | --- | --- |
 | Efeito em `uncertain` | Confira o resultado e execute [`retry`](comandos.md#retry). |
-| Thread em erro antes do primeiro turno | Corrija a causa e execute [`recover`](comandos.md#recover). |
+| Thread em erro | Veja [como retomar a thread](#retomar-uma-thread-em-erro). |
 | Comando pendente de aprovação na thread | Aprove ou negue no BB. |
 | Plano sem aprovação | Comente `/aprovar` na conversa ou execute [`approve`](areas/planos-e-aprovacao.md#comando-approve). |
 | Evento ignorado ou com decisão inválida do router | Execute [`requeue`](areas/triagem.md#nova-triagem-com-requeue). |
@@ -57,6 +71,22 @@ O [vigia](areas/vigia.md) comenta na issue de origem quando uma tarefa precisa d
 
 O núcleo não repete escritas incertas sozinho.
 O núcleo só faz o merge do PR com `merge_policy = "merge"` no repositório e as cinco condições atendidas no commit revisado.
+
+### Retomar uma thread em erro
+
+Confira a causa no aviso do vigia e corrija o problema. Se a thread já iniciou um turno, envie uma mensagem à mesma thread no BB para continuar.
+Se nenhum turno começou, execute [`recover`](comandos.md#recover). Veja [textos dos avisos](areas/vigia.md#textos-dos-avisos).
+
+## Issues que o agente abre
+
+- **Máquina fora do ar.** Restabeleça a conexão da máquina dos workers com o BB.
+- **Servidor do BB sem resposta.** Confira o último erro na issue e restabeleça o acesso do núcleo ao servidor.
+- **Plugin de avisos do BB sem sinal.** Confira se o plugin está ligado, se o endereço e o segredo estão corretos e se a rota `/bb` está acessível.
+
+O núcleo fecha esses avisos quando detecta o retorno. Veja os prazos no [guia do vigia](areas/vigia.md).
+
+O agente também publica relatos para consulta, propostas para revisar no PR e propostas de lição ou configuração para aprovar na issue.
+Veja [como tratar cada uma](uso.md#relatos-e-propostas-do-agente).
 
 ## Limites
 

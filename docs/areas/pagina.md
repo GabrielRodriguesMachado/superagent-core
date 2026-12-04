@@ -523,7 +523,6 @@ Cancelar não envia requisição. Em falhas, a tela avisa e mantém a confirmaç
 Se `can_act` for verdadeiro no canal `github`, o fio oferece mensagem e aprovação do plano elegível, sem encerramento.
 Mostra “Esta tarefa nasceu numa issue. O que você escreve aqui não aparece no GitHub.”
 Com `can_act` falso, mantém “Esta tarefa nasceu numa issue. Responda no GitHub.”, com o link da issue.
-O núcleo atual retorna `can_act` falso para `github`; os controles seguem o valor recebido, sem alterar as permissões da API.
 
 ### Início
 
