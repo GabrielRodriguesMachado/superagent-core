@@ -236,13 +236,14 @@ class PublicationAPI:
             raise SuperagentError("Branch padrão do GitHub inválida.")
         return item["default_branch"]
 
-    def ci_completed_without_failure(self, commit: str) -> bool:
-        return self.ci_check_blockers(commit) == []
-
-    def ci_check_blockers(self, commit: str) -> list[JSONValue] | None:
-        """Devolve os checks que impedem a aprovação, ou None se não houver checks."""
+    def check_runs(self, commit: str, *, completed_name: str | None = None) -> list[JSONValue]:
         with self.client() as client:
-            checks: list[JSONValue] = fetch_check_runs(client, self.config.repository, commit, self.clock)
+            return fetch_check_runs(client, self.config.repository, commit, self.clock, completed_name=completed_name)
+
+    def ci_check_blockers(self, commit: str, *, checks: list[JSONValue] | None = None) -> list[JSONValue] | None:
+        """Devolve os checks que impedem a aprovação, ou None se não houver checks."""
+        if checks is None:
+            checks = self.check_runs(commit)
         if not checks:
             return None
         return [

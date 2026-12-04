@@ -226,6 +226,22 @@ Ao esgotar as tentativas automáticas do worker, a revisão continua sujeita à 
 Quando a tarefa encerra, o núcleo recusa o disparo pendente.
 O comando `/revisar` e a revisão de PR sem tarefa seguem sem esperar pelo CI.
 
+## Mutações do CI
+
+O núcleo procura o check concluído `mutations` do commit revisado. Se houver mais de um, usa o mais recente por `completed_at`.
+A consulta vale para a revisão de tarefa, a seguinte, a solicitada por `/revisar` e a de PR sem tarefa.
+Quando `wait_for_ci` já consultou os checks do commit no ciclo, o núcleo reaproveita a lista.
+
+O JSON em `output.text` exige `tests` como lista de textos, `truncated` como booleano e `candidates`, `run`, `killed` e `survived` como inteiros.
+Cada item de `survivors` exige `line` como inteiro positivo, `file` com até 300 caracteres e `operator`, `original` e `mutated` com até 200 cada.
+O núcleo valida todos os itens e inclui em `mutations` os campos `tests`, `candidates`, `run`, `killed`, `truncated` e até 40 `survivors`.
+Se houver excedente, `omitted` traz a quantidade.
+
+Antes do formato da resposta, a instrução manda julgar cada item no commit `head`.
+O revisor pode pedir um teste, apontar código desnecessário, ignorar uma quebra sem efeito observável ou anotar um caminho de erro raro.
+O revisor agrupa causas, prioriza riscos e anota em `notes` quantos itens excedem o limite de seis achados. Uma lista vazia mantém a busca por testes ausentes.
+O campo e a instrução ficam ausentes se faltar um check concluído, se o conteúdo estiver vazio ou inválido ou se a consulta opcional falhar.
+
 ## Capturas de tela
 
 Com `evidence = true` no repositório, o núcleo aguarda uma listagem `pending` do push do commit a revisar.
@@ -415,7 +431,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
 - **Tamanho do pedido de revisão.** O teto de 200.000 caracteres vale apenas para pedidos de revisão de tarefa ou de PR sem tarefa.
   Se o pedido exceder o teto, o núcleo remove `memory_index` primeiro.
   Na revisão de tarefa, remove depois os eventos mais antigos e conta as remoções em `issue.omitted_events`.
-  O núcleo preserva a issue, o evento de origem, os planos aprovados, `guardrails`, `evidence` e `screens` com suas instruções.
+  O núcleo preserva a issue, o evento de origem, os planos aprovados, `guardrails`, `evidence`, `screens` e `mutations` com suas instruções.
   Na revisão de PR sem tarefa, o núcleo corta o corpo do PR.
   Se o pedido ainda exceder o teto, o núcleo registra a falha da revisão e continua o despacho.
 - **Causas de falha.** Erro da thread, interação pendente (cartão de pergunta com texto livre não conta), término sem resultado válido ou nenhum turno concluído
