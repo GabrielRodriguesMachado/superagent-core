@@ -40,6 +40,7 @@ from .triage import ACTIONS, mark_error, requeue, require_router_dependencies, r
 from .watchdog import HeartbeatOutcome, StatusReport, format_status, record_heartbeat, status
 
 _MISSING_INGEST_RESULT = object()
+_WEBHOOK_PAIR_ERROR = "--webhook-port e --reconcile-interval devem ser usados juntos."
 
 
 def _redact_errors(value: DecodedJSON) -> DecodedJSON:
@@ -165,14 +166,13 @@ class _RunState:
 def _cycle_repositories(
     config: Config,
     previous: Mapping[str, Reconciliation],
-    webhook_port: int | None,
     reconcile_interval: int | None,
 ) -> tuple[list[Config], dict[str, Reconciliation]]:
     configs = [config.for_repository(name) for name, _ in config.repository_projects]
     reconciliations = {
-        name: previous.get(name) or Reconciliation(cast(int, reconcile_interval))
+        name: previous.get(name) or Reconciliation(reconcile_interval)
         for name in config.repository_names
-        if webhook_port is not None
+        if reconcile_interval is not None
     }
     return configs, reconciliations
 
@@ -219,7 +219,6 @@ def _reload_config(
     version: _FileVersion,
     database: Path,
     *,
-    webhook_port: int | None,
     reconcile_interval: int | None,
     server: WebhookServer | None,
     clock: Callable[[], datetime],
@@ -239,7 +238,7 @@ def _reload_config(
     else:
         state.config = candidate
         state.repository_configs, state.reconciliations = _cycle_repositories(
-            candidate, state.reconciliations, webhook_port, reconcile_interval
+            candidate, state.reconciliations, reconcile_interval
         )
         if server is not None:
             server.config = candidate
@@ -395,6 +394,8 @@ def run(
     backup_keep: int = 7,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
+    if (webhook_port is None) != (reconcile_interval is None):
+        raise SuperagentError(_WEBHOOK_PAIR_ERROR)
     startup_at = clock()
     version = file_version(config_path)
     config = Config.load(config_path)
@@ -404,7 +405,7 @@ def run(
     if webhook_port is not None and not secret:
         raise SuperagentError("Defina SUPERAGENT_WEBHOOK_SECRET no ambiente para receber entregas.")
     wake = Event()
-    configs, reconciliations = _cycle_repositories(config, {}, webhook_port, reconcile_interval)
+    configs, reconciliations = _cycle_repositories(config, {}, reconcile_interval)
     server = None
     thread = None
     state = _RunState(config, configs, reconciliations, ThreadPoolExecutor(max_workers=1))
@@ -436,7 +437,6 @@ def run(
                 config_path,
                 version,
                 database,
-                webhook_port=webhook_port,
                 reconcile_interval=reconcile_interval,
                 server=server,
                 clock=clock,
@@ -609,7 +609,7 @@ def _execute_config(args: argparse.Namespace) -> int:
 
 def _execute_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if (args.webhook_port is None) != (args.reconcile_interval is None):
-        parser.error("--webhook-port e --reconcile-interval devem ser usados juntos.")
+        parser.error(_WEBHOOK_PAIR_ERROR)
     if args.backup_dir is None and (args.backup_interval is not None or args.backup_keep is not None):
         parser.error("--backup-interval e --backup-keep exigem --backup-dir.")
     try:

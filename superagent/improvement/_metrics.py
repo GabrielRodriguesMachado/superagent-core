@@ -18,6 +18,7 @@ from ..common import (
     SuperagentError,
     estimated_cost,
 )
+from ..watchdog import watchdog
 
 
 def utc_datetime(value: str) -> datetime:
@@ -155,17 +156,7 @@ def summarize_tasks(tasks: list[JSONObject]) -> JSONObject:
 
 
 def health(db: sqlite3.Connection, repository: str) -> JSONObject:
-    watchdog_by_reason = {
-        reason: {'occurrences': 0, 'warnings': 0}
-        for reason in (
-            'thread_error',
-            'pending_command',
-            'uncertain_effect',
-            'pending_plan',
-            'stale_pr',
-            'pr_head_diverged',
-        )
-    }
+    watchdog_by_reason = {reason.value: {'occurrences': 0, 'warnings': 0} for reason in watchdog.WatchdogReason}
     for reason, occurrences, warnings in db.execute(
         """SELECT reason, COUNT(*), COUNT(effect_id) FROM watchdog_occurrences
            JOIN tasks ON tasks.id = watchdog_occurrences.task_id
