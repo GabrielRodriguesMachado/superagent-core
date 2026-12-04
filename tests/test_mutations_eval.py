@@ -1,0 +1,138 @@
+import json
+import signal
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from evals.mutations import run
+from evals.mutations._diff import changed_files, git
+from evals.mutations._operators import generate
+
+
+@pytest.mark.parametrize(
+    ('source', 'operator', 'original', 'replacement'),
+    [
+        ('sinal = "ação"; valor = left is not right', 'comparison', 'is not', 'is'),
+        ('valor = left and right', 'boolean_operator', 'and', 'or'),
+        ('valor = not ready', 'remove_not', 'not ready', '(ready)'),
+        ('valor = True', 'boolean_literal', 'True', 'False'),
+        ('valor = 9', 'increment_integer', '9', '10'),
+        ('valor = left if ready else right', 'negate_condition', 'ready', 'not (ready)'),
+        ('notify()', 'replace_call_with_pass', 'notify()', 'pass'),
+        ('raise Error', 'replace_raise_with_pass', 'raise Error', 'pass'),
+        ('def func(): return result', 'replace_return_with_none', 'return result', 'return None'),
+    ],
+)
+def test_operators(source, operator, original, replacement):
+    (mutation,) = (item for item in generate(source, {1}) if item.operator == operator)
+    assert source[mutation.start : mutation.end] == original
+    assert mutation.apply(source) == source.replace(original, replacement, 1)
+
+
+@pytest.fixture
+def repository(tmp_path, monkeypatch):
+    root = tmp_path / 'repo'
+    root.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('BB_THREAD_STORAGE', str(tmp_path))
+    monkeypatch.setenv('PYTEST_DISABLE_PLUGIN_AUTOLOAD', '1')
+    monkeypatch.setenv('PYTEST_PLUGINS', 'xdist.plugin')
+    git('init', '-q')
+    (root / 'tests/nested').mkdir(parents=True)
+    (root / 'tests/conftest.py').write_text('import superagent.calc\n')
+    (root / 'tests/test_unchanged.py').write_text('def test_unused(): assert False\n')
+    (root / 'superagent').mkdir()
+    (root / 'superagent/__init__.py').touch()
+    target = root / 'superagent/calc.py'
+    guard = '\nif VALUE == 2: raise TypeError("invalid VALUE")\n'
+    target.write_text('VALUE = 10\nOTHER = 20\nNEIGHBOR = 4' + guard)
+    _commit('base')
+    target.write_text('VALUE = 1\nOTHER = 2\nNEIGHBOR = 4' + guard)
+    return target, root / 'tests/nested/test_calc.py', tmp_path / 'report.json'
+
+
+def _commit(message):
+    git('add', '.')
+    git('-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', message)
+
+
+@pytest.mark.parametrize('case', ['passed', 'baseline_failed', 'no_tests'])
+def test_cli(repository, capsys, case):
+    target, test, output = repository
+    original = target.read_bytes()
+    if case != 'no_tests':
+        expected = 1 if case == 'passed' else 10
+        test.write_text(f'from superagent.calc import VALUE\ndef test_value(): assert VALUE == {expected}\n')
+    _commit('change')
+    assert changed_files('HEAD^', 'HEAD')[0] == {'superagent/calc.py': {1, 2}}
+    assert run.main(['--base', 'HEAD^', '--output', str(output)]) == (case == 'baseline_failed')
+    assert git('status', '--porcelain') == b''
+    assert target.read_bytes() == original
+    if case == 'baseline_failed':
+        assert not output.exists()
+        return
+    report = json.loads(output.read_text())
+    assert report.pop('seconds') >= 0
+    survivors = [dict(file='superagent/calc.py', line=2, operator='increment_integer', original='2', mutated='3')]
+    passed = case == 'passed'
+    assert report.pop('reason', None) == (None if passed else 'Sem arquivos de teste alterados no diff.')
+    assert report == dict(
+        tests=['tests/nested/test_calc.py'] if passed else [],
+        candidates=2,
+        run=2 if passed else 0,
+        killed=int(passed),
+        survived=int(passed),
+        truncated=False,
+        survivors=survivors if passed else [],
+    )
+    if not passed:
+        assert 'Sem arquivos de teste alterados' in capsys.readouterr().out
+
+
+def test_order_and_limit(repository, monkeypatch):
+    target, test, output = repository
+    target.write_text('VALUE = 1 < 2\nOTHER = 2\nNEIGHBOR = 4\n')
+    target.with_name('aaa.py').write_text('FIRST = False\n')
+    test.touch()
+    _commit('change')
+    monkeypatch.setattr(run, '_pytest', lambda *args, **kwargs: 0)
+    full = [('aaa.py', 1, 'False'), ('calc.py', 1, '1'), ('calc.py', 1, '<'), ('calc.py', 1, '2'), ('calc.py', 2, '2')]
+    for limit in (60, 2, 2):
+        assert run.main(['--base', 'HEAD^', '--output', str(output), '--max', str(limit)]) == 0
+        report = json.loads(output.read_text())
+        assert report['truncated'] is (limit == 2)
+        order = [(Path(entry['file']).name, entry['line'], entry['original']) for entry in report['survivors']]
+        assert order == ([full[1], full[3]] if limit == 2 else full)
+
+
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_timeout_and_interrupt(repository, monkeypatch, interrupt):
+    target, test, output = repository
+    test.touch()
+    _commit('change')
+    times = iter([0, 0, 0, 0, 2, 2])
+    monkeypatch.setattr(run, 'monotonic', lambda: next(times))
+    restore = run.git
+
+    def execute(root, tests, timeout, *, baseline=False):
+        if baseline:
+            return 0
+        assert (root / 'superagent/calc.py').read_text().startswith('VALUE = 2\n')
+        if interrupt:
+            signal.raise_signal(signal.SIGTERM)
+        raise subprocess.TimeoutExpired('pytest', timeout)
+
+    def check_restoration(*args):
+        if args[:2] == ('worktree', 'remove'):
+            assert (Path(args[-1]) / 'superagent/calc.py').read_bytes() == target.read_bytes()
+        return restore(*args)
+
+    monkeypatch.setattr(run, '_pytest', execute)
+    monkeypatch.setattr(run, 'git', check_restoration)
+    assert run.main(['--base', 'HEAD^', '--output', str(output), '--budget', '1']) == interrupt
+    if interrupt:
+        assert not output.exists()
+    else:
+        report = json.loads(output.read_text())
+        assert (report['run'], report['killed'], report['truncated']) == (1, 1, True)
