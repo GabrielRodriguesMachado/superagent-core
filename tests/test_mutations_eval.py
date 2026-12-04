@@ -106,9 +106,11 @@ def test_order_and_limit(repository, monkeypatch):
         assert order == ([full[1], full[3]] if limit == 2 else full)
 
 
-@pytest.mark.parametrize('interrupt', [False, True])
-def test_timeout_and_interrupt(repository, monkeypatch, interrupt):
+@pytest.mark.parametrize(('interrupt', 'last'), [(False, False), (False, True), (True, False)])
+def test_timeout_and_interrupt(repository, monkeypatch, interrupt, last):
     target, test, output = repository
+    if last:
+        target.write_text(target.read_text().replace('OTHER = 2\n', 'OTHER = 20\n'))
     test.touch()
     _commit('change')
     times = iter([0, 0, 0, 0, 2, 2])
@@ -135,4 +137,5 @@ def test_timeout_and_interrupt(repository, monkeypatch, interrupt):
         assert not output.exists()
     else:
         report = json.loads(output.read_text())
-        assert (report['run'], report['killed'], report['truncated']) == (1, 1, True)
+        assert report['candidates'] == (1 if last else 2)
+        assert (report['run'], report['killed'], report['truncated']) == (0, 0, True)

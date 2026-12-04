@@ -41,8 +41,6 @@ def _apply(root, tests, deadline, file, mutation, source, encoding):
     try:
         path.write_text(mutation.apply(source), encoding=encoding)
         status = _pytest(root, tests, max(0, deadline - monotonic()))
-    except subprocess.TimeoutExpired:
-        return False
     finally:
         path.write_bytes(original)
     return status == 0
@@ -72,7 +70,10 @@ def _measure(root, lines, report, limit, deadline):
     for file, mutation in _select(candidates, limit):
         if monotonic() >= deadline:
             break
-        survived = _apply(root, tests, deadline, file, mutation, *sources[file])
+        try:
+            survived = _apply(root, tests, deadline, file, mutation, *sources[file])
+        except subprocess.TimeoutExpired:
+            break
         print(f'{file}:{mutation.line} {mutation.operator} {"passou" if survived else "pega"}', flush=True)
         report['run'] += 1
         if survived:

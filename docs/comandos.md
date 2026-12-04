@@ -6,7 +6,7 @@ O CLI usa `SUPERAGENT_CONFIG` e `SUPERAGENT_DATABASE` quando você omite a opç�
 Se você informar a opção, o CLI usa o caminho da opção.
 
 Para rodar `python -m evals.rehearsal.run` manualmente, veja as [opções do ensaio do piloto](areas/avaliacao.md#ensaio-do-piloto).
-Para rodar `python -m evals.mutations.run`, veja [Quebras nas linhas do PR](areas/avaliacao.md#quebras-nas-linhas-do-pr).
+Para gerar ou publicar o relatório com `python -m evals.mutations.run` ou `python -m evals.mutations.publish`, veja [Quebras nas linhas do PR](areas/avaliacao.md#quebras-nas-linhas-do-pr).
 
 | Comando | O que faz | Detalhes |
 | --- | --- | --- |

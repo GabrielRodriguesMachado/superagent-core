@@ -215,12 +215,17 @@ Uma quebra pode trocar uma chamada solta ou um `raise` por `pass` (`replace_call
 
 O pytest executa somente os arquivos `tests/**/test_*.py` adicionados ou alterados no diff, com parada na primeira falha.
 Se faltarem testes, o relatório registra zero execuções e o campo `reason` informa o motivo, também exibido no terminal. Se a execução inicial falhar, o comando retorna erro sem gravar o relatório.
-Cada falha ou prazo esgotado pega a quebra. Se todos os testes passarem, a quebra entra no relatório.
+Uma falha do pytest pega a quebra. Se todos os testes passarem, a quebra entra no relatório.
+Se o orçamento acabar durante uma quebra, o gerador omite essa execução das contagens e marca `truncated`.
 
 `--max N` limita a seleção a 60 por padrão. O roteiro distribui a seleção pela ordem de arquivo, linha, coluna e operador.
 `--budget SEGUNDOS` limita o tempo total a 240 segundos por padrão. O roteiro restaura o arquivo depois de cada quebra.
 O JSON registra `tests`, `candidates`, `run`, `killed`, `survived`, `truncated`, `seconds` e `survivors`.
 `truncated` indica corte por quantidade ou tempo. Cada item de `survivors` tem `file`, `line`, `operator`, `original` e `mutated`. Os trechos ocupam uma linha e têm até 160 caracteres.
+
+Em cada PR, o job `mutation-report` roda o gerador na ponta do PR contra a branch base, com os limites padrão.
+`python -m evals.mutations.publish` publica o JSON no check `mutations` do commit da ponta. Se o texto exceder 65.535 caracteres, o publicador corta o fim de `survivors`, marca `truncated` e preserva a contagem `survived`.
+Se o gerador falhar, o job publica o check sem lista e inclui o fim do log no resumo. A conclusão `neutral` permite o merge em ambos os casos. Se o GitHub recusar a publicação, o job falha.
 
 ## Configuração
 
