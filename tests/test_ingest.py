@@ -313,6 +313,7 @@ def test_pagination_cannot_send_token_to_another_host(run_cycle, database):
     calls = []
 
     def respond(request):
+        assert not calls, "A paginação fez uma segunda requisição"
         calls.append(request)
         return httpx.Response(200, json=[issue()], headers={"Link": '<https://attacker.invalid/>; rel="next"'})
 
