@@ -7,8 +7,9 @@ A maquete não é código do produto. Ela foi escrita à mão, guarda o estado s
 ## O que copiar dela
 
 - **O visual.** As cores, a fonte e as formas estão nas variáveis de CSS do início do arquivo. Os valores vêm do tema do BB: cores neutras em `oklch`, fonte Inter, raio de 8 px, barra lateral com fundo próprio e botão principal escuro.
-- **A estrutura das telas.** Início, Conversa, Tarefas, fio de uma tarefa, Assuntos, Parte, Fichas, Revisão da rodada e Busca.
-- **O comportamento por largura.** Até 899 px, abas no topo. De 900 px em diante, barra lateral. De 1180 px em diante, três colunas, com o painel "Os meus fios" à direita.
+- **A estrutura das telas.** Início, Conversa, Tarefas, fio de uma tarefa, Assuntos, Parte, Fichas e Busca.
+- **O comportamento por largura.** Até 899 px, abas no topo. A partir de 900 px, barra lateral.
+  O painel "Os meus fios" aparece à direita a partir de 1180 px na maquete e de 1200 px no produto.
 
 ## O que entra em cada etapa
 
@@ -17,7 +18,7 @@ A maquete não é código do produto. Ela foi escrita à mão, guarda o estado s
 | 1. Entrar e ver | Início, Tarefas, fio de uma tarefa, Assuntos, Parte com versões, Fichas e Busca, só para leitura |
 | 2. Agir no que já existe | Aprovar por botão, escrever em um fio, seguir tarefas e o painel "Os meus fios" |
 | 3 e 4. Pedir pela página | Conversa, com a caixa de texto e as respostas do agente |
-| 5. Corrigir a memória | Revisão da rodada, corrigir, restaurar, remover e pedir ao agente de notas |
+| 5. Corrigir a memória | Na Parte, corrigir, restaurar, remover e pedir ao agente de notas |
 
 ## Dados
 

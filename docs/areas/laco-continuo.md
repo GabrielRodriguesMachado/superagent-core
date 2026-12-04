@@ -51,6 +51,8 @@ As linhas de `ingest`, `route` e `dispatch` também contêm `repository`, inclus
 
 Se o passo lançar `SuperagentError`, a linha contém `error`.
 No modo webhook, `result` também aparece quando há relatório de processamento das entregas.
+Antes de imprimir o JSON, o núcleo aplica `redact` aos campos de texto `error` da linha, inclusive aos itens das listas.
+Os comandos avulsos `ingest`, `route`, `sync` e `dispatch` aplicam o mesmo filtro aos seus resultados.
 
 ### Estado do núcleo
 

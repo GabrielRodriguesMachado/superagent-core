@@ -12,6 +12,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 from test_router import ask
 
+from superagent.common import InvalidRouterOutput, InvalidSummaryOutput
 from superagent.common._store import connect
 from superagent.dispatch._cycle import dispatch
 from superagent.router_model import _agent as router_agent
@@ -324,6 +325,31 @@ def test_sdk_structured_error_is_audited_with_bounded_message(pending, router_co
     assert rows(pending, 'triggers')[0]['reason'] == 'router_invalid'
     assert dispatch_effects(pending) == []
     assert len(model.offered) == 1
+
+
+@pytest.mark.parametrize(
+    ('operation', 'error_type', 'prefix'),
+    [
+        (router_agent.decide, InvalidRouterOutput, 'Saída estruturada recusada pelo SDK: '),
+        (router_agent.summarize, InvalidSummaryOutput, 'Saída estruturada do resumo recusada pelo SDK: '),
+    ],
+)
+def test_sdk_error_redacts_key_before_cutting(operation, error_type, prefix, monkeypatch):
+    from langchain.agents.structured_output import StructuredOutputError
+
+    key = 'fake-anthropic-key-over-the-300-character-boundary'
+    monkeypatch.setenv('ANTHROPIC_API_KEY', key)
+    padding = 'x' * 275
+
+    class InvalidAgent:
+        def invoke(self, *args, **kwargs):
+            raise StructuredOutputError(padding + key + ' final do diagnóstico')
+
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: object())
+    monkeypatch.setattr(router_agent, 'create_deep_agent', lambda **kwargs: InvalidAgent())
+    with pytest.raises(error_type) as raised:
+        operation(MODEL, {'conversation': {}, 'pending_event_ids': []})
+    assert str(raised.value) == prefix + (padding + '[credencial removida] final do diagnóstico')[:300]
 
 
 def test_missing_structured_response_has_own_diagnostic(pending, router_config, monkeypatch):

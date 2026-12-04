@@ -17,6 +17,38 @@ from superagent.dispatch._tasks import create_tasks
 from superagent.intake._ingest import ingest
 
 
+@pytest.mark.parametrize(
+    ('command', 'failures', 'partial'),
+    [
+        ('ingest', 'deliveries_failed', False),
+        ('ingest', 'deliveries_failed', True),
+        ('route', 'conversations_failed', False),
+        ('sync', 'tasks_failed', False),
+        ('dispatch', 'tasks_failed', False),
+    ],
+)
+def test_step_command_redacts_failures(command, failures, partial, config_file, database, monkeypatch, capsys):
+    secret = 'fake-step-output-token'
+    monkeypatch.setenv('TEST_OUTPUT_TOKEN', secret)
+
+    def step(*args):
+        result = {failures: [{'error': f'Falha: {secret}'}]}
+        if partial:
+            error = SuperagentError(f'Falha do passo: {secret}')
+            error.ingest_result = result
+            raise error
+        return result
+
+    monkeypatch.setattr(cli, command, step)
+    args = [command, '--database', str(database)]
+    if command != 'sync':
+        args.extend(['--config', str(config_file)])
+    assert cli.main(args) == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {failures: [{'error': 'Falha: [credencial omitida]'}]}
+    assert output.err == ('Falha do passo: [credencial omitida]\n' if partial else '')
+
+
 def test_changes_add_records_history_for_selected_repositories_once(config_file, database, capsys):
     config_file.write_text(config_file.read_text() + '\n[repositories."acme/outro"]\nproject = "proj_other"\n')
     original = config_file.read_bytes()

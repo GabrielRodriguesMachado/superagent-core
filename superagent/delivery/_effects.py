@@ -5,7 +5,7 @@ from sqlite3 import Connection
 from typing import Literal, TypedDict, cast
 
 from ..adapters import bb
-from ..common import ReadingRow, SuperagentError
+from ..common import ReadingRow, SuperagentError, redact
 
 type EffectTransitions = dict[str, tuple[tuple[str | None, ...], tuple[str, ...]]]
 type _FailureState = Literal['pending', 'uncertain', 'rejected']
@@ -121,13 +121,13 @@ def create_review_tell(db: Connection, effect_id: str, now: str, payload: str, d
 
 
 def set_pending_error(db: Connection, effect_id: str, error: str) -> None:
-    db.execute("UPDATE effects SET error = ? WHERE id = ? AND state = 'pending'", (error, effect_id))
+    db.execute("UPDATE effects SET error = ? WHERE id = ? AND state = 'pending'", (redact(error), effect_id))
 
 
 def set_pending_error_with_timestamp(db: Connection, effect_id: str, error: str, updated_at: str) -> None:
     db.execute(
         "UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
-        (error, updated_at, effect_id),
+        (redact(error), updated_at, effect_id),
     )
 
 
@@ -187,7 +187,7 @@ def mark_failed(db: Connection, effect_id: str, state: _FailureState, error: str
             UPDATE effects SET state = ?, error = ?, updated_at = ?
             WHERE id = ? AND state IN ('inflight', 'uncertain')
         """,
-        (state, error, updated_at, effect_id),
+        (state, redact(error), updated_at, effect_id),
     ).rowcount
 
 
@@ -226,10 +226,10 @@ def record_failure(
                 react(db, effect, state, error)
 
 
-def reject_pending(db: Connection, effect_id: str, error: str, updated_at: str) -> int:
+def reject_pending(db: Connection, effect_id: str, error: str | None, updated_at: str) -> int:
     return db.execute(
         "UPDATE effects SET state = 'rejected', error = ?, updated_at = ? WHERE id = ? AND state = 'pending'",
-        (error, updated_at, effect_id),
+        (redact(error) if error is not None else None, updated_at, effect_id),
     ).rowcount
 
 
@@ -237,7 +237,7 @@ def reject_inflight_or_uncertain(db: Connection, effect_id: str, error: str, upd
     return db.execute(
         """UPDATE effects SET state = 'rejected', error = ?, updated_at = ?
                    WHERE id = ? AND state IN ('inflight', 'uncertain')""",
-        (error, updated_at, effect_id),
+        (redact(error), updated_at, effect_id),
     ).rowcount
 
 
@@ -245,7 +245,7 @@ def reject_pending_dependents(db: Connection, effect_id: str, error: str, update
     db.execute(
         """UPDATE effects SET state = 'rejected', error = ?, updated_at = ?
                    WHERE depends_on = ? AND state = 'pending'""",
-        (error, updated_at, effect_id),
+        (redact(error), updated_at, effect_id),
     )
 
 
@@ -260,14 +260,14 @@ def record_reaction_result(
     db.execute(
         """UPDATE effects SET state = ?, receipt = ?, error = ?, updated_at = ?
                        WHERE id = ? AND state != 'accepted'""",
-        (state, receipt, error, updated_at, effect_id),
+        (state, receipt, redact(error) if error is not None else None, updated_at, effect_id),
     )
 
 
 def set_uncertain_error(db: Connection, effect_id: str, error: str, updated_at: str) -> None:
     db.execute(
         "UPDATE effects SET error = ?, updated_at = ? WHERE id = ? AND state = 'uncertain'",
-        (error, updated_at, effect_id),
+        (redact(error), updated_at, effect_id),
     )
 
 

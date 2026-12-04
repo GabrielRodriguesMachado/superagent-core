@@ -140,8 +140,8 @@ Chaves desconhecidas, projeto ausente ou vazio e repositórios repetidos são re
 A comparação de repositórios ignora maiúsculas e inclui o valor de `repository`.
 A ordem é o repositório principal, seguido dos adicionais na ordem do arquivo.
 Autores, aprovação, política, máquinas, vigia, router, revisão, notas e a configuração do retrato valem para todos os repositórios.
-Cada repositório mantém sua referência inicial, seus limites do router e suas rodadas de notas.
-A memória é compartilhada pelo grupo de todos os repositórios configurados.
+Cada repositório mantém sua referência inicial e seus limites do router.
+A memória e as rodadas de notas são compartilhadas pelo grupo de todos os repositórios configurados.
 A API, os índices e as consultas de assuntos e tarefas do router usam esse grupo.
 
 Para configurar caminhos protegidos no repositório principal, use `guardrails` na raiz do TOML.
