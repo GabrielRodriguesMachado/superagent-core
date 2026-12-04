@@ -325,13 +325,16 @@ def test_memory_tools_read_current_repository_without_writes(
         assert list(db.iterdump()) == before
     assert fake_bb.calls() == before_bb and fake_github.calls == before_github
     with closing(store.connect(memory_data)) as db:
-        assert memory_document(db, ('other/project',), 'task:49') == RECORD | {
+        assert memory_document(db, ('other/project',), 'task:49', title_authors=None) == RECORD | {
             'issue': 49,
             'repository': 'other/project',
             'title': 'Histórico',
             'pr_number': 90,
         }
-        assert memory_document(db, ('other/project',), 'subject:calculo')['parts'][0]['state'] == 'Outro repositório'
+        assert (
+            memory_document(db, ('other/project',), 'subject:calculo', title_authors=None)['parts'][0]['state']
+            == 'Outro repositório'
+        )
 
 
 @pytest.mark.parametrize(

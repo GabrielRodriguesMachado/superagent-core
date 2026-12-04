@@ -66,7 +66,7 @@ def thread_status(db: sqlite3.Connection, task: JSONObject, login: str, agent_lo
 
 
 def task_detail(db: sqlite3.Connection, repositories: tuple[str, ...], task_id: str) -> JSONObject | None:
-    items = task_items(db, repositories, task_id)
+    items = task_items(db, repositories, task_id, title_authors=None)
     if not items:
         return None
     task = items[0]
@@ -180,9 +180,11 @@ def search(db: sqlite3.Connection, repositories: tuple[str, ...], query: str) ->
     result: dict[str, list[JSONObject]] = {'tasks': [], 'parts': [], 'records': []}
     if len(query) < 2:
         return result
-    documents = [document for repository in repositories for document in task_documents(db, repository)]
+    documents = [
+        document for repository in repositories for document in task_documents(db, repository, title_authors=None)
+    ]
     for document in search_tasks(documents, query, 10):
-        result['tasks'].extend(task_items(db, repositories, document['id'].removeprefix('task:')))
+        result['tasks'].extend(task_items(db, repositories, document['id'].removeprefix('task:'), title_authors=None))
     text = query.casefold()
     result['parts'] = [
         index_item(part)
@@ -190,7 +192,7 @@ def search(db: sqlite3.Connection, repositories: tuple[str, ...], query: str) ->
         if any(text in part[key].casefold() for key in ('slug', 'title', 'description', 'state'))
     ]
     for item in record_items(db, repositories):
-        record = cast(JSONObject, issue_record(db, item['repository'], item['issue']))
+        record = cast(JSONObject, issue_record(db, item['repository'], item['issue'], title_authors=None))
         if any(
             text in value.casefold()
             for value in (record['title'], record['request'], record['cause'], record['change'], *record['files'])
@@ -203,7 +205,7 @@ def _task_list(
     db: sqlite3.Connection, repositories: tuple[str, ...], login: str, agent_login: str, path: str
 ) -> list[JSONObject]:
     data: list[JSONObject] = []
-    for item in task_items(db, repositories):
+    for item in task_items(db, repositories, title_authors=None):
         status = thread_status(db, item, login, agent_login)
         item['unseen'] = status['unseen']
         if path == '/api/me/threads':
@@ -273,7 +275,7 @@ def handle(handler: PageHandler) -> None:
             elif path == '/api/memory/index':
                 data = memory_index(db, repositories, metadata=True)
             elif subject:
-                data = subject_detail(db, repositories, subject[1])
+                data = subject_detail(db, repositories, subject[1], title_authors=None)
             elif versions:
                 repository = (versions[1] + '/' + versions[2]).casefold()
                 data = subject_versions(db, repository, versions[3]) if repository in repositories else None
@@ -281,7 +283,9 @@ def handle(handler: PageHandler) -> None:
                 data = record_items(db, repositories)
             elif record:
                 repository = (record[1] + '/' + record[2]).casefold()
-                data = issue_record(db, repository, record[3]) if repository in repositories else None
+                data = (
+                    issue_record(db, repository, record[3], title_authors=None) if repository in repositories else None
+                )
             elif path == '/api/memory/rounds/last':
                 data = last_round(db, repositories)
             else:

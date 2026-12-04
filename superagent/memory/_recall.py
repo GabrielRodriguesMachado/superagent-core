@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
-from ..common import EVENT_TEXT_LIMIT, Config, JSONObject, limited, visible_text
+from ..common import EVENT_TEXT_LIMIT, Config, JSONObject, issue_title, limited, visible_text
 from ..tasks import search_tasks, task_documents, task_summary
 
 MEMORY_READ_RULE = (
@@ -54,7 +54,7 @@ def index_item(part: JSONObject) -> JSONObject:
 
 
 def subject_detail(
-    db: sqlite3.Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True
+    db: sqlite3.Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True, title_authors: str | None
 ) -> list[JSONObject] | None:
     parts: list[JSONObject] = []
     for part in subject_parts(db, repositories):
@@ -63,7 +63,8 @@ def subject_detail(
         part['records'] = [
             {key: record[key] for key in ('repository', 'issue', 'title')}
             for issue in part['issues']
-            if issue.split('#')[0] in repositories and (record := issue_record(db, *issue.split('#'))) is not None
+            if issue.split('#')[0] in repositories
+            and (record := issue_record(db, *issue.split('#'), title_authors=title_authors)) is not None
         ]
         if not metadata:
             part = {key: value for key, value in part.items() if key not in ('evidence', 'written_at', 'versions')}
@@ -89,7 +90,9 @@ def worker_memory_index(db: sqlite3.Connection, repositories: Sequence[str]) -> 
     ]
 
 
-def memory_document(db: sqlite3.Connection, repositories: Sequence[str], id: str) -> JSONObject | None:
+def memory_document(
+    db: sqlite3.Connection, repositories: Sequence[str], id: str, *, title_authors: str | None
+) -> JSONObject | None:
     kind, _, key = id.partition(':')
     if kind == 'subject':
         parts = [
@@ -100,15 +103,14 @@ def memory_document(db: sqlite3.Connection, repositories: Sequence[str], id: str
         return {'subject': key, 'parts': parts} if parts else None
     if kind == 'task':
         row = db.execute(
-            '''SELECT task_records.data, conversations.repository,
+            f'''SELECT task_records.data, conversations.repository,
                       COALESCE(conversations.number, tasks.pr_number) AS number, tasks.pr_number,
-                      COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
-                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
+                      COALESCE({issue_title.SQL}, origin.title) AS title
                FROM task_records JOIN tasks ON tasks.id = task_records.task_id
                JOIN conversations ON conversations.url = tasks.conversation_url
                JOIN triggers AS origin ON origin.identity = tasks.trigger_id
                WHERE lower(conversations.repository) IN (SELECT value FROM json_each(?)) AND tasks.id = ?''',
-            (json.dumps(repositories), key),
+            (title_authors, json.dumps(repositories), key),
         ).fetchone()
         if row:
             return json.loads(row['data']) | {
@@ -120,7 +122,9 @@ def memory_document(db: sqlite3.Connection, repositories: Sequence[str], id: str
     return None
 
 
-def issue_record(db: sqlite3.Connection, repository: str, number: int | str) -> JSONObject | None:
+def issue_record(
+    db: sqlite3.Connection, repository: str, number: int | str, *, title_authors: str | None
+) -> JSONObject | None:
     row = db.execute(
         '''SELECT tasks.id FROM tasks JOIN task_records ON task_records.task_id = tasks.id
            JOIN conversations ON conversations.url = tasks.conversation_url
@@ -129,7 +133,7 @@ def issue_record(db: sqlite3.Connection, repository: str, number: int | str) -> 
         (repository.casefold(), number),
     ).fetchone()
     if row:
-        return memory_document(db, (repository.casefold(),), 'task:' + row['id'])
+        return memory_document(db, (repository.casefold(),), 'task:' + row['id'], title_authors=title_authors)
     return None
 
 
@@ -138,6 +142,7 @@ class RepositoryObjects:
         self.database = Path(database)
         self.repository = config.repository.casefold()
         self.repositories = config.repository_names
+        self.title_authors = issue_title.authors(config)
         self.authors = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
 
     def memory_index(self) -> list[JSONObject]:
@@ -157,7 +162,7 @@ class RepositoryObjects:
     def search_tasks(self, query: str) -> list[JSONObject]:
         with closing(sqlite3.connect(self.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
-            documents = task_documents(db, self.repository)
+            documents = task_documents(db, self.repository, title_authors=self.title_authors)
         return search_tasks(documents, query, 5)
 
     def get(self, id: str) -> JSONObject | None:
@@ -180,10 +185,9 @@ class RepositoryObjects:
                     records = [
                         dict(row)
                         for row in db.execute(
-                            '''SELECT 'task:' || tasks.id AS id,
+                            f'''SELECT 'task:' || tasks.id AS id,
                                       COALESCE(conversations.number, tasks.pr_number) AS number,
-                                      COALESCE((SELECT title FROM triggers WHERE conversation_url = conversations.url
-                                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title
+                                      COALESCE({issue_title.SQL}, origin.title) AS title
                                FROM tasks JOIN task_records ON task_records.task_id = tasks.id
                                JOIN conversations ON conversations.url = tasks.conversation_url
                                JOIN triggers AS origin ON origin.identity = tasks.trigger_id
@@ -191,7 +195,7 @@ class RepositoryObjects:
                                  IN (SELECT value FROM json_each(?))
                                  AND lower(conversations.repository) IN (SELECT value FROM json_each(?))
                                ORDER BY tasks.rowid''',
-                            (json.dumps(page['issues']), json.dumps(self.repositories)),
+                            (self.title_authors, json.dumps(page['issues']), json.dumps(self.repositories)),
                         )
                     ]
                     parts.append(

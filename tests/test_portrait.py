@@ -1726,7 +1726,7 @@ def test_approval_appends_lesson_and_notes_and_cli_preserve_it(
         )
         reading = db.execute("SELECT * FROM read_threads WHERE effect_id = 'notes-later'").fetchone()
         notes.write_subject(db, reading, 'owner/project', 'ci', SUBJECT | {'state': 'Usa Ruff e pytest.'})
-        part = memory_document(db, enabled.repository_names, 'subject:ci')['parts'][0]
+        part = memory_document(db, enabled.repository_names, 'subject:ci', title_authors=None)['parts'][0]
         assert part['state'] == 'Usa Ruff e pytest.' and part['lessons'] == lessons
     assert RepositoryObjects(database, enabled).get('subject:ci')['parts'][0]['lessons'] == lessons
 

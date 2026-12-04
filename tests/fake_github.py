@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 
 import httpx
 
@@ -69,7 +70,7 @@ class FakeGitHub:
         repository = f'{owner}/{name}'
         suffix = '/' + '/'.join(rest) if rest else ''
         body = json.loads(request.content) if request.content else None
-        with sqlite3.connect(self.database, timeout=0.1) as db:
+        with closing(sqlite3.connect(self.database, timeout=0.1)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             states = dict(db.execute('SELECT id, state FROM effects'))
             db.rollback()
