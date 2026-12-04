@@ -261,7 +261,9 @@ def _recent_bb_signal(database: Path, now: datetime) -> bool:
         return db.execute("SELECT 1 FROM bb_plugin_health WHERE received_at >= ?", (deadline,)).fetchone() is not None
 
 
-def _run_cycle(state: _RunState, database: Path, wake: Event, *, server: WebhookServer | None, now: datetime) -> None:
+def _run_cycle(
+    state: _RunState, database: Path, wake: Event, *, server: WebhookServer | None, now: datetime, startup_at: datetime
+) -> None:
     config = state.config
     configs = state.repository_configs
     reconciliations = state.reconciliations
@@ -283,9 +285,11 @@ def _run_cycle(state: _RunState, database: Path, wake: Event, *, server: Webhook
             break
         repository: JSONObject = {} if step == "sync" else {"repository": args[0].repository}
         try:
-            kwargs: JSONObject = {"notice_enabled": True} if notice_enabled and step in ("sync", "dispatch") else {}
-            if step == "dispatch" and bb_receiver and config.bb_offline_minutes is not None:
-                kwargs["bb_receiver"] = True
+            kwargs: dict[str, object] = (
+                {"notice_enabled": True} if notice_enabled and step in ("sync", "dispatch") else {}
+            )
+            if step == "dispatch" and bb_receiver:
+                kwargs["bb_receiver_started_at"] = startup_at
             if step == "ingest" and reconciliations:
                 kwargs["reconciliation"] = reconciliations[args[0].repository.casefold()]
             outcome: HeartbeatOutcome = {"result": function(*args, **kwargs)}
@@ -427,7 +431,7 @@ def run(
                 clock=clock,
             )
             _backup_step(database, backup_dir, backup_interval, backup_keep, clock)
-            _run_cycle(state, database, wake, server=server, now=cycle_started_at)
+            _run_cycle(state, database, wake, server=server, now=cycle_started_at, startup_at=startup_at)
             next_wait = interval
             if (
                 not state.stopped

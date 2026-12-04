@@ -368,15 +368,15 @@ def dispatch(
     transport: Transport | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     notice_enabled: bool = False,
-    bb_receiver: bool = False,
+    bb_receiver_started_at: datetime | None = None,
 ) -> _Summary:
     db = connect(database)
     try:
         api = PublicationAPI(db, config, transport=transport, clock=clock)
         cycle = _DispatchCycle(db, config, api, clock, notice_enabled=notice_enabled)
         created = _prepare_dispatch(cycle)
-        plugin_enabled = bb_receiver and config.bb_offline_minutes is not None
-        plugin_can_open = bb_offline.observe(db, api, cycle.failures, plugin_enabled=plugin_enabled)
+        plugin_enabled = bb_receiver_started_at is not None and config.bb_offline_minutes is not None
+        plugin_can_open = bb_offline.observe(db, api, cycle.failures, plugin_started_at=bb_receiver_started_at)
         _dispatch_pending(cycle, plugin_enabled=plugin_enabled, plugin_can_open=plugin_can_open)
         if config.evidence.get(config.repository.casefold()):
             evidence.scan_deliveries(db, config.repository, cycle.failures)

@@ -35,7 +35,8 @@ Ao remover a chave, o núcleo suspende novas aberturas e fechamentos do aviso. O
 
 Com receptor ativo, segredo do BB e `watchdog.bb_offline_minutes`, o vigia verifica o último sinal do plugin no SQLite.
 Se o BB responder e a ausência de sinal exceder o prazo, o núcleo abre uma issue no repositório principal.
-O vigia inicia a contagem após o primeiro sinal. Após uma queda do BB, a contagem recomeça na primeira resposta.
+O vigia só conta a ausência após receber o primeiro sinal.
+A contagem começa no mais recente entre o último sinal, a primeira resposta do BB após uma queda e a partida do `run` atual.
 Se o sinal voltar, o núcleo comenta o horário do primeiro retorno e fecha a issue. O despacho avulso suspende a publicação desse aviso.
 
 ### Máquina dos workers desconectada

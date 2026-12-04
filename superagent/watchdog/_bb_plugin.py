@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from sqlite3 import Connection
 
 from ..adapters import PublicationAPI
@@ -22,13 +22,14 @@ def observe(
     *,
     responding: bool,
     stable_since: datetime | None,
+    started_at: datetime,
 ) -> bool:
     with db:
         db.execute('BEGIN IMMEDIATE')
         if (signal := db.execute('SELECT * FROM bb_plugin_health WHERE id = 1').fetchone()) is None:
             return False
         received_at = datetime.fromisoformat(signal['received_at'])
-        since = max(received_at, stable_since or received_at)
+        since = max(received_at, stable_since or received_at, started_at.astimezone(UTC))
         due = responding and now - since > timedelta(minutes=minutes)
         notice = db.execute(
             """SELECT notice.*, json_extract(receipt, '$.number') AS number,

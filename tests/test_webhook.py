@@ -863,7 +863,7 @@ def test_bb_wakes_run_without_lost_signal(config_file, database, monkeypatch, du
 
         response = executor.submit(send)
 
-        def dispatch(*_):
+        def dispatch(*_, **_options):
             if during_cycle:
                 ready.set()
                 assert response.result(timeout=3) == 202
@@ -971,7 +971,7 @@ def test_plugin_watchdog_opens_and_recovers_once(bb_receiver, database, config, 
     port, _ = bb_receiver
     heartbeat = b'{"event":"heartbeat"}'
     selected = replace(config, bb_offline_minutes=5)
-    cycle = partial(cli.dispatch, selected, database, bb_receiver=True, clock=bb_notice_clock.now)
+    cycle = partial(cli.dispatch, selected, database, bb_receiver_started_at=CYCLE, clock=bb_notice_clock.now)
     bb_notice_clock.current += timedelta(minutes=10)
     cycle()
     assert bb_request(port, heartbeat) == (202, b'')
@@ -979,7 +979,7 @@ def test_plugin_watchdog_opens_and_recovers_once(bb_receiver, database, config, 
     cycle()
     assert not fake_github.posts('/issues')
     bb_notice_clock.current += timedelta(minutes=1)
-    cli.dispatch(config, database, bb_receiver=True, clock=bb_notice_clock.now)
+    cli.dispatch(config, database, bb_receiver_started_at=CYCLE, clock=bb_notice_clock.now)
     assert not fake_github.posts('/issues')
     fake_github.crash_after = '/issues'
     with pytest.raises(Crash):
@@ -1014,7 +1014,7 @@ def test_plugin_watchdog_restarts_timeout_when_bb_recovers(database, config, fak
         fake_bb.configure(
             machines={'ok': False, 'error': {'code': 'unavailable', 'message': 'BB'}} if minute == 7 else []
         )
-        cli.dispatch(selected, database, bb_receiver=True, clock=lambda: CYCLE + timedelta(minutes=minute))
+        cli.dispatch(selected, database, bb_receiver_started_at=CYCLE, clock=lambda: CYCLE + timedelta(minutes=minute))
         assert len(fake_github.posts('/issues')) == (minute == 14)
     assert fake_github.posts('/issues')[0]['body']['title'] == 'Plugin de avisos do BB sem sinal'
 

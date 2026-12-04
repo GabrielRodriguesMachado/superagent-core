@@ -104,7 +104,9 @@ def _recover_notices(db: Connection, api: PublicationAPI, failures: list[JSONObj
         recover(api, notice, body, failures)
 
 
-def observe(db: Connection, api: PublicationAPI, failures: list[JSONObject], *, plugin_enabled: bool = False) -> bool:
+def observe(
+    db: Connection, api: PublicationAPI, failures: list[JSONObject], *, plugin_started_at: datetime | None = None
+) -> bool:
     config = api.config
     minutes = config.bb_offline_minutes
     if config.repository.casefold() != config.repository_names[0] or (
@@ -124,8 +126,15 @@ def observe(db: Connection, api: PublicationAPI, failures: list[JSONObject], *, 
         observe_machine(db, api, failures, machines, now, stable_since)
     if minutes is not None:
         _recover_notices(db, api, failures)
-        if plugin_enabled:
+        if plugin_started_at is not None:
             return observe_plugin(
-                db, api, failures, now, minutes, responding=machines is not None, stable_since=stable_since
+                db,
+                api,
+                failures,
+                now,
+                minutes,
+                responding=machines is not None,
+                stable_since=stable_since,
+                started_at=plugin_started_at,
             )
     return False
