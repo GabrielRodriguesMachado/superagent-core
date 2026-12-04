@@ -207,7 +207,7 @@ O terminal e o relatório registram estado, tempo desde a criação da issue e d
 ### Quebras nas linhas do PR
 
 Na raiz do repositório, execute `python -m evals.mutations.run --base REF --output ARQUIVO`.
-Use um arquivo de saída novo fora da worktree. O roteiro compara a base de junção de `REF` com `HEAD` e altera apenas linhas novas do diff em arquivos Python de `superagent/`, em uma worktree temporária.
+Use um caminho de saída fora da worktree. Ao concluir, o roteiro sobrescreve o arquivo indicado se ele existir. O roteiro compara a base de junção de `REF` com `HEAD` e altera apenas linhas novas do diff em arquivos Python de `superagent/`, em uma worktree temporária.
 
 As quebras trocam operadores de comparação (`comparison`) ou booleanos (`boolean_operator`), removem `not` (`remove_not`), invertem booleanos (`boolean_literal`) ou somam 1 a inteiros (`increment_integer`).
 Também negam condições de `if`, `while` e expressões condicionais que não sejam comparações (`negate_condition`).

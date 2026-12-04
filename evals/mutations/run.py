@@ -45,8 +45,6 @@ def _apply(root, tests, deadline, file, mutation, source, encoding):
         return False
     finally:
         path.write_bytes(original)
-    if status not in (0, 1, 2):
-        raise ValueError(f'pytest encerrou com código {status}')
     return status == 0
 
 
@@ -100,7 +98,7 @@ def _run(options):
     report['survived'] = len(report['survivors'])
     report['killed'] = report['run'] - report['survived']
     report['seconds'] = round(monotonic() - started, 3)
-    with options.output.open('x', encoding='utf-8') as stream:
+    with options.output.open('w', encoding='utf-8') as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2)
     print(
         f'{report["run"]}/{report["candidates"]} rodadas, {report["killed"]} pegas, '

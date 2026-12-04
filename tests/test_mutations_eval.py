@@ -40,13 +40,15 @@ def repository(tmp_path, monkeypatch):
     monkeypatch.setenv('PYTEST_PLUGINS', 'xdist.plugin')
     git('init', '-q')
     (root / 'tests/nested').mkdir(parents=True)
+    (root / 'tests/conftest.py').write_text('import superagent.calc\n')
     (root / 'tests/test_unchanged.py').write_text('def test_unused(): assert False\n')
     (root / 'superagent').mkdir()
     (root / 'superagent/__init__.py').touch()
     target = root / 'superagent/calc.py'
-    target.write_text('VALUE = 10\nOTHER = 20\nNEIGHBOR = 4\n')
+    guard = '\nif VALUE == 2: raise TypeError("invalid VALUE")\n'
+    target.write_text('VALUE = 10\nOTHER = 20\nNEIGHBOR = 4' + guard)
     _commit('base')
-    target.write_text('VALUE = 1\nOTHER = 2\nNEIGHBOR = 4\n')
+    target.write_text('VALUE = 1\nOTHER = 2\nNEIGHBOR = 4' + guard)
     return target, root / 'tests/nested/test_calc.py', tmp_path / 'report.json'
 
 
@@ -58,6 +60,7 @@ def _commit(message):
 @pytest.mark.parametrize('case', ['passed', 'baseline_failed', 'no_tests'])
 def test_cli(repository, capsys, case):
     target, test, output = repository
+    original = target.read_bytes()
     if case != 'no_tests':
         expected = 1 if case == 'passed' else 10
         test.write_text(f'from superagent.calc import VALUE\ndef test_value(): assert VALUE == {expected}\n')
@@ -65,7 +68,7 @@ def test_cli(repository, capsys, case):
     assert changed_files('HEAD^', 'HEAD')[0] == {'superagent/calc.py': {1, 2}}
     assert run.main(['--base', 'HEAD^', '--output', str(output)]) == (case == 'baseline_failed')
     assert git('status', '--porcelain') == b''
-    assert target.read_text() == 'VALUE = 1\nOTHER = 2\nNEIGHBOR = 4\n'
+    assert target.read_bytes() == original
     if case == 'baseline_failed':
         assert not output.exists()
         return
@@ -95,10 +98,9 @@ def test_order_and_limit(repository, monkeypatch):
     _commit('change')
     monkeypatch.setattr(run, '_pytest', lambda *args, **kwargs: 0)
     full = [('aaa.py', 1, 'False'), ('calc.py', 1, '1'), ('calc.py', 1, '<'), ('calc.py', 1, '2'), ('calc.py', 2, '2')]
-    for index, limit in enumerate((60, 2, 2)):
-        result = output.with_name(f'{index}.json')
-        assert run.main(['--base', 'HEAD^', '--output', str(result), '--max', str(limit)]) == 0
-        report = json.loads(result.read_text())
+    for limit in (60, 2, 2):
+        assert run.main(['--base', 'HEAD^', '--output', str(output), '--max', str(limit)]) == 0
+        report = json.loads(output.read_text())
         assert report['truncated'] is (limit == 2)
         order = [(Path(entry['file']).name, entry['line'], entry['original']) for entry in report['survivors']]
         assert order == ([full[1], full[3]] if limit == 2 else full)
