@@ -79,3 +79,53 @@ jobs:
           export TMPDIR
           trap 'rm -rf -- "$TMPDIR"' EXIT
           uv run --frozen --all-groups python -m pytest -q
+  mutation-report:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: '0.12.19'
+          python-version: '3.12'
+          enable-cache: false
+      - name: Install dependencies
+        run: uv sync --frozen --all-groups
+      - name: Create temporary directory
+        id: temporary
+        run: |
+          directory=$(mktemp -d /dev/shm/mutations.XXXXXX)
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+      - name: Generate mutation report
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          TMPDIR: ${{ steps.temporary.outputs.directory }}
+        run: |
+          unset BB_THREAD_STORAGE
+          if ! uv run --frozen --all-groups python -m evals.mutations.run \
+            --base "refs/remotes/origin/$BASE_REF" --output "$TMPDIR/report.json" \
+            > "$TMPDIR/generator.log" 2>&1; then
+            rm -f -- "$TMPDIR/report.json"
+          fi
+      - name: Publish mutation check
+        env:
+          REPORT_DIR: ${{ steps.temporary.outputs.directory }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          uv run --frozen --all-groups python -m evals.mutations.publish \
+            --repository "$GITHUB_REPOSITORY" --head "$PR_HEAD_SHA" \
+            --report "$REPORT_DIR/report.json" --log "$REPORT_DIR/generator.log"
+      - name: Remove temporary directory
+        if: ${{ always() && steps.temporary.outputs.directory != '' }}
+        env:
+          REPORT_DIR: ${{ steps.temporary.outputs.directory }}
+        run: rm -rf -- "$REPORT_DIR"
