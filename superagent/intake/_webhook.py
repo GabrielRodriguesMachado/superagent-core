@@ -134,7 +134,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             if path == '/memory/index':
                 data = memory_index(db, repositories)
             elif subject:
-                data = subject_detail(db, repositories, subject[1], metadata=False, authors=title_authors)
+                data = subject_detail(db, repositories, subject[1], metadata=False, title_authors=title_authors)
             elif record:
                 repository = (record[1] + '/' + record[2]).casefold()
                 data = issue_record(db, repository, record[3], title_authors) if repository in repositories else None

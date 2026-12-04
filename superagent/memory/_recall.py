@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
+from sqlite3 import Connection
 
 from ..common import EVENT_TEXT_LIMIT, Config, JSONObject, issue_title, limited, visible_text
 from ..tasks import search_tasks, task_documents, task_summary
@@ -54,7 +55,7 @@ def index_item(part: JSONObject) -> JSONObject:
 
 
 def subject_detail(
-    db: sqlite3.Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True, authors: str | None = None
+    db: Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True, title_authors: str | None = None
 ) -> list[JSONObject] | None:
     parts: list[JSONObject] = []
     for part in subject_parts(db, repositories):
@@ -64,7 +65,7 @@ def subject_detail(
             {key: record[key] for key in ('repository', 'issue', 'title')}
             for issue in part['issues']
             if issue.split('#')[0] in repositories
-            and (record := issue_record(db, *issue.split('#'), title_authors=authors)) is not None
+            and (record := issue_record(db, *issue.split('#'), title_authors=title_authors)) is not None
         ]
         if not metadata:
             part = {key: value for key, value in part.items() if key not in ('evidence', 'written_at', 'versions')}
