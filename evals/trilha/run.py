@@ -37,7 +37,9 @@ def main(argv=None):
                     if datetime.fromisoformat(row['closed_at']) < created_at
                 }
                 documents = [
-                    document for document in task_documents(db, task['repository']) if document['id'] in closed
+                    document
+                    for document in task_documents(db, task['repository'], title_authors=None)
+                    if document['id'] in closed
                 ]
                 received = [
                     document['number']

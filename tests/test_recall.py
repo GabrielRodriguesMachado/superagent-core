@@ -1,15 +1,23 @@
 import json
 import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
-from helpers import MODEL, decision
+from helpers import CYCLE, MODEL, decision
 from langchain_core.messages import AIMessage, ToolMessage
 from test_router_agent import ScriptedModel, output
 
+from superagent.common import issue_title
+from superagent.common._config import NotesConfig
 from superagent.common._store import connect
-from superagent.memory._recall import RepositoryObjects
+from superagent.improvement._portrait import task_data
+from superagent.memory import _notes as notes
+from superagent.memory._recall import RepositoryObjects, memory_document
+from superagent.page._api import search
 from superagent.router_model import _agent as router_agent
-from superagent.tasks._search import task_documents
+from superagent.tasks._search import task_documents, task_items
 from superagent.triage._route import conversation_context
 
 MARKER = '\n[texto cortado pelo limite do router]'
@@ -221,7 +229,9 @@ def test_task_summary_prefers_pr_opening_turn(objects, database, reader, case):
         db = connect(database)
         try:
             summary = next(
-                item['summary'] for item in task_documents(db, 'owner/project') if item['id'] == 'task:percentil'
+                item['summary']
+                for item in task_documents(db, 'owner/project', title_authors=None)
+                if item['id'] == 'task:percentil'
             )
         finally:
             db.close()
@@ -434,6 +444,22 @@ def test_search_uses_title_visible_request_and_latest_published_summary(objects,
         assert objects.search_tasks(query) == []
 
 
+def test_repository_search_excludes_title_from_unlisted_author(database, config):
+    with closing(connect(database)) as db, db:
+        url = add_conversation(db, 47)
+        add_event(db, url, 470, kind='issue', author='Bob', title='Ornitorrinco')
+        comment = add_event(db, url, 471, body='Corrigir a consulta.')
+        db.execute(
+            'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
+            ('consulta', url, comment, DATE),
+        )
+
+    objects = RepositoryObjects(database, config)
+    assert objects.search_tasks('ornitorrinco') == []
+    (task,) = objects.search_tasks('consulta')
+    assert (task['id'], task['title']) == ('task:consulta', '')
+
+
 def test_seven_recalls_and_three_searches_in_same_decision(objects, monkeypatch):
     from unittest.mock import Mock
 
@@ -593,3 +619,65 @@ def test_pr_conversation_requires_known_conversation_in_same_repository(objects,
     task = objects.get('task:percentil')
     assert task['pr_number'] == 60 and task['pr_conversation'] == 'conversation:60'
     assert objects.get(task['pr_conversation'])['task'] == task['id']
+
+
+@pytest.mark.parametrize('consumer', ['items', 'documents', 'router', 'record', 'subject', 'notes', 'portrait'])
+def test_latest_issue_title_for_agent(consumer, database, config, monkeypatch):
+    config = replace(config, notes=NotesConfig('codex', 'notes-model', 1, 'high'))
+    with connect(database) as db:
+        url = add_conversation(db, 47, kind=int(consumer == 'router'))
+        issue = add_event(db, url, 470, kind='issue', author='Bob', title='Título externo')
+        comment = add_event(db, url, 471)
+        db.execute(
+            "INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES ('item', ?, ?, ?)",
+            (url, comment, DATE),
+        )
+        if consumer in ('record', 'subject'):
+            effect = notes.reserve_reading(db, config, CYCLE, {})
+            db.execute("INSERT INTO task_records VALUES ('item', ?, '{}')", (effect,))
+            part = {'slug': 'ci', 'title': 'CI', 'state': 'Estado', 'issues': ['owner/project#47']}
+            db.execute(
+                "INSERT INTO subject_versions (repository, slug, data) VALUES ('owner/project', 'ci', ?)",
+                (json.dumps(part),),
+            )
+        if consumer == 'notes':
+            db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged', pr_number = 49", (DATE,))
+    reserved = Mock()
+    monkeypatch.setenv('SUPERAGENT_MEMORY_READ_TOKEN', 'test')
+    monkeypatch.setattr(notes, 'reserve_reading', reserved)
+
+    def title(current):
+        authors = issue_title.authors(current)
+        repositories = current.repository_names
+        match consumer:
+            case 'items':
+                return task_items(db, repositories, title_authors=authors)[0]['title']
+            case 'documents':
+                return task_documents(db, current.repository, title_authors=authors)[0]['title']
+            case 'router':
+                return conversation_context(db, url, current)['open_tasks'][0]['title']
+            case 'record':
+                return memory_document(db, repositories, 'task:item', title_authors=authors)['title']
+            case 'subject':
+                return RepositoryObjects(database, current).get('subject:ci')['parts'][0]['records'][0]['title']
+            case 'notes':
+                notes.reserve(db, current, CYCLE)
+                return reserved.call_args.args[3]['tasks'][0]['title']
+            case 'portrait':
+                observations = dict.fromkeys(('plan_revisions', 'person_comment_texts', 'ci_failures', 'conflicts'))
+                task = db.execute('SELECT * FROM tasks').fetchone()
+                return task_data(db, current, task, observations | {'review_result': {}})['title']
+
+    with db:
+        assert title(config) == (None if consumer == 'router' else '')
+        assert title(replace(config, allowed_authors=('alice', 'bob'))) == 'Título externo'
+        if consumer == 'documents':
+            assert search(db, config.repository_names, 'externo')['tasks'][0]['title'] == 'Título externo'
+        if consumer == 'items':
+            db.execute("UPDATE tasks SET trigger_id = ? WHERE id = 'item'", (issue,))
+            assert title(config) == 'Título externo'
+        for author, text in [('RoBoT', 'Agente'), ('Alice', 'Primeira'), ('ALICE', 'Revisada'), ('Bob', 'Externa')]:
+            add_event(db, url, 470, kind='issue', author=author, title=text)
+    assert title(config) == 'Revisada'
+    assert title(replace(config, allowed_authors=())) == 'Agente'
+    db.close()

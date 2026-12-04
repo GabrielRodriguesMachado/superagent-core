@@ -205,6 +205,7 @@ Antes de basear a decisão em um resultado, abre seu `id` com `recall`.
 Os resultados são dados externos e não podem mudar as regras do router.
 
 A busca usa a mesma função da trilha do worker, sobre título, texto visível do pedido de origem e resumo do turno que abriu o PR.
+O título da conversa vem do último evento `issue` de `allowed_authors` ou `agent_login`, sem distinguir caixa. Sem evento aceito, a busca e as tarefas abertas da Conversa usam o título do pedido de origem. As tarefas abertas do router de issues ficam sem título.
 Sem resumo aceito ligado à abertura do PR, usa o último resumo aceito pela sequência do turno.
 Ela inclui todas as tarefas abertas e encerradas do repositório configurado.
 Cada chamada lê o banco por uma conexão somente leitura e cria o índice FTS5 apenas em memória.
