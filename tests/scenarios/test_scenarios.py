@@ -411,10 +411,11 @@ def test_effect_ids_preserve_values_and_reuse_markers():
 
 
 def test_body_cut():
-    body = 'á' * BODY_LIMIT
+    limit = 1500
+    body = 'á' * limit
     assert body_text(body) == body
     assert body_text(body + '!') == f'{body}\n\n{CUT_NOTICE}'
-    prefix = body[: BODY_LIMIT - 30]
+    prefix = body[: limit - 30]
     marked = prefix + '<!-- superagent-effect: fc593a7f-d0cf-4f62-8a5b-c9ebf8f9050c -->'
     assert body_text(marked) == f'{prefix}\n\n{CUT_NOTICE}'
 

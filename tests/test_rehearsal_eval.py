@@ -23,6 +23,7 @@ def entry(body, login='Agent', date=DATE, **fields):
         ('optional', None, ''),
         ('timeout', 1, 'Ainda preparando'),
         ('changes', 6, 'Veredito: changes'),
+        ('old-review', 6, 'Prazo do ensaio esgotado.'),
         ('count', 5, 'Capturas insuficientes'),
         ('caption', 5, 'Imagem sem legenda'),
         ('warning', 5, 'Legendas ignoradas'),
@@ -85,6 +86,8 @@ def test_rehearsal(tmp_path, monkeypatch, capsys, case, failed, detail):
         if case == 'warning':
             captures += '\nLegendas ignoradas: erro.'
         revision = REVIEW.replace('approve', 'changes') if case == 'changes' else REVIEW
+        if case == 'old-review':
+            revision = REVIEW.replace(SHA, 'b' * 40)
         data = {
             '': {'default_branch': 'main'},
             '/pulls': [entry('Closes #7', number=12)],
