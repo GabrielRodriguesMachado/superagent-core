@@ -7,6 +7,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
@@ -557,6 +558,49 @@ def test_notice_without_receiver_lists(
     assert rows(database, 'bb_plugin_health')[0]['notice_key'] == (
         f'bb-plugin-offline:{startup_at.isoformat()}' if enabled else None
     )
+
+
+@pytest.fixture
+def pending_plugin_recovery(database, config, fake_github):
+    key = f'bb-plugin-offline:{CYCLE.isoformat()}'
+    fake_github.issues[config.repository] = [issue()]
+    with closing(store.connect(database)) as db, db:
+        publication.enqueue(
+            db,
+            None,
+            'comment',
+            f'{key}:recovered',
+            {'repository': config.repository, 'number': 7, 'body': 'Recuperado'},
+        )
+
+
+def test_plugin_recovery_stays_pending_without_timeout(config, database, fake_github, pending_plugin_recovery):
+    cli.dispatch(config, database, bb_receiver_started_at=CYCLE, clock=lambda: CYCLE)
+    assert not fake_github.posts('/issues/7/comments')
+    assert [effect['state'] for effect in rows(database, 'effects')] == ['pending']
+
+    selected = replace(config, bb_offline_minutes=5)
+    cli.dispatch(selected, database, bb_receiver_started_at=CYCLE, clock=lambda: CYCLE)
+    assert len(fake_github.posts('/issues/7/comments')) == 1
+    assert [effect['state'] for effect in rows(database, 'effects')] == ['accepted']
+
+
+def test_standalone_dispatch_keeps_plugin_publications_pending(
+    config, config_file, database, fake_github, pending_plugin_recovery
+):
+    assert cli.main(['config', 'set', '--config', str(config_file), 'watchdog.bb_offline_minutes', '5']) == 0
+    with closing(store.connect(database)) as db, db:
+        publication.enqueue(
+            db,
+            None,
+            'issue',
+            f'bb-plugin-offline:{(CYCLE + timedelta(minutes=10)).isoformat()}',
+            {'repository': config.repository, 'title': 'Plugin de avisos do BB sem sinal', 'body': 'Sem sinal'},
+        )
+    assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 0
+    assert not fake_github.posts('/issues')
+    assert not fake_github.posts('/issues/7/comments')
+    assert [effect['state'] for effect in rows(database, 'effects')] == ['pending', 'pending']
 
 
 @pytest.mark.parametrize('mode', ['all', 'list', 'notice'])

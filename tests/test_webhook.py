@@ -160,6 +160,21 @@ def test_bb_heartbeat_only_records_signal(bb_receiver, database, bb_notice_clock
     assert rows(database, 'bb_plugin_health')[0]['received_at'] == bb_notice_clock.current.isoformat()
 
 
+def test_bb_preserves_plugin_health_on_older_signal(bb_receiver, database, bb_notice_clock):
+    port, _ = bb_receiver
+    heartbeat = b'{"event":"heartbeat"}'
+    assert bb_request(port, heartbeat) == (202, b'')
+    before = rows(database, 'bb_plugin_health')
+
+    bb_notice_clock.current = CYCLE - timedelta(seconds=1)
+    assert bb_request(port, heartbeat) == (202, b'')
+    assert rows(database, 'bb_plugin_health') == before
+
+    bb_notice_clock.current = CYCLE + timedelta(seconds=1)
+    assert bb_request(port, heartbeat) == (202, b'')
+    assert rows(database, 'bb_plugin_health') == [before[0] | {'received_at': bb_notice_clock.current.isoformat()}]
+
+
 @pytest.mark.parametrize(
     'payload',
     [
@@ -1003,6 +1018,38 @@ def test_plugin_watchdog_opens_and_recovers_once(bb_receiver, database, config, 
     assert notice['state'] == 'closed'
     assert len([call for call in fake_github.calls if call['method'] == 'PATCH']) == 1
     assert {effect['state'] for effect in rows(database, 'effects')} == {'accepted'}
+
+
+def test_plugin_watchdog_does_not_reserve_a_rejected_key_again(
+    bb_receiver, database, config, fake_github, bb_notice_clock
+):
+    port, _ = bb_receiver
+    heartbeat = b'{"event":"heartbeat"}'
+    bb_notice_clock.current = CYCLE - timedelta(seconds=2)
+    assert bb_request(port, heartbeat) == (202, b'')
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + timedelta(minutes=7)).isoformat(),))
+    selected = replace(config, bb_offline_minutes=5)
+    cycle = partial(cli.dispatch, selected, database, bb_receiver_started_at=CYCLE, clock=bb_notice_clock.now)
+    bb_notice_clock.current = CYCLE + timedelta(minutes=6)
+    cycle()
+    (reserved,) = rows(database, 'effects')
+    assert (reserved['dedupe_key'], reserved['state']) == (f'bb-plugin-offline:{CYCLE.isoformat()}', 'pending')
+
+    bb_notice_clock.current = CYCLE - timedelta(seconds=1)
+    assert bb_request(port, heartbeat) == (202, b'')
+    bb_notice_clock.current = CYCLE + timedelta(minutes=7)
+    cycle()
+    (rejected,) = rows(database, 'effects')
+    assert rejected['id'] == reserved['id'] and rejected['state'] == 'rejected'
+    health = rows(database, 'bb_plugin_health')
+    assert health[0]['recovered_at'] == (CYCLE - timedelta(seconds=1)).isoformat()
+
+    bb_notice_clock.current += timedelta(minutes=1)
+    cycle()
+    assert rows(database, 'effects') == [rejected]
+    assert rows(database, 'bb_plugin_health') == health
+    assert not fake_github.posts('/issues')
 
 
 def test_plugin_watchdog_restarts_timeout_when_bb_recovers(database, config, fake_bb, fake_github):
