@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -441,6 +442,22 @@ def test_search_uses_title_visible_request_and_latest_published_summary(objects,
         assert [task['id'] for task in objects.search_tasks(query)] == ['task:percentil']
     for query in ('percentil', 'posterior', 'oculto', 'antigo', 'pendente', 'inexistente', ''):
         assert objects.search_tasks(query) == []
+
+
+def test_repository_search_excludes_title_from_unlisted_author(database, config):
+    with closing(connect(database)) as db, db:
+        url = add_conversation(db, 47)
+        add_event(db, url, 470, kind='issue', author='Bob', title='Ornitorrinco')
+        comment = add_event(db, url, 471, body='Corrigir a consulta.')
+        db.execute(
+            'INSERT INTO tasks (id, conversation_url, trigger_id, created_at) VALUES (?, ?, ?, ?)',
+            ('consulta', url, comment, DATE),
+        )
+
+    objects = RepositoryObjects(database, config)
+    assert objects.search_tasks('ornitorrinco') == []
+    (task,) = objects.search_tasks('consulta')
+    assert (task['id'], task['title']) == ('task:consulta', '')
 
 
 def test_seven_recalls_and_three_searches_in_same_decision(objects, monkeypatch):
