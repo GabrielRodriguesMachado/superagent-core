@@ -12,6 +12,8 @@ from ..common import JSONObject, ReadingRow, SuperagentError, evidence, redact
 from ._effects import PublicationReceipt, create_publication, set_payload
 
 _REFUSALS = {"nome": "nome inválido", "tipo": "tipo", "link": "tipo (link simbólico)", "tamanho": "tamanho"}
+_REFUSAL_MARKER = "superagent-evidence-refused"
+_MAX_REFUSALS = 10
 
 
 def is_evidence(effect: ReadingRow) -> bool:
@@ -72,11 +74,12 @@ def _reserve(db: Connection, push: ReadingRow, host_id: str, root: str, entries:
            AND dedupe_key LIKE 'evidence:%' AND state != 'rejected'""",
         (push["task_id"],),
     ):
-        seen.update(
-            json.loads(row["receipt"])["published_sha256"].split()
-            if row["state"] == "accepted"
-            else json.loads(row["payload"])["evidence"]["accepted"].values()
-        )
+        if row["state"] == "accepted":
+            receipt = json.loads(row["receipt"])
+            seen.update(receipt["published_sha256"].split())
+            seen.update((receipt.get("refused_sha256") or "").split())
+        else:
+            seen.update(json.loads(row["payload"])["evidence"]["accepted"].values())
     accepted: dict[str, str] = {}
     refused: list[tuple[str, str]] = []
     captions = "ausente"
@@ -124,16 +127,34 @@ def find_receipt(api: PublicationAPI, effect: ReadingRow, marker: str) -> Public
     receipt = api.comment_receipt({"number": _pr_number(api, effect)}, marker, include_body=True)
     if receipt is None:
         return None
-    body = receipt.pop("body")
+    body = str(receipt.pop("body", None))
     accepted = json.loads(effect["payload"])["evidence"]["accepted"]
     receipt["published_sha256"] = " ".join(
-        digest for index, digest in enumerate(accepted.values(), 1) if f"\n![Captura {index}](https://" in str(body)
+        digest for index, digest in enumerate(accepted.values(), 1) if f"\n![Captura {index}](https://" in body
     )
+    refused = re.search(
+        rf"\n\n<!-- {_REFUSAL_MARKER}: ([a-f0-9]{{64}}(?: [a-f0-9]{{64}})*) -->\n\n{re.escape(marker)}\Z", body
+    )
+    if refused:
+        receipt["refused_sha256"] = refused[1]
     return receipt
 
 
 def _literal(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", lambda match: f"&#{ord(match[0])};", name)
+
+
+def _refusal_lines(refused: list[tuple[str, str]]) -> list[str]:
+    lines = [
+        f"- {_literal(redact(name)[: evidence.MAX_NAME_LENGTH])} — {reason}"
+        for name, reason in sorted(refused, key=lambda refusal: refusal[0])[:_MAX_REFUSALS]
+    ]
+    remaining = len(refused) - _MAX_REFUSALS
+    if remaining == 1:
+        lines.append("Mais 1 arquivo recusado.")
+    elif remaining > 1:
+        lines.append(f"Mais {remaining} arquivos recusados.")
+    return lines
 
 
 def _read_captions(captures: JSONObject) -> tuple[dict[str, str], str | None]:
@@ -185,17 +206,19 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
     refused = captures["refused"]
     files: list[Path] = []
     published: list[str] = []
+    refused_hashes: list[str] = []
     references: list[str] = []
     try:
         with TemporaryDirectory() as directory:
             root = Path(directory)
             for index, (name, digest) in enumerate(captures["accepted"].items(), 1):
                 data = bb.read_evidence_file(captures["host_id"], captures["root"], name)
+                actual_digest = hashlib.sha256(data).hexdigest()
                 if not evidence.MIN_BYTES <= len(data) <= evidence.MAX_BYTES:
                     refused.append((name, "tamanho"))
                 elif not data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
                     refused.append((name, "conteúdo que não é imagem"))
-                elif hashlib.sha256(data).hexdigest() != digest:
+                elif actual_digest != digest:
                     raise SuperagentError("Arquivo de evidence mudou após a listagem.")
                 else:
                     file = root / name
@@ -203,10 +226,15 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
                     files.append(file)
                     published.append(digest)
                     references.extend((f"![Captura {index}](./{name})", _caption(name, captions.get(name))))
+                    continue
+                refused_hashes.append(actual_digest)
             body = root / "comentario.md"
-            reasons = [f"- {_literal(redact(name))} — {reason}" for name, reason in refused]
             warning = [f"Legendas ignoradas: {caption_error}."] if caption_error else []
-            lines = ["Capturas enviadas pelo worker.", *references, *reasons, *warning, marker]
+            refused_sha256 = " ".join(refused_hashes)
+            lines = ["Capturas enviadas pelo worker.", *references, *_refusal_lines(refused), *warning]
+            if refused_sha256:
+                lines.append(f"<!-- {_REFUSAL_MARKER}: {refused_sha256} -->")
+            lines.append(marker)
             body.write_text("\n\n".join(lines), encoding="utf-8")
             url = post_evidence_comment(api.config.repository, number, body, files)
     except OSError:
@@ -215,4 +243,9 @@ def send(api: PublicationAPI, effect: ReadingRow, marker: str) -> PublicationRec
     match = re.fullmatch(pattern, url, flags=re.IGNORECASE)
     if match is None:
         raise SuperagentError("O gh não retornou a URL do comentário de evidence.")
-    return {"id": int(match[1]), "html_url": url, "published_sha256": " ".join(published)}
+    return {
+        "id": int(match[1]),
+        "html_url": url,
+        "published_sha256": " ".join(published),
+        **({"refused_sha256": refused_sha256} if refused_sha256 else {}),
+    }

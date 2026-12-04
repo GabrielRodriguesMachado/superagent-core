@@ -4,6 +4,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from base64 import b64encode
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
@@ -175,6 +176,33 @@ def test_evidence_empty(ready, database, config, evidence_io):
     assert json.loads(effects(database, "push")[0]["payload"])["evidence_scan"]["status"] == "done"
 
 
+def test_evidence_scan_preserves_concurrent_push_payload(ready, database, config, evidence_io, monkeypatch):
+    evidence_io[0]({"tela.png": b"\x89PNG\r\n\x1a\nBB"})
+    enabled = replace(config, evidence={"owner/project": True})
+    run = subprocess.run
+    changed_payload = None
+
+    def change_payload_after_listing(command, **options):
+        result = run(command, **options)
+        if command[:3] == ["bb", "terminal", "run"] and "list-evidence" in command:
+            nonlocal changed_payload
+            with closing(sqlite3.connect(database)) as writer, writer:
+                (changed_payload,) = writer.execute(
+                    """UPDATE effects SET payload = json_set(payload, '$.evidence_scan.attempts', 1)
+                       WHERE kind = 'push' RETURNING payload"""
+                ).fetchone()
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", change_payload_after_listing)
+        dispatch(enabled, database)
+    assert not evidence_effects(database)
+    assert effects(database, "push")[0]["payload"] == changed_payload
+    assert json.loads(changed_payload)["evidence_scan"]["status"] == "pending"
+    dispatch(enabled, database)
+    assert len(evidence_effects(database)) == 1
+
+
 def test_evidence_rejects_untrusted_listing_name(ready, database, config, fake_bb, evidence_io):
     evidence_io[0]({"../fora.png": b"\x89PNG\r\n\x1a\nBB"})
     result = dispatch(replace(config, evidence={"owner/project": True}), database)
@@ -238,6 +266,36 @@ def test_evidence_disabled_after_reservation(ready, database, config, fake_bb, e
     assert not fake_bb.calls(["file", "read"]) and not calls
     dispatch(enabled, database)
     assert evidence_effects(database)[0]["state"] == "accepted" and len(calls) == 1
+
+
+@pytest.mark.parametrize("stage", ["listing", "publication"])
+def test_evidence_disabled_with_pending_work(ready, database, config, fake_bb, evidence_io, stage):
+    configure, calls, _ = evidence_io
+    images = {"tela.png": b"\x89PNG\r\n\x1a\nBB"}
+    listing = stage == "listing"
+    configure(images, {"exit": 64, "output": "Pasta inacessível."} if listing else None)
+    enabled = replace(config, evidence={"owner/project": True})
+    dispatch(enabled, database)
+    configure(images)
+    (push,) = effects(database, "push")
+    comments = evidence_effects(database)
+    if listing:
+        assert json.loads(push["payload"])["evidence_scan"]["status"] == "pending"
+        assert not comments
+    else:
+        assert len(comments) == 1 and comments[0]["state"] == "pending"
+        assert comments[0]["depends_on"] == effects(database, "pr")[0]["id"]
+        assert effects(database, "pr")[0]["state"] == "accepted"
+    before = fake_bb.calls(["terminal", "run"])
+
+    dispatch(replace(config, evidence={"owner/project": False}), database)
+
+    assert fake_bb.calls(["terminal", "run"]) == before
+    assert effects(database, "push")[0]["payload"] == push["payload"]
+    assert evidence_effects(database) == comments
+    assert not fake_bb.calls(["file", "read"]) and not calls
+    dispatch(enabled, database)
+    assert evidence_effects(database)[0]["state"] == ("pending" if listing else "accepted")
 
 
 def test_evidence_delivery(ready, database, config, fake_bb, evidence_io):
@@ -466,6 +524,105 @@ def test_evidence_refusals(ready, database, config, evidence_io, tmp_path):
             ("0.png", "conteúdo que não é imagem"),
         ]
     )
+
+
+@pytest.mark.parametrize("total", [10, 11, 12, 47])
+def test_evidence_refusal_comment_limits(ready, database, config, fake_bb, evidence_io, total):
+    configure, calls, _ = evidence_io
+    images = {"z.png": b"texto no fim", "a.png": b"texto primeiro", "tela.png": b"\x89PNG\r\n\x1a\nBB"}
+    configure(images)
+    output = fake_bb.state()["evidence_listing"]["output"]
+    long_name = "b" + "[_]" * 65 + ".png"
+    names = [f"recusado{index:02}.txt" for index in range(total - 3)]
+    output += f"\n{b64encode(long_name.encode()).decode()} nome -"
+    for name in reversed(names):
+        output += f"\n{b64encode(name.encode()).decode()} tipo -"
+    configure(images, {"output": output})
+    enabled = replace(config, evidence={"owner/project": True})
+    dispatch(enabled, database)
+    dispatch(enabled, database)
+
+    ((args, body, _, _),) = calls
+    lines = unescape(body).splitlines()
+    expected = [
+        "- a.png — conteúdo que não é imagem",
+        f"- {long_name[:80]} — nome inválido",
+        *(f"- {name} — tipo" for name in names),
+        "- z.png — conteúdo que não é imagem",
+    ]
+    assert [line for line in lines if line.startswith("- ")] == expected[:10]
+    assert [line for line in lines if line.startswith("Mais ")] == {
+        10: [],
+        11: ["Mais 1 arquivo recusado."],
+        12: ["Mais 2 arquivos recusados."],
+        47: ["Mais 37 arquivos recusados."],
+    }[total]
+    assert args[8:] == ["--attach", "./tela.png"]
+
+
+@pytest.mark.parametrize("recover,stale_listing", [(False, False), (True, False), (False, True)])
+def test_evidence_send_refusal_deduplicates_content(
+    ready, database, config, fake_bb, fake_github, evidence_io, recover, stale_listing
+):
+    configure, calls, outcome = evidence_io
+    content = b"texto"
+    image = b"\x89PNG\r\n\x1a\nBB"
+    configure({"tela.png": image if stale_listing else content})
+    if recover:
+        outcome.update(returncode=1)
+    enabled = replace(config, evidence={"owner/project": True})
+    dispatch(enabled, database)
+    if stale_listing:
+        configure({"tela.png": content})
+    dispatch(enabled, database)
+    if recover:
+        assert evidence_effects(database)[0]["state"] == "uncertain"
+        url = "https://api.github.com/repos/owner/project/issues/12/comments"
+        fake_github.respond(httpx.Request("POST", url, json={"body": calls[0][1]}))
+        outcome.update(returncode=0)
+        dispatch(enabled, database)
+    (effect,) = evidence_effects(database)
+    assert effect["state"] == "accepted"
+    assert json.loads(effect["receipt"])["refused_sha256"] == hashlib.sha256(content).hexdigest()
+
+    fake_bb.configure(commit="b" * 40)
+    completed(fake_bb, seq=2)
+    dispatch(enabled, database)
+    dispatch(enabled, database)
+    assert len(effects(database, "push")) == 2
+    assert len(evidence_effects(database)) == len(calls) == 1
+
+    configure({"tela.png": image})
+    fake_bb.configure(commit="c" * 40)
+    completed(fake_bb, seq=3)
+    dispatch(enabled, database)
+    dispatch(enabled, database)
+    assert len(calls) == 2 and calls[-1][0][8:] == ["--attach", "./tela.png"]
+
+
+def test_evidence_old_comment_deduplicates_only_attached_images(
+    ready, database, config, fake_bb, fake_github, evidence_io
+):
+    configure, _, outcome = evidence_io
+    configure({"a.jpg": b"\xff\xd8\xffBB", "tela.png": b"texto"})
+    outcome.update(returncode=1)
+    enabled = replace(config, evidence={"owner/project": True})
+    dispatch(enabled, database)
+    dispatch(enabled, database)
+    (effect,) = evidence_effects(database)
+    body = (
+        "Capturas enviadas pelo worker.\n\n![Captura 1](https://github.com/user-attachments/assets/test)\n\n"
+        "`a.jpg`\n\n- tela&#46;png — conteúdo que não é imagem\n\n" + publication.marker(effect)
+    )
+    url = "https://api.github.com/repos/owner/project/issues/12/comments"
+    fake_github.respond(httpx.Request("POST", url, json={"body": body}))
+    fake_bb.configure(commit="b" * 40)
+    completed(fake_bb, seq=2)
+    dispatch(enabled, database)
+
+    first, next_effect = evidence_effects(database)
+    assert "refused_sha256" not in json.loads(first["receipt"])
+    assert list(json.loads(next_effect["payload"])["evidence"]["accepted"]) == ["tela.png"]
 
 
 def test_evidence_failure_and_retry(ready, database, config, fake_bb, fake_github, evidence_io):
