@@ -327,6 +327,30 @@ def test_sdk_structured_error_is_audited_with_bounded_message(pending, router_co
     assert len(model.offered) == 1
 
 
+def test_decide_message_structured_output_error_preserves_usage(monkeypatch):
+    message = AIMessage(
+        content='não é JSON',
+        usage_metadata={'input_tokens': 100, 'output_tokens': 40, 'total_tokens': 140},
+    )
+    model = ScriptedModel(responses=[message])
+    monkeypatch.setattr(router_agent, 'init_chat_model', lambda *args, **kwargs: model)
+    context = {
+        'message': 'Qual é o estado da tarefa?',
+        'login': 'alice',
+        'repository': None,
+        'repositories': (),
+        'memory_index': [],
+        'recent': [],
+        'open_tasks': [],
+    }
+
+    with pytest.raises(InvalidRouterOutput) as raised:
+        router_agent.decide_message(MODEL, context)
+
+    assert str(raised.value) == 'Saída estruturada da mensagem recusada pelo SDK.'
+    assert (raised.value.input_tokens, raised.value.output_tokens) == (100, 40)
+
+
 @pytest.mark.parametrize(
     ('operation', 'error_type', 'prefix'),
     [
