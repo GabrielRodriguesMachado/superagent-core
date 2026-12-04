@@ -31,6 +31,7 @@ from ..tasks import worker_request
 from ._merge_policy import is_follow_up, review_comment_key
 from ._review_evidence import ReviewEvidence, request_evidence
 from ._review_guardrails import GuardrailsReport, guardrails_report, screen_files
+from ._review_mutations import MUTATIONS_RULE, mutation_report
 
 APPROVED_PLANS_RULE = (
     'Se os dados tiverem `approved_plans`, eles são os planos que uma pessoa aprovou, em ordem; '
@@ -168,6 +169,7 @@ class _ReviewData(TypedDict, total=False):
     guardrails: GuardrailsReport
     evidence: ReviewEvidence
     screens: dict[str, list[str]]
+    mutations: JSONObject
     pr_number: int
     issue: _ReviewIssue
     pr: ReadPR
@@ -237,6 +239,13 @@ def _request_rules(rules: str, screen_machine: str | None) -> str:
     return rules
 
 
+def _mutation_context(rules: str, data: _ReviewData, mutations: JSONObject | None) -> str:
+    if mutations is None:
+        return rules
+    data['mutations'] = mutations
+    return rules.replace('Formato da resposta:', f'{MUTATIONS_RULE}\n\nFormato da resposta:')
+
+
 def prompt(
     db: Connection,
     reading: ReadingRow,
@@ -248,9 +257,10 @@ def prompt(
     guardrails: GuardrailsReport | None = None,
     evidence: ReviewEvidence | None = None,
     screens: tuple[str, list[str]] | None = None,
+    mutations: JSONObject | None = None,
 ) -> str:
-    rules = marker + REVIEW_RULES
     data: _ReviewData = {'base': base, 'head': reading['commit_sha']}
+    rules = _mutation_context(marker + REVIEW_RULES, data, mutations)
     if guardrails is not None:
         rules = rules.replace('Formato da resposta:', f'{GUARDRAILS_RULE}\n\nFormato da resposta:')
         data['guardrails'] = guardrails
@@ -503,6 +513,7 @@ class ReviewReading(ReadType):
                 marker = f"superagent-effect: {reading['effect_id']}\n"
         captures = reading['review_captures'] if 'review_captures' in reading.keys() else None
         evidence = request_evidence(db, captures, settings.machine, target)
+        checks = reading['review_checks'] if 'review_checks' in reading.keys() else None
         try:
             request = prompt(
                 db,
@@ -514,6 +525,7 @@ class ReviewReading(ReadType):
                 guardrails=guardrails,
                 evidence=evidence,
                 screens=(settings.machine, files) if files else None,
+                mutations=mutation_report(api, head, checks),
             )
         except SuperagentError as failure:
             return str(failure)

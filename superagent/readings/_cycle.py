@@ -493,9 +493,10 @@ def _dispatch_pending(
         expected_commit = reading['last_delivered_commit']
         if expected_commit is None:
             expected_commit = reading['commit_sha']
-        if not api.ci_completed_without_failure(expected_commit):
+        checks = api.check_runs(expected_commit)
+        if api.ci_check_blockers(expected_commit, checks=checks) != []:
             return True
-        reading = dict(reading, commit_sha=expected_commit)
+        reading = dict(reading, commit_sha=expected_commit, review_checks=checks)
     if reading['type'] == 'review' and (captures := review_captures(db, reading, config)) is not None:
         if captures['scan_status'] == 'pending':
             return

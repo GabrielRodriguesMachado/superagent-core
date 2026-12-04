@@ -6,6 +6,7 @@ from sqlite3 import Connection, Row
 from typing import Any, Protocol
 
 from ._config import BBConfig, Config, NotesConfig, PortraitConfig, ReviewConfig, SuperagentError
+from ._text import JSONValue
 
 FOLLOW_UP_REVIEW_PREFIX = 'read:review:follow-up:spawn:'
 
@@ -21,6 +22,7 @@ class ReadAPI(Protocol):
     def review_diff(self, pr: ReadPR) -> tuple[dict[str, str], str]: ...
     def request(self, method: str, suffix: str) -> tuple[Any, Mapping[str | None, Mapping[str, str]]]: ...
     def comparison_patch(self, base: str, head: str) -> str | None: ...
+    def check_runs(self, commit: str, *, completed_name: str | None = None) -> list[JSONValue]: ...
 
 
 @dataclass(kw_only=True)
