@@ -158,6 +158,38 @@ def test_config_evidence_rejects_unknown_repository(multi_config, capsys):
         assert path.read_bytes() == original
 
 
+@pytest.mark.parametrize('repository', ['owner/project', 'acme/other'])
+def test_config_require_mention(router_file, repository):
+    router_file.write_text(router_file.read_text() + '\n[repositories."acme/other"]\nproject = "proj_other"\n')
+    target = ['--config', str(router_file), repository.upper()]
+    command = ['config', 'require-mention']
+    data = tomllib.loads(router_file.read_text())
+    settings = data if repository == 'owner/project' else data['repositories'][repository]
+    assert Config.load(router_file).require_mention == {}
+    settings['require_mention'] = 1
+    with pytest.raises(SuperagentError, match='require_mention'):
+        Config.from_toml(data)
+    for value in ('true', 'false'):
+        assert main([*command, 'set', *target, value]) == 0
+        settings['require_mention'] = value == 'true'
+        assert tomllib.loads(router_file.read_text()) == data
+        assert Config.load(router_file).require_mention == {repository: value == 'true'}
+    assert main([*command, 'unset', *target]) == 0
+    assert Config.load(router_file).require_mention == {}
+
+
+@pytest.mark.parametrize('repository', ['owner/project', 'acme/other'])
+def test_require_mention_requires_router(multi_config, repository, capsys):
+    path = multi_config.path
+    target = ['--config', str(path), repository]
+    command = ['config', 'require-mention', 'set', *target]
+    assert main([*command, 'false']) == 0
+    before = path.read_bytes()
+    assert main([*command, 'true']) == 1
+    assert 'require_mention' in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("value", [".github", ["ok", False], [""], ["  "], None])
 def test_config_guardrails_rejects_invalid_list(multi_config, value):
     data = tomllib.loads(multi_config.path.read_text())

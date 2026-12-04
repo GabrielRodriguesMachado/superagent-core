@@ -16,7 +16,7 @@ from test_run import Cycles
 import superagent.common._schema as schema
 import superagent.common._store as store
 from superagent import cli
-from superagent.common._config import Config, SuperagentError
+from superagent.common._config import Config, ReviewConfig, SuperagentError
 from superagent.common._usage import InvalidRouterOutput
 from superagent.dispatch._cycle import dispatch
 from superagent.intake._ingest import ingest
@@ -140,6 +140,137 @@ def test_router_fast_path(router_config, database, run_cycle, changes, expected)
     run_cycle([issue(**changes)], selected_config=router_config)
     (event,) = rows(database, 'triggers')
     assert (event['decision'], event['reason']) == expected
+
+
+@pytest.fixture
+def mention_config(router_config):
+    return replace(router_config, require_mention={router_config.repository: True})
+
+
+@pytest.mark.parametrize('option', [{}, {'owner/project': False}, {'acme/other': True}, {'owner/project': True}])
+def test_require_mention_controls_issue_admission(router_config, database, run_cycle, option):
+    config = replace(router_config, require_mention=option)
+    enabled = option.get(config.repository, False)
+    run_cycle([issue(body='Ideia.')], selected_config=config)
+    (parked,) = rows(database, 'triggers')
+    assert (parked['decision'], parked['reason']) == (('ignored', 'mention') if enabled else ('router_pending', None))
+    assert [item['dedupe_key'] for item in rows(database, 'effects')] == ([] if enabled else ['/issues/7'])
+    if enabled:
+        route(config, database, decide=lambda *_: pytest.fail('A issue ainda espera uma menção.'))
+    run_cycle([issue(id=8, number=8, url=URL[:-1] + '8', body='@robot implemente.')], selected_config=config)
+    admitted = rows(database, 'triggers')[-1]
+    assert (admitted['decision'], admitted['reason']) == ('router_pending' if enabled else 'candidate', None)
+
+
+@pytest.mark.parametrize('same_batch', [False, True])
+def test_mention_releases_pending_history(mention_config, database, run_cycle, fake_bb, same_batch):
+    request, mention = issue(body='Corrija o cálculo.'), comment(body='@robot faça a correção.')
+    if not same_batch:
+        run_cycle([request], selected_config=mention_config)
+    run_cycle([request], [mention], selected_config=mention_config)
+    events = rows(database, 'triggers')
+    assert [(event['decision'], event['reason']) for event in events] == [('router_pending', None)] * 2
+    assert {effect['dedupe_key'] for effect in rows(database, 'effects')} == {'/issues/7', '/issues/comments/456'}
+
+    def start(_model, context):
+        assert context['pending_event_ids'] == [event['identity'] for event in events]
+        assert context['events'] == events
+        return decision()
+
+    assert route(mention_config, database, decide=start)['conversations_decided']['start_task'] == 1
+    dispatch(mention_config, database)
+    (spawn,) = fake_bb.calls(['thread', 'spawn'])
+    payload = json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n', 1)[1])
+    assert [event['body'] for event in payload['events']] == [request['body'], mention['body']]
+
+
+@pytest.mark.parametrize('field', ['title', 'body'])
+def test_issue_edit_releases_conversation(mention_config, database, run_cycle, field):
+    request = issue(body='Corrija o cálculo.')
+    run_cycle([request], selected_config=mention_config)
+    run_cycle([request | {field: '@robot faça a correção.'}], selected_config=mention_config)
+    assert [(row['decision'], row['reason']) for row in rows(database, 'triggers')] == [('router_pending', None)] * 2
+    assert [effect['dedupe_key'] for effect in rows(database, 'effects')] == ['/issues/7']
+
+
+@pytest.mark.parametrize('expected_type', [False, True, None], ids=['issue', 'pr', 'sem-chave'])
+def test_mention_confirms_unknown_conversation_type(
+    router_config, mention_config, database, run_cycle, fake_github, existing_pr, expected_type
+):
+    if expected_type:
+        existing_pr(7)
+    else:
+        fake_github.issues[mention_config.repository] = [issue()]
+    config = router_config if expected_type is None else mention_config
+    run_cycle(comments=[comment()], selected_config=config)
+    assert [call['suffix'] for call in fake_github.calls] == ([] if expected_type is None else ['/issues/7'])
+    (event,) = rows(database, 'triggers')
+    assert (event['decision'], event['reason']) == ('router_pending' if expected_type is False else 'candidate', None)
+    assert rows(database, 'conversations')[0]['is_pull_request'] == expected_type
+
+
+def test_rejected_mentions_do_not_release(mention_config, database, run_cycle):
+    comments = [
+        comment(id=10, user={'login': 'outside'}),
+        comment(id=11, user={'login': 'robot'}),
+        comment(id=12, created_at=BASELINE.isoformat()),
+        comment(id=13, body='Detalhe sem menção.'),
+    ]
+    run_cycle([issue(body='Ideia.')], comments, selected_config=mention_config)
+    assert [(row['decision'], row['reason']) for row in rows(database, 'triggers')] == [
+        ('ignored', reason) for reason in ('mention', 'author', 'self', 'baseline', 'mention')
+    ]
+    assert rows(database, 'effects') == []
+
+
+@pytest.mark.parametrize('action,enabled_before', [('ask', True), ('ignore', False)])
+def test_router_decision_preserves_issue_admission(mention_config, database, run_cycle, action, enabled_before):
+    config = mention_config if enabled_before else replace(mention_config, require_mention={})
+    run_cycle([issue(body='@robot considere isto.' if enabled_before else 'Considere isto.')], selected_config=config)
+    result = route(config, database, decide=lambda *_: decision(action, question='Qual o resultado esperado?'))
+    assert result['conversations_decided'][action] == 1
+    run_cycle(comments=[comment(body='Detalhe sem menção.')], selected_config=mention_config)
+    assert [(row['decision'], row['reason']) for row in rows(database, 'triggers')] == [
+        ('ignored', f'router_{action}'),
+        ('router_pending', None),
+    ]
+
+
+@pytest.mark.parametrize('body', ['Considere isto.', '@robot implemente.'])
+def test_enabling_mention_preserves_existing_admission(router_config, mention_config, database, run_cycle, body):
+    run_cycle([issue(body=body)], selected_config=router_config)
+    run_cycle(comments=[comment(body='Detalhe sem menção.')], selected_config=mention_config)
+    added = rows(database, 'triggers')[-1]
+    assert (added['decision'], added['reason']) == ('router_pending', None)
+
+
+def test_require_mention_preserves_tasks_and_prs(mention_config, database, run_cycle, existing_pr):
+    config = replace(mention_config, review=ReviewConfig('codex', 'reviewer'))
+    run_cycle([issue()], selected_config=replace(config, require_mention={}))
+    dispatch(config, database)
+    run_cycle(comments=[comment(id=21, body='Tarefa aberta.')], selected_config=config)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'merged'", (CYCLE.isoformat(),))
+    existing_pr(12)
+    existing_pr(13)
+    run_cycle(
+        comments=[
+            comment(id=22, body='@robot tarefa encerrada.'),
+            comment(id=23, issue_url=PR_URL, body='@robot assuma este PR.'),
+            comment(id=24, issue_url=PR_URL, body='Sem menção.'),
+            comment(id=25, issue_url=PR_URL[:-2] + '13', body='@robot /revisar'),
+        ],
+        selected_config=config,
+    )
+    assert [(row['decision'], row['reason']) for row in rows(database, 'triggers')[1:]] == [
+        ('candidate', None),
+        ('ignored', 'closed'),
+        ('candidate', None),
+        ('ignored', 'unowned_pr'),
+        ('candidate', None),
+    ]
+    (review,) = rows(database, 'read_threads')
+    assert (review['type'], review['pr_number'], review['task_id']) == ('review', 13, None)
 
 
 def test_explicit_never_pending(config, database, run_cycle):

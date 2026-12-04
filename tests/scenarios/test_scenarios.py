@@ -186,8 +186,14 @@ def transcribe(title, steps, fake_bb, fake_github, database):
         ('issue-ate-o-merge', 'Da issue ao merge'),
         ('revisao-automatica-com-achado', 'Revisão automática com achado'),
         ('merge-com-arquivo-protegido', 'Merge com arquivo protegido'),
+        ('issue-parada-ate-a-mencao', 'Issue parada até a menção'),
     ],
-    ids=['issue-ate-o-merge', 'revisao-automatica-com-achado', 'merge-com-arquivo-protegido'],
+    ids=[
+        'issue-ate-o-merge',
+        'revisao-automatica-com-achado',
+        'merge-com-arquivo-protegido',
+        'issue-parada-ate-a-mencao',
+    ],
 )
 def test_scenario(scenario, title, router_config, database, run_cycle, fake_bb, fake_github):
     with_finding = scenario == 'revisao-automatica-com-achado'
@@ -199,6 +205,7 @@ def test_scenario(scenario, title, router_config, database, run_cycle, fake_bb, 
         ),
         merge_policy={router_config.repository: 'merge'},
         guardrails={router_config.repository: (PROTECTED_PATH if protected else '*.toml',)},
+        require_mention={router_config.repository: True} if scenario == 'issue-parada-ate-a-mencao' else {},
     )
     request = issue(body='Ajuste a preparação dos testes.' if protected else 'Corrija o cálculo.')
     fake_github.issues[config.repository] = [request]
@@ -249,6 +256,39 @@ def test_scenario(scenario, title, router_config, database, run_cycle, fake_bb, 
         fake_bb.configure(interactions=[card])
         assert sync_bb()['revisions_created'] == 1
         return [f"Cartão {card['id']} · {card['payload']['subject']['plan']}"]
+
+    if scenario == 'issue-parada-ate-a-mencao':
+        detail = comment(body='Inclua o último item na soma.')
+        mention = comment(id=457, body='@robot faça a correção.')
+
+        def post(item):
+            ingest_events(comments=[item])
+            return [f"Comentário na issue #{request['number']} · {item['user']['login']}\n\n{quote_body(item['body'])}"]
+
+        def wait_for_mention(entries):
+            route(config, database, decide=lambda *_: pytest.fail('A conversa ainda espera uma menção.'), clock=clock)
+            dispatch_effects()
+            assert rows(database, 'tasks') == []
+            return entries
+
+        def create_after_mention():
+            create_task()
+            (spawn,) = fake_bb.calls(['thread', 'spawn'])
+            payload = json.loads(spawn['stdin'].split('Dados do pedido (JSON):\n', 1)[1])
+            assert [event['body'] for event in payload['events']] == [
+                item['body'] for item in (request, detail, mention)
+            ]
+
+        steps = [
+            ('A pessoa abre a issue', lambda: wait_for_mention(open_issue())),
+            ('A pessoa comenta sem menção', lambda: wait_for_mention(post(detail))),
+            ('A pessoa menciona o agente', lambda: post(mention)),
+            ('O núcleo cria a tarefa após a triagem', create_after_mention),
+            ('O worker apresenta o plano', propose_plan),
+            ('O núcleo publica o plano', dispatch_effects),
+        ]
+        compare_reference(EXPECTED / f'{scenario}.md', transcribe(title, steps, fake_bb, fake_github, database))
+        return
 
     def approve_plan():
         command = comment(body='/aprovar')

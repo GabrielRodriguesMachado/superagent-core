@@ -19,6 +19,11 @@ Com vários repositórios configurados, o comando individual `ingest` exige `--r
 - `candidate`: dispensa a menção e mantém as regras comuns.
 - `router`: preserva o caminho de menções e tarefas existentes; encaminha pedidos admitidos sem menção para triagem por conversa.
 
+Com `require_mention = true`, uma issue sem tarefa nem admissão anterior espera uma menção de autor permitido.
+Até a menção, a ingestão registra a issue e os comentários como `ignored` com motivo `mention`, sem reação ou triagem.
+A menção no título, no corpo ou em um comentário põe o evento e os eventos retidos por `mention` em `router_pending`.
+A ingestão reserva as reações desses itens na mesma transação. Os próximos comentários elegíveis dispensam menção, mesmo depois de `ignore` na triagem.
+
 O Fast Path verifica, nesta ordem: repositório, própria conta, autor permitido, PR sem tarefa dona, menção quando exigida e referência inicial.
 O evento criado antes da referência inicial, ou no mesmo instante, recebe motivo `baseline`.
 Os motivos dos ignorados são `repository`, `self`, `author`, `mention`, `baseline`, `closed`, `plan_approval` e `unowned_pr`.
@@ -54,6 +59,7 @@ Comentários usam `issue_url` para identificar a conversa.
 Um comentário de outro repositório fica registrado como ignorado, com motivo `repository`.
 Issues com `pull_request` marcam a conversa como PR.
 Nas políticas `explicit` e `router`, comentários de autores permitidos sem menção precisam do tipo da conversa.
+Com `require_mention = true`, comentários de autores permitidos com menção também precisam do tipo se a conversa estiver sem tarefa.
 A ingestão usa os metadados do lote ou do banco; se faltarem, consulta a issue no GitHub.
 Falhas nessa consulta preservam o cursor e os eventos anteriores; limites da API mantêm o adiamento existente.
 
