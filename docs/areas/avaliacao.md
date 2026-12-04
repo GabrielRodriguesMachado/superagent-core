@@ -204,6 +204,24 @@ Com `--merge`, o token precisa de permissão de merge. O roteiro envia o SHA con
 Em caso de falha, consulte `report.json` e abra a issue ou o PR indicado para investigar. O roteiro preserva o estado no GitHub.
 O terminal e o relatório registram estado, tempo desde a criação da issue e detalhe por passo. Uma falha retorna `1`. Uma rodada bem-sucedida retorna `0`.
 
+### Quebras nas linhas do PR
+
+Na raiz do repositório, execute `python -m evals.mutations.run --base REF --output ARQUIVO`.
+Use um arquivo de saída novo fora da worktree. O roteiro compara a base de junção de `REF` com `HEAD` e altera apenas linhas novas do diff em arquivos Python de `superagent/`, em uma worktree temporária.
+
+As quebras trocam operadores de comparação (`comparison`) ou booleanos (`boolean_operator`), removem `not` (`remove_not`), invertem booleanos (`boolean_literal`) ou somam 1 a inteiros (`increment_integer`).
+Também negam condições de `if`, `while` e expressões condicionais que não sejam comparações (`negate_condition`).
+Uma quebra pode trocar uma chamada solta ou um `raise` por `pass` (`replace_call_with_pass`, `replace_raise_with_pass`) ou um retorno com valor por `return None` (`replace_return_with_none`).
+
+O pytest executa somente os arquivos `tests/**/test_*.py` adicionados ou alterados no diff, com parada na primeira falha.
+Se faltarem testes, o relatório registra zero execuções e o campo `reason` informa o motivo, também exibido no terminal. Se a execução inicial falhar, o comando retorna erro sem gravar o relatório.
+Cada falha ou prazo esgotado pega a quebra. Se todos os testes passarem, a quebra entra no relatório.
+
+`--max N` limita a seleção a 60 por padrão. O roteiro distribui a seleção pela ordem de arquivo, linha, coluna e operador.
+`--budget SEGUNDOS` limita o tempo total a 240 segundos por padrão. O roteiro restaura o arquivo depois de cada quebra.
+O JSON registra `tests`, `candidates`, `run`, `killed`, `survived`, `truncated`, `seconds` e `survivors`.
+`truncated` indica corte por quantidade ou tempo. Cada item de `survivors` tem `file`, `line`, `operator`, `original` e `mutated`. Os trechos ocupam uma linha e têm até 160 caracteres.
+
 ## Configuração
 
 A avaliação da triagem recebe `--cases`, `--model`, `--repetitions` e `--output`, e lê `ANTHROPIC_API_KEY` do ambiente.
