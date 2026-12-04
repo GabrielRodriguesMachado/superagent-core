@@ -335,7 +335,7 @@ Com outra política, os comandos não importam o SDK nem chamam modelos.
 
 Saída inválida recebe ação de auditoria `invalid`; o erro gravado e devolvido identifica a causa:
 
-- `Saída estruturada recusada pelo SDK:` inclui os primeiros 300 caracteres da mensagem de validação do SDK.
+- `Saída estruturada recusada pelo SDK:` inclui os primeiros 300 caracteres da mensagem de validação após remover a chave da Anthropic.
 - `Agente terminou sem resposta estruturada.` identifica a ausência de resposta estruturada.
 - `Objeto de decisão do router inválido.` identifica um valor que não é objeto.
 - `Ação do router inválida.` identifica uma ação fora de `start_task`, `ask` e `ignore`.

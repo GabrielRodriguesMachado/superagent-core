@@ -292,6 +292,33 @@ def test_follow_up_delivers_review_comment_in_next_cycle(
     assert snapshots == [(1, 'pending', 0), (0, 'accepted', 1)]
 
 
+def test_run_redacts_step_error_and_partial_result(config_file, database, monkeypatch, capsys):
+    secret = 'fake-run-output-token'
+    monkeypatch.setenv('TEST_OUTPUT_TOKEN', secret)
+    monkeypatch.setattr(cli, 'Event', lambda: Cycles(1))
+    ordinary = 'Falha comum: ação recusada.  '
+
+    def fail(*args):
+        error = cli.SuperagentError(f'Falha da ingestão: {secret}')
+        error.ingest_result = {'deliveries_failed': [{'error': f'Entrega: {secret}'}, {'error': ordinary}]}
+        raise error
+
+    monkeypatch.setattr(cli, 'ingest', fail)
+    for step in ('sync', 'dispatch'):
+        monkeypatch.setattr(cli, step, lambda *_: {})
+
+    assert cli.main(arguments(config_file, database)) == 0
+    line = capsys.readouterr().out.splitlines()[0]
+    expected = {
+        'time': json.loads(line)['time'],
+        'step': 'ingest',
+        'repository': 'owner/project',
+        'error': 'Falha da ingestão: [credencial omitida]',
+        'result': {'deliveries_failed': [{'error': 'Entrega: [credencial omitida]'}, {'error': ordinary}]},
+    }
+    assert line == json.dumps(expected, ensure_ascii=False)
+
+
 def test_http_failure_continues_same_and_next_cycle(config_file, database, monkeypatch, capsys):
     monkeypatch.setattr(cli, 'Event', lambda: Cycles(2))
     requests = []

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -47,6 +48,24 @@ def _effect_database():
             (_TASK_ID, _START.isoformat()),
         )
     return db
+
+
+@pytest.mark.parametrize('writer', ['set_pending_error', 'record_failure'])
+def test_effect_error_is_redacted_on_write(writer, monkeypatch):
+    secret = 'fake-effect-write-token'
+    monkeypatch.setenv('TEST_EFFECT_TOKEN', secret)
+    now = _START.isoformat()
+    ordinary = 'Falha comum: ação recusada.  '
+    with closing(_effect_database()) as db, db:
+        _effects.create_spawn(db, 'spawn', _TASK_ID, 'machine', now, None)
+        for message, expected in ((f'Falha: {secret}', 'Falha: [credencial omitida]'), (ordinary, ordinary)):
+            if writer == 'record_failure':
+                assert _effects.claim(db, 'spawn', now, None) == 1
+                effect = db.execute("SELECT * FROM effects WHERE id = 'spawn'").fetchone()
+                _effects.record_failure(db, effect, 'pending', message, {'spawn': {'accepted': (), 'failed': ()}})
+            else:
+                _effects.set_pending_error(db, 'spawn', message)
+            assert db.execute("SELECT error FROM effects WHERE id = 'spawn'").fetchone()['error'] == expected
 
 
 def _creation_state(operation):
