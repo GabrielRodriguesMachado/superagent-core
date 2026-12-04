@@ -19,6 +19,7 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_core.runnables import RunnableConfig
 
 from ..common import (
+    CUT_MARKER,
     EVENT_TEXT_LIMIT,
     AgentResult,
     InvalidMemoryOutput,
@@ -236,6 +237,11 @@ class RouterUsage(BaseCallbackHandler):
             self.on_llm_end(kwargs['response'])
 
 
+def _structured_output_error_detail(error: StructuredOutputError) -> str:
+    limit = 300
+    return bounded_text(str(error), limit + len(CUT_MARKER))[:limit]
+
+
 def decide(model_name: str, context: RouterContext) -> AgentResult:
     agent = create_router(model_name, context)
     failed_usage = RouterUsage()
@@ -258,7 +264,9 @@ def decide(model_name: str, context: RouterContext) -> AgentResult:
             config={"recursion_limit": RECURSION_LIMIT, "callbacks": [failed_usage]},
         )
     except StructuredOutputError as error:
-        raise InvalidRouterOutput(f"Saída estruturada recusada pelo SDK: {str(error)[:300]}") from None
+        raise InvalidRouterOutput(
+            f"Saída estruturada recusada pelo SDK: {_structured_output_error_detail(error)}"
+        ) from None
     except Exception as error:
         if failed_usage.input_tokens is not None:
             usage_error = cast(_UsageError, error)
@@ -432,7 +440,9 @@ def summarize(model_name: str, context: Mapping[str, str]) -> AgentResult:
             config={"recursion_limit": 20},
         )
     except StructuredOutputError as error:
-        raise InvalidSummaryOutput(f"Saída estruturada do resumo recusada pelo SDK: {str(error)[:300]}") from None
+        raise InvalidSummaryOutput(
+            f"Saída estruturada do resumo recusada pelo SDK: {_structured_output_error_detail(error)}"
+        ) from None
     usage = model_usage(result.get("messages", []))
     if result.get("structured_response") is None:
         raise InvalidSummaryOutput("Agente de resumo terminou sem resposta estruturada.", **usage)

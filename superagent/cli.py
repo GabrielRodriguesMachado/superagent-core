@@ -28,6 +28,7 @@ from .common import (
     list_plans,
     list_tasks,
     list_triggers,
+    redact,
     usage,
 )
 from .dispatch import dispatch, recover, retry_effect
@@ -39,6 +40,21 @@ from .triage import ACTIONS, mark_error, requeue, require_router_dependencies, r
 from .watchdog import HeartbeatOutcome, StatusReport, format_status, record_heartbeat, status
 
 _MISSING_INGEST_RESULT = object()
+
+
+def _redact_errors(value: DecodedJSON) -> DecodedJSON:
+    if isinstance(value, dict):
+        return {
+            key: redact(item) if key == "error" and isinstance(item, str) else _redact_errors(item)
+            for key, item in cast(JSONObject, value).items()
+        }
+    if isinstance(value, list):
+        return [_redact_errors(item) for item in cast(list[DecodedJSON], value)]
+    return value
+
+
+def _step_json(value: DecodedJSON, *, ensure_ascii: bool = False) -> str:
+    return json.dumps(_redact_errors(value), ensure_ascii=ensure_ascii)
 
 
 class _Commands(Protocol):
@@ -186,7 +202,7 @@ def _backup_step(
         outcome = {"result": result}
     except (SuperagentError, OSError, sqlite3.Error) as error:
         outcome = {"error": str(error)}
-    print(json.dumps({"time": clock().isoformat(), "step": "backup", **outcome}, ensure_ascii=False), flush=True)
+    print(_step_json({"time": clock().isoformat(), "step": "backup", **outcome}), flush=True)
 
 
 def _observe_config(database: Path, config: Config, instant: datetime, *, source: str) -> dict[str, str]:
@@ -228,7 +244,7 @@ def _reload_config(
         if server is not None:
             server.config = candidate
     print(
-        json.dumps({"time": clock().isoformat(), "step": "config", **outcome}, ensure_ascii=False),
+        _step_json({"time": clock().isoformat(), "step": "config", **outcome}),
         flush=True,
     )
     return current
@@ -301,13 +317,7 @@ def _run_cycle(
         if step == "ingest" and not state.stopped and config.policy != "ignore":
             _queue_reactions(state, args[0], database, outcome)
         finished_at = datetime.now(UTC).isoformat()
-        print(
-            json.dumps(
-                {"time": finished_at, "step": step, **repository, **outcome},
-                ensure_ascii=False,
-            ),
-            flush=True,
-        )
+        print(_step_json({"time": finished_at, "step": step, **repository, **outcome}), flush=True)
         try:
             repositories = config.repository_names if step == "sync" else (args[0].repository,)
             record_heartbeat(database, repositories, step, finished_at, outcome)
@@ -347,13 +357,14 @@ def _shutdown_run(
     for repo, jobs in state.reaction_jobs.items():
         if errors := _finished_reaction_errors(jobs):
             print(
-                json.dumps(
+                _step_json(
                     {
                         "time": clock().isoformat(),
                         "step": "reactions",
                         "repository": repo,
                         "result": {"reactions_failed": errors},
-                    }
+                    },
+                    ensure_ascii=True,
                 ),
                 flush=True,
             )
@@ -414,7 +425,7 @@ def run(
             and (outcome := _observe_config(database, config, startup_at, source="na partida do núcleo"))
         ):
             print(
-                json.dumps({"time": startup_at.isoformat(), "step": "config", **outcome}, ensure_ascii=False),
+                _step_json({"time": startup_at.isoformat(), "step": "config", **outcome}),
                 flush=True,
             )
         short_waits = 0
@@ -613,7 +624,7 @@ def _execute_run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
             backup_keep=args.backup_keep if args.backup_keep is not None else 7,
         )
     except SuperagentError as error:
-        print(str(error), file=sys.stderr)
+        print(redact(str(error)), file=sys.stderr)
         return 1
 
 
@@ -698,6 +709,7 @@ def _command_result(args: argparse.Namespace) -> Any:
 
 
 def _execute_command(args: argparse.Namespace) -> int:
+    step_command = args.command in ("ingest", "route", "sync", "dispatch")
     try:
         result = _command_result(args)
         if args.command == "status" and not args.json:
@@ -706,7 +718,7 @@ def _execute_command(args: argparse.Namespace) -> int:
         if args.command == "tasks" and args.format == "text":
             print(format_tasks(result, datetime.now(UTC)))
             return 0
-        print(json.dumps(result, ensure_ascii=False))
+        print(_step_json(result) if step_command else json.dumps(result, ensure_ascii=False))
         if args.command in ("ingest", "sync", "dispatch"):
             cycle_result = cast(JSONObject, result)
             if cycle_result.get("tasks_failed") or cycle_result.get("deliveries_failed"):
@@ -724,10 +736,10 @@ def _execute_command(args: argparse.Namespace) -> int:
     except SuperagentError as error:
         ingest_result = getattr(error, "ingest_result", _MISSING_INGEST_RESULT)
         if ingest_result is not _MISSING_INGEST_RESULT:
-            print(json.dumps(ingest_result, ensure_ascii=False))
+            print(_step_json(ingest_result))
         if args.command in ("approve", "retry", "recover", "forget", "requeue", "router-error"):
             print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
-        print(str(error), file=sys.stderr)
+        print(redact(str(error)) if step_command else str(error), file=sys.stderr)
     except (sqlite3.Error, OSError):
         print("Falha ao acessar ou gravar o banco; ciclo não concluído.", file=sys.stderr)
     return 1

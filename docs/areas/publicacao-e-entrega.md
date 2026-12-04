@@ -181,8 +181,8 @@ O núcleo separa a frase, o aviso e a resposta com linhas em branco. A regra val
 Se a resposta for nula, vazia ou contiver apenas espaços em branco, o comentário contém somente a frase sobre a execução.
 O resultado de `route` inclui `summaries_written` e `summaries_failed`, com tarefa, turno e causa; falhas resultam em código 1.
 Falhas de execução identificam a classe da exceção, sem mensagem interna. Saídas inválidas identificam a situação encontrada.
-Se o SDK recusar a saída estruturada, o núcleo grava o prefixo da recusa e os primeiros 300 caracteres do diagnóstico.
-O núcleo remove a credencial do provedor antes de gravar ou devolver esse diagnóstico.
+Se o SDK recusar a saída estruturada, o núcleo remove a chave da Anthropic antes de limitar o diagnóstico a 300 caracteres.
+O núcleo grava e devolve o prefixo da recusa seguido do diagnóstico.
 Não existe nova tentativa de resumo para o mesmo turno.
 
 Antes da chamada, o núcleo grava `running`, modelo e instante UTC. Depois, grava `done`, resumo ou erro.
@@ -226,6 +226,7 @@ stateDiagram-v2
 ```
 
 `delivery/_effects.py` grava o aceite ou a falha e recebe o registro de reações de quem o chama.
+Antes de gravar um texto em `effects.error`, o núcleo aplica `redact`.
 Se a linha mudar, as reações do tipo do efeito rodam na ordem do registro, na mesma transação.
 Se o tipo faltar no registro, a função lança `SuperagentError` antes da transação.
 
