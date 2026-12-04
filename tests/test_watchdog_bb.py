@@ -196,6 +196,17 @@ def test_brief_bb_recoveries_keep_one_notice_and_the_first_failure(config, datab
     assert post['body']['body'].startswith('O servidor do BB voltou a responder em 02/01/2026 às 00:31 UTC.')
 
 
+def test_v66_preserves_v65_data(database):
+    with closing(connect(database)) as db, db:
+        db.execute('INSERT INTO thread_notices VALUES (?, ?)', ('thr_prior', CYCLE.isoformat()))
+        db.execute('DROP TABLE bb_plugin_health')
+        db.execute('PRAGMA user_version = 65')
+    with closing(connect(database)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
+    assert rows(database, 'thread_notices') == [{'thread_id': 'thr_prior', 'received_at': CYCLE.isoformat()}]
+    assert not rows(database, 'bb_plugin_health')
+
+
 @pytest.mark.parametrize('bb_minutes', [None, 15])
 def test_machine_notice_waits_for_bb_to_remain_responsive(config, database, fake_bb, fake_github, bb_minutes):
     config = replace(config, bb_offline_minutes=bb_minutes, machine_offline_minutes=10)

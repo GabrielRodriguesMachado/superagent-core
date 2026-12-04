@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import httpx
 import pytest
@@ -504,9 +505,14 @@ def set_observe(config_file, mode):
     assert cli.main(['config', 'set', '--config', str(config_file), 'bb.observe', mode]) == 0
 
 
-@pytest.mark.parametrize('receiver', ['no-port', 'no-secret', 'dispatch'])
-def test_notice_without_receiver_lists(worker, config, config_file, database, fake_bb, monkeypatch, receiver):
+@pytest.mark.parametrize(
+    ('receiver', 'list_calls'), [('no-port', 2), ('no-secret', 2), ('dispatch', 1), ('enabled', 4)]
+)
+def test_notice_without_receiver_lists(
+    worker, config, config_file, database, fake_bb, fake_github, monkeypatch, receiver, list_calls
+):
     set_observe(config_file, 'notice')
+    assert cli.main(['config', 'set', '--config', str(config_file), 'watchdog.bb_offline_minutes', '5']) == 0
     monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-webhook-secret')
     if receiver == 'no-secret':
         monkeypatch.delenv('SUPERAGENT_BB_SECRET', raising=False)
@@ -514,20 +520,43 @@ def test_notice_without_receiver_lists(worker, config, config_file, database, fa
         monkeypatch.setenv('SUPERAGENT_BB_SECRET', 'test-bb-secret')
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET approval = 'at_pr' WHERE id = ?", (worker['id'],))
+        db.execute('INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)', (CYCLE.isoformat(),))
     fake_bb.configure(logs={})
     offset = len(fake_bb.calls(['thread', 'list']))
+    enabled = receiver == 'enabled'
+    startup_at = CYCLE + timedelta(minutes=10)
 
     if receiver == 'dispatch':
         assert cli.main(['dispatch', '--config', str(config_file), '--database', str(database)]) == 0
     else:
+        instant = startup_at
+
+        def clock():
+            return instant
+
+        def after_cycle(state, *_):
+            nonlocal instant
+            if enabled and instant == startup_at:
+                assert rows(database, 'bb_plugin_health')[0]['notice_key'] is None
+                assert not fake_github.posts('/issues')
+                instant += timedelta(minutes=6)
+                return
+            state.stop(0, None)
+
         monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
-        monkeypatch.setattr(cli, '_wait_for_cycle', lambda state, *_: state.stop(0, None))
-        port = 0 if receiver == 'no-secret' else None
-        assert cli.run(config_file, database, 60, webhook_port=port, reconcile_interval=600) == 0
+        monkeypatch.setattr(cli, 'dispatch', partial(cli.dispatch, clock=clock))
+        monkeypatch.setattr(cli, '_wait_for_cycle', after_cycle)
+        port = None if receiver == 'no-port' else 0
+        assert cli.run(config_file, database, 60, webhook_port=port, reconcile_interval=600, clock=clock) == 0
 
     listed = ['thread', 'list', '--project', config.bb.project, '--json']
     commands = [call['args'] for call in fake_bb.calls(['thread', 'list'])[offset:]]
-    assert commands == [listed] * (1 if receiver == 'dispatch' else 2)
+    assert commands == [listed] * list_calls
+    titles = [post['body']['title'] for post in fake_github.posts('/issues')]
+    assert titles == (['Plugin de avisos do BB sem sinal'] if enabled else [])
+    assert rows(database, 'bb_plugin_health')[0]['notice_key'] == (
+        f'bb-plugin-offline:{startup_at.isoformat()}' if enabled else None
+    )
 
 
 @pytest.mark.parametrize('mode', ['all', 'list', 'notice'])
@@ -555,6 +584,8 @@ def test_run_reloads_notice_as_list(worker, config, config_file, database, fake_
     set_observe(config_file, 'notice')
     monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', 'test-webhook-secret')
     monkeypatch.setenv('SUPERAGENT_BB_SECRET', 'test-bb-secret')
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)', (datetime.now(UTC).isoformat(),))
     monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
     offset = len(fake_bb.calls())
     commands = []

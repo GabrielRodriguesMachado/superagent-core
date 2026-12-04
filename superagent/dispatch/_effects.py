@@ -13,7 +13,7 @@ from ..delivery import publication
 from ..improvement import portrait
 from ..plans import accept_plan_approval, mark_plan_approval_uncertain
 from ..readings import read_threads
-from ..watchdog import bb_offline, machine_offline
+from ..watchdog import bb_offline, bb_plugin, machine_offline
 
 TASK_CLOSED_BEFORE_SEND = "Tarefa encerrada antes do envio."
 
@@ -23,7 +23,7 @@ def set_task_thread(db: Connection, effect: ReadingRow, receipt: effect_writes.E
 
 
 def _admit_portrait_issue(db: Connection, effect: ReadingRow, receipt: effect_writes.EffectReceipt) -> None:
-    if not (machine_offline.is_notice(effect) or bb_offline.is_notice(effect)):
+    if not (machine_offline.is_notice(effect) or bb_offline.is_notice(effect) or bb_plugin.is_notice(effect)):
         portrait.admit_issue(db, effect, cast(JSONObject, receipt))
 
 

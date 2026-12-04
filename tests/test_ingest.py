@@ -372,6 +372,7 @@ def test_database_has_only_slice_tables_and_explicit_version(database):
             "linear_cards",
             "loop_heartbeats",
             "bb_health",
+            "bb_plugin_health",
             "thread_observations",
             "thread_notices",
         }

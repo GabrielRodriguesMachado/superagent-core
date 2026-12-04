@@ -7,6 +7,7 @@ import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from http.client import HTTPConnection, HTTPResponse
@@ -15,6 +16,7 @@ from time import monotonic
 
 import pytest
 from conftest import BASELINE, comment, rows
+from fake_github import Crash
 from helpers import CYCLE, TOKEN, UNRECORDED_TOKENS, PRFeed, issue
 from test_pr_followup import actions_check, inline, review
 
@@ -102,13 +104,17 @@ def test_bb_disabled_at_startup(bb_receiver, monkeypatch):
 
 
 @pytest.mark.parametrize('payload', [b'', b'\xff' * 1000], ids=['empty', 'binary-at-limit'])
-def test_bb_accepts_opaque_notice(bb_receiver, database, capsys, payload):
+def test_bb_accepts_opaque_notice(bb_receiver, database, capsys, payload, bb_notice_clock):
     port, wake = bb_receiver
     with closing(sqlite3.connect(database)) as db:
         before = list(db.iterdump())
         assert bb_request(port, payload) == (202, b'')
         assert wake.is_set()
-        assert list(db.iterdump()) == before
+        signal = f"""INSERT INTO "bb_plugin_health" VALUES(1,'{bb_notice_clock.current.isoformat()}',NULL,NULL);"""
+        after = list(db.iterdump())
+        assert after.count(signal) == 1
+        assert [line for line in after if line != signal] == before
+    assert rows(database, 'thread_notices') == []
     assert capsys.readouterr() == ('', '')
 
 
@@ -141,7 +147,17 @@ def test_bb_records_notice(bb_receiver, database, bb_notice_clock, capsys, threa
     assert rows(database, 'thread_notices') == [
         {'thread_id': thread_id, 'received_at': bb_notice_clock.current.isoformat()}
     ]
+    assert rows(database, 'bb_plugin_health')[0]['received_at'] == bb_notice_clock.current.isoformat()
     assert capsys.readouterr() == ('', '')
+
+
+@pytest.mark.parametrize('heartbeat', [b'{"event":"heartbeat"}', b'{"event":"heartbeat","thread_id":"thr_x"}'])
+def test_bb_heartbeat_only_records_signal(bb_receiver, database, bb_notice_clock, heartbeat):
+    port, wake = bb_receiver
+    assert bb_request(port, heartbeat) == (202, b'')
+    assert not wake.is_set()
+    assert rows(database, 'thread_notices') == []
+    assert rows(database, 'bb_plugin_health')[0]['received_at'] == bb_notice_clock.current.isoformat()
 
 
 @pytest.mark.parametrize(
@@ -194,6 +210,8 @@ def test_bb_expires_old_notices(bb_receiver, database, bb_notice_clock):
 def test_bb_notice_rolls_back(bb_receiver, database, bb_notice_clock, capsys):
     port, wake = bb_receiver
     expired = (CYCLE - timedelta(hours=2)).isoformat()
+    assert bb_request(port, b'{"event":"heartbeat"}') == (202, b'')
+    bb_notice_clock.current += timedelta(seconds=1)
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("INSERT INTO thread_notices VALUES ('thr_old', ?)", (expired,))
         db.execute(
@@ -204,6 +222,7 @@ def test_bb_notice_rolls_back(bb_receiver, database, bb_notice_clock, capsys):
     assert bb_request(port, b'{"thread_id":"thr_x"}') == (500, b'')
     assert wake.is_set()
     assert rows(database, 'thread_notices') == [{'thread_id': 'thr_old', 'received_at': expired}]
+    assert rows(database, 'bb_plugin_health')[0]['received_at'] == CYCLE.isoformat()
     assert capsys.readouterr() == ('', '')
 
 
@@ -844,7 +863,7 @@ def test_bb_wakes_run_without_lost_signal(config_file, database, monkeypatch, du
 
         response = executor.submit(send)
 
-        def dispatch(*_):
+        def dispatch(*_, **_options):
             if during_cycle:
                 ready.set()
                 assert response.result(timeout=3) == 202
@@ -877,7 +896,9 @@ def test_run_notice_reads_only_notified_thread(config_file, database, run_cycle,
 
     def capture_port(server):
         ports.append(server.server_port)
-        return start(server)
+        thread = start(server)
+        assert bb_request(server.server_port, b'{"event":"heartbeat"}') == (202, b'')
+        return thread
 
     offset = len(fake_bb.calls())
     commands = []
@@ -898,7 +919,7 @@ def test_run_notice_reads_only_notified_thread(config_file, database, run_cycle,
 
     monkeypatch.setattr(webhook.WebhookServer, 'start', capture_port)
     monkeypatch.setattr(cli, '_wait_for_cycle', after_cycle)
-    assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600) == 0
+    assert cli.run(config_file, database, 60, webhook_port=0, reconcile_interval=600, clock=bb_notice_clock.now) == 0
 
     def sync_commands(thread_id):
         return [['thread', 'show', thread_id, '--json'], ['thread', 'interactions', 'list', thread_id, '--json']]
@@ -911,6 +932,91 @@ def test_run_notice_reads_only_notified_thread(config_file, database, run_cycle,
         [],
         [*sync_commands(second), delivery_command(second)],
     ]
+
+
+def test_run_lists_when_signal_expires_and_remembers_it_on_restart(
+    worker, config_file, database, fake_bb, monkeypatch, bb_notice_clock
+):
+    assert cli.main(['config', 'set', '--config', str(config_file), 'bb.observe', 'notice']) == 0
+    monkeypatch.setenv('SUPERAGENT_WEBHOOK_SECRET', SECRET)
+    monkeypatch.setenv('SUPERAGENT_BB_SECRET', BB_SECRET)
+    monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
+    listed = []
+    previous = len(fake_bb.calls(['thread', 'list']))
+
+    def after_cycle(state, *_):
+        nonlocal previous
+        count = len(fake_bb.calls(['thread', 'list']))
+        listed.append(count > previous)
+        previous = count
+        cycle = len(listed)
+        if cycle in (1, 4):
+            with sqlite3.connect(database) as db:
+                db.execute(
+                    'REPLACE INTO bb_plugin_health VALUES (1, ?, NULL, NULL)', (bb_notice_clock.current.isoformat(),)
+                )
+        if cycle in (2, 3):
+            bb_notice_clock.current += timedelta(seconds=180 if cycle == 2 else 1)
+        if cycle in (5, 6):
+            state.stop(0, None)
+
+    monkeypatch.setattr(cli, '_wait_for_cycle', after_cycle)
+    run = partial(cli.run, config_file, database, 60, webhook_port=0, reconcile_interval=600, clock=bb_notice_clock.now)
+    for _ in range(2):
+        assert run() == 0
+    assert listed == [True, False, False, True, False, False]
+
+
+def test_plugin_watchdog_opens_and_recovers_once(bb_receiver, database, config, fake_github, bb_notice_clock):
+    port, _ = bb_receiver
+    heartbeat = b'{"event":"heartbeat"}'
+    selected = replace(config, bb_offline_minutes=5)
+    cycle = partial(cli.dispatch, selected, database, bb_receiver_started_at=CYCLE, clock=bb_notice_clock.now)
+    bb_notice_clock.current += timedelta(minutes=10)
+    cycle()
+    assert bb_request(port, heartbeat) == (202, b'')
+    bb_notice_clock.current += timedelta(minutes=5)
+    cycle()
+    assert not fake_github.posts('/issues')
+    bb_notice_clock.current += timedelta(minutes=1)
+    cli.dispatch(config, database, bb_receiver_started_at=CYCLE, clock=bb_notice_clock.now)
+    assert not fake_github.posts('/issues')
+    fake_github.crash_after = '/issues'
+    with pytest.raises(Crash):
+        cycle()
+    cycle()
+    (notice,) = fake_github.issues[config.repository]
+    assert notice['title'] == 'Plugin de avisos do BB sem sinal' and notice['state'] == 'open'
+    for _ in range(2):
+        bb_notice_clock.current += timedelta(minutes=1)
+        assert bb_request(port, heartbeat) == (202, b'')
+    for suffix in ('/issues/1000/comments', '/issues/1000'):
+        fake_github.crash_after = suffix
+        with pytest.raises(Crash):
+            cycle()
+    fake_github.crash_after = None
+    cycle()
+    assert len(fake_github.posts('/issues')) == len(fake_github.comments) == 1
+    assert fake_github.comments[0]['body'].startswith(
+        'O núcleo voltou a receber sinal do plugin de avisos do BB em 02/01/2026 às 00:17 UTC.'
+    )
+    assert notice['state'] == 'closed'
+    assert len([call for call in fake_github.calls if call['method'] == 'PATCH']) == 1
+    assert {effect['state'] for effect in rows(database, 'effects')} == {'accepted'}
+
+
+def test_plugin_watchdog_restarts_timeout_when_bb_recovers(database, config, fake_bb, fake_github):
+    with sqlite3.connect(database) as db:
+        db.execute('INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)', (CYCLE.isoformat(),))
+        db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + timedelta(minutes=7)).isoformat(),))
+    selected = replace(config, bb_offline_minutes=5)
+    for minute in (6, 7, 8, 13, 14):
+        fake_bb.configure(
+            machines={'ok': False, 'error': {'code': 'unavailable', 'message': 'BB'}} if minute == 7 else []
+        )
+        cli.dispatch(selected, database, bb_receiver_started_at=CYCLE, clock=lambda: CYCLE + timedelta(minutes=minute))
+        assert len(fake_github.posts('/issues')) == (minute == 14)
+    assert fake_github.posts('/issues')[0]['body']['title'] == 'Plugin de avisos do BB sem sinal'
 
 
 def test_migration_24_preserves_existing_rows(tmp_path):
