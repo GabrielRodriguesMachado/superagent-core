@@ -131,7 +131,7 @@ def test_filters_and_three_results_preserve_search_order(database, history):
     history(45, title='autorização token', body='autorização token', repository='OWNER/PROJECT')
     history(46, title='autorização', body='calendário entrega relógio máquina tarefa comando execução adicional')
     with closing(connect(database)) as db:
-        result = related_tasks(db, current, 'owner/project', 'autorização token')
+        result = related_tasks(db, current, 'owner/project', 'autorização token', title_authors=None)
     assert [item['number'] for item in result] == [45, 44, 43]
 
 
@@ -167,8 +167,8 @@ def test_latest_accepted_summary_is_indexed_before_cut(database, history):
         ],
     )
     with closing(connect(database)) as db:
-        (result,) = related_tasks(db, 'current', 'owner/project', 'autorização')
-        assert related_tasks(db, 'current', 'owner/project', 'calendário entrega') == []
+        (result,) = related_tasks(db, 'current', 'owner/project', 'autorização', title_authors=None)
+        assert related_tasks(db, 'current', 'owner/project', 'calendário entrega', title_authors=None) == []
     assert result['summary'] == 'x' * (500 - len(MARKER)) + MARKER
     assert len(result['summary']) == 500
 
@@ -177,7 +177,7 @@ def test_latest_accepted_summary_is_indexed_before_cut(database, history):
 def test_summary_boundaries_and_nullable_pr(database, history, summary):
     history(47, title='autorização', summaries=[(1, summary, 'accepted')], pr_number=None)
     with closing(connect(database)) as db:
-        (result,) = related_tasks(db, 'current', 'owner/project', 'autorização')
+        (result,) = related_tasks(db, 'current', 'owner/project', 'autorização', title_authors=None)
     assert result['pr_number'] is None
     assert result['summary'] == (
         summary if summary is None or len(summary) <= 500 else 'x' * (500 - len(MARKER)) + MARKER
@@ -188,10 +188,10 @@ def test_issue_title_and_visible_origin_request(database, history):
     history(47, title='Autorização', body='calendário <!-- segredo --> `oculto`', comment_origin=True)
     with closing(connect(database)) as db:
         for query in ('autorização', 'calendário'):
-            (result,) = related_tasks(db, 'current', 'owner/project', query)
+            (result,) = related_tasks(db, 'current', 'owner/project', query, title_authors=None)
             assert result['title'] == 'Autorização'
             assert result['summary'] is None
-        assert related_tasks(db, 'current', 'owner/project', 'segredo oculto descrição') == []
+        assert related_tasks(db, 'current', 'owner/project', 'segredo oculto descrição', title_authors=None) == []
 
 
 def test_comment_origin_query_uses_request_body(config, database, run_cycle, fake_bb, history):

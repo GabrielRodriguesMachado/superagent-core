@@ -23,7 +23,7 @@ from superagent.common._schema import SCHEMA_VERSION
 from superagent.common._store import connect, save_event
 from superagent.delivery._publication import enqueue, plan_comment
 from superagent.dispatch._cycle import dispatch
-from superagent.dispatch._prompt import related_tasks
+from superagent.dispatch._prompt import related_tasks, task_prompt
 from superagent.intake._webhook import WebhookServer
 from superagent.memory._recall import RepositoryObjects
 from superagent.plans._sync import sync
@@ -515,7 +515,7 @@ def test_search_page_task(page_api, database, page_history, config):
     assert status == 200
     assert [task['id'] for task in result['tasks']] == ['page-task']
     with closing(connect(database)) as db:
-        assert related_tasks(db, 't1', 'owner/project', 'mensal') == [
+        assert related_tasks(db, 't1', 'owner/project', 'mensal', title_authors=None) == [
             {
                 'number': 120,
                 'title': 'Exportação nativa',
@@ -2236,3 +2236,45 @@ def test_linear_github_counterexample(page_api, message_route, database, run_cyc
     }
     assert 'cards' not in contexts[0] and fake_linear.calls == []
     assert rows(database, 'linear_cards') == []
+
+
+@pytest.fixture
+def outside_issue_titles(page_api, database):
+    with closing(connect(database)) as db, db:
+        db.execute(
+            """INSERT INTO triggers (identity, kind, external_id, conversation_url, author, title, body, created_at, decision)
+               SELECT identity || '-comment', 'comment', external_id, conversation_url, author, '', body, created_at, 'candidate'
+               FROM triggers WHERE identity IN ('t1', 't4')"""
+        )
+        db.execute("UPDATE tasks SET trigger_id = id || '-comment' WHERE id IN ('t1', 't4')")
+        db.execute(
+            """UPDATE triggers SET author = 'Bob', title = 'Título externo', decision = 'ignored', reason = 'author'
+               WHERE identity IN ('t1', 't4')"""
+        )
+    return page_api[1]
+
+
+def test_worker_prompt_filters_related_and_memory_titles(outside_issue_titles, database, config):
+    task = dict(repository=config.repository, number=1, machine=config.bb.machine, title='', body='Pedido original')
+    task.update(trigger_id='t1-comment', memory='["task:t4"]', approval='before_code')
+    with closing(connect(database)) as db:
+        prompt, _ = task_prompt(db, config, task, 't1', 'accept-edits', adopted_pr=None)
+    data = json.loads(prompt.split('Dados do pedido (JSON):\n')[1])
+    assert data['related'][0]['title'] == data['memory'][0]['title'] == ''
+
+
+def test_memory_token_filters_issue_titles(outside_issue_titles):
+    request = outside_issue_titles
+    status, data = request('/memory/search?q=original', bearer=True)
+    assert status == 200 and next(item['title'] for item in data if item['issue'] == 4) == ''
+    assert request('/memory/records/owner/project/4', bearer=True)[1]['title'] == ''
+    assert request('/memory/subjects/ci', bearer=True)[1][0]['records'][0]['title'] == ''
+
+
+def test_conversation_router_filters_open_and_search_titles(outside_issue_titles, message_route):
+    assert outside_issue_titles('/api/conversation/messages', method='POST', data={'body': 'Estado?'})[0] == 201
+    decide = Mock(return_value={'action': 'none', 'reason': 'Sem novo pedido.'})
+    assert message_route(decide)['messages_failed'] == []
+    context = decide.call_args.args[1]
+    assert next(item['title'] for item in context['open_tasks'] if item['id'] == 'task:t1') == ''
+    assert next(item['title'] for item in context['objects'].search_tasks('original') if item['id'] == 'task:t1') == ''

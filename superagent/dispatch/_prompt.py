@@ -46,7 +46,7 @@ class _WorkerRequest(TypedDict, total=False):
 
 
 def related_tasks(
-    db: Connection, task_id: str, repository: str, text: str, *, title_authors: str | None = None
+    db: Connection, task_id: str, repository: str, text: str, *, title_authors: str | None
 ) -> list[JSONObject]:
     documents = [
         document

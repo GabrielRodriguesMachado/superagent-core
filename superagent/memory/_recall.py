@@ -5,7 +5,6 @@ import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
-from sqlite3 import Connection
 
 from ..common import EVENT_TEXT_LIMIT, Config, JSONObject, issue_title, limited, visible_text
 from ..tasks import search_tasks, task_documents, task_summary
@@ -55,7 +54,7 @@ def index_item(part: JSONObject) -> JSONObject:
 
 
 def subject_detail(
-    db: Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True, title_authors: str | None = None
+    db: sqlite3.Connection, repositories: Sequence[str], slug: str, *, metadata: bool = True, title_authors: str | None
 ) -> list[JSONObject] | None:
     parts: list[JSONObject] = []
     for part in subject_parts(db, repositories):
@@ -92,7 +91,7 @@ def worker_memory_index(db: sqlite3.Connection, repositories: Sequence[str]) -> 
 
 
 def memory_document(
-    db: sqlite3.Connection, repositories: Sequence[str], id: str, *, title_authors: str | None = None
+    db: sqlite3.Connection, repositories: Sequence[str], id: str, *, title_authors: str | None
 ) -> JSONObject | None:
     kind, _, key = id.partition(':')
     if kind == 'subject':
@@ -124,7 +123,7 @@ def memory_document(
 
 
 def issue_record(
-    db: sqlite3.Connection, repository: str, number: int | str, title_authors: str | None = None
+    db: sqlite3.Connection, repository: str, number: int | str, *, title_authors: str | None
 ) -> JSONObject | None:
     row = db.execute(
         '''SELECT tasks.id FROM tasks JOIN task_records ON task_records.task_id = tasks.id

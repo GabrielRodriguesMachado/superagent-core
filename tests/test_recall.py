@@ -228,7 +228,9 @@ def test_task_summary_prefers_pr_opening_turn(objects, database, reader, case):
         db = connect(database)
         try:
             summary = next(
-                item['summary'] for item in task_documents(db, 'owner/project') if item['id'] == 'task:percentil'
+                item['summary']
+                for item in task_documents(db, 'owner/project', title_authors=None)
+                if item['id'] == 'task:percentil'
             )
         finally:
             db.close()

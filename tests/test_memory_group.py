@@ -239,7 +239,7 @@ def test_group_slug_keeps_each_repository_part(group_memory, database, multi_con
         },
     }
     with connect(database) as db:
-        document = memory_document(db, multi_config.repository_names, 'subject:ci')
+        document = memory_document(db, multi_config.repository_names, 'subject:ci', title_authors=None)
     assert document['subject'] == 'ci'
     assert len(document['parts']) == 2
     assert {part['repository']: part for part in document['parts']} == {

@@ -14,7 +14,7 @@ def related_query(title: str, body: str) -> str:
 
 
 def task_items(
-    db: sqlite3.Connection, repositories: Sequence[str], task_id: str | None = None, title_authors: str | None = None
+    db: sqlite3.Connection, repositories: Sequence[str], task_id: str | None = None, *, title_authors: str | None
 ) -> list[JSONObject]:
     return [
         {key: row[key] for key in row.keys() if key != 'position'}
@@ -67,7 +67,7 @@ def task_summary(db: sqlite3.Connection, task_id: str) -> str | None:
     return row['summary'] if row is not None else None
 
 
-def task_documents(db: sqlite3.Connection, repository: str, *, title_authors: str | None = None) -> list[JSONObject]:
+def task_documents(db: sqlite3.Connection, repository: str, *, title_authors: str | None) -> list[JSONObject]:
     documents: list[JSONObject] = []
     for row in db.execute(
         f"""SELECT tasks.id AS task_id, 'task:' || tasks.id AS id,

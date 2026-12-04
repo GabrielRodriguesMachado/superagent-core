@@ -278,7 +278,7 @@ def read_conversation(
                 ):
                     task_id = link['task_id'] or link['dispatched_id']
                     if task_id:
-                        tasks = task_items(db, repositories, task_id)
+                        tasks = task_items(db, repositories, task_id, title_authors=None)
                         if tasks:
                             linked.append({key: tasks[0][key] for key in ('id', 'title', 'repository', 'stage')})
                     elif link['repository'] in repositories:

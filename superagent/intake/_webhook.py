@@ -137,7 +137,11 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 data = subject_detail(db, repositories, subject[1], metadata=False, title_authors=title_authors)
             elif record:
                 repository = (record[1] + '/' + record[2]).casefold()
-                data = issue_record(db, repository, record[3], title_authors) if repository in repositories else None
+                data = (
+                    issue_record(db, repository, record[3], title_authors=title_authors)
+                    if repository in repositories
+                    else None
+                )
             else:
                 query = parse_qs(url.query).get('q', [''])[0]
                 documents = [
