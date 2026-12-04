@@ -29,8 +29,6 @@ def _output(report_path, log_path, token):
         report['survivors'].pop()
         report['truncated'] = True
         text = json.dumps(report, ensure_ascii=False, separators=(',', ':'))
-    if len(text) > TEXT_LIMIT:
-        raise ValueError('Relatório excede o limite do check após o corte de survivors.')
     return {'title': title, 'summary': 'A lista mostra as quebras que passaram pelos testes do PR.', 'text': text}
 
 

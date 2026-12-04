@@ -75,6 +75,8 @@ def test_publish_cuts_end_of_large_report(publish_check, report):
     kept = len(sent['survivors'])
     assert 0 < kept < len(survivors)
     assert sent == report | {'truncated': True, 'survivors': survivors[:kept]}
+    one_more = sent | {'survivors': survivors[: kept + 1]}
+    assert len(json.dumps(one_more, ensure_ascii=False, separators=(',', ':'))) > 65_535
     assert output['title'] == '180 quebras passaram, de 180 rodadas'
 
 
