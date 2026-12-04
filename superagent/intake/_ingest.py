@@ -211,7 +211,6 @@ def _decide_event(
             and event.kind in ('issue', 'comment')
             and event.is_pull_request is not None
             and not event.is_pull_request
-            and config.policy == 'router'
             and config.require_mention.get(config.repository.casefold(), False)
         ):
             return _admit_issue_event(db, event, mentioned=decision == 'candidate')
@@ -589,7 +588,7 @@ def _resolve_comment_types(
             (repository,),
         )
     )
-    require_mention = config.policy == 'router' and config.require_mention.get(repository, False)
+    require_mention = config.require_mention.get(repository, False)
     for index, event in enumerate(events):
         if event.kind != "comment" or event.repository.casefold() != repository:
             continue

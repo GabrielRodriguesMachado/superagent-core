@@ -193,18 +193,20 @@ def test_issue_edit_releases_conversation(mention_config, database, run_cycle, f
     assert [effect['dedupe_key'] for effect in rows(database, 'effects')] == ['/issues/7']
 
 
-@pytest.mark.parametrize('is_pr', [False, True])
+@pytest.mark.parametrize('expected_type', [False, True, None], ids=['issue', 'pr', 'sem-chave'])
 def test_mention_confirms_unknown_conversation_type(
-    mention_config, database, run_cycle, fake_github, existing_pr, is_pr
+    router_config, mention_config, database, run_cycle, fake_github, existing_pr, expected_type
 ):
-    if is_pr:
+    if expected_type:
         existing_pr(7)
     else:
         fake_github.issues[mention_config.repository] = [issue()]
-    run_cycle(comments=[comment()], selected_config=mention_config)
+    config = router_config if expected_type is None else mention_config
+    run_cycle(comments=[comment()], selected_config=config)
+    assert [call['suffix'] for call in fake_github.calls] == ([] if expected_type is None else ['/issues/7'])
     (event,) = rows(database, 'triggers')
-    assert (event['decision'], event['reason']) == ('candidate' if is_pr else 'router_pending', None)
-    assert rows(database, 'conversations')[0]['is_pull_request'] == is_pr
+    assert (event['decision'], event['reason']) == ('router_pending' if expected_type is False else 'candidate', None)
+    assert rows(database, 'conversations')[0]['is_pull_request'] == expected_type
 
 
 def test_rejected_mentions_do_not_release(mention_config, database, run_cycle):
