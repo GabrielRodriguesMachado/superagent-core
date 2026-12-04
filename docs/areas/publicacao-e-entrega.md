@@ -81,13 +81,16 @@ O núcleo aceita até seis arquivos regulares diretamente nessa pasta, sem links
 O nome deve seguir `[A-Za-z0-9][A-Za-z0-9._-]*`, com até 80 caracteres e extensão `.png`, `.jpg` ou `.jpeg`.
 Na leitura, o núcleo confere a assinatura do conteúdo e o limite de 1 a 1.000.000 bytes.
 Se houver candidatos, o núcleo usa o `gh` para publicar um comentário no PR com as imagens e os motivos das recusas.
+O comentário lista até dez recusas em ordem de nome. Limita cada nome a 80 caracteres e informa quantas recusas ficaram de fora.
 Ao listar `captions.txt`, o núcleo aceita um arquivo regular de 1 a 4.000 bytes, sem link simbólico.
 No envio, o núcleo lê esse arquivo uma vez dentro de `evidence/` e confere o tamanho e a codificação UTF-8.
 Cada linha usa o formato `arquivo: frase`. Para cada imagem, vale a primeira frase válida com o nome exato.
 O núcleo tira os espaços das pontas da frase e ignora linhas sem separador, nomes desconhecidos e frases fora de 1 a 200 caracteres.
 Abaixo de cada imagem, o comentário mostra o nome do arquivo e, quando houver, a frase como texto literal após `redact`.
 Se faltar o arquivo ou houver um problema na leitura ou na validação, o comentário mostra os nomes das imagens e informa o motivo.
-O marcador evita repetir o comentário e o SHA-256 no recibo evita repetir imagens. As imagens não passam por `redact`.
+O marcador evita repetir o comentário. O recibo guarda o SHA-256 das imagens anexadas e dos arquivos recusados no envio.
+Nas próximas entregas da tarefa, o núcleo reserva arquivos com conteúdo novo e imagens que o `gh` deixou sem anexo.
+As imagens não passam por `redact`.
 
 ### Entrega do canal da página
 
