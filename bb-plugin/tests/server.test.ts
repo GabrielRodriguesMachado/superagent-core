@@ -5,6 +5,7 @@ import plugin from "../server.js";
 const url = "https://superagent.example.invalid/bb";
 const secret = "test-secret";
 const signature = "sha256=8a021ce57775c59fc81aabf98fccad5e569b664df6d6e5ecd12e42b79dc8b669";
+const heartbeatSignature = "sha256=bb4bed31741caeb4538290ff27ecc2a19c8f8e6ece0495fc9ca8613875642308";
 const project = "project-example";
 const otherProject = "project-other";
 const threadId = "thread-example";
@@ -22,12 +23,14 @@ type Handler = (payload: (typeof events)[Event] & {
 async function setup(overrides: { url?: string; secret?: string; projects?: string } = {}) {
   const settings = { url, secret, projects: project, ...overrides };
   const on = vi.fn<(event: Event, handler: Handler) => void>();
+  const schedule = vi.fn<BbPluginApi["background"]["schedule"]>();
   const warn = vi.fn<(message: string) => void>();
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
   vi.stubGlobal("fetch", fetchMock);
 
   await plugin({
     events: { on },
+    background: { schedule },
     settings: { define: () => ({ get: async () => ({ ...settings }) }) },
     log: { warn },
   } as unknown as BbPluginApi);
@@ -38,7 +41,11 @@ async function setup(overrides: { url?: string; secret?: string; projects?: stri
     await handlers[0][1]({ ...events[event], thread: { id, projectId } });
   }
 
-  return { emit, fetchMock, settings, warn };
+  async function heartbeat() {
+    await schedule.mock.calls[0][2]();
+  }
+
+  return { emit, heartbeat, fetchMock, schedule, settings, warn };
 }
 
 afterEach(() => {
@@ -155,4 +162,77 @@ it("lê a configuração nova no segundo evento", async () => {
     "X-Superagent-Signature-256",
     "sha256=911b4123f8b48539b92c7e1175f62402d901afd287a994bbebf7db9e27ae12e6",
   );
+});
+
+it("registra uma agenda de sinal de vida por minuto", async () => {
+  const { schedule, fetchMock } = await setup({ url: "", secret: undefined });
+
+  expect(schedule).toHaveBeenCalledExactlyOnceWith("heartbeat", "* * * * *", expect.any(Function));
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("envia um sinal de vida assinado com a lista de projetos vazia", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const { heartbeat, fetchMock, warn } = await setup({ projects: "" });
+
+  await heartbeat();
+
+  expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
+    method: "POST",
+    body: '{"event":"heartbeat"}',
+    headers: {
+      "Content-Type": "application/json",
+      "X-Superagent-Signature-256": heartbeatSignature,
+    },
+    redirect: "manual",
+    signal: timeout.mock.results[0].value,
+  });
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["URL ausente", { url: undefined }],
+  ["URL vazia", { url: "" }],
+  ["segredo ausente", { secret: undefined }],
+  ["segredo vazio", { secret: "" }],
+] as const)("ignora o sinal de vida com %s", async (_description, overrides) => {
+  const { heartbeat, fetchMock, warn } = await setup(overrides);
+
+  await heartbeat();
+
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it("lê a URL e o segredo novos no segundo sinal de vida", async () => {
+  const { heartbeat, fetchMock, settings } = await setup();
+  await heartbeat();
+
+  const nextUrl = "https://other.example.invalid/bb";
+  Object.assign(settings, { url: nextUrl, secret: "next-test-secret" });
+  await heartbeat();
+
+  expect(fetchMock.mock.calls.map(([address]) => address)).toEqual([url, nextUrl]);
+  expect(fetchMock.mock.calls[1][1]?.headers).toHaveProperty(
+    "X-Superagent-Signature-256",
+    "sha256=6404e2ceb47236ab05e9690bd6e737ddcc6d0bb977f8a2db6199b817f2485838",
+  );
+});
+
+it.each([
+  ["HTTP 200", () => Promise.resolve(new Response(`${secret} ${heartbeatSignature}`, { status: 200 }))],
+  ["TypeError", () => Promise.reject(new TypeError(`${secret} ${heartbeatSignature}`))],
+  ["TimeoutError", () => Promise.reject(new DOMException(`${secret} ${heartbeatSignature}`, "TimeoutError"))],
+] as const)("registra %s e volta a enviar no próximo disparo", async (reason, send) => {
+  const { heartbeat, fetchMock, warn } = await setup();
+  fetchMock.mockImplementationOnce(send);
+
+  await heartbeat();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls).toEqual([[`heartbeat: ${reason}`]]);
+
+  await heartbeat();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(warn).toHaveBeenCalledTimes(1);
 });
