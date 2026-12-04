@@ -1,6 +1,6 @@
 # Uso
 
-Este guia é para quem pede trabalho ao Superagent pelo GitHub. Só os logins de `allowed_authors` são atendidos.
+Você pode pedir trabalho ao Superagent pelo GitHub ou pela página do time. Use um login que esteja em `allowed_authors`.
 
 Consulte o [mapa das funcionalidades](funcionalidades.md) para ver os nomes e as evidências de cada passo.
 
@@ -54,9 +54,32 @@ Consulte as condições de [revisão automática](areas/revisao-automatica.md).
 
 ## 5. Merge e encerramento
 
-O merge é sempre decisão de uma pessoa. A tarefa encerra quando o PR é mesclado ou fechado.
+Com `merge_policy = "merge"`, o núcleo pode mesclar o PR se as cinco condições forem atendidas no commit revisado.
+Nos outros modos, uma pessoa decide o merge. Veja as [condições do merge](areas/revisao-automatica.md#condições-do-merge-pelo-núcleo).
+A tarefa encerra quando o PR é mesclado ou fechado.
 Uma tarefa sem PR próprio encerra quando a issue de origem fecha. Uma tarefa encerrada não reabre.
+
+## Pedir pela página do time
+
+- **Conversa.** Abra `/app/` e clique em **Entrar com o GitHub**. Com `github.policy = "router"`, escreva o que você quer e envie.
+  Você pode escolher o repositório. Se o pedido virar tarefa, abra o cartão quando ele mostrar o link do fio.
+- **Fio da tarefa.** Abra pelo cartão na **Conversa**, pela lista em **Tarefas** ou em **Meus fios**.
+  Escreva no fio para continuar uma tarefa aberta. Se houver um plano pendente, clique em **Aprovar** na revisão mais recente ou escreva o que quer mudar.
+- **Parte do assunto.** Em **Assuntos**, abra a parte do repositório e clique em **Editar** para corrigir o conteúdo.
+  Se `[notes]` estiver configurado, você pode usar **Pedir ao agente** para solicitar uma revisão da parte. Acompanhe o resultado na **Conversa**.
+
+Veja os detalhes no [guia da página do time](areas/pagina.md#front).
 
 ## Avisos
 
 Quando a tarefa fica parada à espera de uma pessoa, o [vigia](areas/vigia.md) comenta na issue de origem com a situação e a ação esperada.
+
+## Relatos e propostas do agente
+
+- **Relato do retrato ou da investigação.** Leia o resumo. O núcleo fecha a issue e deixa o relato para consulta.
+- **Proposta com PR.** O núcleo abre uma tarefa a partir da issue. Revise o PR quando ele chegar. Feche o PR sem merge para recusar a proposta.
+- **Lição proposta.** Confira o assunto e o texto da lição. Para gravar a lição na memória, comente somente `/aprovar` na issue.
+- **Configuração proposta.** Confira a chave e os valores. Para aplicar o valor proposto, comente somente `/aprovar` na issue.
+
+Para aprovar uma lição ou configuração, use um login autorizado. Para recusar, feche a issue antes da aplicação.
+Veja [issues e tarefas dos candidatos](areas/retrato.md#issues-e-tarefas-dos-candidatos).

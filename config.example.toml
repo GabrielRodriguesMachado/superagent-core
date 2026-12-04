@@ -4,7 +4,10 @@ agent_login = "dsh-superagent-local"
 allowed_authors = ["gabrielbren"]
 # quick_follow_up = true
 # guardrails = ["pyproject.toml", ".github", "*conftest.py"]
+# screen_paths = ["web/src"]
 # merge_policy = "report"
+# evidence = true
+# require_mention = false # true exige github.policy = "router"
 
 [github]
 policy = "explicit"
@@ -36,11 +39,35 @@ permission_mode = "full"
 permission_mode = "accept-edits"
 # network = true
 
+# [review]
+# provider = "codex"
+# model = "gpt-6.1"
+# reasoning_level = "high"
+# deliver_findings = false
+# wait_for_ci = false
+# follow_up_limit = 0
+
+# [notes]
+# provider = "codex"
+# model = "seu-modelo-de-notas"
+# reasoning_level = "high"
+# every_merged_tasks = 3
+
+# [portrait]
+# provider = "codex"
+# model = "meu-modelo"
+# reasoning_level = "high"
+# every_closed_tasks = 10
+# max_interval_days = 30
+
 # Repositórios adicionais, cada um com o seu projeto do BB.
 # [repositories."dono/outro"]
 # project = "proj_abc"
 # guardrails = ["Makefile", ".github"]
+# screen_paths = ["web/src"]
 # merge_policy = "report"
+# evidence = true
+# require_mention = false # true exige github.policy = "router"
 
 # Ative somente com github.policy = "router".
 # [router]
