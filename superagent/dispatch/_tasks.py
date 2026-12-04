@@ -98,7 +98,7 @@ def create_tasks(db: Connection, config: Config, api: PublicationAPI, *, failure
             memory: list[str] = []
             if decision:
                 for id in json.loads(decision['memory']):
-                    if memory_document(db, config.repository_names, id) is not None:
+                    if memory_document(db, config.repository_names, id, title_authors=None) is not None:
                         memory.append(id)
                         if len(memory) == 5:
                             break

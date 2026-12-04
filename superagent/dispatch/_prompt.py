@@ -1,11 +1,10 @@
 import json
 import os
-from collections.abc import Sequence
 from sqlite3 import Connection
 from typing import TypedDict, cast
 
 from ..adapters import WORKER_CUT, WORKER_REQUEST_LIMIT, linear
-from ..common import Config, JSONList, JSONObject, ReadingRow, bounded_text, evidence
+from ..common import Config, JSONList, JSONObject, ReadingRow, bounded_text, evidence, issue_title
 from ..memory import MEMORY_READ_RULE, memory_document, worker_memory_index
 from ..tasks import related_query, search_tasks, task_documents, worker_request
 
@@ -46,10 +45,12 @@ class _WorkerRequest(TypedDict, total=False):
     pr_context: JSONObject
 
 
-def related_tasks(db: Connection, task_id: str, repository: str, text: str) -> list[JSONObject]:
+def related_tasks(
+    db: Connection, task_id: str, repository: str, text: str, *, title_authors: str | None
+) -> list[JSONObject]:
     documents = [
         document
-        for document in task_documents(db, repository)
+        for document in task_documents(db, repository, title_authors=title_authors)
         if document['state'] == 'closed' and document['id'] != f'task:{task_id}'
     ]
     return [
@@ -64,9 +65,12 @@ def related_tasks(db: Connection, task_id: str, repository: str, text: str) -> l
     ]
 
 
-def worker_memory(db: Connection, task: ReadingRow, repositories: Sequence[str]) -> list[JSONObject]:
+def worker_memory(db: Connection, task: ReadingRow, config: Config) -> list[JSONObject]:
+    authors = issue_title.authors(config)
     return [
-        document for id in json.loads(task['memory']) if (document := memory_document(db, repositories, id)) is not None
+        document
+        for id in json.loads(task['memory'])
+        if (document := memory_document(db, config.repository_names, id, title_authors=authors)) is not None
     ]
 
 
@@ -285,13 +289,16 @@ def task_prompt(
     adopted_pr: JSONObject | None,
 ) -> tuple[str, int]:
     issue_cuts: dict[int, int] = {}
+    title_authors = issue_title.authors(config)
     message = worker_prompt(
         task,
         permission_mode,
         worker_request(db, task_id, config, issue_cuts=issue_cuts),
         task['machine'] in config.network_machines,
-        related_tasks(db, task_id, task['repository'], related_query(task['title'], task['body'])),
-        worker_memory(db, task, config.repository_names),
+        related_tasks(
+            db, task_id, task['repository'], related_query(task['title'], task['body']), title_authors=title_authors
+        ),
+        worker_memory(db, task, config),
         worker_memory_index(db, config.repository_names),
         cards=linear.cards(db, trigger_id=task['trigger_id']),
         adopted_pr=adopted_pr,

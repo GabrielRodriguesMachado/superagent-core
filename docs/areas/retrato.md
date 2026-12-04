@@ -36,6 +36,7 @@ Após uma falha, a próxima reserva exige um encerramento posterior ao instante 
 
 A thread usa o projeto BB do repositório, a máquina de `[bb]` e uma worktree a partir de `origin/<branch padrão>`. Roda sem plano, com prazo de `watchdog.stale_minutes`.
 O pedido contém as medidas de `metrics`, o último retrato concluído e os casos do período. A lista de casos exclui tarefas originadas de candidatos.
+Nos casos de tarefa, o título vem do último evento `issue` de `allowed_authors` ou `agent_login`, sem distinguir caixa. Sem evento aceito, usa o título do pedido de origem.
 O campo `subjects` lista o `slug` e o título de cada parte ativa da memória no repositório do retrato.
 O campo `router_clues` lista as decisões com pistas de erro na triagem.
 O pedido inclui também tipo, título, desfecho e comentários de recusa dos candidatos dos cinco retratos concluídos mais recentes do mesmo repositório.

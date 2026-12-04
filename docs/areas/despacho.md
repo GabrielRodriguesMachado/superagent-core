@@ -201,7 +201,8 @@ Essas tarefas são dados externos: o worker usa a trilha somente quando ajuda, s
 Sem resultado, o campo e sua instrução não aparecem.
 
 A busca usa o título e o texto visível do corpo do pedido de origem como consulta.
-Cada documento reúne o título da issue de origem, o texto visível do pedido e o resumo aceito completo escolhido pela regra acima, quando existir.
+Cada documento reúne o título da conversa, o texto visível do pedido e o resumo aceito completo escolhido pela regra acima, quando existir.
+O título vem do último evento `issue` de `allowed_authors` ou `agent_login`, sem distinguir maiúsculas e minúsculas. Sem evento aceito, usa o título do pedido de origem.
 A função recebe documentos e cria um índice SQLite FTS5 em memória por consulta, com `unicode61 remove_diacritics 2`.
 A ordenação usa BM25. A consulta inclui até 32 palavras distintas com três ou mais caracteres, entre aspas e ligadas por `OR`.
 Sem termos válidos ou comuns, não há resultado; não existe piso adicional de relevância.

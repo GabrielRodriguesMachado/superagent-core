@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT
 from ..common import Config, DecodedJSON, JSONObject, PortraitConfig, ReadingRow, SuperagentError
+from ..common import issue_title as titles
 from ..delivery import effects, publication
 from ..memory import current_subjects
 from . import _changes as changes
@@ -294,7 +295,7 @@ def reserve(db: sqlite3.Connection, config: Config, now: datetime) -> None:
                 }
                 for row in history
             ],
-            'tasks': [task_data(db, repository, task, observations) for task, observations in cases],
+            'tasks': [task_data(db, config, task, observations) for task, observations in cases],
         }
         reserve_reading(db, config, now, 'portrait', data)
 
@@ -317,21 +318,20 @@ def reserve_reading(db: sqlite3.Connection, config: Config, now: datetime, kind:
     )
 
 
-def task_data(db: sqlite3.Connection, repository: str, task: ReadingRow, observations: JSONObject) -> JSONObject:
+def task_data(db: sqlite3.Connection, config: Config, task: ReadingRow, observations: JSONObject) -> JSONObject:
     origin = db.execute(
-        """SELECT conversations.number, conversations.is_pull_request,
-                  COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
-                            AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+        f"""SELECT conversations.number, conversations.is_pull_request,
+                  COALESCE({titles.SQL}, origin.title) AS title,
                   origin.body
            FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
            JOIN triggers AS origin ON origin.identity = tasks.trigger_id WHERE tasks.id = ?""",
-        (task['id'],),
+        (titles.authors(config), task['id']),
     ).fetchone()
     issue = None if origin['is_pull_request'] else origin['number']
     pr = task['pr_number']
     if pr is None and origin['is_pull_request']:
         pr = origin['number']
-    url = f'https://github.com/{repository}'
+    url = f'https://github.com/{config.repository.casefold()}'
     review = observations['review_result']
     return {
         'issue_number': issue,

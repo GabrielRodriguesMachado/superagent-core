@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from ..adapters import WORKER_REQUEST_LIMIT
 from ..common import Config, JSONObject, JSONValue, NotesConfig, ReadingRow, SuperagentError, visible_text
+from ..common import issue_title as titles
 from ..delivery import effects, publication
 from ..tasks import task_summary
 
@@ -117,10 +118,9 @@ def reserve(db: Connection, config: Config, now: datetime) -> None:
         tasks = [
             dict(row)
             for row in db.execute(
-                '''SELECT tasks.id AS task_id, lower(conversations.repository) AS repository,
+                f'''SELECT tasks.id AS task_id, lower(conversations.repository) AS repository,
                           COALESCE(conversations.number, tasks.pr_number) AS issue,
-                          COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
-                                    AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+                          COALESCE({titles.SQL}, origin.title) AS title,
                           tasks.pr_number AS pr, origin.body AS request
                    FROM tasks JOIN conversations ON conversations.url = tasks.conversation_url
                    JOIN triggers AS origin ON origin.identity = tasks.trigger_id
@@ -128,7 +128,7 @@ def reserve(db: Connection, config: Config, now: datetime) -> None:
                      AND tasks.closed_at IS NOT NULL
                      AND NOT EXISTS (SELECT 1 FROM task_records WHERE task_id = tasks.id)
                    ORDER BY tasks.closed_at, tasks.rowid''',
-                (repositories,),
+                (titles.authors(config), repositories),
             )
         ]
         if len(tasks) < config.notes.every_merged_tasks:

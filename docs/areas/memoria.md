@@ -53,6 +53,7 @@ O pedido usa o texto fixo de conferência e um JSON, tratado como dado externo, 
 Páginas e notas não entram no pedido.
 `tasks` contém até dez tarefas mescladas sem ficha, da mais antiga para a mais nova.
 Cada tarefa contém `repository`, `issue`, `title`, `pr`, `request` e `summary`.
+Nas notas e nas leituras de fichas e buscas por agentes, o título vem do último evento `issue` de `allowed_authors` ou `agent_login`, sem distinguir caixa. Sem evento aceito, vale o título do pedido de origem.
 Tarefas `page` mescladas entram na contagem e no lote; nelas, `issue` contém o número do PR.
 `request` usa o texto visível do pedido de origem, limitado a 1.000 caracteres.
 `summary` usa a seleção de `task_summary`, limitada a 300 caracteres; sem resumo disponível, contém texto vazio.
