@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 
@@ -98,7 +99,7 @@ def test_machine_recovery_allows_a_new_notice(config, database, fake_bb, fake_gi
 def test_queued_notice_uses_normal_publication(config, database, fake_bb, fake_github, machines):
     enabled = replace(config, machine_offline_minutes=30)
     unblocked = CYCLE + MINUTE
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('UPDATE source_state SET next_poll_at = ?', (unblocked.isoformat(),))
     fake_bb.configure(machines=[OFFLINE])
     dispatch(enabled, database, clock=lambda: CYCLE)

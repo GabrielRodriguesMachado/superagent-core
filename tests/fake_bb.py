@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping
+from contextlib import closing
 from pathlib import Path
 
 
@@ -23,7 +24,7 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
         state = json.loads(state_path.read_text())
         record = {"args": args, "stdin": stdin if args[:2] in (["thread", "spawn"], ["thread", "tell"]) else ""}
         if database := environ.get("FAKE_BB_DATABASE"):
-            with sqlite3.connect(database, timeout=1) as db:
+            with closing(sqlite3.connect(database, timeout=1)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 record["effects"] = dict(db.execute("SELECT id, state FROM effects"))
                 record["commits"] = dict(db.execute("SELECT id, last_delivered_commit FROM tasks"))

@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from datetime import timedelta
 
 import httpx
@@ -156,7 +157,7 @@ def test_return_to_older_accepted_push_warns(delivered, database, fake_bb, fake_
 @pytest.mark.parametrize('state', ['pending', 'inflight', 'uncertain'])
 def test_unaccepted_push_does_not_suppress_divergence(delivered, database, update_feed, state):
     update_feed.commits[UPDATED] = [DELIVERED]
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute(
             "UPDATE effects SET state = ?, payload = ?, receipt = NULL WHERE kind = 'push'",
             (state, json.dumps({'commit': UPDATED})),
@@ -311,7 +312,7 @@ def test_lost_response_reconciles_without_republishing(delivered, database, fake
 
 @pytest.mark.parametrize('database', ['before_reactions'], indirect=True)
 def test_v29_migration_preserves_data_and_constraints(delivered, database):
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('DROP TABLE watchdog_occurrences')
         db.executescript(schema.MIGRATION_V11)
         db.executescript(schema.MIGRATION_V19)

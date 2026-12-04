@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import traceback
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -69,7 +70,7 @@ def comment(**changes):
 
 
 def rows(database: Path, table: str):
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db:
         db.row_factory = sqlite3.Row
         return [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
 
@@ -533,7 +534,7 @@ def usage_data(router_worker, database, fake_bb, run_cycle):
         decide=lambda *_: AgentResult(decision('ignore'), 100, 20),
         clock=lambda: CYCLE + timedelta(days=1),
     )
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute(
             "INSERT INTO conversations (url, repository, number, is_pull_request) VALUES ('other', 'other/repository', 1, 0)"
         )
