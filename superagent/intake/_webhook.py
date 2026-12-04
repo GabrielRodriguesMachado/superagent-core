@@ -15,7 +15,7 @@ from threading import Event, Thread
 from typing import Any, NoReturn, cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from ..common import Config, connect
+from ..common import Config, connect, issue_title
 from ..memory import issue_record, memory_index, notes, subject_detail
 from ..page import PageHandler, auth
 from ..page import handle as handle_page
@@ -128,21 +128,22 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.respond_json(401)
             return
         repositories = self.config.repository_names
+        title_authors = issue_title.authors(self.config)
         with closing(sqlite3.connect(Path(server.database).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             if path == '/memory/index':
                 data = memory_index(db, repositories)
             elif subject:
-                data = subject_detail(db, repositories, subject[1], metadata=False)
+                data = subject_detail(db, repositories, subject[1], metadata=False, authors=title_authors)
             elif record:
                 repository = (record[1] + '/' + record[2]).casefold()
-                data = issue_record(db, repository, record[3]) if repository in repositories else None
+                data = issue_record(db, repository, record[3], title_authors) if repository in repositories else None
             else:
                 query = parse_qs(url.query).get('q', [''])[0]
                 documents = [
                     document | {'repository': repository}
                     for repository in repositories
-                    for document in task_documents(db, repository)
+                    for document in task_documents(db, repository, title_authors=title_authors)
                 ]
                 data = [
                     {key: item[key] for key in ('repository', 'title', 'state', 'closed_reason', 'pr_number')}

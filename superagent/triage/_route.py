@@ -21,6 +21,7 @@ from ..common import (
     agent_result,
     connect,
     daily_calls,
+    issue_title,
     visible_text,
 )
 from ..delivery import SummaryResult, route_summaries
@@ -98,15 +99,14 @@ def conversation_context(db: sqlite3.Connection, conversation_url: str, config: 
     tasks = [
         dict(row) | {"request": visible_text(row["request"]).strip()}
         for row in db.execute(
-            """
-        SELECT 'task:' || tasks.id AS id, conversations.number, (SELECT title FROM triggers
-            WHERE conversation_url = conversations.url AND kind = 'issue' ORDER BY rowid DESC LIMIT 1) AS title,
+            f"""
+        SELECT 'task:' || tasks.id AS id, conversations.number, {issue_title.SQL} AS title,
             origin.body AS request, tasks.pr_number
         FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
         JOIN triggers AS origin ON origin.identity = tasks.trigger_id
         WHERE tasks.closed_at IS NULL AND lower(conversations.repository) = ? ORDER BY tasks.rowid
     """,
-            (repository,),
+            (issue_title.authors(config), repository),
         )
     ]
     context: _ConversationContext = {

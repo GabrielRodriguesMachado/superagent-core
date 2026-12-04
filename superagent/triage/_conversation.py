@@ -44,7 +44,7 @@ class MessageObjects(RepositoryObjects):
             documents = [
                 document | {'repository': repository}
                 for repository in self.repositories
-                for document in task_documents(db, repository)
+                for document in task_documents(db, repository, title_authors=self.title_authors)
             ]
         return search_tasks(documents, query, 5)
 
@@ -198,7 +198,9 @@ def route_messages(
             )
             objects = MessageObjects(history.database, config)
             open_tasks = [
-                item for item in task_items(db, config.repository_names) if item['id'] and item['closed_at'] is None
+                item
+                for item in task_items(db, config.repository_names, title_authors=objects.title_authors)
+                if item['id'] and item['closed_at'] is None
             ]
             for task in open_tasks:
                 task['request'] = db.execute(

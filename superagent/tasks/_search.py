@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 
-from ..common import JSONObject, visible_text
+from ..common import JSONObject, issue_title, visible_text
 
 MAX_QUERY_TERMS = 32
 
@@ -14,14 +14,13 @@ def related_query(title: str, body: str) -> str:
 
 
 def task_items(
-    db: sqlite3.Connection, repositories: list[str] | tuple[str, ...], task_id: str | None = None
+    db: sqlite3.Connection, repositories: Sequence[str], task_id: str | None = None, title_authors: str | None = None
 ) -> list[JSONObject]:
     return [
         {key: row[key] for key in row.keys() if key != 'position'}
         for row in db.execute(
-            """SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue, conversations.channel,
-                      COALESCE((SELECT title FROM triggers WHERE conversation_url = tasks.conversation_url
-                                AND kind = 'issue' ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+            f"""SELECT tasks.id, lower(conversations.repository) AS repository, conversations.number AS issue, conversations.channel,
+                      COALESCE({issue_title.SQL}, origin.title) AS title,
                       origin.author AS requester, tasks.created_at, tasks.closed_at, tasks.closed_reason,
                       tasks.pr_number,
                       CASE WHEN tasks.closed_at IS NOT NULL THEN
@@ -51,7 +50,7 @@ def task_items(
                    AND triggers.decision = 'candidate' AND NOT EXISTS (
                        SELECT 1 FROM tasks WHERE tasks.conversation_url = conversations.url)
                ORDER BY created_at DESC, position DESC""",
-            (json.dumps(repositories), task_id, task_id, task_id, json.dumps(repositories)),
+            (title_authors, json.dumps(repositories), task_id, task_id, task_id, json.dumps(repositories)),
         )
     ]
 
@@ -68,21 +67,19 @@ def task_summary(db: sqlite3.Connection, task_id: str) -> str | None:
     return row['summary'] if row is not None else None
 
 
-def task_documents(db: sqlite3.Connection, repository: str) -> list[JSONObject]:
+def task_documents(db: sqlite3.Connection, repository: str, *, title_authors: str | None = None) -> list[JSONObject]:
     documents: list[JSONObject] = []
     for row in db.execute(
-        """SELECT tasks.id AS task_id, 'task:' || tasks.id AS id,
+        f"""SELECT tasks.id AS task_id, 'task:' || tasks.id AS id,
         COALESCE(conversations.number, tasks.pr_number) AS number, tasks.pr_number,
         CASE WHEN tasks.closed_at IS NULL THEN 'open' ELSE 'closed' END AS state,
         CASE WHEN tasks.closed_at IS NOT NULL THEN tasks.closed_reason END AS closed_reason,
-        COALESCE((SELECT title FROM triggers
-                  WHERE conversation_url = tasks.conversation_url AND kind = 'issue'
-                  ORDER BY rowid DESC LIMIT 1), origin.title) AS title,
+        COALESCE({issue_title.SQL}, origin.title) AS title,
         origin.body AS request
         FROM tasks JOIN conversations ON tasks.conversation_url = conversations.url
         JOIN triggers AS origin ON tasks.trigger_id = origin.identity
         WHERE lower(conversations.repository) = ? ORDER BY tasks.rowid""",
-        (repository.casefold(),),
+        (title_authors, repository.casefold()),
     ):
         document = dict(row)
         document['summary'] = task_summary(db, document.pop('task_id'))
