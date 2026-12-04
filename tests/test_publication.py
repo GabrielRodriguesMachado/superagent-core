@@ -1432,6 +1432,19 @@ def test_delivery_notice_mode(ready, config, database, fake_bb):
     assert commands == wanted
 
 
+def test_delivery_invalidates_previous_observation(ready, config, database, fake_bb):
+    (thread,) = fake_bb.state()['threads']
+    fake_bb.configure(logs={}, threads=[{**thread, 'updatedAt': 0}])
+    delivery_cycle(config, database, fake_bb)
+    assert rows(database, 'thread_observations')[0]['read_at'] == CYCLE.isoformat()
+
+    completed(fake_bb)
+    delivery_cycle(replace(config, bb=replace(config.bb, observe='all')), database, fake_bb)
+    assert effects(database, 'push')[0]['state'] == 'accepted'
+    _, commands = delivery_cycle(config, database, fake_bb, CYCLE + timedelta(seconds=2))
+    assert any(args[:3] == ['thread', 'log', ready['thread_id']] for args in commands)
+
+
 @pytest.mark.parametrize('condition', ['wrong-reader', 'expired', 'exact-limit', 'pending', 'status'])
 def test_delivery_observation_conditions(ready, config, database, fake_bb, condition):
     fake_bb.configure(logs={})

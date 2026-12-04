@@ -381,7 +381,9 @@ def _sync_task(
             failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": error})
         with db:
             db.execute("BEGIN IMMEDIATE")
-            watchdog.observe_in_write_transaction(db, task["id"], "thread_error", thread_error, clock())
+            watchdog.observe_in_write_transaction(
+                db, task["id"], watchdog.WatchdogReason.THREAD_ERROR, thread_error, clock()
+            )
         interactions = bb.pending_interactions(task["thread_id"])
         plan_request_ids: list[str | None] = [None]
         if (
@@ -413,7 +415,9 @@ def _sync_task(
         if thread_error is not None:
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                watchdog.observe_in_write_transaction(db, task["id"], "thread_error", thread_error, clock())
+                watchdog.observe_in_write_transaction(
+                    db, task["id"], watchdog.WatchdogReason.THREAD_ERROR, thread_error, clock()
+                )
         failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
         return 0, 0, 0
     with db:
@@ -427,7 +431,7 @@ def _sync_task(
         watchdog.observe_in_write_transaction(
             db,
             task["id"],
-            "pending_command",
+            watchdog.WatchdogReason.PENDING_COMMAND,
             {"command": redact(command)} if command else None,
             clock(),
         )

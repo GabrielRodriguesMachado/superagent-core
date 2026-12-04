@@ -80,6 +80,7 @@ Cada repositório tem cinco blocos.
   `tasks.portrait` reúne as tarefas de candidatos do retrato e das investigações.
 - Em `health.watchdog_by_reason`, `occurrences` conta, por motivo, todas as ocorrências do vigia com `first_seen_at` no período.
   `warnings` conta, entre essas ocorrências, as que têm `effect_id`.
+  O bloco inclui todos os motivos do vigia, mesmo com as duas contagens em zero.
   O horário da primeira observação pode preceder a publicação do aviso.
   O bloco `health` também conta efeitos por tipo e estado atual `uncertain` ou `rejected`, quando seu `updated_at` cai no período.
   Uma reconciliação pode alterar `updated_at` enquanto o efeito continua `uncertain`.

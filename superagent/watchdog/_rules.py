@@ -1,11 +1,23 @@
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from sqlite3 import Connection, Row
 from typing import cast
 
 from ..common import JSONObject, ReadingRow, ReadPR
 from ..delivery import enqueue
+
+
+class WatchdogReason(StrEnum):
+    THREAD_ERROR = 'thread_error'
+    PENDING_COMMAND = 'pending_command'
+    UNCERTAIN_EFFECT = 'uncertain_effect'
+    PENDING_PLAN = 'pending_plan'
+    STALE_PR = 'stale_pr'
+    PR_HEAD_DIVERGED = 'pr_head_diverged'
+    AWAITING_REPLY = 'awaiting_reply'
+    LONG_TURN = 'long_turn'
 
 
 def code_block(text: str) -> str:
@@ -61,7 +73,7 @@ def observe_pr_head(db: Connection, task: ReadingRow, pr: ReadPR, updated_head: 
     observe_in_write_transaction(
         db,
         task["id"],
-        "pr_head_diverged",
+        WatchdogReason.PR_HEAD_DIVERGED,
         {"head": head, "delivered": delivered, "adoption_pending": updated_head is not None},
         now,
     )
@@ -170,7 +182,7 @@ def observe_reminders(db: Connection, task_id: str, now: datetime, pr_stale_minu
     observe_reminder(
         db,
         task_id,
-        "pending_plan",
+        WatchdogReason.PENDING_PLAN,
         {"revision": plan["revision"]} if plan else None,
         datetime.fromisoformat(plan["updated_at"]) if plan else now,
         now,
@@ -179,7 +191,7 @@ def observe_reminders(db: Connection, task_id: str, now: datetime, pr_stale_minu
     details, since = None, now
     if pr_stale_minutes is not None and task["pr_number"] is not None and task["closed_at"] is None:
         details, since = stale_pr_activity(db, task_id, task)
-    observe_reminder(db, task_id, "stale_pr", details, since, now)
+    observe_reminder(db, task_id, WatchdogReason.STALE_PR, details, since, now)
 
 
 def stale_pr_activity(db: Connection, task_id: str, task: ReadingRow) -> tuple[JSONObject, datetime]:
@@ -261,7 +273,7 @@ def observe_awaiting_reply(db: Connection, task_id: str, now: datetime) -> None:
     observe_reminder(
         db,
         task_id,
-        "awaiting_reply",
+        WatchdogReason.AWAITING_REPLY,
         {"effect_id": comment["id"]} if comment else None,
         datetime.fromisoformat(comment["updated_at"]) if comment else now,
         now,
@@ -302,8 +314,8 @@ def observe_uncertain(db: Connection, task_id: str, now: datetime) -> None:
     if new:
         db.execute(
             """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
-                      VALUES (?, 'uncertain_effect', ?, ?)""",
-            (task_id, now.isoformat(), json.dumps(new, ensure_ascii=False)),
+                      VALUES (?, ?, ?, ?)""",
+            (task_id, WatchdogReason.UNCERTAIN_EFFECT, now.isoformat(), json.dumps(new, ensure_ascii=False)),
         )
 
 
@@ -373,10 +385,11 @@ def _observe_long_turn(db: Connection, task: Row, turn_minutes: int, now: dateti
         db.execute("UPDATE watchdog_occurrences SET closed_at = ? WHERE id = ?", (now.isoformat(), current["id"]))
     if send is None or (now - datetime.fromisoformat(send["updated_at"])).total_seconds() <= turn_minutes * 60:
         return
+    details = json.dumps({"send_id": send["id"], "turn_minutes": turn_minutes})
     occurrence = db.execute(
         """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, details)
-           VALUES (?, 'long_turn', ?, ?) RETURNING *""",
-        (task["id"], send["updated_at"], json.dumps({"send_id": send["id"], "turn_minutes": turn_minutes})),
+           VALUES (?, ?, ?, ?) RETURNING *""",
+        (task["id"], WatchdogReason.LONG_TURN, send["updated_at"], details),
     ).fetchone()
     _enqueue_warning(db, task, occurrence, f"watchdog:{occurrence['id']}")
 

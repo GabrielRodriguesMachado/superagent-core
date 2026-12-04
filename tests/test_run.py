@@ -46,6 +46,12 @@ def arguments(config_file, database):
     return ['run', '--config', str(config_file), '--database', str(database), '--interval', '60']
 
 
+@pytest.mark.parametrize(('port', 'reconcile'), [(0, None), (None, 600)])
+def test_run_rejects_unpaired_webhook_options(tmp_path, port, reconcile):
+    with pytest.raises(cli.SuperagentError, match=r'^--webhook-port e --reconcile-interval devem ser usados juntos\.$'):
+        cli.run(tmp_path / 'absent.toml', tmp_path / 'db', 60, webhook_port=port, reconcile_interval=reconcile)
+
+
 def test_reaction_exception_is_reported_and_next_cycle_runs(config, config_file, database, monkeypatch, capsys):
     def fail(*args, **kwargs):
         raise RuntimeError(TOKEN)
@@ -574,8 +580,8 @@ def test_notice_without_receiver_lists(
         monkeypatch.setattr(cli, 'ingest', lambda *args, **kwargs: {})
         monkeypatch.setattr(cli, 'dispatch', partial(cli.dispatch, clock=clock))
         monkeypatch.setattr(cli, '_wait_for_cycle', after_cycle)
-        port = None if receiver == 'no-port' else 0
-        assert cli.run(config_file, database, 60, webhook_port=port, reconcile_interval=600, clock=clock) == 0
+        options = {} if receiver == 'no-port' else {'webhook_port': 0, 'reconcile_interval': 600}
+        assert cli.run(config_file, database, 60, clock=clock, **options) == 0
 
     listed = ['thread', 'list', '--project', config.bb.project, '--json']
     commands = [call['args'] for call in fake_bb.calls(['thread', 'list'])[offset:]]

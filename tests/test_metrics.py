@@ -439,7 +439,16 @@ def test_metrics_empty_period_has_zero_counts_and_null_measures(pending_task, co
         'by_worker': [],
     }
     assert result['health']['watchdog_by_reason'] == dict.fromkeys(
-        ('thread_error', 'pending_command', 'uncertain_effect', 'pending_plan', 'stale_pr', 'pr_head_diverged'),
+        (
+            'thread_error',
+            'pending_command',
+            'uncertain_effect',
+            'pending_plan',
+            'stale_pr',
+            'pr_head_diverged',
+            'awaiting_reply',
+            'long_turn',
+        ),
         {'occurrences': 0, 'warnings': 0},
     )
     assert result['health']['effects_by_state_and_kind'] == {

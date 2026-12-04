@@ -135,7 +135,14 @@ RESPONSE_SCHEMA = {
 }
 
 
-def create_router(model_name: str, context: RouterContext, *, model: BaseChatModel | str | None = None) -> _Graph:
+def _create_agent(
+    model_name: str,
+    tools: Sequence[Callable[..., _ToolOutput]],
+    system_prompt: str,
+    schema: _JSON,
+    *,
+    model: BaseChatModel | str | None = None,
+) -> _Graph:
     register_harness_profile(
         model_name,
         HarnessProfile(
@@ -143,7 +150,18 @@ def create_router(model_name: str, context: RouterContext, *, model: BaseChatMod
         ),
     )
     backend = StateBackend()
+    return create_deep_agent(
+        model=model if model is not None else init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
+        tools=tools,
+        system_prompt=system_prompt,
+        backend=backend,
+        middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])],
+        subagents=[],
+        response_format=ProviderStrategy(schema),
+    )
 
+
+def create_router(model_name: str, context: RouterContext, *, model: BaseChatModel | str | None = None) -> _Graph:
     def memory_index() -> list[_Row]:
         """Lista os assuntos atuais da memória deste repositório."""
         return context['objects'].memory_index()
@@ -200,14 +218,12 @@ def create_router(model_name: str, context: RouterContext, *, model: BaseChatMod
         """Lê as notas deste repositório, da mais nova para a mais antiga."""
         return [note["text"] for note in context["notes"]]
 
-    return create_deep_agent(
-        model=model if model is not None else init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[conversation_events, open_tasks, repository_notes, memory_index, recall, search_tasks],
-        system_prompt=SYSTEM_PROMPT,
-        backend=backend,
-        middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])],
-        subagents=[],
-        response_format=ProviderStrategy(RESPONSE_SCHEMA),
+    return _create_agent(
+        model_name,
+        [conversation_events, open_tasks, repository_notes, memory_index, recall, search_tasks],
+        SYSTEM_PROMPT,
+        RESPONSE_SCHEMA,
+        model=model,
     )
 
 
@@ -242,28 +258,20 @@ def _structured_output_error_detail(error: StructuredOutputError) -> str:
     return bounded_text(str(error), limit + len(CUT_MARKER))[:limit]
 
 
-def decide(model_name: str, context: RouterContext) -> AgentResult:
-    agent = create_router(model_name, context)
+def _invoke_decision(agent: _Graph, payload: _JSON, *, message: bool = False) -> AgentResult:
     failed_usage = RouterUsage()
     try:
         result = agent.invoke(
-            {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": json.dumps(
-                            {
-                                "conversation": context["conversation"],
-                                "pending_event_ids": context["pending_event_ids"],
-                            },
-                            ensure_ascii=False,
-                        ),
-                    }
-                ]
-            },
+            {"messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]},
             config={"recursion_limit": RECURSION_LIMIT, "callbacks": [failed_usage]},
         )
     except StructuredOutputError as error:
+        if message:
+            raise InvalidRouterOutput(
+                'Saída estruturada da mensagem recusada pelo SDK.',
+                input_tokens=failed_usage.input_tokens,
+                output_tokens=failed_usage.output_tokens,
+            ) from None
         raise InvalidRouterOutput(
             f"Saída estruturada recusada pelo SDK: {_structured_output_error_detail(error)}"
         ) from None
@@ -277,6 +285,13 @@ def decide(model_name: str, context: RouterContext) -> AgentResult:
     if result.get("structured_response") is None:
         raise InvalidRouterOutput("Agente terminou sem resposta estruturada.", **usage)
     return AgentResult(result["structured_response"], **usage)
+
+
+def decide(model_name: str, context: RouterContext) -> AgentResult:
+    return _invoke_decision(
+        create_router(model_name, context),
+        {"conversation": context["conversation"], "pending_event_ids": context["pending_event_ids"]},
+    )
 
 
 MESSAGE_SYSTEM_PROMPT = """Você decide o destino de uma mensagem solta da conversa de uma pessoa com o agente.
@@ -348,19 +363,8 @@ def decide_message(model_name: str, context: MessageContext) -> AgentResult:
         """Lê até 20 trocas anteriores a recent, em ordem, com speaker e text."""
         return context['history'].previous()[-20:]
 
-    register_harness_profile(
-        model_name,
-        HarnessProfile(general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)),
-    )
-    backend = StateBackend()
-    agent = create_deep_agent(
-        model=init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[recall, search_tasks, previous_exchanges],
-        system_prompt=MESSAGE_SYSTEM_PROMPT,
-        backend=backend,
-        middleware=[FilesystemMiddleware(backend=backend, tools=['read_file'])],
-        subagents=[],
-        response_format=ProviderStrategy(MESSAGE_RESPONSE_SCHEMA),
+    agent = _create_agent(
+        model_name, [recall, search_tasks, previous_exchanges], MESSAGE_SYSTEM_PROMPT, MESSAGE_RESPONSE_SCHEMA
     )
     payload: _JSON = {key: context[key] for key in ('message', 'login', 'repository', 'repositories', 'memory_index')}
     if 'cards' in context:
@@ -371,28 +375,7 @@ def decide_message(model_name: str, context: MessageContext) -> AgentResult:
         | {'request': limited(task['request'], 300)}
         for task in context['open_tasks']
     ]
-    failed_usage = RouterUsage()
-    try:
-        result = agent.invoke(
-            {'messages': [{'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]},
-            config={'recursion_limit': RECURSION_LIMIT, 'callbacks': [failed_usage]},
-        )
-    except StructuredOutputError:
-        raise InvalidRouterOutput(
-            'Saída estruturada da mensagem recusada pelo SDK.',
-            input_tokens=failed_usage.input_tokens,
-            output_tokens=failed_usage.output_tokens,
-        ) from None
-    except Exception as error:
-        if failed_usage.input_tokens is not None:
-            usage_error = cast(_UsageError, error)
-            usage_error.input_tokens = failed_usage.input_tokens
-            usage_error.output_tokens = failed_usage.output_tokens
-        raise
-    usage = model_usage(result.get('messages', []))
-    if result.get('structured_response') is None:
-        raise InvalidRouterOutput('Agente terminou sem resposta estruturada.', **usage)
-    return AgentResult(result['structured_response'], **usage)
+    return _invoke_decision(agent, payload, message=True)
 
 
 SUMMARY_SYSTEM_PROMPT = """Escreva somente um resumo curto em texto simples, no idioma da conversa.
@@ -418,22 +401,7 @@ SUMMARY_SCHEMA = {
 
 
 def summarize(model_name: str, context: Mapping[str, str]) -> AgentResult:
-    register_harness_profile(
-        model_name,
-        HarnessProfile(
-            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-        ),
-    )
-    backend = StateBackend()
-    agent = create_deep_agent(
-        model=init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[],
-        system_prompt=SUMMARY_SYSTEM_PROMPT,
-        backend=backend,
-        middleware=[FilesystemMiddleware(backend=backend, tools=["read_file"])],
-        subagents=[],
-        response_format=ProviderStrategy(SUMMARY_SCHEMA),
-    )
+    agent = _create_agent(model_name, [], SUMMARY_SYSTEM_PROMPT, SUMMARY_SCHEMA)
     try:
         result = agent.invoke(
             {"messages": [{"role": "user", "content": json.dumps(context, ensure_ascii=False)}]},
@@ -493,22 +461,7 @@ class MemoryContext(TypedDict):
 
 
 def remember(model_name: str, context: Mapping[str, _JSONValue] | MemoryContext) -> AgentResult:
-    register_harness_profile(
-        model_name,
-        HarnessProfile(
-            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-        ),
-    )
-    backend = StateBackend()
-    agent = create_deep_agent(
-        model=init_chat_model(model_name, max_retries=0, timeout=CALL_TIMEOUT),
-        tools=[],
-        system_prompt=MEMORY_SYSTEM_PROMPT,
-        backend=backend,
-        middleware=[FilesystemMiddleware(backend=backend, tools=['read_file'])],
-        subagents=[],
-        response_format=ProviderStrategy(MEMORY_SCHEMA),
-    )
+    agent = _create_agent(model_name, [], MEMORY_SYSTEM_PROMPT, MEMORY_SCHEMA)
     try:
         result = agent.invoke(
             {'messages': [{'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]},
