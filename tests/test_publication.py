@@ -526,7 +526,7 @@ def test_evidence_refusals(ready, database, config, evidence_io, tmp_path):
     )
 
 
-@pytest.mark.parametrize("total", [10, 11, 47])
+@pytest.mark.parametrize("total", [10, 11, 12, 47])
 def test_evidence_refusal_comment_limits(ready, database, config, fake_bb, evidence_io, total):
     configure, calls, _ = evidence_io
     images = {"z.png": b"texto no fim", "a.png": b"texto primeiro", "tela.png": b"\x89PNG\r\n\x1a\nBB"}
@@ -554,6 +554,7 @@ def test_evidence_refusal_comment_limits(ready, database, config, fake_bb, evide
     assert [line for line in lines if line.startswith("Mais ")] == {
         10: [],
         11: ["Mais 1 arquivo recusado."],
+        12: ["Mais 2 arquivos recusados."],
         47: ["Mais 37 arquivos recusados."],
     }[total]
     assert args[8:] == ["--attach", "./tela.png"]
