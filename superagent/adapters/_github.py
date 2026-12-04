@@ -404,9 +404,14 @@ def branch_update_chain(
         raise SuperagentError("Resposta inválida do GitHub.") from None
 
 
-def fetch_check_runs(client: httpx.Client, repository: str, commit: str, clock: Clock) -> JSONList:
+def fetch_check_runs(
+    client: httpx.Client, repository: str, commit: str, clock: Clock, *, completed_name: str | None = None
+) -> JSONList:
     endpoint = f"https://api.github.com/repos/{repository}"
-    return fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", {"per_page": 100}, clock, key="check_runs")
+    params: QueryParams = {"per_page": 100}
+    if completed_name is not None:
+        params = {**params, "check_name": completed_name, "status": "completed", "filter": "all"}
+    return fetch_list(client, f"{endpoint}/commits/{commit}/check-runs", params, clock, key="check_runs")
 
 
 def fetch_failed_checks(

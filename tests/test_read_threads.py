@@ -36,6 +36,7 @@ from superagent.intake._reactions import send_pending
 from superagent.plans._sync import approve, sync
 from superagent.readings._cycle import READING_QUESTION_TEXT, reserve, reserve_follow_up
 from superagent.readings._review import EVIDENCE_RULE, REVIEW_RULES, SCREENS_RULE, prompt, review_environment
+from superagent.readings._review_mutations import MUTATIONS_RULE, _report
 from superagent.watchdog._status import status
 
 HEAD = 'a' * 40
@@ -138,6 +139,148 @@ def settle(config, database, *, moment=CYCLE):
 
 def check_requests(fake_github, after=0):
     return [call['suffix'] for call in fake_github.calls[after:] if call['suffix'].endswith('/check-runs')]
+
+
+SURVIVOR = {'file': 'x' * 300, 'line': 1, **dict.fromkeys(('operator', 'original', 'mutated'), 'x' * 200)}
+MUTATION_CHECK = {'name': 'mutations', 'status': 'completed', 'conclusion': 'neutral'}
+
+
+def mutation_data(survivors=()):
+    counts = {'candidates': 42, 'run': 42, 'killed': 1, 'survived': len(survivors)}
+    return {**counts, 'tests': ['tests/test_example.py'], 'truncated': False, 'survivors': list(survivors)}
+
+
+def mutation_check(data, completed_at='2026-12-03T10:00:00Z'):
+    return MUTATION_CHECK | {'completed_at': completed_at, 'output': {'text': json.dumps(data)}}
+
+
+def set_checks(fake_github, *checks, head=HEAD):
+    fake_github.failures['GET', f'/commits/{head}/check-runs'] = httpx.Response(200, json={'check_runs': checks})
+
+
+@pytest.mark.parametrize('wait_for_ci', [False, True])
+@pytest.mark.parametrize('survivors', [[], [SURVIVOR]])
+def test_review_includes_mutations(ready, config, database, fake_bb, fake_github, wait_for_ci, survivors):
+    config = replace(config, review=replace(config.review, wait_for_ci=wait_for_ci))
+    expected = mutation_data(survivors) | {'truncated': bool(survivors)}
+    set_checks(fake_github, mutation_check(expected))
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    assert check_requests(fake_github) == [HEAD_CHECKS]
+    rules, payload = fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')
+    assert f'{MUTATIONS_RULE}\n\nFormato da resposta:' in rules
+    expected.pop('survived')
+    assert json.loads(payload)['mutations'] == expected
+
+
+@pytest.mark.parametrize(
+    'entry',
+    [
+        None,
+        {'status': 'in_progress', 'output': mutation_check(mutation_data())['output']},
+        {},
+        {'output': None},
+        {'output': {'text': ''}},
+        {'output': {'text': '['}},
+        {'output': {'text': '{}'}},
+        {'name': 'pytest', 'output': mutation_check(mutation_data())['output']},
+    ],
+)
+def test_review_sends_same_request_without_valid_mutations(ready, config, database, fake_bb, fake_github, entry):
+    checks = [] if entry is None else [MUTATION_CHECK | entry]
+    set_checks(fake_github, *checks)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    (reading,) = rows(database, 'read_threads')
+    with closing(store.connect(database)) as db:
+        assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == prompt(db, reading, config, 'origin/main')
+
+
+@pytest.mark.parametrize('field', SURVIVOR)
+def test_mutations_reject_invalid_survivor_even_after_cut(field):
+    assert _report(json.dumps(mutation_data([SURVIVOR] * 41))) is not None
+    invalid = [0, True, 1.0] if field == 'line' else [SURVIVOR[field] + 'x', None]
+    for value in invalid:
+        survivors = [SURVIVOR] * 40 + [SURVIVOR | {field: value}]
+        assert _report(json.dumps(mutation_data(survivors))) is None
+
+
+@pytest.mark.parametrize('field', mutation_data())
+def test_mutations_reject_invalid_report_fields(field):
+    report = mutation_data()
+    assert _report(json.dumps(report)) is not None
+    invalid = {'tests': [1], 'truncated': 0}.get(field, True)
+    assert _report(json.dumps(report | {field: invalid})) is None
+
+
+@pytest.mark.parametrize('count', [40, 41, 43])
+def test_review_uses_latest_completed_mutations_and_caps_survivors(
+    ready, config, database, fake_bb, fake_github, count
+):
+    survivors = [SURVIVOR | {'line': number} for number in range(1, count + 1)]
+    latest = mutation_check(mutation_data(survivors), '2026-12-03T10:00:00.5Z')
+    old = mutation_check(mutation_data([SURVIVOR]))
+    pending = mutation_check(mutation_data(), '2026-12-03T11:00:00Z') | {'status': 'in_progress'}
+    checks = (latest, old) if count == 40 else (old, latest)
+    set_checks(fake_github, pending, *checks)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    data = json.loads(fake_bb.calls(['thread', 'spawn'])[-1]['stdin'].split('Dados (JSON):\n')[1])['mutations']
+    assert data['survivors'] == survivors[:40]
+    assert data.get('omitted', 0) == count - 40 and ('omitted' in data) == (count > 40)
+
+
+@pytest.mark.parametrize('mode', ['standalone', 'follow-up', 'manual'])
+def test_review_mutations_come_from_reviewed_head(request, config, database, fake_bb, fake_github, run_cycle, mode):
+    updated = 'c' * 40
+    set_checks(fake_github, mutation_check(mutation_data([SURVIVOR])))
+    set_checks(fake_github, mutation_check(mutation_data([SURVIVOR | {'line': 2}])), head=updated)
+    config = replace(config, review=replace(config.review, follow_up_limit=int(mode == 'follow-up')))
+    if mode == 'standalone':
+        pr, publish = request.getfixturevalue('standalone_pr')
+        run_cycle(comments=[comment(body='@robot /revisar')], selected_config=config)
+        pr['head']['sha'] = updated
+        publish()
+    else:
+        response(fake_bb, request.getfixturevalue('reading'))
+        assert settle(config, database)['reviews_completed'] == 1
+        fake_bb.configure(commit=updated)
+        complete(fake_bb, rows(database, 'tasks')[0]['thread_id'])
+        if mode == 'manual':
+            assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 0
+            run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=config)
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    command = 'spawn' if mode == 'standalone' else 'tell'
+    data = json.loads(fake_bb.calls(['thread', command])[-1]['stdin'].split('Dados (JSON):\n')[1])
+    assert (data['head'], data['mutations']['survivors']) == (updated, [SURVIVOR | {'line': 2}])
+
+
+@pytest.mark.parametrize('wait_for_ci', [False, True])
+def test_mutations_lookup_failure_only_blocks_required_ci(ready, config, database, fake_bb, fake_github, wait_for_ci):
+    config = replace(config, review=replace(config.review, wait_for_ci=wait_for_ci))
+    fake_github.failures['GET', HEAD_CHECKS] = httpx.Response(503)
+    cycle = dispatch(config, database, clock=lambda: CYCLE)
+    assert cycle['reviews_dispatched'] == int(not wait_for_ci)
+    (reading,) = rows(database, 'read_threads')
+    if wait_for_ci:
+        assert reading['state'] == 'pending'
+        assert [failure['error'] for failure in cycle['tasks_failed']] == ['GitHub HTTP 503: consulta não concluída.']
+    else:
+        with closing(store.connect(database)) as db:
+            assert fake_bb.calls(['thread', 'spawn'])[-1]['stdin'] == prompt(db, reading, config, 'origin/main')
+
+
+@pytest.mark.parametrize('count', [1, 8])
+def test_review_cut_preserves_mutations(config, database, fake_bb, fake_github, run_cycle, save_review_plans, count):
+    save_review_plans((1, 'P' * 147_000, 'accepted'))
+    author = {'login': config.agent_login}
+    comments = [comment(id=100 + number, body='C' * 9_000, user=author) for number in range(count)]
+    run_cycle(comments=comments, selected_config=config)
+    set_checks(fake_github, mutation_check(mutation_data([SURVIVOR])))
+    assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
+    message = fake_bb.calls(['thread', 'spawn'])[-1]['stdin']
+    rules, payload = message.split('Dados (JSON):\n')
+    data = json.loads(payload)
+    assert len(message) <= 200_000 and (data['issue']['omitted_events'] > 0) == (count == 8)
+    assert f'{MUTATIONS_RULE}\n\nFormato da resposta:' in rules
+    assert data['mutations'] == _report(json.dumps(mutation_data([SURVIVOR])))
 
 
 @pytest.fixture
@@ -626,7 +769,7 @@ def test_follow_up_review_waits_for_reply_ci(
         )
     before = len(fake_github.calls)
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
-    assert check_requests(fake_github, before) == ([] if takeover else [check])
+    assert check_requests(fake_github, before) == [check]
     _, running = rows(database, 'read_threads')
     assert (running['effect_id'], running['state'], running['commit_sha']) == (pending['effect_id'], 'running', updated)
     assert (running['requester'], running['focus']) == (('Alice', 'confira o CI') if takeover else (None, None))
@@ -900,7 +1043,7 @@ def test_automatic_review_waits_for_ci(ready, config, database, fake_bb, fake_gi
     cycle = dispatch(config, database, clock=lambda: CYCLE)
     assert cycle['reviews_dispatched'] == int(not wait_for_ci)
     assert len(fake_bb.calls(['thread', 'spawn'])) == (1 if wait_for_ci else 2)
-    assert check_requests(fake_github) == ([HEAD_CHECKS] if wait_for_ci else [])
+    assert check_requests(fake_github) == [HEAD_CHECKS]
     if not wait_for_ci:
         return
 
@@ -968,7 +1111,7 @@ def test_requested_review_ignores_ci_wait(reading, config, database, fake_bb, fa
     )
     previous = len(fake_github.calls)
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
-    assert check_requests(fake_github, previous) == []
+    assert check_requests(fake_github, previous) == [HEAD_CHECKS]
     requested = next(row for row in rows(database, 'read_threads') if row['effect_id'] != reading['effect_id'])
     assert (requested['requester'], requested['state']) == ('Alice', 'running')
 
@@ -1007,7 +1150,7 @@ def test_review_command_reuses_pending_automatic_review(ready, config, database,
     assert links[trigger['identity']] == reserved['effect_id']
     previous = len(fake_github.calls)
     assert dispatch(config, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
-    assert check_requests(fake_github, previous) == []
+    assert check_requests(fake_github, previous) == [f'/commits/{updated}/check-runs']
     _, sent = fake_bb.calls(['thread', 'spawn'])
     assert sent['args'][sent['args'].index('--model') + 1] == 'manual-review-model'
     data = json.loads(sent['stdin'].split('Dados (JSON):\n')[1])
@@ -3408,7 +3551,7 @@ def test_merge_policy_reports_ci_in_progress_on_manual_review(
     run_cycle(comments=[comment(issue_url=PR_URL, body='/revisar')], selected_config=merge_report)
     before = len(fake_github.calls)
     assert dispatch(merge_report, database, clock=lambda: CYCLE)['reviews_dispatched'] == 1
-    assert check_requests(fake_github, before) == []
+    assert check_requests(fake_github, before) == [HEAD_CHECKS]
 
     (requested,) = [row for row in rows(database, 'read_threads') if row['state'] == 'running']
     response(fake_bb, requested)
@@ -3416,7 +3559,7 @@ def test_merge_policy_reports_ci_in_progress_on_manual_review(
     original, manual = fake_github.posts('/issues/12/comments')
     assert MERGE_SECTION not in review_body(original)
     assert_merge_section(review_body(manual), {0: 'check ainda rodando: `pytest`'})
-    assert check_requests(fake_github, before) == [HEAD_CHECKS]
+    assert check_requests(fake_github, before) == [HEAD_CHECKS, HEAD_CHECKS]
     counts = merge_counts(merge_report, database)
     assert counts['evaluations'] == counts['failed']['ci'] == 1
 
