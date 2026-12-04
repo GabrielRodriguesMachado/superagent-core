@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 
 import httpx
@@ -234,7 +235,7 @@ def turns(fake_bb, *texts):
 
 
 def close(database, task_id=None, reason='merged', when=CYCLE_ISO):
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute(
             'UPDATE tasks SET closed_at = ?, closed_reason = ? WHERE id = COALESCE(?, id)', (when, reason, task_id)
         )

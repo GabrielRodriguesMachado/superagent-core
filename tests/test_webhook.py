@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import json
-import select
+import selectors
 import signal
 import socket
 import sqlite3
@@ -407,7 +407,9 @@ def test_response_and_wake_wait_for_commit(receiver, database, monkeypatch):
         lock.execute('BEGIN IMMEDIATE')
         connection.request('POST', '/github', body(), signed_headers(body()))
         assert entered.wait(2)
-        assert not select.select([connection.sock], [], [], 0.1)[0]
+        with selectors.DefaultSelector() as selector:
+            selector.register(connection.sock, selectors.EVENT_READ)
+            assert not selector.select(timeout=0.1)
         assert rows(database, 'webhook_deliveries') == []
         assert not receiver[1].is_set()
         lock.commit()
@@ -420,7 +422,7 @@ def test_response_and_wake_wait_for_commit(receiver, database, monkeypatch):
 
 
 def enqueue(database, kind='issues', delivery='delivery-1', **payload):
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute(
             '''INSERT INTO webhook_deliveries
                       (delivery_id, event_type, repository, payload, received_at) VALUES (?, ?, ?, ?, ?)''',
@@ -594,7 +596,7 @@ def test_malformed_delivery_isolated_and_never_reprocessed(config, database):
 )
 def test_delivery_error_records_stage_and_class_without_payload(config, database, payload, expected):
     enqueue(database)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('UPDATE webhook_deliveries SET payload = ?', (payload,))
     result = poll(config, database)
     (saved,) = rows(database, 'webhook_deliveries')
@@ -710,7 +712,7 @@ def test_rate_limit_does_not_block_deliveries(config, database, blocked):
     feed = PRFeed()
     feed.failures['/issues'] = httpx.Response(429, headers={'retry-after': '60'})
     if blocked:
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute('UPDATE source_state SET next_poll_at = ?', (deadline,))
     enqueue(database, issue=issue())
     schedule = Reconciliation(600)
@@ -740,7 +742,7 @@ def test_api_failure_preserves_delivery_report_and_api_atomicity(config, databas
 
 def test_delivery_database_failure_is_not_marked_malformed(config, database):
     enqueue(database, issue=issue())
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("CREATE TRIGGER fail BEFORE INSERT ON triggers BEGIN SELECT RAISE(ABORT, 'failure'); END")
     with pytest.raises(sqlite3.IntegrityError):
         poll(config, database)
@@ -966,7 +968,7 @@ def test_run_lists_when_signal_expires_and_remembers_it_on_restart(
         previous = count
         cycle = len(listed)
         if cycle in (1, 4):
-            with sqlite3.connect(database) as db:
+            with closing(sqlite3.connect(database)) as db, db:
                 db.execute(
                     'REPLACE INTO bb_plugin_health VALUES (1, ?, NULL, NULL)', (bb_notice_clock.current.isoformat(),)
                 )
@@ -1053,7 +1055,7 @@ def test_plugin_watchdog_does_not_reserve_a_rejected_key_again(
 
 
 def test_plugin_watchdog_restarts_timeout_when_bb_recovers(database, config, fake_bb, fake_github):
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('INSERT INTO bb_plugin_health (id, received_at) VALUES (1, ?)', (CYCLE.isoformat(),))
         db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + timedelta(minutes=7)).isoformat(),))
     selected = replace(config, bb_offline_minutes=5)
@@ -1071,7 +1073,7 @@ def test_migration_24_preserves_existing_rows(tmp_path):
     import superagent.common._store as store
 
     path = tmp_path / 'migration.sqlite3'
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript(schema.SCHEMA_V1)
         for version in range(2, 25):
             db.executescript(getattr(schema, f'MIGRATION_V{version}'))
@@ -1225,7 +1227,7 @@ def test_completed_ci_marks_delivered_commit_and_reads_log(config, database, kin
     task(database, number=9, pr_number=None)
     task(database, number=10, pr_number=15)
     task(database, number=11, pr_number=16)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = 'task-8'", ('b' * 40,))
         db.execute("UPDATE tasks SET closed_at = 'closed' WHERE id = 'task-10'")
         db.execute("UPDATE conversations SET repository = 'other/project' WHERE number = 11")
@@ -1300,7 +1302,7 @@ def test_conflict_deliveries_mark_only_open_repository_prs(config, database, kin
     task(database, number=9, pr_number=None)
     task(database, number=10, pr_number=15)
     task(database, number=11, pr_number=16)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET closed_at = 'closed' WHERE id = 'task-10'")
         db.execute("UPDATE conversations SET repository = 'other/project' WHERE number = 11")
         db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + timedelta(seconds=1)).isoformat(),))
@@ -1327,7 +1329,7 @@ def test_opened_before_pr_number_is_saved_waits_for_reconciliation(config, datab
     assert result['deliveries_processed'] == 1 and result['tasks_read'] == 0
     assert feed.calls == []
     assert rows(database, 'tasks')[0]['pr_read_pending'] == 0
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET pr_number = 12 WHERE id = 'task-7'")
     feed.states[12] = {'state': 'open', 'merged': False, 'mergeable': True}
     assert poll(config, database, feed, schedule, CYCLE + timedelta(seconds=1))['tasks_read'] == 0
@@ -1363,7 +1365,7 @@ def test_unknown_merge_is_read_again_until_known(config, database, mergeable, in
 @pytest.mark.parametrize('merged', [True, False])
 def test_closure_clears_pending_read(config, database, source, merged):
     task(database)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('UPDATE tasks SET pr_read_pending = 1')
     feed = PRFeed()
     feed.states[12] = {'state': 'closed', 'merged': merged, 'mergeable': None}
@@ -1486,7 +1488,7 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
     import superagent.common._store as store
 
     path = tmp_path / f'migration-{version}.sqlite3'
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript(schema.SCHEMA_V1)
         for migration in range(2, version + 1):
             db.executescript(getattr(schema, f'MIGRATION_V{migration}'))
@@ -1509,7 +1511,7 @@ def test_migration_preserves_rows_and_initializes_marks_and_delivery_errors(tmp_
         before = {table: db.execute(f'SELECT * FROM {table} ORDER BY rowid').fetchall() for table in tables}
         before['conversations'] = [(*row, 'github') for row in before['conversations']]
     for _ in range(2):
-        with store.connect(path) as db:
+        with closing(store.connect(path)) as db, db:
             assert db.execute('PRAGMA user_version').fetchone()[0] == schema.SCHEMA_VERSION
             assert db.execute('PRAGMA foreign_key_check').fetchall() == []
             for table in tables:

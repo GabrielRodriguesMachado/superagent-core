@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 
@@ -368,7 +369,7 @@ def test_evaluation_records_usage_including_rejected_output(tmp_path):
 
 def test_v16_migration_preserves_populated_v15(usage_data, database):
     tables_with_usage = ('router_decisions', 'worker_summaries', 'memory_calls')
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         for table in tables_with_usage:
             db.execute(f'ALTER TABLE {table} DROP COLUMN input_tokens')
             db.execute(f'ALTER TABLE {table} DROP COLUMN output_tokens')

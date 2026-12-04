@@ -27,7 +27,7 @@ def test_bb_notice_opens_once_for_the_installation(
     other = config.for_repository('acme/other')
     monkeypatch.setenv('EXAMPLE_PASSWORD', 'credencial-ficticia')
     if blocked_at_deadline:
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + 7 * MINUTE).isoformat(),))
 
     fake_bb.configure(machines=BB_FAILURE)
@@ -78,7 +78,7 @@ def test_bb_recovery_closes_the_notice_and_allows_a_new_one(config, database, fa
     if closed_by_person:
         notice['state'] = 'closed'
     else:
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute('UPDATE source_state SET next_poll_at = ?', ((CYCLE + 13 * MINUTE).isoformat(),))
 
     fake_bb.configure(machines=[])

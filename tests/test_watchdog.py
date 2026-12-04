@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -241,7 +242,7 @@ def test_closed_task_never_warns(worker, config, database, fake_bb, fake_github,
     failed(fake_bb)
     if observed:
         cycle(config, database, 0)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(1).isoformat(),))
     before = fake_bb.calls()
     cycle(config, database, 31)
@@ -370,11 +371,11 @@ def test_new_uncertain_effect_does_not_inherit_pending_deadline(worker, config, 
 def test_closed_task_does_not_send_uncertain_notice(worker, config, database, fake_github, close_at):
     uncertain_comment(database, worker['id'], 'first')
     cycle(config, database, 0)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('UPDATE source_state SET next_poll_at = ?', (moment(60).isoformat(),))
     cycle(config, database, close_at - 1)
     assert len(warnings(database)) == int(close_at == 31)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(close_at).isoformat(),))
     cycle(config, database, 61)
     assert not fake_github.comments
@@ -387,7 +388,7 @@ def test_v20_migration_preserves_occurrences_and_other_reason_constraints(worker
     uncertain_comment(database, worker['id'], 'first')
     cycle(config, database, 0)
     cycle(config, database, 30)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute(
             """INSERT INTO watchdog_occurrences (task_id, reason, first_seen_at, closed_at, details)
                       VALUES (?, 'thread_error', ?, ?, '{}')""",
@@ -634,7 +635,7 @@ def test_notice_preserves_commands_and_redacts_known_values(
 
 
 def test_at_pr_plan_interaction_is_not_a_reason(worker, config, database, fake_bb):
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET approval = 'at_pr'")
     fake_bb.configure(interactions=[interaction()])
     cycle(config, database, 0)
@@ -667,7 +668,7 @@ def test_v11_migration_preserves_real_v10_data(worker, config, database, fake_bb
         selected_config=router_config,
     )
     route(router_config, database, decide=ask, clock=lambda: moment())
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('DROP TABLE worker_summaries')
         db.execute('ALTER TABLE router_decisions DROP COLUMN input_tokens')
         db.execute('ALTER TABLE router_decisions DROP COLUMN output_tokens')
@@ -764,12 +765,12 @@ def test_bb_failure_preserves_occurrence_and_other_task_advances(
 def test_queued_notice_is_not_sent_after_task_closes(worker, config, database, fake_bb, fake_github):
     failed(fake_bb)
     cycle(config, database, 0)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute('UPDATE source_state SET next_poll_at = ?', (moment(60).isoformat(),))
     cycle(config, database, 30)
     (notice,) = warnings(database)
     assert notice['state'] == 'pending' and not fake_github.comments
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET closed_at = ?, closed_reason = 'closed'", (moment(31).isoformat(),))
     cycle(config, database, 61)
     assert not fake_github.comments
@@ -779,7 +780,7 @@ def test_queued_notice_is_not_sent_after_task_closes(worker, config, database, f
 def test_notice_failure_does_not_block_worker_delivery(worker, config, database, fake_bb, fake_github):
     from helpers import completed
 
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE tasks SET approval = 'at_pr'")
     failed(fake_bb)
     cycle(config, database, 0)
