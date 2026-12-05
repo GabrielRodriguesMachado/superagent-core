@@ -108,6 +108,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           TMPDIR: ${{ steps.temporary.outputs.directory }}
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '8'
         run: |
           unset BB_THREAD_STORAGE
           if ! uv run --frozen --all-groups python -m evals.mutations.run \

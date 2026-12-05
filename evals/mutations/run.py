@@ -7,16 +7,18 @@ import subprocess
 import sys
 import tokenize
 from contextlib import suppress
+from itertools import zip_longest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 from ._diff import changed_files, git
+from ._importers import importers
 from ._operators import generate
 
 
 def _pytest(root, tests, timeout, *, baseline=False):
-    command = [sys.executable, '-B', '-m', 'pytest', '-q', '-n', '0', '-x', '-p', 'no:cacheprovider', *tests]
+    command = [sys.executable, '-B', '-m', 'pytest', '-q', '-n', 'auto', '-x', '-p', 'no:cacheprovider', *tests]
     with subprocess.Popen(
         command, cwd=root, start_new_session=True, stdout=None if baseline else subprocess.DEVNULL
     ) as process:
@@ -33,6 +35,13 @@ def _select(candidates, limit):
     if size <= limit:
         return candidates
     return [candidates[(2 * index + 1) * size // (2 * limit)] for index in range(limit)]
+
+
+def _rotate(selected):
+    queues = {}
+    for position, (file, mutation) in enumerate(selected):
+        queues.setdefault(file, []).append((position, file, mutation))
+    return [item for turn in zip_longest(*queues.values()) for item in turn if item]
 
 
 def _apply(root, tests, deadline, file, mutation, source, encoding):
@@ -60,18 +69,23 @@ def _measure(root, lines, report, limit, deadline):
             candidates.extend((file, mutation) for mutation in generate(source, changed))
     candidates.sort(key=lambda item: (item[0], *item[1][:3]))
     report['candidates'] = len(candidates)
-    tests = report['tests']
-    if not tests:
+    selected = _select(candidates, limit)
+    tests = importers(root, report['tests'], {file for file, _ in selected})
+    report['tests'] = sorted({*report['tests'], *(test for names in tests.values() for test in names)})
+    if not report['tests']:
         report['reason'] = 'Sem arquivos de teste alterados no diff.'
         print(report['reason'])
         return
-    if _pytest(root, tests, max(0, deadline - monotonic()), baseline=True):
+    if _pytest(root, report['tests'], max(0, deadline - monotonic()), baseline=True):
         raise ValueError('os testes falharam antes das quebras')
-    for file, mutation in _select(candidates, limit):
+    survivors = {}
+    for position, file, mutation in _rotate(selected):
         if monotonic() >= deadline:
             break
+        if not tests[file]:
+            continue
         try:
-            survived = _apply(root, tests, deadline, file, mutation, *sources[file])
+            survived = _apply(root, tests[file], deadline, file, mutation, *sources[file])
         except subprocess.TimeoutExpired:
             break
         print(f'{file}:{mutation.line} {mutation.operator} {"passou" if survived else "pega"}', flush=True)
@@ -80,7 +94,8 @@ def _measure(root, lines, report, limit, deadline):
             entry = dict(file=file, line=mutation.line, operator=mutation.operator)
             entry['original'] = _snippet(sources[file][0][mutation.start : mutation.end])
             entry['mutated'] = _snippet(mutation.replacement)
-            report['survivors'].append(entry)
+            survivors[position] = entry
+    report['survivors'] = [survivors[position] for position in sorted(survivors)]
     report['truncated'] = report['run'] < len(candidates)
 
 
