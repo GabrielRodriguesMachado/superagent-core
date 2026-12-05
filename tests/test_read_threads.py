@@ -3482,6 +3482,97 @@ def test_merge_rejected_by_github(queued_merge, merge_enabled, database, fake_gi
     assert (counts['evaluations'], counts['all_met'], counts['merged'], counts['refused']) == (1, 1, 0, 1)
 
 
+def set_merge_pr_fields(fake_github, **fields):
+    key = ('GET', '/pulls/12')
+    fake_github.failures[key] = httpx.Response(200, json={**fake_github.failures[key].json(), **fields})
+
+
+@pytest.mark.parametrize(
+    'draft_fields, protected',
+    [
+        ({'draft': True}, False),
+        ({'draft': True}, True),
+        ({'draft': False}, False),
+        ({'draft': None}, False),
+        ({}, False),
+    ],
+)
+def test_merge_marks_draft_ready_after_final_checks(
+    queued_merge, merge_enabled, database, fake_github, draft_fields, protected
+):
+    set_merge_pr_fields(fake_github, node_id='PR_12', **draft_fields)
+    ready = {'markPullRequestReadyForReview': {'pullRequest': {'isDraft': False}}}
+    fake_github.failures['POST', '/graphql'] = httpx.Response(200, json={'data': ready})
+    if protected:
+        fake_github.failures[MERGE_DIFF] = screen_patch('settings.toml')
+
+    dispatch(merge_enabled, database, clock=lambda: CYCLE)
+
+    marking = fake_github.posts('/graphql')
+    merges = merge_requests(fake_github)
+    if protected:
+        assert marking == merges == []
+        assert_merge_refusal(
+            merge_enabled, database, fake_github, queued_merge, f'{MERGE_LABELS[2]}: não atendida (`settings.toml`)'
+        )
+        return
+    (merge,) = merges
+    assert merge['body'] == {'sha': HEAD, 'merge_method': 'squash'}
+    if draft_fields.get('draft') is True:
+        (mutation,) = marking
+        assert 'markPullRequestReadyForReview' in mutation['body']['query']
+        assert mutation['body']['variables'] == {'id': 'PR_12'}
+        assert fake_github.calls.index(mutation) < fake_github.calls.index(merge)
+        key = f"merge:ready:{queued_merge['id']}"
+        (notice,) = [effect for effect in rows(database, 'effects') if effect['dedupe_key'] == key]
+        assert merge['states'][notice['id']] == 'pending'
+    else:
+        assert marking == []
+
+    close(database, queued_merge['task_id'])
+    dispatch(merge_enabled, database, clock=lambda: CYCLE)
+    _, *notices = fake_github.posts('/issues/12/comments')
+    expected = f'O núcleo marcou o PR como pronto para revisão ao preparar o merge do commit `{HEAD}`.'
+    assert [review_body(notice) for notice in notices] == ([expected] if draft_fields.get('draft') else [])
+
+
+@pytest.mark.parametrize(
+    ('status_code', 'reply', 'reason'),
+    [
+        (200, {'errors': [{'message': 'PR bloqueado'}]}, 'o GitHub recusou: PR bloqueado'),
+        (403, {'message': 'Sem acesso'}, 'o GitHub recusou: Sem acesso'),
+        (None, {}, 'o GitHub não informou o node_id do PR'),
+        (503, {}, None),
+        (200, {'data': {'markPullRequestReadyForReview': None}}, None),
+    ],
+)
+def test_draft_marking_failure_keeps_merge_unsent(
+    queued_merge, merge_enabled, database, fake_github, status_code, reply, reason
+):
+    set_merge_pr_fields(fake_github, draft=True, node_id='PR_12' if status_code is not None else None)
+    if status_code is not None:
+        fake_github.failures['POST', '/graphql'] = httpx.Response(status_code, json=reply)
+
+    dispatch(merge_enabled, database, clock=lambda: CYCLE)
+
+    assert merge_requests(fake_github) == []
+    assert len(fake_github.posts('/graphql')) == int(status_code is not None)
+    if reason is None:
+        dispatch(merge_enabled, database, clock=lambda: CYCLE)
+        (merge,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'merge']
+        assert merge['state'] == 'uncertain'
+        assert len(fake_github.posts('/graphql')) == 1
+        assert len(fake_github.posts('/issues/12/comments')) == 1
+    else:
+        assert_merge_refusal(
+            merge_enabled,
+            database,
+            fake_github,
+            queued_merge,
+            f'a marcação do PR como pronto para revisão falhou: {reason}',
+        )
+
+
 def test_already_merged_reviewed_head_uses_existing_receipt(queued_merge, merge_enabled, database, fake_github):
     merged_sha = 'e' * 40
     pr = fake_github.failures['GET', '/pulls/12'].json()

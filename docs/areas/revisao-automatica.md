@@ -404,6 +404,9 @@ Antes do envio, consulta o GitHub de novo, exige a ponta do PR igual ao SHA alvo
 Se a tarefa estiver encerrada na última conferência, o núcleo rejeita o efeito com `Tarefa encerrada antes do envio.` e dispensa o comentário de recusa.
 O núcleo exige que essa seja a revisão concluída mais recente da tarefa e que nenhuma revisão esteja `pending` ou `running`.
 Se as verificações passarem, o núcleo pede squash merge com o SHA alvo. O recibo guarda o SHA do merge.
+Se o PR estiver em rascunho, o núcleo primeiro o marca como pronto para revisão e reserva um comentário que informa a marcação e o SHA alvo.
+Se o GitHub recusar a marcação, o comentário de recusa informa o motivo e o merge fica com uma pessoa.
+O núcleo só muda o estado de rascunho quando decide enviar o squash merge.
 
 Se outra conferência reprovar ou o GitHub responder `405`, `409` ou `422`, o núcleo rejeita o efeito e reserva um comentário no PR da tarefa.
 O comentário informa o SHA alvo, o motivo da recusa e que o merge fica com uma pessoa.
