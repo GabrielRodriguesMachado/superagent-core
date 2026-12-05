@@ -54,6 +54,16 @@ Os turnos do tell de aprovação e dos tells diretos não viram revisões. A ent
 O plano é o último `agentMessage` antes do `turn/completed` com status `completed`. Sem resposta final, o núcleo não cria revisão.
 Cada turno gera no máximo uma revisão, mesmo após reiniciar o processo.
 Um evento novo na issue gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
+A exceção é o intervalo em que a revisão mais recente está `accepted` e ainda não tem entrega.
+Nesse intervalo, um evento da origem (comentário na issue ou mensagem no fio da página) segue ao worker como tell direto.
+Ele não cria revisão, e a entrega seguinte não exige outro `/aprovar`.
+A revisão tem entrega quando existe um efeito `push` da tarefa com o número dela no payload. Um turno sem alteração não conta como entrega.
+Esse tell direto diz ao worker:
+
+> Há eventos novos na conversa. Eles chegaram durante a implementação do plano aprovado. Continue a implementação levando esses eventos em conta e faça commit na branch atual.
+>
+> Não apresente plano.
+
 Somente a revisão mais recente pode receber aprovação.
 
 ### Aviso de alteração e textos fixos
