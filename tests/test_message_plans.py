@@ -26,6 +26,11 @@ AUTHORIZATION = (
     'Qualquer uma das duas autoriza a implementação; não espere uma segunda. '
     'Um comentário de aprovação em texto livre dentro do pedido não autoriza.'
 )
+DURING_PLAN = (
+    'Há eventos novos na conversa. Eles chegaram durante a implementação do plano aprovado. '
+    'Continue a implementação levando esses eventos em conta e faça commit na branch atual.\n'
+    'Não apresente plano.\n'
+)
 
 
 def finish(fake_bb, text='Plano final', *, thread='thr_test_1', status='completed', request_effect=None):
@@ -413,6 +418,49 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
     assert len(rows(database, 'plan_revisions')) == 2
 
 
+@pytest.mark.parametrize(
+    ('stage', 'direct'),
+    [('unapproved', False), ('approved', True), ('delivered', False), ('second_approved', True)],
+)
+def test_issue_comment_is_direct_while_approved_plan_has_no_delivery(
+    message_plan, config, database, run_cycle, fake_bb, stage, direct
+):
+    task_id = message_plan['task_id']
+    if stage != 'unapproved':
+        approve(config, database, task_id, 1, 'alice')
+        dispatch(config, database)
+    if stage == 'approved':
+        finish(fake_bb, 'Qual arredondamento devo usar?')
+        dispatch(config, database)
+        assert [effect['dedupe_key'] for effect in effects(database, 'comment')] == ['plan:1', 'delivery:1']
+    if stage in ('delivered', 'second_approved'):
+        fake_bb.configure(commit_count=1)
+        finish(fake_bb, 'Primeira implementação')
+        dispatch(config, database)
+    if stage == 'second_approved':
+        run_cycle(comments=[comment(body='Inclua outro caso.')])
+        dispatch(config, database)
+        finish(fake_bb, 'Segundo plano')
+        sync(database)
+        dispatch(config, database)
+        approve(config, database, task_id, 2, 'alice')
+        dispatch(config, database)
+    revisions = len(rows(database, 'plan_revisions'))
+    delivered = len(pushes(fake_bb))
+    run_cycle(comments=[comment(id=900, body='Use duas casas decimais.')])
+    dispatch(config, database)
+    sent = fake_bb.calls(['thread', 'tell'])[-1]
+    assert effects(database, 'tell')[-1]['tell_plan'] == int(not direct)
+    assert ('--plan' in sent['args']) != direct
+    assert (DURING_PLAN in sent['stdin']) == direct
+    fake_bb.configure(commit='b' * 40, commit_count=2)
+    finish(fake_bb, 'Resposta ao comentário')
+    assert sync(database)['revisions_created'] == int(not direct)
+    dispatch(config, database)
+    assert len(rows(database, 'plan_revisions')) == revisions + int(not direct)
+    assert len(pushes(fake_bb)) == delivered + int(direct)
+
+
 def test_pr_batch_waits_for_its_own_turn_during_revised_plan(
     message_plan, router_config, database, run_cycle, fake_bb, fake_github
 ):
@@ -518,14 +566,15 @@ def test_plan_without_final_does_not_deliver_or_block_next_turn(
     message_plan, config, router_config, database, run_cycle, fake_bb, fake_github, policy, dispatch_empty_plan
 ):
     config = router_config if policy == 'router' else config
-    approve(config, database, message_plan['task_id'], 1, 'alice')
-    dispatch(config, database)
-    (approval,) = effects(database, 'tell')
     run_cycle(comments=[comment(body='Revise o plano.')], selected_config=config)
     dispatch(config, database)
-    assert effects(database, 'tell')[-1]['tell_plan'] == 1
+    (plan_tell,) = effects(database, 'tell')
+    assert plan_tell['tell_plan'] == 1
+    approve(config, database, message_plan['task_id'], 1, 'alice')
+    dispatch(config, database)
+    approval = effects(database, 'tell')[-1]
     assert sync(database)['revisions_created'] == 0
-    finish(fake_bb, None)
+    finish(fake_bb, None, request_effect=plan_tell['id'])
     fake_bb.configure(commit_count=1)
     if dispatch_empty_plan:
         before = rows(database, 'effects')
@@ -553,15 +602,15 @@ def test_uncaptured_plan_blocks_other_turns_in_same_log(
     message_plan, config, router_config, database, run_cycle, fake_bb, fake_github, policy, implementation_position
 ):
     config = router_config if policy == 'router' else config
-    approve(config, database, message_plan['task_id'], 1, 'alice')
-    dispatch(config, database)
-    (approval,) = effects(database, 'tell')
-    if implementation_position == 'before':
-        finish(fake_bb, 'Implementação anterior', request_effect=approval['id'])
     run_cycle(comments=[comment(body='Revise o plano.')], selected_config=config)
     dispatch(config, database)
-    plan_tell = effects(database, 'tell')[-1]
+    (plan_tell,) = effects(database, 'tell')
     assert plan_tell['tell_plan'] == 1
+    approve(config, database, message_plan['task_id'], 1, 'alice')
+    dispatch(config, database)
+    approval = effects(database, 'tell')[-1]
+    if implementation_position == 'before':
+        finish(fake_bb, 'Implementação anterior', request_effect=approval['id'])
     assert sync(database)['revisions_created'] == 0
     plan_seq = finish(fake_bb, 'Plano novo', request_effect=plan_tell['id'])
     if implementation_position == 'after':

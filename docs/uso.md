@@ -33,6 +33,8 @@ Com `approval = "before_code"`, o Superagent comenta o plano do worker na conver
 
 - Para aprovar, comente somente `/aprovar`.
 - Para pedir mudança, comente o que deve mudar. O worker apresenta outra revisão do plano, e só a revisão mais recente pode ser aprovada.
+- Depois da aprovação e antes da entrega, um comentário seu segue ao worker como mensagem comum. O worker continua a implementação levando a mensagem em conta, sem plano novo e sem outro `/aprovar`.
+- Depois da entrega, um comentário na issue volta a pedir um plano.
 
 Com `approval = "at_pr"`, não há plano: a revisão do PR é a aprovação. Detalhes em [planos e aprovação](areas/planos-e-aprovacao.md).
 

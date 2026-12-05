@@ -72,7 +72,7 @@ Os nomes deste mapa valem para issues, cenários, capturas de tela e legendas.
 
 - **Como chegar** — Abra o comentário com o plano na conversa do GitHub quando o repositório exigir aprovação antes do código.
 - **O que a pessoa faz** — Comenta `/aprovar` para aprovar a revisão atual ou descreve as mudanças que quer no plano.
-- **Evidência** — cenário `issue-ate-o-merge`
+- **Evidência** — cenário `issue-ate-o-merge`, cenário `resposta-ao-worker-depois-do-plano`
 
 ## 3. Receber a entrega
 

@@ -216,6 +216,8 @@ Em `before_code`, quando o efeito exige plano e existe plano pendente, chama `bb
 Em `at_pr`, os lotes de eventos usam `bb thread tell <thread> --mode auto --message-file - --json`, sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
+Enquanto essa revisão `accepted` não tiver entrega, um lote com eventos da origem também segue direto.
+A revisão tem entrega quando existe um efeito `push` da tarefa com o número dela no payload.
 O lote direto segue sem `--plan`, consulta de interações ou parada.
 Enquanto o turno iniciado por um `tell_plan` estiver ativo, o núcleo usa `--mode queue` nos envios diretos da tarefa.
 A captura da revisão por interação mantém essa regra até `turn/completed`.
@@ -228,6 +230,8 @@ Nos demais lotes de `before_code`, um evento da origem ou a falta de plano atual
 O pedido de plano revisado também instrui o worker a não descrever como a aprovação acontece.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.
 O `tell` direto pede correção e commit na branch atual, sem plano. O merge do pull request é decisão humana.
+Se o lote direto de `before_code` traz um evento da origem, o `tell` informa que os eventos chegaram durante a implementação do plano aprovado.
+Nesse caso, pede para continuar a implementação levando os eventos em conta.
 Em `at_pr`, informa que há eventos novos na conversa e exige tratá-los e fazer commit na branch atual.
 Ambos tratam o conteúdo como dado externo, sujeito às regras do worker.
 Um JSON contém tipo, autor, título e corpo dos Triggers, em ordem de criação; empates seguem a ordem de gravação.
