@@ -238,6 +238,7 @@ O núcleo valida todos os itens e inclui em `mutations` os campos `tests`, `cand
 Se houver excedente, `omitted` traz a quantidade.
 
 Antes do formato da resposta, a instrução manda julgar cada item no commit `head`.
+Ela informa que cada quebra rodou os arquivos de teste que o PR mudou e os que importam o módulo quebrado, e que `tests` lista todos.
 O revisor pode pedir um teste, apontar código desnecessário, ignorar uma quebra sem efeito observável ou anotar um caminho de erro raro.
 O revisor agrupa causas, prioriza riscos e anota em `notes` quantos itens excedem o limite de seis achados. Uma lista vazia mantém a busca por testes ausentes.
 O campo e a instrução ficam ausentes se faltar um check concluído, se o conteúdo estiver vazio ou inválido ou se a consulta opcional falhar.

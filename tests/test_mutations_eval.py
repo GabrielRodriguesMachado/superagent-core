@@ -7,6 +7,7 @@ import pytest
 
 from evals.mutations import run
 from evals.mutations._diff import changed_files, git
+from evals.mutations._importers import importers
 from evals.mutations._operators import generate
 
 
@@ -52,8 +53,8 @@ def repository(tmp_path, monkeypatch):
     return target, root / 'tests/nested/test_calc.py', tmp_path / 'report.json'
 
 
-def _commit(message):
-    git('add', '.')
+def _commit(message, *paths):
+    git('add', *(paths or ['.']))
     git('-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', message)
 
 
@@ -76,7 +77,8 @@ def test_cli(repository, capsys, case):
     assert report.pop('seconds') >= 0
     survivors = [dict(file='superagent/calc.py', line=2, operator='increment_integer', original='2', mutated='3')]
     passed = case == 'passed'
-    assert report.pop('reason', None) == (None if passed else 'Sem arquivos de teste alterados no diff.')
+    reason = 'Sem arquivos de teste alterados no diff e sem testes que importam os módulos alterados.'
+    assert report.pop('reason', None) == (None if passed else reason)
     assert report == dict(
         tests=['tests/nested/test_calc.py'] if passed else [],
         candidates=2,
@@ -87,7 +89,7 @@ def test_cli(repository, capsys, case):
         survivors=survivors if passed else [],
     )
     if not passed:
-        assert 'Sem arquivos de teste alterados' in capsys.readouterr().out
+        assert reason in capsys.readouterr().out
 
 
 def test_order_and_limit(repository, monkeypatch):
@@ -139,3 +141,102 @@ def test_timeout_and_interrupt(repository, monkeypatch, interrupt, last):
         report = json.loads(output.read_text())
         assert report['candidates'] == (1 if last else 2)
         assert (report['run'], report['killed'], report['truncated']) == (0, 0, True)
+
+
+@pytest.mark.parametrize(
+    ('source', 'module', 'counts'),
+    [
+        ('import superagent.calc', 'calc.py', True),
+        ('import superagent.calc as calc', 'calc.py', True),
+        ('from superagent.calc import VALUE', 'calc.py', True),
+        ('from superagent import calc', 'calc.py', True),
+        ('def test_local():\n    import superagent.calc', 'calc.py', True),
+        ('from superagent import VALUE', 'calc.py', False),
+        ('from superagent import VALUE', '__init__.py', True),
+        ('from superagent.calculator import VALUE', 'calc.py', False),
+        ('from .superagent.calc import VALUE', 'calc.py', False),
+    ],
+)
+def test_importers(tmp_path, source, module, counts):
+    (tmp_path / 'tests/nested').mkdir(parents=True)
+    (tmp_path / 'tests/conftest.py').write_text('import superagent.calc\n')
+    (tmp_path / 'tests/nested/test_old.py').write_text(source + '\n')
+    file = f'superagent/{module}'
+    expected = ['tests/test_new.py', *(['tests/nested/test_old.py'] * counts)]
+    assert importers(tmp_path, ['tests/test_new.py'], [file]) == {file: expected}
+
+
+def test_unchanged_importer(repository):
+    target, _, output = repository
+    old = target.parents[1] / 'tests/test_old.py'
+    old.write_text('from superagent.calc import OTHER\ndef test_other(): assert OTHER == 2\n')
+    _commit('old test', 'tests')
+    target.with_name('aaa.py').write_text('FIRST = False\n')
+    _commit('change')
+    assert changed_files('HEAD^', 'HEAD')[1] == []
+    assert run.main(['--base', 'HEAD^', '--output', str(output)]) == 0
+    report = json.loads(output.read_text())
+    assert report['tests'] == ['tests/test_old.py']
+    counters = ('candidates', 'run', 'killed', 'survived', 'truncated')
+    assert [report[field] for field in counters] == [3, 2, 2, 0, True]
+
+
+def test_changed_test_without_code(repository):
+    _, test, output = repository
+    _commit('code')
+    test.write_text('from superagent.calc import VALUE\ndef test_value(): assert VALUE == 1\n')
+    _commit('test')
+    assert run.main(['--base', 'HEAD^', '--output', str(output)]) == 0
+    report = json.loads(output.read_text())
+    assert report.pop('seconds') >= 0
+    expected = dict(tests=['tests/nested/test_calc.py'], candidates=0, run=0, killed=0, survived=0)
+    assert report == expected | dict(truncated=False, survivors=[])
+
+
+def test_worktree_without_bytecode(repository, monkeypatch):
+    _, test, output = repository
+    test.write_text('from superagent.calc import VALUE\ndef test_value(): assert VALUE == 1\n')
+    _commit('change')
+    monkeypatch.delenv('PYTHONDONTWRITEBYTECODE', raising=False)
+    restore = run.git
+    compiled = []
+
+    def record(*args):
+        if args[:2] == ('worktree', 'remove'):
+            compiled.append(sorted(Path(args[-1]).rglob('*.pyc')))
+        return restore(*args)
+
+    monkeypatch.setattr(run, 'git', record)
+    assert run.main(['--base', 'HEAD^', '--output', str(output)]) == 0
+    assert json.loads(output.read_text())['run'] == 2
+    assert compiled == [[]]
+
+
+@pytest.mark.parametrize('cut', [False, True])
+def test_rotation(repository, monkeypatch, cut):
+    target, test, output = repository
+    tests = target.parents[1] / 'tests'
+    (tests / 'test_aaa.py').write_text('import superagent.aaa\n')
+    (tests / 'test_old.py').write_text('import superagent.calc\n')
+    _commit('old tests', 'tests')
+    target.with_name('aaa.py').write_text('FIRST = False\nSECOND = True\n')
+    test.write_text('import superagent.calc\n')
+    _commit('change')
+    calls = []
+
+    def execute(root, tests, timeout, *, baseline=False):
+        calls.append(tests)
+        if cut and len(calls) == 4:
+            raise subprocess.TimeoutExpired('pytest', timeout)
+        return 0
+
+    monkeypatch.setattr(run, '_pytest', execute)
+    assert run.main(['--base', 'HEAD^', '--output', str(output)]) == 0
+    report = json.loads(output.read_text())
+    changed, first, second = 'tests/nested/test_calc.py', 'tests/test_aaa.py', 'tests/test_old.py'
+    assert report['tests'] == [changed, first, second]
+    assert calls == [[changed, first, second], *([[changed, first], [changed, second]] * 2)][: 4 if cut else 5]
+    order = [(Path(entry['file']).name, entry['line']) for entry in report['survivors']]
+    full = [('aaa.py', 1), ('aaa.py', 2), ('calc.py', 1), ('calc.py', 2)]
+    assert order == ([full[0], full[2]] if cut else full)
+    assert (report['run'], report['truncated']) == ((2, True) if cut else (4, False))

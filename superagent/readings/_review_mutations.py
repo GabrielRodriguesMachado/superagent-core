@@ -6,7 +6,8 @@ from ..common import JSONObject, JSONValue, ReadAPI, SuperagentError
 
 MUTATIONS_RULE = (
     'Se os dados tiverem `mutations`, o CI quebrou de propósito, uma de cada vez, as linhas de código que o PR mudou '
-    'e rodou os arquivos de teste de `tests`. `survivors` lista as quebras que nenhum teste pegou: arquivo, linha, '
+    'e rodou, para cada quebra, os arquivos de teste que o PR mudou e os que importam o módulo quebrado; '
+    '`tests` lista todos. `survivors` lista as quebras que nenhum teste pegou: arquivo, linha, '
     'tipo, trecho original e trecho trocado. Para cada item, leia a linha no commit `head` e decida. '
     'Se a quebra muda um comportamento que o pedido exige, ou tira uma proteção contra dado vindo de fora, '
     'registre um achado de classe missing_test: cite a linha e a quebra, e peça o teste que falharia com ela. '

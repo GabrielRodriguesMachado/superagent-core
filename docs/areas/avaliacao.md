@@ -213,17 +213,23 @@ As quebras trocam operadores de comparação (`comparison`) ou booleanos (`boole
 Também negam condições de `if`, `while` e expressões condicionais que não sejam comparações (`negate_condition`).
 Uma quebra pode trocar uma chamada solta ou um `raise` por `pass` (`replace_call_with_pass`, `replace_raise_with_pass`) ou um retorno com valor por `return None` (`replace_return_with_none`).
 
-O pytest executa somente os arquivos `tests/**/test_*.py` adicionados ou alterados no diff, com parada na primeira falha.
-Se faltarem testes, o relatório registra zero execuções e o campo `reason` informa o motivo, também exibido no terminal. Se a execução inicial falhar, o comando retorna erro sem gravar o relatório.
+Para cada quebra, o pytest executa os arquivos `tests/**/test_*.py` adicionados ou alterados no diff e os arquivos de teste da ponta que importam o módulo quebrado, sem repetição.
+Um arquivo de teste importa `superagent/a/_b.py` se tiver, em qualquer ponto, `import superagent.a._b`, `from superagent.a._b import nome` ou `from superagent.a import _b`. O roteiro lê os imports sem executar o teste.
+O import pela fachada, `from superagent.a import nome`, conta só para quebras em `superagent/a/__init__.py`. Imports relativos e imports de arquivos que não são de teste, como `tests/conftest.py`, não contam.
+O pytest roda com `-n auto` e para na primeira falha. A execução inicial, sem quebras, roda uma vez todos os arquivos de teste escolhidos.
+Se faltarem testes para todas as quebras, o relatório registra zero execuções e o campo `reason` informa o motivo, também exibido no terminal. Se a execução inicial falhar ou não terminar no orçamento, o comando retorna erro sem gravar o relatório.
+Uma quebra sem nenhum arquivo de teste não roda, fica fora das contagens e marca `truncated`.
 Uma falha do pytest pega a quebra. Se todos os testes passarem, a quebra entra no relatório.
 Se o orçamento acabar durante uma quebra, o gerador omite essa execução das contagens e marca `truncated`.
 
 `--max N` limita a seleção a 60 por padrão. O roteiro distribui a seleção pela ordem de arquivo, linha, coluna e operador.
+As quebras selecionadas rodam em rodízio: uma de cada arquivo por vez, na ordem dos arquivos. Se o tempo acabar, o corte atinge as últimas voltas, e não os últimos arquivos.
 `--budget SEGUNDOS` limita o tempo total a 240 segundos por padrão. O roteiro restaura o arquivo depois de cada quebra.
 O JSON registra `tests`, `candidates`, `run`, `killed`, `survived`, `truncated`, `seconds` e `survivors`.
-`truncated` indica corte por quantidade ou tempo. Cada item de `survivors` tem `file`, `line`, `operator`, `original` e `mutated`. Os trechos ocupam uma linha e têm até 160 caracteres.
+`tests` lista em ordem alfabética todos os arquivos de teste usados. `survivors` segue a ordem de arquivo, linha, coluna e operador.
+`truncated` indica corte por quantidade ou tempo, ou quebra sem arquivo de teste. Cada item de `survivors` tem `file`, `line`, `operator`, `original` e `mutated`. Os trechos ocupam uma linha e têm até 160 caracteres.
 
-Em cada PR, o job `mutation-report` roda o gerador na ponta do PR contra a branch base, com os limites padrão.
+Em cada PR, o job `mutation-report` roda o gerador na ponta do PR contra a branch base, com os limites padrão e oito processos do pytest.
 `python -m evals.mutations.publish` publica o JSON no check `mutations` do commit da ponta. Se o texto exceder 65.535 caracteres, o publicador corta o fim de `survivors`, marca `truncated` e preserva a contagem `survived`.
 Se o gerador falhar, o job publica o check sem lista e inclui o fim do log no resumo. A conclusão `neutral` permite o merge em ambos os casos. Se o GitHub recusar a publicação, o job falha.
 
