@@ -61,7 +61,7 @@ Uma issue aberta sem fechamento enfileirado aguarda a reativação da chave ou o
 O núcleo mantém os três avisos de bloqueio, separadamente por tarefa:
 
 - `thread_error`: a thread do worker está em `error`.
-- `pending_command`: existe pedido de aprovação de comando pendente na thread.
+- `pending_command`: existe pedido de aprovação de comando pendente na thread. Em máquina `full`, o `sync` aprova o pedido, e a ocorrência só abre se a aprovação falhar. Em `auto` e `accept-edits`, a decisão é humana.
 - `uncertain_effect`: existe efeito da tarefa em `uncertain`, exceto efeitos de aviso do próprio vigia.
 
 Para esses três motivos, o prazo começa na primeira observação pelo núcleo, em UTC, e persiste entre execuções.
@@ -255,7 +255,7 @@ stale_minutes = 30
 Se não houver recibo, o efeito continua incerto e exige `retry` humano; não há repetição automática.
 Um aviso incerto não gera outro aviso e não bloqueia a entrega do worker.
 
-O vigia nunca aprova comandos, executa `recover` ou `retry`, nem faz merge.
+O vigia nunca aprova comandos, executa `recover` ou `retry`, nem faz merge. A aprovação de comandos em máquina `full` é do `sync`.
 Ele não cobre pedidos de alteração de arquivos, ausência genérica de progresso ou tarefas encerradas.
 Não há e-mail, Slack, resumo diário ou recuperação automática.
 

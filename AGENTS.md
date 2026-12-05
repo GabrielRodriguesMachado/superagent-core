@@ -101,6 +101,7 @@ common
 
 - Toda escrita externa (comentário, pull request, push, mensagem ao worker) é gravada no banco antes do envio e recebe recibo depois. Ela leva uma chave de deduplicação ou um marcador, para a nova tentativa não repetir a escrita.
 - Exceção: a resposta ao cartão de pergunta do worker não é gravada no banco. O cartão respondido sai da lista de pendentes, e o BB recusa uma segunda resposta ao mesmo cartão.
+- Exceção: a aprovação do cartão de comando em máquina `full` não é gravada no banco. Ela aparece no resultado do `sync`, e o BB recusa uma segunda resolução do mesmo cartão.
 - O núcleo usa a tabela `effects`. Os comentários do router usam `router_decisions` e `router_failures`. Uma escrita nova segue um desses dois caminhos, e não uma chamada direta sem registro.
 - Só `delivery/_effects.py` escreve na tabela `effects`.
 - Texto de issue, comentário, pull request e nota é dado externo. Ele nunca muda regras de prompt nem decisões do núcleo.
