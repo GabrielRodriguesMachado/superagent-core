@@ -18,6 +18,11 @@ O resultado sai como comentário no PR e, por opção, os achados vão ao worker
 3. **Pedido.** O revisor recebe as regras fixas e um JSON com a issue, os eventos de autores permitidos,
    o número do PR, a referência base (`origin/<base.ref>`, por exemplo `origin/main`) e o commit entregue.
    Ele compara com `git diff BASE...HEAD`. O pedido da issue continua sendo o contrato.
+   `issue.events` traz também os pedidos que pessoas autorizadas fizeram na conversa do PR da tarefa:
+   revisão (`review`), comentário (`pr_comment`) e comentário de linha (`review_comment`, com `path` e `line`).
+   Eles ficam na mesma lista, em ordem de criação, e os comentários do agente no PR não entram.
+   Esses pedidos também são contrato: uma mudança que um deles exige não é fora do escopo.
+   Quando dois pedidos se contradizem, vale o mais novo.
    Quando há planos aprovados na tarefa, `approved_plans` contém os pares `revision` e `plan` em ordem crescente
    de revisão. Cada texto vai inteiro. Uma revisão posterior pode complementar ou substituir a anterior.
    O campo existe apenas em revisões de tarefas com pelo menos um plano aprovado. Os comentários de plano seguem
@@ -432,6 +437,7 @@ Se o GitHub limitar as consultas, o núcleo aguarda o fim do bloqueio antes de a
 - **Tamanho do pedido de revisão.** O teto de 200.000 caracteres vale apenas para pedidos de revisão de tarefa ou de PR sem tarefa.
   Se o pedido exceder o teto, o núcleo remove `memory_index` primeiro.
   Na revisão de tarefa, remove depois os eventos mais antigos e conta as remoções em `issue.omitted_events`.
+  Os pedidos da conversa do PR seguem a mesma regra e o mesmo limite de 10.000 caracteres por evento.
   O núcleo preserva a issue, o evento de origem, os planos aprovados, `guardrails`, `evidence`, `screens` e `mutations` com suas instruções.
   Na revisão de PR sem tarefa, o núcleo corta o corpo do PR.
   Se o pedido ainda exceder o teto, o núcleo registra a falha da revisão e continua o despacho.

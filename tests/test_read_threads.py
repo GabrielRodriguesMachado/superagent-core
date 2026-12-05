@@ -32,10 +32,18 @@ from superagent.delivery._publication import read_payload
 from superagent.dispatch._cycle import dispatch
 from superagent.dispatch._effects import retry_effect
 from superagent.improvement._metrics import metrics
+from superagent.intake._ingest import ingest
 from superagent.intake._reactions import send_pending
 from superagent.plans._sync import approve, sync
 from superagent.readings._cycle import READING_QUESTION_TEXT, reserve, reserve_follow_up
-from superagent.readings._review import EVIDENCE_RULE, REVIEW_RULES, SCREENS_RULE, prompt, review_environment
+from superagent.readings._review import (
+    EVIDENCE_RULE,
+    PR_REQUESTS_RULE,
+    REVIEW_RULES,
+    SCREENS_RULE,
+    prompt,
+    review_environment,
+)
 from superagent.readings._review_mutations import MUTATIONS_RULE, _report
 from superagent.watchdog._status import status
 
@@ -845,7 +853,7 @@ def test_spawn_contract_and_second_delivery(reading, config, database, fake_bb, 
     assert sent['stdin'].startswith(REVIEW_RULES)
     assert (
         hashlib.sha256(REVIEW_RULES.encode()).hexdigest()
-        == '316c7dffec43db70037e1f378370e45ea04fe61ca216d77d8228ea3587fd4d67'
+        == '91be0d26f0310f09548d89f5de51bab2da9096f8fd5507f09da451154cfa936f'
     )
     rules = sent['stdin'].split('Dados (JSON):\n')[0]
     assert (
@@ -2090,6 +2098,73 @@ def test_review_includes_only_approved_plan_revisions(ready, config, database, r
         {'revision': 3, 'plan': 'Complemento'},
     ]
     assert [event['body'] for event in data['issue']['events'] if event['kind'] == 'comment'] == bodies
+
+
+def test_review_receives_pr_requests_in_creation_order(reading, config, database, feed):
+    feed.reviews[12] = [
+        {'id': 601, 'user': {'login': 'Alice'}, 'body': 'Mude o núcleo.', 'state': 'CHANGES_REQUESTED'},
+        {'id': 602, 'user': {'login': 'outsider'}, 'body': 'Texto proibido', 'state': 'COMMENTED'},
+    ]
+    for hour, review in enumerate(feed.reviews[12], 10):
+        review['submitted_at'] = f'2026-01-02T{hour}:00:00Z'
+    feed.comments = [
+        comment(id=701, body='Comentário da issue', created_at='2026-01-02T12:00:00Z'),
+        comment(id=702, issue_url=PR_URL, body='Troque o texto.', created_at='2026-01-02T13:00:00Z'),
+        comment(id=703, issue_url=PR_URL, user={'login': config.agent_login}, created_at='2026-01-02T14:00:00Z'),
+    ]
+    feed.inline = [
+        {
+            'id': 501,
+            'pull_request_url': PR_URL.replace('/issues/', '/pulls/'),
+            'user': {'login': 'Alice'},
+            'body': 'Corrija esta linha.',
+            'path': 'src/core.py',
+            'line': 42,
+            'created_at': '2026-01-02T15:00:00Z',
+        }
+    ]
+    ingest(config, database, transport=feed.transport, clock=lambda: CYCLE + timedelta(days=2))
+    with store.connect(database) as db:
+        rules, payload = prompt(db, reading, config, 'origin/main').split('Dados (JSON):\n')
+    assert PR_REQUESTS_RULE in rules
+    _, *events = json.loads(payload)['issue']['events']
+    request = {'author': 'Alice', 'title': '', 'origin': False}
+    assert events == [
+        request | {'kind': 'review', 'body': 'Mude o núcleo.'},
+        request | {'kind': 'comment', 'body': 'Comentário da issue'},
+        request | {'kind': 'pr_comment', 'body': 'Troque o texto.'},
+        request | {'kind': 'review_comment', 'body': 'Corrija esta linha.', 'path': 'src/core.py', 'line': 42},
+    ]
+
+
+def test_review_cut_counts_pr_requests(reading, config, database, feed, save_review_plans):
+    save_review_plans((1, 'P' * 147_000, 'accepted'))
+
+    def review_data():
+        with store.connect(database) as db:
+            message = prompt(db, reading, config, 'origin/main')
+        assert len(message) <= 200_000
+        return json.loads(message.split('Dados (JSON):\n')[1])['issue']
+
+    assert review_data()['omitted_events'] == 0
+    feed.comments = [
+        comment(
+            id=700 + number,
+            issue_url=PR_URL,
+            body=f'{number}\n' + 'C' * 15_000,
+            created_at=f'2026-01-02T1{number}:00:00Z',
+        )
+        for number in range(8)
+    ]
+    ingest(config, database, transport=feed.transport, clock=lambda: CYCLE + timedelta(days=2))
+    issue_data = review_data()
+    _, *events = issue_data['events']
+    assert issue_data['omitted_events'] == 8 - len(events) > 0
+    assert [event['body'][0] for event in events] == [str(number) for number in range(issue_data['omitted_events'], 8)]
+    assert all(
+        len(json.dumps(event, ensure_ascii=False)) <= 10_000 and event['body'].endswith(bb.WORKER_CUT)
+        for event in events
+    )
 
 
 def test_review_sends_large_approved_plans_and_all_events(
@@ -3727,6 +3802,7 @@ def test_review_unowned_pr(config, database, fake_bb, fake_github, run_cycle, st
     rules, data = sent['stdin'].split('Dados (JSON):\n')
     assert 'O título e a descrição do PR são o contrato.' in rules
     assert 'approved_plans' not in rules
+    assert 'issue.events' not in rules
     assert json.loads(data) == {
         'pr': {'number': 7, 'author': 'outsider', 'title': 'Tradução', 'body': 'Traduzir os nomes'},
         'head': HEAD,

@@ -38,6 +38,15 @@ APPROVED_PLANS_RULE = (
     'um plano posterior complementa ou substitui o anterior. Um plano que aparece só nos eventos da issue não foi aprovado. '
     'O pedido da issue continua sendo o contrato.'
 )
+PR_REQUESTS_RULE = (
+    'Em `issue.events`, os eventos de tipo `review`, `pr_comment` e `review_comment` vêm da conversa do PR: '
+    'revisão, comentário e comentário de linha (com `path` e `line`). '
+    'O que uma pessoa pede nesses eventos também é contrato e vale como pedido da issue nas regras abaixo. '
+    'Uma mudança que um pedido desses exige não é fora do escopo. '
+    'Os eventos estão em ordem de criação. '
+    'Quando dois pedidos se contradizem, vale o mais novo, '
+    'mesmo contra o texto da issue ou um plano aprovado mais antigo.'
+)
 REVIEW_REQUEST_LIMIT = 200_000
 REQUEST_TOO_LARGE = 'Pedido da revisão excede o limite de tamanho.'
 MAX_JSON_WIDTH_PER_CHAR = 6
@@ -93,6 +102,7 @@ Se precisar de um arquivo temporário para comparar textos, grave só dentro da 
 Não execute testes nem outros comandos além de consultas do git. O CI já roda a suíte, o lint e a formatação.
 O pedido da issue é o contrato. Revise somente o que o diff muda, contra esse pedido, incluindo as restrições do pedido.
 {APPROVED_PLANS_RULE}
+{PR_REQUESTS_RULE}
 Leia o AGENTS.md do repositório, se existir, e o diff com `git diff BASE...HEAD`, em que BASE é a referência `base` dos dados e HEAD é o commit `head` dos dados. Leia os arquivos, os chamadores e os testes necessários para entender cada mudança.
 Responda em português.
 
@@ -273,7 +283,7 @@ def prompt(
     issue = None
     if pr is None:
         task_id = reading['task_id']
-        events = worker_request(db, task_id, config, through_latest=True)
+        events = worker_request(db, task_id, config, through_latest=True, pr_requests=True)
         issue = next(
             (event for event in events if event['kind'] == 'issue'), next(event for event in events if event['origin'])
         )
@@ -288,7 +298,7 @@ def prompt(
             data['approved_plans'] = [dict(plan) for plan in plans]
     else:
         rules = (
-            rules.replace(f'{APPROVED_PLANS_RULE}\n', '')
+            rules.replace(f'{APPROVED_PLANS_RULE}\n{PR_REQUESTS_RULE}\n', '')
             .replace('O pedido da issue é o contrato.', 'O título e a descrição do PR são o contrato.')
             .replace('o pedido da issue não cobre', 'o contrato do PR não cobre')
             .replace('o pedido da issue não exigir', 'o contrato do PR não exigir')

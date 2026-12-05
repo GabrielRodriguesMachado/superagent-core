@@ -24,24 +24,39 @@ def worker_request(
     *,
     through_latest: bool = False,
     issue_cuts: dict[int, int] | None = None,
+    pr_requests: bool = False,
 ) -> list[JSONObject]:
     origin = db.execute(
         """SELECT triggers.*, triggers.rowid AS position FROM tasks
                            JOIN triggers ON triggers.identity = tasks.trigger_id WHERE tasks.id = ?""",
         (task_id,),
     ).fetchone()
+    agent = config.agent_login.casefold()
     allowed = {author.casefold() for author in (*config.allowed_authors, config.agent_login)}
     events: list[JSONObject] = []
     for row in db.execute(
-        """SELECT * FROM triggers WHERE conversation_url = ?
+        """SELECT * FROM triggers
+                             WHERE (conversation_url = ?
+                                    OR (? AND task_id = ? AND kind IN ('pr_comment', 'review', 'review_comment')))
                              AND (? OR created_at < ? OR (created_at = ? AND rowid <= ?))
                              ORDER BY created_at, rowid""",
-        (origin["conversation_url"], through_latest, origin["created_at"], origin["created_at"], origin["position"]),
+        (
+            origin["conversation_url"],
+            pr_requests,
+            task_id,
+            through_latest,
+            origin["created_at"],
+            origin["created_at"],
+            origin["position"],
+        ),
     ):
-        if row["author"].casefold() not in allowed:
+        author = row["author"].casefold()
+        if author not in allowed or (author == agent and row["conversation_url"] != origin["conversation_url"]):
             continue
         event = {key: row[key] for key in ("kind", "author", "title", "body")}
         event["origin"] = row["identity"] == origin["identity"]
+        if pr_requests and row["kind"] == "review_comment":
+            event.update(path=row["path"], line=row["line"])
         _cut_worker_event(event)
         if issue_cuts is not None and event["kind"] == "issue":
             removed = sum(
