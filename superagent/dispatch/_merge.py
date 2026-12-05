@@ -4,7 +4,7 @@ from sqlite3 import Connection
 from typing import cast
 
 from ..adapters import PublicationAPI
-from ..common import JSONObject, ReadingRow, SuperagentError, redact
+from ..common import JSONObject, ReadingRow, ReadPR, SuperagentError, redact
 from ..delivery import effects, publication
 from ..readings import merge_policy
 from ._effects import EFFECT_REACTIONS, TASK_CLOSED_BEFORE_SEND, accept_effect
@@ -69,9 +69,11 @@ def _review_blocker(db: Connection, task_id: str, review_id: str) -> str | _Task
 
 
 def _attempt_review_action(
-    db: Connection, api: PublicationAPI, task_id: str, payload: JSONObject, kind: str
+    db: Connection, api: PublicationAPI, effect: ReadingRow, payload: JSONObject
 ) -> tuple[effects.PublicationReceipt | None, str | _TaskClosed | None]:
+    task_id, kind = effect["task_id"], effect["kind"]
     number, sha, review_id = payload["number"], payload["sha"], payload["review_id"]
+    pr: ReadPR | None
     pr, _ = api.request("GET", f"/pulls/{number}")
     updating = kind == "update_branch"
     receipt = api.updated_branch_receipt(pr, sha) if updating else api.merged_pr_receipt(pr, sha)
@@ -101,7 +103,26 @@ def _attempt_review_action(
         return None, merge_policy.condition_failure(merge_policy.REVIEW_LABEL, cast(str, blocker))
     if updating:
         return api.update_branch(number, sha)
+    if isinstance(pr, dict) and pr.get("draft") is True:
+        if refusal := _mark_pr_ready(db, api, effect["id"], payload, pr.get("node_id")):
+            return None, f"a marcação do PR como pronto para revisão falhou: {refusal}"
     return api.merge_pr(number, sha)
+
+
+def _mark_pr_ready(
+    db: Connection, api: PublicationAPI, effect_id: str, payload: JSONObject, node_id: object
+) -> str | None:
+    if not isinstance(node_id, str) or not node_id.strip():
+        return "o GitHub não informou o node_id do PR"
+    if refusal := api.mark_pr_ready(node_id):
+        return refusal
+    key = f"merge:ready:{effect_id}"
+    with db:
+        if not db.execute("SELECT 1 FROM effects WHERE dedupe_key = ?", (key,)).fetchone():
+            body = f"O núcleo marcou o PR como pronto para revisão ao preparar o merge do commit `{payload['sha']}`."
+            notice = {"repository": api.config.repository, "number": payload["number"], "body": body}
+            publication.enqueue(db, None, "comment", key, notice)
+    return None
 
 
 def merge_ready(api: PublicationAPI, effect: ReadingRow) -> bool:
@@ -124,7 +145,7 @@ def send_review_action(db: Connection, api: PublicationAPI, effect: ReadingRow) 
     payload = json.loads(effect["payload"])
     kind = effect["kind"]
     try:
-        receipt, refusal = _attempt_review_action(db, api, effect["task_id"], payload, kind)
+        receipt, refusal = _attempt_review_action(db, api, effect, payload)
     except SuperagentError as failure:
         effects.record_failure(db, effect, "uncertain", str(failure), EFFECT_REACTIONS)
         return

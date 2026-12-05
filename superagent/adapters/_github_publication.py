@@ -156,6 +156,35 @@ class PublicationAPI:
             check_response(response, self.clock(), accepted=(200, 201, 404) if missing else (200, 201))
             return (None if response.status_code == 404 else response.json()), response.links
 
+    def mark_pr_ready(self, node_id: str) -> str | None:
+        query = """mutation($id: ID!) {
+            markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } }
+        }"""
+        with self.client() as client:
+            response = client.post(
+                "https://api.github.com/graphql",
+                json={"query": query, "variables": {"id": node_id}},
+                timeout=30,
+                follow_redirects=False,
+            )
+            accepted = (200, response.status_code) if response.is_client_error else (200,)
+            check_response(response, self.clock(), accepted=accepted)
+            if response.status_code != 200:
+                return _refused_by_github(response)
+            result: JSONValue = response.json()
+            errors: JSONValue = result.get("errors") if isinstance(result, dict) else None
+            if errors:
+                error: JSONValue = errors[0] if isinstance(errors, list) else None
+                message = error.get("message") if isinstance(error, dict) else None
+                detail = message.strip() if isinstance(message, str) and message.strip() else "erro no GraphQL"
+                return f"o GitHub recusou: {detail}"
+            data: JSONValue = result.get("data") if isinstance(result, dict) else None
+            mutation: JSONValue = data.get("markPullRequestReadyForReview") if isinstance(data, dict) else None
+            pr: JSONValue = mutation.get("pullRequest") if isinstance(mutation, dict) else None
+            if not isinstance(pr, dict) or pr.get("isDraft") is not False:
+                raise SuperagentError("O GitHub não confirmou a marcação do PR como pronto para revisão.")
+            return None
+
     def merge_pr(self, number: int, sha: str) -> tuple[dict[str, str] | None, str | None]:
         with self.client() as client:
             response = client.put(
