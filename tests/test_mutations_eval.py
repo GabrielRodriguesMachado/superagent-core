@@ -77,7 +77,8 @@ def test_cli(repository, capsys, case):
     assert report.pop('seconds') >= 0
     survivors = [dict(file='superagent/calc.py', line=2, operator='increment_integer', original='2', mutated='3')]
     passed = case == 'passed'
-    assert report.pop('reason', None) == (None if passed else 'Sem arquivos de teste alterados no diff.')
+    reason = 'Sem arquivos de teste alterados no diff e sem testes que importam os módulos alterados.'
+    assert report.pop('reason', None) == (None if passed else reason)
     assert report == dict(
         tests=['tests/nested/test_calc.py'] if passed else [],
         candidates=2,
@@ -88,7 +89,7 @@ def test_cli(repository, capsys, case):
         survivors=survivors if passed else [],
     )
     if not passed:
-        assert 'Sem arquivos de teste alterados' in capsys.readouterr().out
+        assert reason in capsys.readouterr().out
 
 
 def test_order_and_limit(repository, monkeypatch):
@@ -190,6 +191,25 @@ def test_changed_test_without_code(repository):
     assert report.pop('seconds') >= 0
     expected = dict(tests=['tests/nested/test_calc.py'], candidates=0, run=0, killed=0, survived=0)
     assert report == expected | dict(truncated=False, survivors=[])
+
+
+def test_worktree_without_bytecode(repository, monkeypatch):
+    _, test, output = repository
+    test.write_text('from superagent.calc import VALUE\ndef test_value(): assert VALUE == 1\n')
+    _commit('change')
+    monkeypatch.delenv('PYTHONDONTWRITEBYTECODE', raising=False)
+    restore = run.git
+    compiled = []
+
+    def record(*args):
+        if args[:2] == ('worktree', 'remove'):
+            compiled.append(sorted(Path(args[-1]).rglob('*.pyc')))
+        return restore(*args)
+
+    monkeypatch.setattr(run, 'git', record)
+    assert run.main(['--base', 'HEAD^', '--output', str(output)]) == 0
+    assert json.loads(output.read_text())['run'] == 2
+    assert compiled == [[]]
 
 
 @pytest.mark.parametrize('cut', [False, True])

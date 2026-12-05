@@ -19,9 +19,9 @@ from ._operators import generate
 
 def _pytest(root, tests, timeout, *, baseline=False):
     command = [sys.executable, '-B', '-m', 'pytest', '-q', '-n', 'auto', '-x', '-p', 'no:cacheprovider', *tests]
-    with subprocess.Popen(
-        command, cwd=root, start_new_session=True, stdout=None if baseline else subprocess.DEVNULL
-    ) as process:
+    environment = os.environ | {'PYTHONDONTWRITEBYTECODE': '1'}
+    output = None if baseline else subprocess.DEVNULL
+    with subprocess.Popen(command, cwd=root, env=environment, start_new_session=True, stdout=output) as process:
         try:
             return process.wait(timeout)
         except BaseException:
@@ -73,7 +73,7 @@ def _measure(root, lines, report, limit, deadline):
     tests = importers(root, report['tests'], {file for file, _ in selected})
     report['tests'] = sorted({*report['tests'], *(test for names in tests.values() for test in names)})
     if not report['tests']:
-        report['reason'] = 'Sem arquivos de teste alterados no diff.'
+        report['reason'] = 'Sem arquivos de teste alterados no diff e sem testes que importam os módulos alterados.'
         print(report['reason'])
         return
     if _pytest(root, report['tests'], max(0, deadline - monotonic()), baseline=True):
