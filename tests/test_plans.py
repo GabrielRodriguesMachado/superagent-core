@@ -3,11 +3,12 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
 from conftest import rows
-from helpers import interaction, issue, question_interaction
+from helpers import TOKEN, interaction, issue, question_interaction
 
 from superagent import cli
 from superagent.adapters import _bb as bb
@@ -29,6 +30,7 @@ def test_sync_records_first_revision_once(worker, database, fake_bb):
         "approvals_uncertain": 0,
         "file_changes_approved": 0,
         "questions_answered": 0,
+        "commands_approved": [],
         "threads_archived": 0,
         "threads_read": 1,
         "threads_skipped": 0,
@@ -413,6 +415,7 @@ def test_sync_reports_missing_thread_and_continues_plans_and_approvals(
         "approvals_uncertain": 0,
         "file_changes_approved": 0,
         "questions_answered": 0,
+        "commands_approved": [],
         "threads_archived": 0,
         "threads_read": 2,
         "threads_skipped": 0,
@@ -516,3 +519,77 @@ def test_sync_reports_question_without_free_text_and_answers_when_allowed(worker
     )
     fake_bb.configure(interactions=[question_interaction(questions=(("toolu_1:q1", True),))])
     assert sync(database)["questions_answered"] == 1
+
+
+LONG_COMMAND = f"echo {TOKEN} " + "x" * 400
+
+
+def command_cards():
+    return [
+        interaction("command-1", kind="command", text=LONG_COMMAND),
+        interaction("command-2", kind="command", text="git status"),
+    ]
+
+
+def test_full_machine_approves_each_command_card(worker, config, database, fake_bb):
+    fake_bb.configure(interactions=command_cards())
+    result = sync(database, replace(config, machines={"dev-mac": "full"}))
+    assert [call["args"][3:5] for call in calls(fake_bb, "approve")] == [
+        ["command-1", "thr_test_1"],
+        ["command-2", "thr_test_1"],
+    ]
+    task = {"task_id": worker["id"], "thread_id": "thr_test_1"}
+    assert result["commands_approved"] == [
+        {**task, "command": ("echo [credencial omitida] " + "x" * 400)[:300]},
+        {**task, "command": "git status"},
+    ]
+    assert result["tasks_failed"] == []
+    assert rows(database, "tasks")[0]["pending_command"] is None
+    assert rows(database, "watchdog_occurrences") == []
+
+
+@pytest.mark.parametrize("mode", ["auto", "accept-edits"])
+def test_other_machines_leave_command_cards_to_a_person(worker, config, database, fake_bb, mode):
+    fake_bb.configure(interactions=command_cards())
+    result = sync(database, replace(config, machines={"dev-mac": mode}))
+    assert calls(fake_bb, "approve") == []
+    assert result["commands_approved"] == []
+    assert rows(database, "tasks")[0]["pending_command"] == f"{LONG_COMMAND}\ngit status"
+    (occurrence,) = rows(database, "watchdog_occurrences")
+    assert (occurrence["reason"], occurrence["closed_at"]) == ("pending_command", None)
+
+
+def test_full_machine_keeps_command_pending_when_approval_fails(worker, config, database, fake_bb):
+    full = replace(config, machines={"dev-mac": "full"})
+    rejected = {"ok": False, "error": {"code": "unavailable", "message": "Falha temporária"}}
+    fake_bb.configure(
+        interactions=[interaction("command-1", kind="command", text="git status")],
+        approve={"resolve": False, "response": rejected},
+    )
+    failed = sync(database, full)
+    assert failed["commands_approved"] == []
+    assert failed["tasks_failed"] == [
+        {"task_id": worker["id"], "thread_id": "thr_test_1", "error": "BB unavailable: Falha temporária"}
+    ]
+    assert rows(database, "tasks")[0]["pending_command"] == "git status"
+    (occurrence,) = rows(database, "watchdog_occurrences")
+    assert (occurrence["reason"], occurrence["closed_at"]) == ("pending_command", None)
+    fake_bb.configure(approve={})
+    retried = sync(database, full)
+    assert [item["command"] for item in retried["commands_approved"]] == ["git status"]
+    assert retried["tasks_failed"] == []
+    assert rows(database, "tasks")[0]["pending_command"] is None
+    assert rows(database, "watchdog_occurrences")[0]["closed_at"] is not None
+
+
+def test_full_machine_approves_only_command_cards(worker, config, database, fake_bb):
+    file_change = interaction("file-1", payload={"kind": "approval", "subject": {"kind": "file_change"}})
+    fake_bb.configure(
+        interactions=[interaction(), file_change, interaction("command-1", kind="command", text="git status")]
+    )
+    result = sync(database, replace(config, machines={"dev-mac": "full"}))
+    assert [call["args"][3] for call in calls(fake_bb, "approve")] == ["command-1"]
+    assert [item["command"] for item in result["commands_approved"]] == ["git status"]
+    assert (result["revisions_created"], result["file_changes_approved"]) == (1, 0)
+    assert rows(database, "plan_revisions")[0]["approval_state"] is None
+    assert rows(database, "file_change_approvals")[0]["pending"] == 1

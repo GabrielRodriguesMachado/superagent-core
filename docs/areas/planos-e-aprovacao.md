@@ -54,6 +54,16 @@ Os turnos do tell de aprovação e dos tells diretos não viram revisões. A ent
 O plano é o último `agentMessage` antes do `turn/completed` com status `completed`. Sem resposta final, o núcleo não cria revisão.
 Cada turno gera no máximo uma revisão, mesmo após reiniciar o processo.
 Um evento novo na issue gera um tell de plano; sua resposta concluída cria a revisão seguinte, com comentário próprio.
+A exceção é o intervalo em que a revisão mais recente está `accepted` e ainda não tem entrega.
+Nesse intervalo, um evento da origem (comentário na issue ou mensagem no fio da página) segue ao worker como tell direto.
+Ele não cria revisão, e a entrega seguinte não exige outro `/aprovar`.
+A revisão tem entrega quando existe um efeito `push` da tarefa com o número dela no payload. Um turno sem alteração não conta como entrega.
+Esse tell direto diz ao worker:
+
+> Há eventos novos na conversa. Eles chegaram durante a implementação do plano aprovado. Continue a implementação levando esses eventos em conta e faça commit na branch atual.
+>
+> Não apresente plano.
+
 Somente a revisão mais recente pode receber aprovação.
 
 ### Aviso de alteração e textos fixos
@@ -113,8 +123,9 @@ Na mesma transação, `sync` cria um efeito de comentário por conversa do pedid
 Nos planos por mensagem, usa o pedido do turno concluído; nos planos por interação, usa o pedido do turno ativo.
 `dispatch` publica cada efeito uma única vez. Reler a interação não cria outros efeitos.
 O resumo JSON contém `revisions_created`, `file_changes_approved` e `questions_answered` no ciclo, além dos totais `approvals_accepted` e `approvals_uncertain`.
+`commands_approved` lista cada cartão de comando aprovado no ciclo, com tarefa, thread e comando.
 Se a consulta de uma thread falhar, `sync` continua nas demais tarefas e confere as aprovações.
-`tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos.
+`tasks_failed` lista tarefa, thread e motivo de falhas na consulta ou na aprovação automática de arquivos e de comandos.
 Sem falhas, a lista fica vazia.
 Se houver falhas, o comando imprime o resumo e termina com código 1.
 O total incerto inclui aprovações `inflight` sem confirmação.
@@ -192,7 +203,13 @@ Repetir `/aprovar` ou `approve` não cria outro efeito para a revisão. Tarefas 
 ### Comandos e alterações de arquivo pendentes
 
 Comandos pendentes aparecem em `tasks.pending_command`. Se houver vários, seus textos ficam separados por quebra de linha.
-Sem comando pendente, `sync` limpa o campo. O núcleo nunca aprova nem nega comandos; a decisão é humana no BB.
+Sem comando pendente, `sync` limpa o campo.
+Se a máquina da tarefa tem `permission_mode = "full"`, `sync` aprova cada cartão de comando pendente, com ou sem modo de plano.
+A máquina é a do efeito `spawn` da tarefa, e o modo vem de `machines` na configuração.
+Cada aprovação entra em `commands_approved`, com o comando sem credenciais e cortado em 300 caracteres. O núcleo não grava essa aprovação no banco.
+Se a aprovação falhar, a falha entra em `tasks_failed`, o comando continua em `tasks.pending_command` e o ciclo seguinte tenta de novo.
+Em máquina `auto` ou `accept-edits`, o núcleo não aprova nem nega comandos; a decisão é humana no BB.
+O comando avulso `sync` não lê a configuração e, por isso, não aprova comandos.
 Em `before_code`, se a revisão mais recente tem aprovação `accepted`, `sync` aprova automaticamente as interações pendentes com `subject.kind: file_change`.
 Em `at_pr`, `sync` aprova esses pedidos sem exigir plano. O registro guarda `approved_revision: null`.
 Em `before_code`, o núcleo registra todos os planos recebidos antes de verificar essa condição. Uma aprovação de revisão antiga não autoriza o pedido.
@@ -201,7 +218,7 @@ O registro `file_change_approvals` guarda interação, assunto, revisão aprovad
 O assunto informa o escopo de permissão; ele não lista os arquivos alterados.
 Depois da aprovação ou quando a interação deixa de estar pendente, o pedido sai da listagem.
 Se a aprovação falhar, o pedido permanece visível. No ciclo seguinte, o núcleo tenta novamente se a interação continuar pendente.
-O BB permite resolver cada interação somente uma vez. Pedidos de comando continuam sob decisão humana.
+O BB permite resolver cada interação somente uma vez. Fora de máquina `full`, pedidos de comando continuam sob decisão humana.
 Nenhuma chamada ao BB mantém transação de escrita aberta.
 
 ## Configuração
@@ -214,7 +231,7 @@ Só autores de `allowed_authors` aprovam.
 ## Falhas e limites
 
 - O modo de plano do Codex não impede a escrita. A garantia do núcleo é não publicar sem plano aprovado.
-- O núcleo nunca aprova nem nega comandos pendentes: essa decisão é humana, no BB.
+- Fora de máquina `full`, o núcleo não aprova comandos pendentes: essa decisão é humana, no BB. O núcleo nunca nega comandos.
 - Uma aprovação com falha de envio fica `uncertain` e exige conferência ou `retry`; o núcleo não cria outra mensagem.
 - Em `at_pr`, não há revisões nem comentários de plano.
 - Um cartão cujo comentário de plano não tem `request_effect_ids`, como os gravados por versões antigas, faz a tarefa não capturar plano por mensagem.

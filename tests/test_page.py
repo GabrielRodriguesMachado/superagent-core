@@ -942,7 +942,7 @@ def test_task_message(page_task, page_api, database, config, fake_bb, fake_githu
     assert event['decision'] == 'candidate' and event['reason'] is None
     assert dispatch(config, database)['tasks_failed'] == []
     (call,) = fake_bb.calls(['thread', 'tell'])
-    assert 'Ajuste o pedido.' in call['stdin'] and '--plan' in call['args']
+    assert 'Ajuste o pedido.' in call['stdin'] and '--plan' not in call['args']
     (effect,) = [row for row in rows(database, 'effects') if row['task_id'] == page_task and row['kind'] == 'tell']
     assert effect['state'] == 'accepted' and effect['receipt'] is not None
     assert {'trigger_id': event['identity'], 'effect_id': effect['id']} in rows(database, 'effect_triggers')
@@ -1445,8 +1445,8 @@ def test_conversation_join_and_follow(page_task, page_api, person_session, datab
     tells = fake_bb.calls(['thread', 'tell'])
     assert len(tells) == 1 and 'Detalhe para o worker' in tells[0]['stdin']
     effect = next(row for row in rows(database, 'effects') if row['kind'] == 'tell')
-    assert effect['tell_plan'] == 1
-    assert '--plan' in tells[0]['args']
+    assert effect['tell_plan'] == 0
+    assert '--plan' not in tells[0]['args']
     assert effect['state'] == 'accepted' and effect['receipt']
     assert [item['id'] for item in request('/api/me/threads', session=bob)[1]] == [page_task]
     assert rows(database, 'task_follows') == []

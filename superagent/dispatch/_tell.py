@@ -19,11 +19,21 @@ def tell_message(db: Connection, effect: ReadingRow) -> str:
     """,
         (effect["id"],),
     ).fetchall()
-    instruction = (
-        "Há eventos novos na conversa. Apresente um plano revisado antes de alterar qualquer arquivo.\n"
-        if effect["tell_plan"]
-        else "Há eventos novos na conversa. Trate-os e faça commit na branch atual.\n"
-    )
+    if effect["tell_plan"]:
+        instruction = "Há eventos novos na conversa. Apresente um plano revisado antes de alterar qualquer arquivo.\n"
+    elif db.execute(
+        """
+        SELECT 1 FROM tasks JOIN effect_triggers ON effect_id = ? JOIN triggers ON identity = effect_triggers.trigger_id
+        WHERE tasks.id = ? AND approval = 'before_code' AND triggers.task_id IS NOT tasks.id
+    """,
+        (effect["id"], effect["task_id"]),
+    ).fetchone():
+        instruction = (
+            "Há eventos novos na conversa. Eles chegaram durante a implementação do plano aprovado. "
+            "Continue a implementação levando esses eventos em conta e faça commit na branch atual.\n"
+        )
+    else:
+        instruction = "Há eventos novos na conversa. Trate-os e faça commit na branch atual.\n"
     if effect["tell_plan"]:
         instruction += (
             "Se havia um cartão de plano aberto, o Superagent o interrompeu por causa do evento novo. "

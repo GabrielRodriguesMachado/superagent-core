@@ -187,12 +187,14 @@ def transcribe(title, steps, fake_bb, fake_github, database):
         ('revisao-automatica-com-achado', 'Revisão automática com achado'),
         ('merge-com-arquivo-protegido', 'Merge com arquivo protegido'),
         ('issue-parada-ate-a-mencao', 'Issue parada até a menção'),
+        ('resposta-ao-worker-depois-do-plano', 'Resposta ao worker depois do plano'),
     ],
     ids=[
         'issue-ate-o-merge',
         'revisao-automatica-com-achado',
         'merge-com-arquivo-protegido',
         'issue-parada-ate-a-mencao',
+        'resposta-ao-worker-depois-do-plano',
     ],
 )
 def test_scenario(scenario, title, router_config, database, run_cycle, fake_bb, fake_github):
@@ -410,6 +412,40 @@ def test_scenario(scenario, title, router_config, database, run_cycle, fake_bb, 
 
     def prepare():
         return [entry for _, action in preparation for entry in (action() or [])]
+
+    if scenario == 'resposta-ao-worker-depois-do-plano':
+        answer = comment(id=457, body='Use duas casas decimais.')
+
+        def ask():
+            complete_turn(rows(database, 'tasks')[0]['thread_id'], 'Qual arredondamento devo usar?')
+            dispatch_effects()
+
+        def reply():
+            ingest_events(comments=[answer])
+            heading = f"Comentário na issue #{request['number']} · {answer['user']['login']}"
+            return [f"{heading}\n\n{quote_body(answer['body'])}"]
+
+        def forward_reply():
+            route_events()
+            sync_bb()
+            dispatch_effects()
+            assert len(rows(database, 'plan_revisions')) == 1
+
+        def publish_single_plan_delivery():
+            publish_delivery()
+            assert len(rows(database, 'plan_revisions')) == len(fake_github.prs) == 1
+
+        steps = [
+            ('A pessoa abre a issue e aprova o plano', prepare),
+            ('O worker para com uma pergunta, sem entrega', ask),
+            ('O núcleo publica a pergunta', publish_delivery),
+            ('A pessoa responde', reply),
+            ('O núcleo envia a resposta ao worker', forward_reply),
+            ('O worker entrega um commit', deliver_commit),
+            ('O núcleo publica a entrega', publish_single_plan_delivery),
+        ]
+        compare_reference(EXPECTED / f'{scenario}.md', transcribe(title, steps, fake_bb, fake_github, database))
+        return
 
     steps = preparation if scenario == 'issue-ate-o-merge' else [('A pessoa abre a issue e aprova o plano', prepare)]
     steps += [

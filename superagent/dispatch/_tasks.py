@@ -168,7 +168,13 @@ def create_tells(db: Connection, ci_fix_attempts: int, repository: str) -> None:
             if not triggers:
                 continue
             plan = db.execute(
-                "SELECT approval_state FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
+                """
+                SELECT approval_state, EXISTS (
+                    SELECT 1 FROM effects WHERE task_id = plan_revisions.task_id AND kind = 'push'
+                    AND json_extract(payload, '$.revision') = plan_revisions.revision
+                ) AS delivered
+                FROM plan_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1
+            """,
                 (task["id"],),
             ).fetchone()
             plan_accepted = plan is not None and plan["approval_state"] == "accepted"
@@ -227,7 +233,8 @@ def create_tells(db: Connection, ci_fix_attempts: int, repository: str) -> None:
             if not triggers:
                 continue
             direct = task["approval"] == "at_pr" or (
-                plan_accepted and all(trigger["task_id"] == task["id"] for trigger in triggers)
+                plan_accepted
+                and (not plan["delivered"] or all(trigger["task_id"] == task["id"] for trigger in triggers))
             )
             effect_id = str(uuid4())
             now = datetime.now(UTC).isoformat()
