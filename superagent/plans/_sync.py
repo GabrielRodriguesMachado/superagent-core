@@ -23,12 +23,19 @@ class _SyncFailure(TypedDict):
     error: str
 
 
+class _CommandApproval(TypedDict):
+    task_id: str
+    thread_id: str
+    command: str
+
+
 class _SyncResult(TypedDict):
     revisions_created: int
     approvals_accepted: int
     approvals_uncertain: int
     file_changes_approved: int
     questions_answered: int
+    commands_approved: list[_CommandApproval]
     threads_archived: int
     threads_read: int
     threads_skipped: int
@@ -360,8 +367,41 @@ def _answer_questions(task: Row, interactions: list[JSONObject], failures: list[
     return answered
 
 
+def _pending_commands(
+    task: Row,
+    interactions: list[JSONObject],
+    failures: list[_SyncFailure],
+    full_permission: bool,
+    commands_approved: list[_CommandApproval],
+) -> list[str]:
+    pending: list[str] = []
+    for interaction in interactions:
+        payload = interaction["payload"]
+        if payload.get("kind") != "approval" or payload["subject"].get("kind") != "command":
+            continue
+        command = payload["subject"]["command"]
+        if not full_permission:
+            pending.append(command)
+            continue
+        try:
+            bb.approve_interaction(interaction["id"], task["thread_id"])
+        except bb.BBError as failure:
+            failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
+            pending.append(command)
+        else:
+            commands_approved.append(
+                {"task_id": task["id"], "thread_id": task["thread_id"], "command": redact(command)[:300]}
+            )
+    return pending
+
+
 def _sync_task(
-    db: Connection, task: Row, failures: list[_SyncFailure], clock: Callable[[], datetime]
+    db: Connection,
+    task: Row,
+    failures: list[_SyncFailure],
+    clock: Callable[[], datetime],
+    full_permission: bool,
+    commands_approved: list[_CommandApproval],
 ) -> tuple[int, int, int]:
     thread_error = None
     try:
@@ -420,13 +460,9 @@ def _sync_task(
                 )
         failures.append({"task_id": task["id"], "thread_id": task["thread_id"], "error": str(failure)})
         return 0, 0, 0
+    commands = _pending_commands(task, interactions, failures, full_permission, commands_approved)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        commands = [
-            item["payload"]["subject"]["command"]
-            for item in interactions
-            if item["payload"].get("kind") == "approval" and item["payload"]["subject"].get("kind") == "command"
-        ]
         command = "\n".join(commands) if commands else None
         watchdog.observe_in_write_transaction(
             db,
@@ -463,13 +499,16 @@ def sync(
         created = 0
         file_changes_approved = 0
         questions_answered = 0
+        commands_approved: list[_CommandApproval] = []
         threads_read = 0
         failures: list[_SyncFailure] = []
         threads_archived = archive_closed_threads(db, failures, clock)
         tasks = db.execute("""
             SELECT tasks.id, tasks.thread_id, tasks.approval, COALESCE(conversations.repository, '') AS repository,
-                   thread_observations.status, thread_observations.bb_updated_at, thread_observations.read_at
+                   thread_observations.status, thread_observations.bb_updated_at, thread_observations.read_at,
+                   spawn.machine
             FROM tasks LEFT JOIN conversations ON conversations.url = tasks.conversation_url
+            LEFT JOIN effects AS spawn ON spawn.task_id = tasks.id AND spawn.kind = 'spawn'
             LEFT JOIN thread_observations ON thread_observations.thread_id = tasks.thread_id AND reader = 'sync'
             WHERE tasks.thread_id IS NOT NULL AND tasks.closed_at IS NULL ORDER BY tasks.rowid
         """).fetchall()
@@ -495,7 +534,10 @@ def sync(
             pending = thread_observations.invalidate_pending_observation(db, thread, reader="sync")
             threads_read += 1
             failures_before = len(failures)
-            task_created, task_approved, task_answered = _sync_task(db, task, failures, clock)
+            full_permission = config is not None and config.machines.get(task["machine"]) == "full"
+            task_created, task_approved, task_answered = _sync_task(
+                db, task, failures, clock, full_permission, commands_approved
+            )
             if not pending and observed_at is not None and len(failures) == failures_before:
                 with db:
                     thread_observations.save_observation(db, thread_id, observed_at, reader="sync", thread=thread)
@@ -517,6 +559,7 @@ def sync(
             "approvals_uncertain": counts.get("uncertain", 0) + counts.get("inflight", 0),
             "file_changes_approved": file_changes_approved,
             "questions_answered": questions_answered,
+            "commands_approved": commands_approved,
             "threads_archived": threads_archived,
             "threads_read": threads_read,
             "threads_skipped": len(tasks) - threads_read,
