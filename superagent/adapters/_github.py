@@ -41,6 +41,7 @@ class Event:
     closed_at: datetime | None = None
     channel: str = "github"
     updated_at: str | None = None
+    merge_commit_sha: str | None = None
 
 
 def identity(kind: str, item: JSONObject) -> str:
@@ -133,6 +134,9 @@ def normalize_delivery(event_type: str, payload: JSONObject) -> tuple[Event | No
         if pr["state"] != "closed" or not isinstance(pr["merged"], bool):
             raise ValueError("Fechamento de PR inválido")
         event = normalize("issue", {**pr, "url": pr["issue_url"], "pull_request": {}})
+        sha = pr.get("merge_commit_sha")
+        if pr["merged"] and isinstance(sha, str):
+            event = replace(event, merge_commit_sha=sha)
         return event, "merged" if pr["merged"] else "closed"
     return None, None
 

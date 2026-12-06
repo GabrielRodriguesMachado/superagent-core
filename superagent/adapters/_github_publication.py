@@ -218,6 +218,62 @@ class PublicationAPI:
             return None
         return self._merge_commit_receipt(pr.get("merge_commit_sha"))
 
+    def merge_commit(self, number: int, sha: JSONValue) -> str:
+        if sha is None:
+            pr: JSONValue
+            pr, _ = self.request("GET", f"/pulls/{number}")
+            if not isinstance(pr, dict) or pr.get("merged") is not True:
+                raise SuperagentError("O GitHub não confirmou o merge do PR.")
+            sha = pr.get("merge_commit_sha")
+        return self._merge_commit_receipt(sha)["sha"]
+
+    def issue_closing_state(self, number: int) -> tuple[bool, tuple[str, bool] | None]:
+        query = """query IssueClosingState($owner: String!, $name: String!, $number: Int!) {
+            repository(owner: $owner, name: $name) {
+                issueOrPullRequest(number: $number) {
+                    __typename
+                    ... on Issue {
+                        closed
+                        timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+                            nodes { ... on ClosedEvent { id actor { login } closer { __typename } } }
+                        }
+                    }
+                }
+            }
+        }"""
+        owner, name = self.config.repository.split("/", 1)
+        with self.client() as client:
+            response = client.post(
+                "https://api.github.com/graphql",
+                json={"query": query, "variables": {"owner": owner, "name": name, "number": number}},
+                timeout=30,
+                follow_redirects=False,
+            )
+            check_response(response, self.clock())
+            result = response.json()
+            if result.get("errors"):
+                raise SuperagentError("O GitHub não confirmou o histórico de fechamento da issue.")
+            conversation = result["data"]["repository"]["issueOrPullRequest"]
+            if conversation["__typename"] == "PullRequest":
+                return False, None
+            closed = conversation["closed"]
+            nodes = conversation["timelineItems"]["nodes"]
+            if not isinstance(closed, bool) or not isinstance(nodes, list):
+                raise ValueError("Estado de fechamento inválido.")
+            if not nodes:
+                return not closed, None
+            latest = cast(list[JSONValue], nodes)[0]
+            if not isinstance(latest, dict) or not isinstance(event_id := latest.get("id"), str):
+                raise ValueError("Evento de fechamento inválido.")
+            actor: JSONValue = latest.get("actor")
+            login = actor.get("login") if isinstance(actor, dict) else None
+            by_agent = (
+                isinstance(login, str)
+                and login.casefold() == self.config.agent_login.casefold()
+                and latest.get("closer", False) is None
+            )
+            return not closed, (event_id, by_agent)
+
     def update_branch(self, number: int, sha: str) -> tuple[dict[str, int] | None, str | None]:
         with self.client() as client:
             response = client.put(

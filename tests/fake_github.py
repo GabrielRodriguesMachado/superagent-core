@@ -19,6 +19,7 @@ class FakeGitHub:
         self.calls = []
         self.failures = {}
         self.issues = {}
+        self.issue_closures = {}
         self.review_threads = {}
         self.crash_after = None
         self.transport = httpx.MockTransport(self.respond)
@@ -48,7 +49,21 @@ class FakeGitHub:
             self.calls.append({'method': 'POST', 'suffix': path, 'body': document})
             if failure := self.failures.get(('POST', path)):
                 return failure
-            if 'number' in variables:
+            if document['query'].startswith('query IssueClosingState'):
+                repository = f"{variables['owner']}/{variables['name']}"
+                number = variables['number']
+                if self._pull(repository, number) is not None:
+                    conversation = {'__typename': 'PullRequest'}
+                else:
+                    issue = next(item for item in self.issues[repository] if item['number'] == number)
+                    latest = self.issue_closures.get((repository, number))
+                    conversation = {
+                        '__typename': 'Issue',
+                        'closed': issue['state'] == 'closed',
+                        'timelineItems': {'nodes': [latest] if latest else []},
+                    }
+                result = {'repository': {'issueOrPullRequest': conversation}}
+            elif 'number' in variables:
                 threads = self.review_threads.get(variables['number'], [])
                 result = {
                     'repository': {
@@ -147,6 +162,12 @@ class FakeGitHub:
             data = self._pull(repository, number)
             if data is None:
                 data = next(item for item in self.issues[repository] if item['number'] == number)
+                if data['state'] == 'open':
+                    self.issue_closures[repository, number] = {
+                        'id': f'closed-{len(self.calls)}',
+                        'actor': {'login': 'robot'},
+                        'closer': None,
+                    }
             data.update(body, closed_at=CYCLE.isoformat())
             if self.crash_after == suffix:
                 raise Crash()

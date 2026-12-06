@@ -108,6 +108,13 @@ A publicação do PR continua usando efeito persistido e recibo do GitHub.
 Revisões, comentários, falhas de CI e conflitos do PR seguem o processamento existente.
 O merge encerra a tarefa com `merged`; o fechamento sem merge encerra com `closed`.
 
+Ao registrar o merge de uma tarefa iniciada em uma issue do GitHub, a ingestão registra um efeito de fechamento por tarefa.
+No despacho, se a issue ainda estiver aberta, o núcleo solicita seu fechamento ao GitHub.
+Se a conferência já encontrar a issue fechada, o despacho encerra o efeito sem escrever no GitHub.
+Se o histórico confirmar o fechamento pelo núcleo, o recibo libera um comentário na issue com o número do PR e o SHA do merge.
+Se faltar confirmação do fechamento, o efeito fica incerto e o núcleo consulta o histórico nos ciclos seguintes.
+Uma reabertura após o fechamento não gera outro efeito.
+
 ### Destino das respostas
 
 Os planos usam as conversas do pedido que iniciou o turno. Respostas e comentários de entrega usam as conversas de todos os pedidos atendidos pelo turno.
