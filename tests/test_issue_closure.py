@@ -86,11 +86,12 @@ def close_writes(fake_github):
     ]
 
 
-@pytest.mark.parametrize('source', ['api', 'webhook'])
+@pytest.mark.parametrize('source', ['api', 'webhook', 'webhook-without-sha'])
 def test_merge_closes_open_issue_and_comments(source, merge_delivery, config, database, fake_github, run_cycle):
     origin, pr = merge_delivery
-    if source == 'webhook':
-        payload = {'action': 'closed', 'pull_request': dict(pr, merge_commit_sha=None)}
+    if source != 'api':
+        delivered_pr = dict(pr, merge_commit_sha=None) if source == 'webhook-without-sha' else pr
+        payload = {'action': 'closed', 'pull_request': delivered_pr}
         with store.connect(database) as db:
             db.execute(
                 '''INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at)
@@ -103,8 +104,12 @@ def test_merge_closes_open_issue_and_comments(source, merge_delivery, config, da
     assert rows(database, 'tasks')[0]['closed_reason'] == 'merged'
     (close,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'close_issue']
     assert close['state'] == 'pending' and close_writes(fake_github) == []
+    before_dispatch = len(fake_github.calls)
     dispatch(config, database)
     dispatch(config, database)
+    dispatch_reads = [call['suffix'] for call in fake_github.calls[before_dispatch:] if call['method'] == 'GET']
+    assert dispatch_reads.count('/pulls/12') == int(source == 'webhook-without-sha')
+    assert '/issues/7' not in dispatch_reads
     patch, posted = close_writes(fake_github)
     assert patch['method'] == 'PATCH' and patch['suffix'] == '/issues/7'
     assert patch['states'][close['id']] == 'inflight'
@@ -120,6 +125,7 @@ def test_merge_skips_comment_for_github_close(concurrent, merge_delivery, config
     origin, pr = merge_delivery
     if not concurrent:
         origin.update(state='closed', closed_at=pr['closed_at'])
+        fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=dict(pr, merge_commit_sha=None))
 
     def respond(request):
         if concurrent and request.method == 'PATCH':
@@ -132,8 +138,13 @@ def test_merge_skips_comment_for_github_close(concurrent, merge_delivery, config
         return fake_github.respond(request)
 
     run_cycle([origin])
+    before_dispatch = len(fake_github.calls)
     dispatch(config, database, transport=httpx.MockTransport(respond))
     dispatch(config, database)
+    assert not any(
+        call['method'] == 'GET' and call['suffix'] in ('/issues/7', '/pulls/12')
+        for call in fake_github.calls[before_dispatch:]
+    )
     assert [call['method'] for call in close_writes(fake_github)] == (['PATCH'] if concurrent else [])
     (close,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'close_issue']
     assert close['state'] == 'accepted' and json.loads(close['receipt']) == {'number': 7}

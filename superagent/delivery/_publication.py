@@ -636,9 +636,6 @@ def _send_merge_closure(
     db: Connection, api: PublicationAPI, effect: ReadingRow, payload: JSONObject
 ) -> PublicationReceipt:
     number = cast(int, payload["number"])
-    if "prior_closure_id" not in payload and (receipt := find_receipt(api, effect)):
-        return receipt
-    sha = api.merge_commit(cast(int, payload["merge_pr"]), payload["merge_sha"])
     is_open, latest = api.issue_closing_state(number)
     if receipt := _merge_closure_receipt(payload, latest):
         return receipt
@@ -646,7 +643,7 @@ def _send_merge_closure(
         if "prior_closure_id" in payload:
             raise SuperagentError("O GitHub ainda não confirmou a origem do fechamento da issue.")
         return {"number": number}
-    payload["merge_sha"] = sha
+    payload["merge_sha"] = api.merge_commit(cast(int, payload["merge_pr"]), payload["merge_sha"])
     payload["prior_closure_id"] = latest[0] if latest is not None else None
     with db:
         set_payload(db, effect["id"], json.dumps(payload))
