@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 from conftest import comment, dispatch_effects, rows
+from fake_github import Crash
 from helpers import PRFeed, issue, turns
 from test_watchdog import failed
 
@@ -14,7 +15,7 @@ import superagent.common._store as store
 from superagent import cli
 from superagent.common._config import SuperagentError
 from superagent.dispatch._cycle import dispatch
-from superagent.intake._ingest import ingest
+from superagent.intake._ingest import Reconciliation, ingest
 from superagent.plans._sync import sync
 from superagent.router_model import _agent as router_agent
 from superagent.triage._route import route
@@ -58,6 +59,133 @@ def cycle_at(task):
 def dispatch_tell_then_delivery(config, database, task):
     dispatch(config, database, clock=lambda: cycle_at(task))
     dispatch(config, database, clock=lambda: cycle_at(task))
+
+
+@pytest.fixture
+def merge_delivery(task, config, database, fake_github):
+    origin = issue()
+    pr = {
+        **closure(task, id=12, number=12),
+        'issue_url': 'https://api.github.com/repos/owner/project/issues/12',
+        'merged': True,
+        'merge_commit_sha': 'd' * 40,
+    }
+    with store.connect(database) as db:
+        db.execute('UPDATE tasks SET pr_number = 12 WHERE id = ?', (task['id'],))
+    fake_github.issues[config.repository] = [origin]
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=pr)
+    fake_github.calls.clear()
+    return origin, pr
+
+
+def close_writes(fake_github):
+    return [
+        call
+        for call in fake_github.calls
+        if (call['method'], call['suffix']) in {('PATCH', '/issues/7'), ('POST', '/issues/7/comments')}
+    ]
+
+
+@pytest.mark.parametrize('source', ['api', 'webhook'])
+def test_merge_closes_open_issue_and_comments(source, merge_delivery, config, database, fake_github, run_cycle):
+    origin, pr = merge_delivery
+    if source == 'webhook':
+        payload = {'action': 'closed', 'pull_request': dict(pr, merge_commit_sha=None)}
+        with store.connect(database) as db:
+            db.execute(
+                '''INSERT INTO webhook_deliveries (delivery_id, event_type, repository, payload, received_at)
+                   VALUES ('merge', 'pull_request', ?, ?, ?)''',
+                (config.repository, json.dumps(payload), pr['closed_at']),
+            )
+        ingest(config, database, transport=fake_github.transport, reconciliation=Reconciliation(600))
+    else:
+        run_cycle([origin])
+    assert rows(database, 'tasks')[0]['closed_reason'] == 'merged'
+    (close,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'close_issue']
+    assert close['state'] == 'pending' and close_writes(fake_github) == []
+    dispatch(config, database)
+    dispatch(config, database)
+    patch, posted = close_writes(fake_github)
+    assert patch['method'] == 'PATCH' and patch['suffix'] == '/issues/7'
+    assert patch['states'][close['id']] == 'inflight'
+    assert origin['state'] == 'closed'
+    assert posted['method'] == 'POST' and posted['states'][close['id']] == 'accepted'
+    assert posted['body']['body'].splitlines()[0] == (
+        f"Issue encerrada após o merge do PR #12 no commit {pr['merge_commit_sha']}."
+    )
+
+
+@pytest.mark.parametrize('concurrent', [False, True], ids=['already-closed', 'concurrent-closes'])
+def test_merge_skips_comment_for_github_close(concurrent, merge_delivery, config, database, fake_github, run_cycle):
+    origin, pr = merge_delivery
+    if not concurrent:
+        origin.update(state='closed', closed_at=pr['closed_at'])
+
+    def respond(request):
+        if concurrent and request.method == 'PATCH':
+            origin.update(state='closed', closed_at=pr['closed_at'])
+            fake_github.issue_closures[config.repository, 7] = {
+                'id': 'automatic',
+                'actor': {'login': config.agent_login},
+                'closer': {'__typename': 'PullRequest'},
+            }
+        return fake_github.respond(request)
+
+    run_cycle([origin])
+    dispatch(config, database, transport=httpx.MockTransport(respond))
+    dispatch(config, database)
+    assert [call['method'] for call in close_writes(fake_github)] == (['PATCH'] if concurrent else [])
+    (close,) = [effect for effect in rows(database, 'effects') if effect['kind'] == 'close_issue']
+    assert close['state'] == 'accepted' and json.loads(close['receipt']) == {'number': 7}
+
+
+def test_pr_closed_without_merge_leaves_issue_open(merge_delivery, config, database, fake_github, run_cycle):
+    origin, pr = merge_delivery
+    fake_github.failures['GET', '/pulls/12'] = httpx.Response(200, json=dict(pr, merged=False))
+    run_cycle([origin])
+    dispatch(config, database)
+    assert rows(database, 'tasks')[0]['closed_reason'] == 'closed'
+    assert origin['state'] == 'open' and close_writes(fake_github) == []
+    assert not any(effect['kind'] == 'close_issue' for effect in rows(database, 'effects'))
+
+
+@pytest.mark.parametrize('crash_after', [None, '/issues/7', '/issues/7/comments'])
+def test_next_cycle_never_repeats_merge_closure(crash_after, merge_delivery, config, database, fake_github, run_cycle):
+    origin, _ = merge_delivery
+    run_cycle([origin])
+    fake_github.crash_after = crash_after
+    if crash_after != '/issues/7':
+        dispatch(config, database)
+    if crash_after is None:
+        dispatch(config, database)
+    else:
+        with pytest.raises(Crash):
+            dispatch(config, database)
+    assert origin['state'] == 'closed'
+    origin.update(state='open', closed_at=None)
+    fake_github.crash_after = None
+    run_cycle([origin])
+    dispatch(config, database)
+    dispatch(config, database)
+    assert origin['state'] == 'open'
+    assert [call['method'] for call in close_writes(fake_github)] == ['PATCH', 'POST']
+    assert [
+        effect['state'] for effect in rows(database, 'effects') if effect['kind'] in ('close_issue', 'comment')
+    ] == ['accepted', 'accepted']
+
+
+def test_merge_of_page_task_does_not_close_issue(config, database, fake_github, run_cycle, page_history):
+    task_id = page_history()
+    with store.connect(database) as db:
+        db.execute('UPDATE tasks SET closed_at = NULL, closed_reason = NULL WHERE id = ?', (task_id,))
+    pr = {'state': 'closed', 'merged': True, 'merge_commit_sha': 'd' * 40}
+    fake_github.failures['GET', '/pulls/120'] = httpx.Response(200, json=pr)
+    run_cycle()
+    fake_github.calls.clear()
+    dispatch(config, database)
+    assert rows(database, 'tasks')[0]['closed_reason'] == 'merged'
+    assert not any(effect['kind'] == 'close_issue' for effect in rows(database, 'effects'))
+    assert not any(call['suffix'].startswith('/issues/') or call['suffix'] == '/graphql' for call in fake_github.calls)
 
 
 @pytest.mark.parametrize('state', ['closed', 'open'])

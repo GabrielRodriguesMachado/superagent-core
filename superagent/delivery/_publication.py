@@ -9,7 +9,7 @@ from uuid import uuid4
 from ..adapters import PublicationAPI, RateLimited, bb, issue_state
 from ..common import Config, JSONObject, JSONValue, ReadingRow, SuperagentError, bounded_text, redact
 from . import _evidence
-from ._effects import EffectReceipt, PublicationReceipt, create_publication
+from ._effects import EffectReceipt, PublicationReceipt, create_publication, set_payload
 from ._thread_observations import invalidate_pending_observation, mode, needs_read, save_observation
 from ._worker_summary import FINAL_TEXT_LIMIT
 
@@ -59,6 +59,25 @@ def enqueue(
         depends_on=depends_on,
     )
     return effect_id
+
+
+def enqueue_merge_closure(db: Connection, task_id: str, merge_sha: str | None) -> None:
+    origin = db.execute(
+        """SELECT conversations.repository, conversations.number, tasks.pr_number FROM tasks
+           JOIN conversations ON conversations.url = tasks.conversation_url
+           WHERE tasks.id = ? AND conversations.channel = 'github' AND conversations.number != tasks.pr_number
+           AND conversations.is_pull_request IS NOT 1""",
+        (task_id,),
+    ).fetchone()
+    if origin is not None:
+        repository, number, pr_number = origin
+        enqueue(
+            db,
+            None,
+            "close_issue",
+            f"merge-origin:{task_id}",
+            {"repository": repository, "number": number, "merge_pr": pr_number, "merge_sha": merge_sha},
+        )
 
 
 def comment_numbers(db: Connection, task_id: str, request_effect_id: str | None) -> list[int | None]:
@@ -521,6 +540,29 @@ def set_delivered_commit(db: Connection, effect: ReadingRow, _receipt: EffectRec
         db.execute("UPDATE tasks SET last_delivered_commit = ? WHERE id = ?", (payload["commit"], effect["task_id"]))
 
 
+def comment_merge_closure(db: Connection, effect: ReadingRow, receipt: EffectReceipt) -> None:
+    if not isinstance(receipt, dict) or "merge_sha" not in receipt:
+        return
+    payload = json.loads(effect["payload"])
+    body = f"Issue encerrada após o merge do PR #{payload['merge_pr']} no commit {receipt['merge_sha']}."
+    enqueue(
+        db,
+        None,
+        "comment",
+        f"{effect['dedupe_key']}:comment",
+        {"repository": payload["repository"], "number": payload["number"], "body": body},
+    )
+
+
+def _merge_closure_receipt(payload: JSONObject, latest: tuple[str, bool] | None) -> PublicationReceipt | None:
+    if "prior_closure_id" not in payload or latest is None or latest[0] == payload["prior_closure_id"]:
+        return None
+    receipt = {"number": payload["number"]}
+    if latest[1]:
+        receipt["merge_sha"] = payload["merge_sha"]
+    return receipt
+
+
 def find_receipt(api: PublicationAPI, effect: ReadingRow) -> PublicationReceipt | None:
     if _evidence.is_evidence(effect):
         return _evidence.find_receipt(api, effect, marker(effect))
@@ -542,6 +584,9 @@ def find_receipt(api: PublicationAPI, effect: ReadingRow) -> PublicationReceipt 
             return api.merged_pr_receipt(pr, payload["sha"])
         return api.updated_branch_receipt(pr, payload["sha"])
     if effect["kind"] == "close_issue":
+        if "prior_closure_id" in payload:
+            _, latest = api.issue_closing_state(payload["number"])
+            return _merge_closure_receipt(payload, latest)
         item, _ = api.request("GET", f"/issues/{payload['number']}")
         return {"number": payload["number"]} if issue_state(item) == "closed" else None
     if effect["kind"] == "comment":
@@ -580,6 +625,39 @@ def _comment_body(db: Connection, api: PublicationAPI, effect: ReadingRow, paylo
     return body
 
 
+def _patch_issue_closed(api: PublicationAPI, number: int) -> PublicationReceipt:
+    item, _ = api.request("PATCH", f"/issues/{number}", body={"state": "closed"})
+    if issue_state(item) != "closed":
+        raise SuperagentError("O GitHub não confirmou o fechamento da issue.")
+    return {"number": number}
+
+
+def _send_merge_closure(
+    db: Connection, api: PublicationAPI, effect: ReadingRow, payload: JSONObject
+) -> PublicationReceipt:
+    number = cast(int, payload["number"])
+    if "prior_closure_id" not in payload and (receipt := find_receipt(api, effect)):
+        return receipt
+    sha = api.merge_commit(cast(int, payload["merge_pr"]), payload["merge_sha"])
+    is_open, latest = api.issue_closing_state(number)
+    if receipt := _merge_closure_receipt(payload, latest):
+        return receipt
+    if not is_open:
+        if "prior_closure_id" in payload:
+            raise SuperagentError("O GitHub ainda não confirmou a origem do fechamento da issue.")
+        return {"number": number}
+    payload["merge_sha"] = sha
+    payload["prior_closure_id"] = latest[0] if latest is not None else None
+    with db:
+        set_payload(db, effect["id"], json.dumps(payload))
+    _patch_issue_closed(api, number)
+    _, latest = api.issue_closing_state(number)
+    receipt = _merge_closure_receipt(payload, latest)
+    if receipt is None:
+        raise SuperagentError("O GitHub ainda não confirmou a origem do fechamento da issue.")
+    return receipt
+
+
 def send(db: Connection, api: PublicationAPI, effect: ReadingRow, *, comment_suffix: str = '') -> PublicationReceipt:
     if _evidence.is_evidence(effect):
         return _evidence.send(api, effect, marker(effect))
@@ -592,12 +670,11 @@ def send(db: Connection, api: PublicationAPI, effect: ReadingRow, *, comment_suf
         )
         return api.issue_receipt(item)
     if effect["kind"] == "close_issue":
+        if "merge_pr" in payload:
+            return _send_merge_closure(db, api, effect, payload)
         if effect["retry_requested_at"] and (receipt := find_receipt(api, effect)):
             return receipt
-        item, _ = api.request("PATCH", f"/issues/{payload['number']}", body={"state": "closed"})
-        if issue_state(item) != "closed":
-            raise SuperagentError("O GitHub não confirmou o fechamento da issue.")
-        return {"number": payload["number"]}
+        return _patch_issue_closed(api, payload["number"])
     if effect["kind"] == "push":
         if bb.head_commit(payload["environment"]) != payload["commit"]:
             raise bb.BBError("HEAD mudou desde a preparação da entrega.")

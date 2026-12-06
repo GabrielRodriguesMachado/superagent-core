@@ -35,7 +35,7 @@ EFFECT_REACTIONS: dict[str, effect_writes.EffectReactions] = {
     "issue": {"accepted": (_admit_portrait_issue,), "failed": ()},
     "push": {"accepted": (read_threads.reserve_review,), "failed": ()},
     "comment": {"accepted": (publication.set_delivered_commit,), "failed": ()},
-    "close_issue": {"accepted": (), "failed": ()},
+    "close_issue": {"accepted": (publication.comment_merge_closure,), "failed": ()},
     "merge": {"accepted": (), "failed": ()},
     "update_branch": {"accepted": (), "failed": ()},
 }

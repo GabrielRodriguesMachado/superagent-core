@@ -34,6 +34,7 @@ from ..common import (
     save_event,
     visible_text,
 )
+from ..delivery import publication
 from ..improvement import changes, portrait
 from ..readings import merge_policy, read_threads
 from ..watchdog import watchdog
@@ -63,7 +64,7 @@ class Reconciliation:
 class _APIReadResult:
     events: list[Event] = field(default_factory=list)
     failures: list[dict[str, int | str]] = field(default_factory=list)
-    closures: list[tuple[str, str, str]] = field(default_factory=list)
+    closures: list[tuple[str, str, str, str | None]] = field(default_factory=list)
     read_marks: list[tuple[int, str]] = field(default_factory=list)
 
 
@@ -308,6 +309,7 @@ def _apply_delivery_closure(db: Connection, config: Config, event: Event, closur
     if closure == 'merged':
         for (task_id,) in closed_tasks:
             changes.record_merge(db, task_id)
+            publication.enqueue_merge_closure(db, task_id, event.merge_commit_sha)
     close_conversation(db, event, started_at)
 
 
@@ -555,7 +557,8 @@ def _read_task_prs(
             cast(JSONObject, delivery_result)["tasks_read"] += 1
             result.read_marks.append((int(adoption_pending or not merge_known), task["id"]))
         if reason:
-            result.closures.append((started_at.isoformat(), reason, task["id"]))
+            sha = pr.get("merge_commit_sha")
+            result.closures.append((started_at.isoformat(), reason, task["id"], sha if isinstance(sha, str) else None))
         result.events.extend(task_events)
 
 
@@ -706,7 +709,7 @@ def _commit_api_events(
     if next_poll_at and datetime.fromisoformat(next_poll_at) <= started_at:
         next_poll_at = None
     db.executemany("UPDATE tasks SET pr_read_pending = ? WHERE id = ? AND closed_at IS NULL", result.read_marks)
-    for closed_at, reason, task_id in result.closures:
+    for closed_at, reason, task_id, merge_sha in result.closures:
         closed = db.execute(
             """UPDATE tasks SET closed_at = ?, closed_reason = ?, pr_read_pending = 0
                    WHERE id = ? AND closed_at IS NULL""",
@@ -714,6 +717,7 @@ def _commit_api_events(
         ).rowcount
         if closed and reason == 'merged':
             changes.record_merge(db, task_id)
+            publication.enqueue_merge_closure(db, task_id, merge_sha)
     count = apply_events(db, config, result.events, datetime.fromisoformat(state["baseline"]), started_at)
     db.execute(
         "UPDATE source_state SET cursor = ?, next_poll_at = ? WHERE repository = ?",
