@@ -102,6 +102,8 @@ O vigia também acompanha três motivos de espera por uma pessoa:
   O lembrete sai uma vez por revisão e cita seu número.
   No canal `github`, ele orienta aprovar com um comentário contendo somente `/aprovar`, ou comentar para pedir revisão.
   No canal `page`, termina com: "Aprove pelo botão Aprovar, na página do time, ou escreva no fio para pedir revisão."
+  Quando o despacho reserva uma mensagem que pede ao worker a revisão do plano, o vigia fecha a ocorrência.
+  Nos dois canais, a espera termina mesmo que o BB ainda não tenha confirmado o recebimento da mensagem.
   Uma revisão nova encerra a ocorrência anterior e reinicia o prazo quando seu comentário é publicado.
   Uma aprovação pedida encerra a ocorrência, mesmo enquanto sua entrega ao worker estiver pendente ou incerta.
   A regra vale para planos por interação e por mensagem.
@@ -123,7 +125,8 @@ O vigia também acompanha três motivos de espera por uma pessoa:
   O estado do PR usa o encerramento registrado pela ingestão, sem consulta adicional do vigia ao GitHub.
 
 Os lembretes usam ocorrências persistidas e efeitos `comment` com recibo.
-Enquanto a tarefa estiver aberta, um lembrete enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar.
+Se a pessoa pedir revisão, o vigia rejeita o lembrete pendente daquela revisão.
+Nos demais casos, enquanto a tarefa estiver aberta, um lembrete enfileirado segue o envio dos demais avisos, mesmo se a ocorrência fechar.
 Se a tarefa encerrar antes do envio, o despacho marca o lembrete pendente como `rejected`.
 Nenhum lembrete cria novas tentativas automáticas ou altera os prazos dos três avisos anteriores.
 
@@ -141,6 +144,8 @@ Antes do comentário final, o despacho respeita a data anunciada e qualquer praz
 Uma nova ocorrência tem prazo e aviso próprios.
 
 Se a tarefa receber uma resposta, tiver uma aprovação pedida, ganhar PR ou deixar de atender à condição de espera, o despacho cancela o encerramento.
+Enquanto o worker refaz o plano, `close_pending_plan_minutes` não encerra a tarefa.
+Na política `router`, se `watchdog.turn_minutes` estiver configurado, o vigia pode avisar sobre o [turno longo](#turno-longo) após o aceite do envio.
 Os efeitos cancelados que estiverem na fila ficam em `rejected` com o motivo, mesmo durante um bloqueio de publicação.
 Se o prazo for removido enquanto o aviso ou o comentário final estiver na fila, o despacho rejeita os efeitos pendentes.
 O despacho grava o motivo “Encerramento cancelado: o prazo foi removido.”
