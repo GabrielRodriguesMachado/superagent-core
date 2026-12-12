@@ -110,7 +110,7 @@ def observe(
     config = api.config
     minutes = config.bb_offline_minutes
     if config.repository.casefold() != config.repository_names[0] or (
-        minutes is None and config.machine_offline_minutes is None
+        minutes is None and config.machine_offline_minutes is None and config.core_machine is None
     ):
         return False
     stable_since = None

@@ -2,7 +2,6 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -91,7 +90,12 @@ class Rehearsal:
 
     def contracts(self):
         return (
-            ('lista-de-maquinas', 'Cada máquina tem status textual e lastSeenAt numérico.', self.machine_list),
+            (
+                'lista-de-maquinas',
+                'Cada máquina tem status textual, lastSeenAt numérico e protocolo recusado inteiro quando presente. '
+                'Registra a versão atual do servidor quando disponível.',
+                self.machine_list,
+            ),
             ('base-valida', 'Worktree em origin/<branch padrão> com id, branchName e path.', self.valid_base),
             (
                 'base-inexistente',
@@ -172,7 +176,10 @@ class Rehearsal:
                 isinstance(machine.get('status'), str) and type(machine.get('lastSeenAt')) in (int, float),
                 f"Máquina {redact(machine['name'])} sem status textual ou lastSeenAt numérico.",
             )
-        return {'machines': len(machines)}
+            rejected = machine.get('lastRejectedProtocolVersion')
+            checked(rejected is None or type(rejected) is int, 'Versão de protocolo recusada inválida.')
+        version = bb.server_version()
+        return {'machines': len(machines), 'server_version': redact(version) if version else None}
 
     def valid_base(self):
         machines = [
@@ -640,11 +647,11 @@ def main(argv=None):
         BBConfig(args.project, args.machine, args.provider, args.model, service_tier=args.service_tier)
     )
     try:
-        version = subprocess.run(
-            ['bb', '--version'], capture_output=True, text=True, check=True, timeout=bb.CALL_TIMEOUT
-        ).stdout.strip()
+        version = bb.local_version()
+        if not version:
+            parser.exit(1, 'Versão local do BB indisponível.\n')
         return run(args.output, redact(version), rehearsal.contracts(), rehearsal.finalize)
-    except (OSError, subprocess.SubprocessError) as error:
+    except OSError as error:
         parser.exit(1, f'{error_detail(error)}\n')
 
 

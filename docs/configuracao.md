@@ -35,10 +35,10 @@ Uma configuração inválida é recusada com uma mensagem que lista as chaves a 
 
 | Tipo | Chaves |
 | --- | --- |
-| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `bb.service_tier`, `bb.observe`, `router.model`, `machines.<nome>.permission_mode` |
+| Texto | `approval`, `page_public_url`, `github.policy`, `bb.provider`, `bb.model`, `bb.reasoning_level`, `bb.service_tier`, `bb.observe`, `watchdog.core_machine`, `router.model`, `machines.<nome>.permission_mode` |
 | Texto | `review.provider`, `review.model`, `review.reasoning_level`, `notes.provider`, `notes.model`, `notes.reasoning_level` |
 | Texto | `portrait.provider`, `portrait.model`, `portrait.reasoning_level` |
-| Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `watchdog.turn_minutes`, `watchdog.machine_offline_minutes`, `watchdog.bb_offline_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
+| Inteiro | `github.ci_fix_attempts`, `router.daily_event_limit`, `router.cycle_event_limit`, `notes.every_merged_tasks`, `watchdog.stale_minutes`, `watchdog.pr_stale_minutes`, `watchdog.turn_minutes`, `watchdog.machine_offline_minutes`, `watchdog.core_machine_offline_minutes`, `watchdog.bb_offline_minutes`, `portrait.every_closed_tasks`, `portrait.max_interval_days` |
 | Inteiro | `watchdog.close_awaiting_reply_minutes`, `watchdog.close_pending_plan_minutes`, `watchdog.close_stale_pr_minutes`, `watchdog.close_notice_minutes` |
 | Inteiro | `portrait.loop_failure_cycles`, `portrait.uncertain_minutes`, `portrait.read_failure_threads`, `portrait.watchdog_warnings`, `portrait.ci_failed_tasks` |
 | Inteiro | `portrait.summary_failures`, `portrait.triage_failures`, `portrait.pending_minutes` |
@@ -62,6 +62,13 @@ Use `config unset watchdog.turn_minutes` para desligar o aviso.
 A chave liga o [aviso de máquina dos workers desconectada](areas/vigia.md#máquina-dos-workers-desconectada).
 Depois de uma falha de consulta ao BB, o vigia aguarda o mesmo prazo de consultas bem-sucedidas antes de abrir um novo aviso de máquina.
 Use `config unset watchdog.machine_offline_minutes` para desligar a verificação.
+
+`watchdog.core_machine` aceita o nome da máquina do núcleo no BB como texto não vazio.
+Use `config set watchdog.core_machine vps-superagent` para ligar o [aviso de desconexão do núcleo](areas/vigia.md#máquina-do-núcleo-desconectada).
+A máquina do núcleo dispensa uma entrada em `[machines]`. A chave `bb.machine` continua indicando a máquina dos workers.
+`watchdog.core_machine_offline_minutes` aceita um inteiro positivo e tem padrão de 30 minutos.
+Use `config unset watchdog.core_machine_offline_minutes` para restaurar o prazo padrão.
+Sem `watchdog.core_machine`, o aviso fica desligado mesmo com prazo definido. Para desligá-lo, use `config unset watchdog.core_machine`.
 
 `watchdog.bb_offline_minutes` é opcional e aceita um inteiro maior que zero.
 A chave define o prazo de abertura e a janela de recuperação do [aviso de servidor do BB sem resposta](areas/vigia.md#servidor-do-bb-sem-resposta).
