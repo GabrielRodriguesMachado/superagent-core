@@ -54,8 +54,7 @@ def observe_calls(observer: _Observer) -> Iterator[None]:
         _call_observer.reset(token)
 
 
-def call(args: list[str], *, prompt: str | None = None) -> DecodedJSON:
-    args = [*args, "--json"] if "--" not in args else [*args[: args.index("--")], "--json", *args[args.index("--") :]]
+def _run(args: list[str], prompt: str | None = None) -> subprocess.CompletedProcess[str]:
     observer = _call_observer.get()
     try:
         result = subprocess.run(
@@ -69,6 +68,12 @@ def call(args: list[str], *, prompt: str | None = None) -> DecodedJSON:
         raise BBError("Falha ao executar o CLI do BB.") from None
     if observer is not None:
         observer(result.args, result.returncode, result.stdout, result.stderr)
+    return result
+
+
+def call(args: list[str], *, prompt: str | None = None) -> DecodedJSON:
+    args = [*args, "--json"] if "--" not in args else [*args[: args.index("--")], "--json", *args[args.index("--") :]]
+    result = _run(args, prompt)
     try:
         payload: dict[str, JSONValue] | JSONList | str | int | float | bool | None = json.loads(result.stdout)
     except ValueError:
@@ -91,6 +96,24 @@ def call(args: list[str], *, prompt: str | None = None) -> DecodedJSON:
     ):
         raise BBError(f"CLI do BB terminou com código {result.returncode}.")
     return payload
+
+
+def local_version() -> str | None:
+    try:
+        result = _run(["--version"])
+    except BBError:
+        return None
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
+
+
+def server_version() -> str | None:
+    try:
+        status: JSONValue = call(["updates", "app", "status"])
+    except BBError:
+        return None
+    current: JSONValue = status.get("current") if isinstance(status, dict) else None
+    version = current.get("version") if isinstance(current, dict) else None
+    return (version.strip() or None) if isinstance(version, str) else None
 
 
 def machines() -> list[JSONObject]:

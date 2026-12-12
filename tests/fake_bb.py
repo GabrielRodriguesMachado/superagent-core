@@ -38,6 +38,8 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                 db.rollback()
         with Path(environ["FAKE_BB_CALLS"]).open("a") as log:
             log.write(json.dumps(record) + "\n")
+        if args == ["--version"]:
+            return 0, state["local_version"] + "\n", ""
         if (args[args.index("--") - 1] if "--" in args else args[-1]) != "--json":
             raise SystemExit("--json obrigatório")
 
@@ -51,6 +53,8 @@ def run_fake_bb(args: list[str], stdin: str, environ: Mapping[str, str]) -> tupl
                         raise SystemExit("Segundo ciclo não chegou à consulta de máquinas")
                     time.sleep(0.01)
             response = state["machines"]
+        elif args == ["updates", "app", "status", "--json"]:
+            response = state["app_status"]
         elif args[:2] == ["thread", "list"]:
             logs = state.get("logs", {})
             response = [

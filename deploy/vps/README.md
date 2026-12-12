@@ -103,6 +103,10 @@ Consulte a [referência dos comandos](../../docs/comandos.md#uso-remoto-pelo-bb)
 
 ## Atualização do servidor BB
 
+Para ativar o [aviso de desconexão da VPS](../../docs/areas/vigia.md#máquina-do-núcleo-desconectada), defina `watchdog.core_machine` com o nome da máquina no BB, por exemplo, `vps-superagent`.
+Se a desconexão ultrapassar `watchdog.core_machine_offline_minutes` (padrão de 30 minutos), o núcleo abre uma issue com as versões disponíveis e a orientação de correção.
+Quando a VPS voltar, o núcleo comenta o horário e fecha a issue.
+
 Depois de atualizar o servidor BB, confira se a máquina da VPS continua conectada.
 Se ela perder a conexão, defina `BB_APP_VERSION` no ambiente de implantação com a versão do servidor e reimplante.
 

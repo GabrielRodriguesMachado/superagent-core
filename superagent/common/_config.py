@@ -24,6 +24,7 @@ INVALID_CONFIG = (
     "Confira também portrait (provider, model, reasoning_level opcional, contagem, intervalo e limiares inteiros positivos). "
     "Confira também review (provider, model, reasoning_level opcional, deliver_findings e wait_for_ci booleanos opcionais, "
     "follow_up_limit inteiro maior ou igual a zero). "
+    "Confira também watchdog.core_machine (texto não vazio) e watchdog.core_machine_offline_minutes (inteiro positivo). "
     "Confira também watchdog.close_awaiting_reply_minutes, watchdog.close_pending_plan_minutes, "
     "watchdog.close_stale_pr_minutes e watchdog.close_notice_minutes "
     "(inteiros maiores que zero, com antecedência menor que cada prazo de encerramento; "
@@ -32,6 +33,7 @@ INVALID_CONFIG = (
 )
 
 DEFAULT_CLOSE_NOTICE_MINUTES = 1440
+DEFAULT_CORE_MACHINE_OFFLINE_MINUTES = 30
 WATCHDOG_CLOSE_KEYS = {
     "close_awaiting_reply_minutes",
     "close_pending_plan_minutes",
@@ -176,6 +178,8 @@ class Config:
     close_pending_plan_minutes: int | None = None
     close_notice_minutes: int = DEFAULT_CLOSE_NOTICE_MINUTES
     close_stale_pr_minutes: int | None = None
+    core_machine: str | None = None
+    core_machine_offline_minutes: int = DEFAULT_CORE_MACHINE_OFFLINE_MINUTES
     bb_offline_minutes: int | None = None
     guardrails: dict[str, tuple[str, ...]] = field(default_factory=dict)
     merge_policy: dict[str, str] = field(default_factory=dict)
@@ -222,6 +226,10 @@ class Config:
             pr_stale_minutes = watchdog.get("pr_stale_minutes")
             turn_minutes = watchdog.get("turn_minutes")
             machine_offline_minutes = watchdog.get("machine_offline_minutes")
+            core_machine = watchdog.get("core_machine")
+            core_machine_offline_minutes = watchdog.get(
+                "core_machine_offline_minutes", DEFAULT_CORE_MACHINE_OFFLINE_MINUTES
+            )
             bb_offline_minutes = watchdog.get("bb_offline_minutes")
             close_settings: TomlTable = {key: watchdog[key] for key in WATCHDOG_CLOSE_KEYS if key in watchdog}
             router: TomlValue | None = data.get("router")
@@ -340,6 +348,7 @@ class Config:
                 )
                 and set(watchdog)
                 - {"pr_stale_minutes", "turn_minutes", "machine_offline_minutes", "bb_offline_minutes"}
+                - {"core_machine", "core_machine_offline_minutes"}
                 - WATCHDOG_CLOSE_KEYS
                 == {"stale_minutes"}
                 and _valid_close_settings(close_settings)
@@ -353,6 +362,9 @@ class Config:
                     or type(machine_offline_minutes) is int
                     and machine_offline_minutes > 0
                 )
+                and (core_machine is None or isinstance(core_machine, str) and core_machine.strip())
+                and type(core_machine_offline_minutes) is int
+                and core_machine_offline_minutes > 0
                 and (bb_offline_minutes is None or type(bb_offline_minutes) is int and bb_offline_minutes > 0)
                 and set(data["github"]) == {"policy", "ci_fix_attempts"}
                 and type(ci_fix_attempts) is int
@@ -409,6 +421,8 @@ class Config:
                     PortraitConfig(**portrait) if portrait is not None else None,
                     turn_minutes=turn_minutes,
                     machine_offline_minutes=machine_offline_minutes,
+                    core_machine=core_machine,
+                    core_machine_offline_minutes=core_machine_offline_minutes,
                     bb_offline_minutes=bb_offline_minutes,
                     quick_follow_up=quick_follow_up,
                     guardrails=_repository_paths("guardrails", (repository, data), *repository_tables.items()),

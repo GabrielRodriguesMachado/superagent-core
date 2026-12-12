@@ -18,7 +18,7 @@ Se a data da publicação estiver indisponível, o despacho usa a data da confir
 ### Servidor do BB sem resposta
 
 Com `watchdog.bb_offline_minutes` configurado, o despacho do repositório principal consulta o BB uma vez por ciclo para avaliar sua resposta.
-Os avisos de servidor, máquina e plugin usam a mesma consulta. Uma lista válida conta como sucesso, mesmo sem a máquina configurada.
+Os avisos do servidor, das máquinas e do plugin usam a mesma consulta. Uma lista válida conta como sucesso, mesmo sem a máquina configurada.
 Se todas as consultas falharem por mais que o prazo, o núcleo abre uma issue no repositório principal do GitHub.
 O aviso informa a primeira falha da queda e o último erro sem credenciais, com até 300 caracteres.
 O núcleo guarda o estado da consulta no SQLite e mantém uma issue por queda para toda a instalação.
@@ -55,6 +55,26 @@ O comando `status` mostra a contagem de falhas do despacho.
 Os efeitos já enfileirados seguem o fluxo comum de publicação em todos esses casos.
 Ao remover a chave, o núcleo suspende a verificação.
 Uma issue aberta sem fechamento enfileirado aguarda a reativação da chave ou o fechamento manual.
+
+### Máquina do núcleo desconectada
+
+Com `watchdog.core_machine`, o despacho do repositório principal procura esse nome na lista de máquinas do BB.
+Se o estado for `disconnected` por mais de `watchdog.core_machine_offline_minutes` desde `lastSeenAt`, o núcleo abre uma issue no repositório principal.
+Após uma falha na consulta ao BB, o vigia também exige o mesmo prazo desde a primeira resposta válida sem novas falhas.
+Essa condição vale mesmo sem `watchdog.bb_offline_minutes`.
+O prazo padrão é de 30 minutos. O vigia usa o nome da máquina e o horário do último contato para evitar avisos repetidos após reinícios.
+
+Ao preparar o aviso, o núcleo consulta a versão local com `bb --version` e a do servidor em `current.version` de `bb updates app status --json`.
+Se uma consulta de versão falhar, o aviso informa que a versão está indisponível.
+O campo `lastRejectedProtocolVersion` de `bb machine list --json` indica qual protocolo o servidor recusou.
+Sem esse número, o aviso informa que não há registro de recusa.
+Para corrigir uma incompatibilidade, defina `BB_APP_VERSION` com a versão do servidor e reimplante o núcleo.
+
+Se a leitura do estado falhar, a máquina faltar ou o estado for desconhecido, o vigia não abre nem fecha o aviso.
+Com `disconnected` e `lastSeenAt` inválido, o despacho registra a falha.
+Ao observar `connected`, o núcleo comenta o horário da observação em UTC e fecha a issue.
+Se uma pessoa já fechou a issue, o núcleo registra o fechamento sem comentar.
+Sem `watchdog.core_machine`, o vigia suspende a verificação. Os efeitos já enfileirados seguem o fluxo comum.
 
 ### Avisos de bloqueio
 
@@ -243,6 +263,9 @@ stale_minutes = 30
 # turn_minutes = 60
 # Opcional. Sem esta chave, a verificação da máquina dos workers fica desligada.
 # machine_offline_minutes = 30
+# O nome liga o aviso da máquina do núcleo. O prazo padrão é de 30 minutos.
+# core_machine = "vps-superagent"
+# core_machine_offline_minutes = 30
 # Opcional. Prazo de abertura e recuperação do aviso de servidor do BB.
 # bb_offline_minutes = 5
 # Opcionais. Cada prazo ativa o encerramento pelo motivo correspondente.
