@@ -60,6 +60,8 @@ Uma issue aberta sem fechamento enfileirado aguarda a reativação da chave ou o
 
 Com `watchdog.core_machine`, o despacho do repositório principal procura esse nome na lista de máquinas do BB.
 Se o estado for `disconnected` por mais de `watchdog.core_machine_offline_minutes` desde `lastSeenAt`, o núcleo abre uma issue no repositório principal.
+Após uma falha na consulta ao BB, o vigia também exige o mesmo prazo desde a primeira resposta válida sem novas falhas.
+Essa condição vale mesmo sem `watchdog.bb_offline_minutes`.
 O prazo padrão é de 30 minutos. O vigia usa o nome da máquina e o horário do último contato para evitar avisos repetidos após reinícios.
 
 Ao preparar o aviso, o núcleo consulta a versão local com `bb --version` e a do servidor em `current.version` de `bb updates app status --json`.

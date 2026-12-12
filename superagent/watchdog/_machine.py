@@ -99,9 +99,9 @@ def observe(
     stable_since: datetime | None,
 ) -> None:
     config = api.config
-    for prefix, name, minutes, stable in (
-        (_PREFIX, config.bb.machine, config.machine_offline_minutes, stable_since),
-        (_CORE_PREFIX, config.core_machine, config.core_machine_offline_minutes, None),
+    for prefix, name, minutes in (
+        (_PREFIX, config.bb.machine, config.machine_offline_minutes),
+        (_CORE_PREFIX, config.core_machine, config.core_machine_offline_minutes),
     ):
         if name is None or minutes is None:
             continue
@@ -118,6 +118,6 @@ def observe(
             failures.append({'error': f'Máquina {name}: lastSeenAt sem um instante válido para medir a desconexão.'})
             continue
         if (now - since).total_seconds() / 60 > minutes and (
-            stable is None or (now - stable).total_seconds() / 60 >= minutes
+            stable_since is None or (now - stable_since).total_seconds() / 60 >= minutes
         ):
             _enqueue_notice(db, config.repository, prefix, machine, since)

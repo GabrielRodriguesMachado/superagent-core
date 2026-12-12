@@ -265,6 +265,16 @@ def test_core_machine_read_failure_does_not_open_notice(config, database, fake_b
     assert 'lastSeenAt' in failure['error'] and 'vps-superagent' in failure['error']
     assert not fake_github.posts('/issues') and not rows(database, 'effects')
 
+    fake_bb.configure(machines=BB_FAILURE)
+    dispatch(config, database, clock=lambda: CYCLE + MINUTE)
+    fake_bb.configure(machines=[CORE_OFFLINE], local_version='0.50.1', app_status={'current': {'version': '0.51.0'}})
+    for offset in (40, 69):
+        dispatch(config, database, clock=lambda: CYCLE + offset * MINUTE)
+        assert not fake_github.posts('/issues') and not rows(database, 'effects')
+    dispatch(config, database, clock=lambda: CYCLE + 70 * MINUTE)
+    (post,) = fake_github.posts('/issues')
+    assert post['body']['title'] == 'Máquina do núcleo vps-superagent desconectada do BB'
+
 
 def test_core_machine_without_name_does_not_poll(config_file, database, fake_bb, fake_github):
     fake_bb.configure(machines=[CORE_OFFLINE])
