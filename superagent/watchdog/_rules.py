@@ -6,7 +6,7 @@ from sqlite3 import Connection, Row
 from typing import cast
 
 from ..common import JSONObject, ReadingRow, ReadPR
-from ..delivery import enqueue
+from ..delivery import effects, enqueue
 
 
 class WatchdogReason(StrEnum):
@@ -169,8 +169,16 @@ def observe_reminders(db: Connection, task_id: str, now: datetime, pr_stale_minu
     plan = (
         db.execute(
             """
-        SELECT plan.revision, effect.updated_at FROM plan_revisions AS plan
+        SELECT plan.revision, effect.updated_at, occurrence.effect_id, EXISTS (
+            SELECT 1 FROM effects AS reply JOIN effect_triggers ON effect_triggers.effect_id = reply.id
+            WHERE reply.task_id = plan.task_id AND reply.kind = 'tell' AND reply.tell_plan = 1
+            AND reply.rowid > effect.rowid
+        ) AS revision_requested
+        FROM plan_revisions AS plan
         JOIN effects AS effect ON effect.task_id = plan.task_id AND effect.dedupe_key = 'plan:' || plan.revision
+        LEFT JOIN watchdog_occurrences AS occurrence ON occurrence.task_id = plan.task_id
+            AND occurrence.reason = 'pending_plan' AND occurrence.closed_at IS NULL
+            AND json_extract(occurrence.details, '$.revision') = plan.revision
         WHERE plan.task_id = ? AND plan.revision = (SELECT MAX(revision) FROM plan_revisions WHERE task_id = ?)
         AND plan.approval_requested_at IS NULL AND plan.approval_state IS NULL AND effect.state = 'accepted'
     """,
@@ -179,6 +187,10 @@ def observe_reminders(db: Connection, task_id: str, now: datetime, pr_stale_minu
         if task["approval"] == "before_code" and task["closed_at"] is None
         else None
     )
+    if plan and plan["revision_requested"]:
+        if plan["effect_id"]:
+            effects.reject_pending(db, plan["effect_id"], "Foi solicitada uma revisão do plano.", now.isoformat())
+        plan = None
     observe_reminder(
         db,
         task_id,
