@@ -95,6 +95,54 @@ def test_plan_deadline_and_receipt_once(published_plan, config, database, fake_g
     assert len(warnings(database)) == 1 and len(fake_github.comments) == 2
 
 
+def test_revision_request_stops_reminder_until_new_plan(published_plan, config, database, run_cycle, fake_bb, advance):
+    (first,) = rows(database, 'watchdog_occurrences')
+    assert first['reason'] == 'pending_plan' and first['closed_at'] is None
+    advance(10)
+    run_cycle(comments=[comment(updated_at=moment(10).isoformat())], now=moment(10))
+    dispatch(config, database)
+    advance(40)
+    dispatch(config, database)
+    assert warnings(database) == []
+    assert rows(database, 'watchdog_occurrences') == [{**first, 'closed_at': moment(10).isoformat()}]
+
+    fake_bb.configure(interactions=[interaction('plan-2')])
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    advance(69.999)
+    dispatch(config, database)
+    assert warnings(database) == []
+    advance(70)
+    dispatch(config, database)
+    (notice,) = warnings(database)
+    assert notice['state'] == 'accepted' and 'revisão 2' in json.loads(notice['payload'])['body']
+
+
+def test_page_revision_request_cancels_queued_plan_reminder(config, database, fake_bb, advance):
+    page_event(database, created_at=moment().isoformat())
+    dispatch(config, database)
+    fake_bb.configure(interactions=[interaction()])
+    assert sync(database)['revisions_created'] == 1
+    dispatch(config, database)
+    (plan,) = rows(database, 'page_comments')
+
+    advance(29)
+    page_event(database, kind='page_message', body='Revise o plano.', created_at=moment(29).isoformat())
+    advance(30)
+    with closing(store.connect(database)) as db:
+        watchdog.evaluate(db, config.stale_minutes, moment(30), repository=config.repository)
+    (notice,) = warnings(database)
+    assert notice['state'] == 'pending'
+    dispatch(config, database)
+    advance(60)
+    dispatch(config, database)
+    (occurrence,) = rows(database, 'watchdog_occurrences')
+    assert occurrence['closed_at'] == moment(30).isoformat()
+    (cancelled,) = warnings(database)
+    assert cancelled['id'] == notice['id'] and cancelled['state'] == 'rejected'
+    assert rows(database, 'page_comments') == [plan]
+
+
 @pytest.mark.parametrize('revision_at', [10, 40])
 def test_new_revision_restarts_plan_deadline(
     published_plan, config, database, fake_bb, fake_github, advance, revision_at
