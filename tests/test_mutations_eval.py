@@ -1,7 +1,10 @@
 import json
 import signal
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Barrier, Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -240,3 +243,208 @@ def test_rotation(repository, monkeypatch, cut):
     full = [('aaa.py', 1), ('aaa.py', 2), ('calc.py', 1), ('calc.py', 2)]
     assert order == ([full[0], full[2]] if cut else full)
     assert (report['run'], report['truncated']) == ((2, True) if cut else (4, False))
+
+
+@pytest.mark.parametrize('jobs', ['0', '-1'])
+def test_invalid_jobs(jobs):
+    with pytest.raises(SystemExit) as error:
+        run.main(['--base', 'HEAD', '--output', 'report.json', '--jobs', jobs])
+    assert error.value.code == 2
+
+
+def test_parallel_isolation_and_report_order(repository, monkeypatch):
+    target, test, output = repository
+    target.write_text('VALUE = 1\nOTHER = 2\nNEIGHBOR = 3\n')
+    test.touch()
+    _commit('change')
+    original = target.read_text()
+    variants = [original.replace(str(value), str(value + 1)) for value in (1, 2, 3)]
+    paired = Barrier(2, timeout=30)
+    last = Event()
+    roots = set()
+
+    def execute(root, tests, timeout, *, baseline=False, parallel=None):
+        path = root / 'superagent/calc.py'
+        if baseline:
+            assert path.read_text() == original
+            return 0
+        index = variants.index(path.read_text())
+        if parallel:
+            roots.add(root)
+            if index < 2:
+                paired.wait()
+            if index == 0:
+                assert last.wait(30)
+            if index == 2:
+                last.set()
+            assert path.read_text() == variants[index]
+        return int(index == 2)
+
+    monkeypatch.setattr(run, '_pytest', execute)
+    reports = []
+    for jobs in ('1', '2'):
+        assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', jobs]) == 0
+        report = json.loads(output.read_text())
+        report.pop('seconds')
+        reports.append(report)
+    assert reports[0] == reports[1]
+    assert [entry['line'] for entry in reports[1]['survivors']] == [1, 2]
+    assert reports[1]['killed'] == 1
+    assert len(roots) == 2 and all(not root.exists() for root in roots)
+    assert target.read_text() == original
+
+
+def test_parallel_priority_and_rotation(repository, monkeypatch):
+    target, test, output = repository
+    (target.parents[1] / 'tests/test_old.py').write_text('import superagent.calc, superagent.zzz\n')
+    _commit('old tests', 'tests')
+    for name in ('aaa.py', 'zzz.py'):
+        target.with_name(name).write_text('FIRST = False\nSECOND = True\n')
+    test.touch()
+    _commit('change')
+    order = []
+    attempts = run._attempts
+
+    def record(roots, ordered, *args):
+        order.extend((Path(file).stem, mutation.line) for _, file, mutation in ordered)
+        return attempts(roots, ordered, *args)
+
+    monkeypatch.setattr(run, '_attempts', record)
+    monkeypatch.setattr(run, '_pytest', lambda *args, **kwargs: 0)
+    assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', '2']) == 0
+    assert order == [('calc', 1), ('zzz', 1), ('calc', 2), ('zzz', 2), ('aaa', 1), ('aaa', 2)]
+
+
+@pytest.mark.parametrize('limit', [150, 1])
+def test_parallel_limits(repository, monkeypatch, limit):
+    target, test, output = repository
+    target.write_text(''.join(f'VALUE_{index} = True\n' for index in range(90)))
+    test.touch()
+    _commit('change')
+    created = []
+
+    def record(*args):
+        if args[:2] == ('worktree', 'add'):
+            created.append(args[-2])
+        return git(*args)
+
+    monkeypatch.setattr(run, 'git', record)
+    monkeypatch.setattr(run, '_pytest', lambda *args, **kwargs: 0)
+    assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', '8', '--max', str(limit)]) == 0
+    report = json.loads(output.read_text())
+    assert (report['candidates'], report['run'], report['truncated']) == (90, min(limit, 90), limit == 1)
+    assert len(created) == min(limit, 8)
+
+
+def test_parallel_shared_deadline(repository, monkeypatch):
+    target, test, output = repository
+    target.write_text('VALUE = 1\nOTHER = 2\nNEIGHBOR = 3\n')
+    test.touch()
+    _commit('change')
+    now = 0
+    started = Barrier(2, timeout=30)
+    expired = Event()
+
+    def execute(root, tests, timeout, *, baseline=False, parallel=None):
+        nonlocal now
+        if baseline:
+            assert timeout == 10
+            now = 4
+            return 0
+        assert timeout == 6
+        started.wait()
+        if (root / 'superagent/calc.py').read_text().startswith('VALUE = 2'):
+            now = 10
+            expired.set()
+            raise subprocess.TimeoutExpired('pytest', timeout)
+        assert expired.wait(30)
+        return 0
+
+    monkeypatch.setattr(run, 'monotonic', lambda: now)
+    monkeypatch.setattr(run, '_pytest', execute)
+    assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', '2', '--budget', '10']) == 0
+    report = json.loads(output.read_text())
+    assert (report['run'], report['killed'], report['survived'], report['truncated']) == (1, 0, 1, True)
+    assert report['survivors'][0]['line'] == 2
+
+
+@pytest.mark.parametrize('registered', [False, True])
+def test_partial_checkout_cleanup(repository, monkeypatch, registered):
+    _, test, output = repository
+    test.touch()
+    _commit('change')
+    initial = git('worktree', 'list')
+    created = []
+
+    def fail_second(*args):
+        if args[:2] == ('worktree', 'add'):
+            if created:
+                if registered:
+                    git(*args)
+                raise OSError('checkout')
+            created.append(Path(args[-2]))
+        return git(*args)
+
+    monkeypatch.setattr(run, 'git', fail_second)
+    monkeypatch.setattr(run, '_pytest', lambda *args, **kwargs: 0)
+    assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', '2']) == 1
+    assert not output.exists() and not created[0].exists()
+    assert git('worktree', 'list') == initial
+
+
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_parallel_shutdown(repository, monkeypatch, capsys, interrupt):
+    target, test, output = repository
+    test.touch()
+    _commit('change')
+    initial = git('worktree', 'list')
+    started = Barrier(3 if interrupt else 2, timeout=30)
+    killed = {1: Event(), 2: Event()}
+    timed_out = []
+    spawn = subprocess.Popen
+
+    def launch(command, **kwargs):
+        if 'pytest' not in command:
+            return spawn(command, **kwargs)
+        assert kwargs['start_new_session'] and 'tmp_path_retention_policy=failed' in command
+        assert kwargs['env']['PYTHONDONTWRITEBYTECODE'] == '1'
+        workers = command[command.index('-n') + 1]
+        if workers == 'auto':
+            return nullcontext(SimpleNamespace(wait=lambda timeout: 0))
+        assert workers == '0'
+        path = kwargs['cwd'] / 'superagent/calc.py'
+        pid = 1 if path.read_text().startswith('VALUE = 2') else 2
+
+        def wait(timeout):
+            started.wait()
+            if not interrupt and pid == 1:
+                raise OSError('wait')
+            if not killed[pid].wait(30):
+                timed_out.append(pid)
+            return -signal.SIGKILL
+
+        return nullcontext(SimpleNamespace(pid=pid, wait=wait))
+
+    def cancel(futures):
+        started.wait()
+        signal.raise_signal(signal.SIGTERM)
+
+    def kill_group(pid, signum):
+        assert signum == signal.SIGKILL
+        killed[pid].set()
+
+    def remove(*args):
+        if args[:2] == ('worktree', 'remove'):
+            assert (Path(args[-1]) / 'superagent/calc.py').read_bytes() == target.read_bytes()
+        return git(*args)
+
+    if interrupt:
+        monkeypatch.setattr(run, 'as_completed', cancel)
+    monkeypatch.setattr(run, 'git', remove)
+    monkeypatch.setattr(subprocess, 'Popen', launch)
+    monkeypatch.setattr(run.os, 'killpg', kill_group)
+    assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', '2']) == 1
+    assert not timed_out
+    assert all(event.is_set() for event in killed.values())
+    assert not capsys.readouterr().out
+    assert not output.exists() and git('worktree', 'list') == initial

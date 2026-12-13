@@ -81,7 +81,7 @@ jobs:
           uv run --frozen --all-groups python -m pytest -q
   mutation-report:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 12
     permissions:
       contents: read
       checks: write
@@ -98,7 +98,9 @@ jobs:
           python-version: '3.12'
           enable-cache: false
       - name: Install dependencies
-        run: uv sync --frozen --all-groups
+        run: |
+          uv python install --no-bin --compile-bytecode 3.12
+          uv sync --frozen --all-groups --compile-bytecode
       - name: Create temporary directory
         id: temporary
         run: |
@@ -108,10 +110,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           TMPDIR: ${{ steps.temporary.outputs.directory }}
-          PYTEST_XDIST_AUTO_NUM_WORKERS: '8'
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: |
           unset BB_THREAD_STORAGE
           if ! uv run --frozen --all-groups python -m evals.mutations.run \
+            --jobs 8 --max 150 --budget 600 \
             --base "refs/remotes/origin/$BASE_REF" --output "$TMPDIR/report.json" \
             > "$TMPDIR/generator.log" 2>&1; then
             rm -f -- "$TMPDIR/report.json"

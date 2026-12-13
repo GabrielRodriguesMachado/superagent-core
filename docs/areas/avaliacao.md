@@ -207,7 +207,8 @@ O terminal e o relatório registram estado, tempo desde a criação da issue e d
 ### Quebras nas linhas do PR
 
 Na raiz do repositório, execute `python -m evals.mutations.run --base REF --output ARQUIVO`.
-Use um caminho de saída fora da worktree. Ao concluir, o roteiro sobrescreve o arquivo indicado se ele existir. O roteiro compara a base de junção de `REF` com `HEAD` e altera apenas linhas novas do diff em arquivos Python de `superagent/`, em uma worktree temporária.
+Use um caminho de saída fora da worktree. Ao concluir, o roteiro sobrescreve o arquivo indicado se ele existir.
+O roteiro compara a base de junção de `REF` com `HEAD`. Ele altera apenas linhas novas do diff em arquivos Python de `superagent/`, em cópias temporárias.
 
 As quebras trocam operadores de comparação (`comparison`) ou booleanos (`boolean_operator`), removem `not` (`remove_not`), invertem booleanos (`boolean_literal`) ou somam 1 a inteiros (`increment_integer`).
 Também negam condições de `if`, `while` e expressões condicionais que não sejam comparações (`negate_condition`).
@@ -216,22 +217,47 @@ Uma quebra pode trocar uma chamada solta ou um `raise` por `pass` (`replace_call
 Para cada quebra, o pytest executa os arquivos `tests/**/test_*.py` adicionados ou alterados no diff e os arquivos de teste da ponta que importam o módulo quebrado, sem repetição.
 Um arquivo de teste importa `superagent/a/_b.py` se tiver, em qualquer ponto, `import superagent.a._b`, `from superagent.a._b import nome` ou `from superagent.a import _b`. O roteiro lê os imports sem executar o teste.
 O import pela fachada, `from superagent.a import nome`, conta só para quebras em `superagent/a/__init__.py`. Imports relativos e imports de arquivos que não são de teste, como `tests/conftest.py`, não contam.
-O pytest roda com `-n auto` e para na primeira falha. A execução inicial, sem quebras, roda uma vez todos os arquivos de teste escolhidos.
+O pytest para na primeira falha. A execução inicial roda uma vez todos os arquivos escolhidos, sem quebras, com `-n auto`.
+Somente os comandos do pytest que o gerador inicia usam `tmp_path_retention_policy=failed` para descartar os temporários dos testes que passam.
 Se faltarem testes para todas as quebras, o relatório registra zero execuções e o campo `reason` informa o motivo, também exibido no terminal. Se a execução inicial falhar ou não terminar no orçamento, o comando retorna erro sem gravar o relatório.
 Uma quebra sem nenhum arquivo de teste não roda, fica fora das contagens e marca `truncated`.
 Uma falha do pytest pega a quebra. Se todos os testes passarem, a quebra entra no relatório.
 Se o orçamento acabar durante uma quebra, o gerador omite essa execução das contagens e marca `truncated`.
 
 `--max N` limita a seleção a 60 por padrão. O roteiro distribui a seleção pela ordem de arquivo, linha, coluna e operador.
-As quebras selecionadas rodam em rodízio: uma de cada arquivo por vez, na ordem dos arquivos. Se o tempo acabar, o corte atinge as últimas voltas, e não os últimos arquivos.
+`--jobs N` limita o número de quebras simultâneas. Com o padrão 1, o gerador alterna os arquivos em rodízio e usa `-n auto` por quebra.
+Se o tempo acabar, o corte atinge as últimas voltas, e não os últimos arquivos.
+Com mais de um executor, o gerador inicia primeiro as quebras com mais arquivos de teste. O rodízio só desempata.
+Se o tempo acabar com quebras na fila, ficam de fora as que têm menos arquivos de teste.
+Nesse modo, cada executor usa uma worktree exclusiva do mesmo commit e um processo do pytest por quebra, sem workers do xdist.
+Em caso de falha do gerador ou interrupção, o roteiro encerra os grupos de processos ativos e remove as cópias.
 `--budget SEGUNDOS` limita o tempo total a 240 segundos por padrão. O roteiro restaura o arquivo depois de cada quebra.
 O JSON registra `tests`, `candidates`, `run`, `killed`, `survived`, `truncated`, `seconds` e `survivors`.
 `tests` lista em ordem alfabética todos os arquivos de teste usados. `survivors` segue a ordem de arquivo, linha, coluna e operador.
 `truncated` indica corte por quantidade ou tempo, ou quebra sem arquivo de teste. Cada item de `survivors` tem `file`, `line`, `operator`, `original` e `mutated`. Os trechos ocupam uma linha e têm até 160 caracteres.
 
-Em cada PR, o job `mutation-report` roda o gerador na ponta do PR contra a branch base, com os limites padrão e oito processos do pytest.
+Em cada PR, o job `mutation-report` compara a ponta do PR com a branch base e pré-compila a biblioteca padrão e as dependências.
+O job usa quatro processos do pytest na execução inicial e `--jobs 8 --max 150 --budget 600`.
+O prazo de 12 minutos reserva dois minutos além do orçamento do gerador para preparar o ambiente, publicar o relatório e limpar os temporários.
 `python -m evals.mutations.publish` publica o JSON no check `mutations` do commit da ponta. Se o texto exceder 65.535 caracteres, o publicador corta o fim de `survivors`, marca `truncated` e preserva a contagem `survived`.
 Se o gerador falhar, o job publica o check sem lista e inclui o fim do log no resumo. A conclusão `neutral` permite o merge em ambos os casos. Se o GitHub recusar a publicação, o job falha.
+
+### Medições do gerador
+
+Medições no `dell-g15`, com Python 3.12.14. Os tempos incluem a execução inicial e a criação e remoção das cópias.
+O PR #729 usa `78c18b6` contra `bc76dce`. O PR #714 usa `1ed4d9b` contra `8408fdb`.
+
+| PR | Modo | Candidatas | Rodadas | Pegas | Passaram | Segundos |
+|---|---|---:|---:|---:|---:|---:|
+| #729 | Sequencial, 60 quebras e 240 s | 55 | 9 | 9 | 0 | 240,0 |
+| #729 | Sequencial, sem corte | 55 | 55 | 50 | 5 | 822,6 |
+| #729 | Paralelo, parâmetros do CI | 55 | 55 | 50 | 5 | 391,0 |
+| #714 | Sequencial, 60 quebras e 240 s | 85 | 8 | 8 | 0 | 240,0 |
+| #714 | Paralelo, parâmetros do CI | 85 | 85 | 60 | 25 | 550,0 |
+
+No PR #729, os dois modos deram a mesma classificação para cada uma das 55 quebras.
+Em um ensaio separado do PR #714, duas cópias sem quebras rodaram junto com os oito executores para verificar o efeito da carga.
+O rodízio sem prioridade levou 639,2 s. Com prioridade, as mesmas 85 quebras levaram 569,3 s. Os controles passaram nas duas execuções.
 
 ## Configuração
 
