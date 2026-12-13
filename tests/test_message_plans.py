@@ -447,6 +447,27 @@ def test_issue_comment_waits_for_inflight_approval(
     assert (DURING_PLAN in second['stdin']) == accepted
 
 
+def test_pr_comment_waits_for_inflight_approval(delivered, database, run_cycle, fake_bb):
+    run_cycle(comments=[comment(body='Revise o plano.')])
+    dispatch(delivered, database)
+    finish(fake_bb, 'Segundo plano')
+    assert sync(database)['revisions_created'] == 1
+    (task,) = rows(database, 'tasks')
+    approval = approve(delivered, database, task['id'], 2, 'alice')
+    assert approval['approval_state'] == 'inflight'
+    pr_url = 'https://api.github.com/repos/owner/project/issues/12'
+    run_cycle(comments=[comment(id=501, issue_url=pr_url, body='Corrija o caso limite.')])
+    dispatch(delivered, database)
+    assert len(effects(database, 'tell')) == 2
+
+    dispatch(delivered, database)
+    _, sent, reply = fake_bb.calls(['thread', 'tell'])
+    assert approval['approval_effect_id'] in sent['stdin']
+    assert reply['effects'][approval['approval_effect_id']] == 'accepted'
+    assert 'Corrija o caso limite.' in reply['stdin']
+    assert '--plan' not in reply['args']
+
+
 @pytest.mark.parametrize(
     ('stage', 'direct'),
     [('unapproved', False), ('approved', True), ('delivered', False), ('second_approved', True)],

@@ -216,8 +216,8 @@ Em `before_code`, quando o efeito exige plano e existe plano pendente, chama `bb
 Em `at_pr`, os lotes de eventos usam `bb thread tell <thread> --mode auto --message-file - --json`, sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
-Enquanto a aprovação dessa revisão estiver em `inflight`, o despacho mantém pendente qualquer lote com eventos da origem, inclusive `page_message`.
-Se o lote também contiver eventos de pessoas no PR, eles aguardam juntos, sem criar um `tell` para o lote.
+Enquanto a aprovação dessa revisão estiver em `inflight`, o despacho mantém os lotes de eventos de pessoas pendentes, sem criar um `tell`.
+Essa regra vale para eventos da origem, inclusive `page_message`, eventos do PR e lotes mistos.
 Assim, o núcleo envia a aprovação antes do comentário e reavalia o lote no próximo despacho, após a reconciliação.
 Se a aprovação continuar em `uncertain`, o despacho pede plano revisado nesse mesmo ciclo, sem esperar o aviso do vigia.
 Se a revisão mais recente estiver em `accepted` e ainda não tiver entrega, um lote com eventos da origem também segue direto.

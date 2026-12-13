@@ -178,6 +178,8 @@ def create_tells(db: Connection, ci_fix_attempts: int, repository: str) -> None:
                 (task["id"],),
             ).fetchone()
             approval_state = plan["approval_state"] if plan is not None else None
+            if task["approval"] == "before_code" and approval_state == "inflight":
+                continue
             ci = [
                 trigger
                 for trigger in triggers
@@ -232,11 +234,9 @@ def create_tells(db: Connection, ci_fix_attempts: int, repository: str) -> None:
                     triggers = [trigger for trigger in triggers if trigger not in ci]
             if not triggers:
                 continue
-            has_origin = any(trigger["task_id"] != task["id"] for trigger in triggers)
-            if task["approval"] == "before_code" and has_origin and approval_state == "inflight":
-                continue
             direct = task["approval"] == "at_pr" or (
-                approval_state == "accepted" and (not plan["delivered"] or not has_origin)
+                approval_state == "accepted"
+                and (not plan["delivered"] or all(trigger["task_id"] == task["id"] for trigger in triggers))
             )
             effect_id = str(uuid4())
             now = datetime.now(UTC).isoformat()
