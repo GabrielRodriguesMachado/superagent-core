@@ -25,6 +25,7 @@ import superagent.delivery._publication as publication
 import superagent.improvement._changes as changes
 from superagent import cli
 from superagent.intake._ingest import ingest
+from superagent.watchdog._status import record_heartbeat
 
 
 class Cycles:
@@ -968,6 +969,16 @@ def test_run_steps_and_reconciliation_per_repository(router_file, database, monk
         assert {
             (row['repository'], row['step']): (row['finished_at'], row['failures']) for row in snapshot_rows
         } == expected_beats
+
+
+@pytest.mark.parametrize('counter', ['reviews_failed', 'notes_failed', 'portraits_failed'])
+def test_dispatch_heartbeat_identifies_failed_reading(config, database, counter):
+    result = {'reviews_failed': 0, 'notes_failed': 0, 'portraits_failed': 0, 'tasks_failed': []}
+    result[counter] = 2
+    record_heartbeat(database, [config.repository], 'dispatch', CYCLE.isoformat(), {'result': result})
+    (beat,) = rows(database, 'loop_heartbeats')
+    assert beat['error'] == f'{counter}=2'
+    assert beat['failures'] == 2 and beat['consecutive_failures'] == 1
 
 
 def test_failed_heartbeat_allows_next_step(config_file, database, monkeypatch):

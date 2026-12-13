@@ -216,7 +216,11 @@ Em `before_code`, quando o efeito exige plano e existe plano pendente, chama `bb
 Em `at_pr`, os lotes de eventos usam `bb thread tell <thread> --mode auto --message-file - --json`, sem parada.
 A primeira linha da mensagem contém `superagent-effect: <id completo>`.
 Em `before_code`, um lote composto somente por eventos do PR segue direto se a revisão de plano mais recente estiver `accepted`.
-Enquanto essa revisão `accepted` não tiver entrega, um lote com eventos da origem também segue direto.
+Enquanto a aprovação dessa revisão estiver em `inflight`, o despacho mantém os lotes de eventos de pessoas pendentes, sem criar um `tell`.
+Essa regra vale para eventos da origem, inclusive `page_message`, eventos do PR e lotes mistos.
+Assim, o núcleo envia a aprovação antes do comentário e reavalia o lote no próximo despacho, após a reconciliação.
+Se a aprovação continuar em `uncertain`, o despacho pede plano revisado nesse mesmo ciclo, sem esperar o aviso do vigia.
+Se a revisão mais recente estiver em `accepted` e ainda não tiver entrega, um lote com eventos da origem também segue direto.
 A revisão tem entrega quando existe um efeito `push` da tarefa com o número dela no payload.
 O lote direto segue sem `--plan`, consulta de interações ou parada.
 Enquanto o turno iniciado por um `tell_plan` estiver ativo, o núcleo usa `--mode queue` nos envios diretos da tarefa.
@@ -225,7 +229,7 @@ Assim, um lote do PR aguarda seu próprio turno e recebe resposta depois do plan
 Fora desse intervalo, os envios diretos usam `--mode auto`.
 Em toda tarefa `before_code`, os avisos automáticos ficam pendentes até o aceite da revisão mais recente do plano.
 Isso vale para `ci_failure`, `pr_conflict` e `pr_branch_advanced`. Se só houver esses avisos, o núcleo não cria um `tell`.
-Se também houver comentários, revisões ou comentários em linha de pessoas, o núcleo envia apenas esses eventos e pede plano revisado.
+Se também houver eventos de pessoas, o núcleo aplica a eles as regras acima e mantém os avisos pendentes até o aceite.
 Nos demais lotes de `before_code`, um evento da origem ou a falta de plano atual aceito exige plano revisado antes de alterar arquivos.
 O pedido de plano revisado também instrui o worker a não descrever como a aprovação acontece.
 A decisão fica gravada em `effects.tell_plan`; uma nova tentativa do mesmo efeito mantém essa decisão.

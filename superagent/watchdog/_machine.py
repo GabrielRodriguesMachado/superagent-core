@@ -107,6 +107,8 @@ def observe(
             continue
         machine = next((item for item in machines if item['name'] == name), None)
         if machine is None:
+            if prefix == _CORE_PREFIX:
+                failures.append({'error': f'O BB não listou a máquina "{name}" configurada em watchdog.core_machine.'})
             continue
         if machine['status'] == 'connected':
             _recover_notices(db, api, prefix, name, now, failures)
