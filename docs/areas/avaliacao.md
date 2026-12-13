@@ -226,6 +226,7 @@ Se o orçamento acabar durante uma quebra, o gerador omite essa execução das c
 
 `--max N` limita a seleção a 60 por padrão. O roteiro distribui a seleção pela ordem de arquivo, linha, coluna e operador.
 `--jobs N` limita o número de quebras simultâneas. Com o padrão 1, o gerador alterna os arquivos em rodízio e usa `-n auto` por quebra.
+Se o tempo acabar, o corte atinge as últimas voltas, e não os últimos arquivos.
 Com mais de um executor, o gerador inicia primeiro as quebras com mais arquivos de teste. O rodízio só desempata.
 Se o tempo acabar com quebras na fila, ficam de fora as que têm menos arquivos de teste.
 Nesse modo, cada executor usa uma worktree exclusiva do mesmo commit e um processo do pytest por quebra, sem workers do xdist.

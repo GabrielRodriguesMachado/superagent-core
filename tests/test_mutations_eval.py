@@ -259,7 +259,7 @@ def test_parallel_isolation_and_report_order(repository, monkeypatch):
     _commit('change')
     original = target.read_text()
     variants = [original.replace(str(value), str(value + 1)) for value in (1, 2, 3)]
-    paired = Barrier(2)
+    paired = Barrier(2, timeout=30)
     last = Event()
     roots = set()
 
@@ -274,7 +274,7 @@ def test_parallel_isolation_and_report_order(repository, monkeypatch):
             if index < 2:
                 paired.wait()
             if index == 0:
-                last.wait()
+                assert last.wait(30)
             if index == 2:
                 last.set()
             assert path.read_text() == variants[index]
@@ -342,7 +342,7 @@ def test_parallel_shared_deadline(repository, monkeypatch):
     test.touch()
     _commit('change')
     now = 0
-    started = Barrier(2)
+    started = Barrier(2, timeout=30)
     expired = Event()
 
     def execute(root, tests, timeout, *, baseline=False, parallel=None):
@@ -357,7 +357,7 @@ def test_parallel_shared_deadline(repository, monkeypatch):
             now = 10
             expired.set()
             raise subprocess.TimeoutExpired('pytest', timeout)
-        expired.wait()
+        assert expired.wait(30)
         return 0
 
     monkeypatch.setattr(run, 'monotonic', lambda: now)
@@ -398,8 +398,9 @@ def test_parallel_shutdown(repository, monkeypatch, capsys, interrupt):
     test.touch()
     _commit('change')
     initial = git('worktree', 'list')
-    started = Barrier(3 if interrupt else 2)
+    started = Barrier(3 if interrupt else 2, timeout=30)
     killed = {1: Event(), 2: Event()}
+    timed_out = []
     spawn = subprocess.Popen
 
     def launch(command, **kwargs):
@@ -418,7 +419,8 @@ def test_parallel_shutdown(repository, monkeypatch, capsys, interrupt):
             started.wait()
             if not interrupt and pid == 1:
                 raise OSError('wait')
-            killed[pid].wait()
+            if not killed[pid].wait(30):
+                timed_out.append(pid)
             return -signal.SIGKILL
 
         return nullcontext(SimpleNamespace(pid=pid, wait=wait))
@@ -442,6 +444,7 @@ def test_parallel_shutdown(repository, monkeypatch, capsys, interrupt):
     monkeypatch.setattr(subprocess, 'Popen', launch)
     monkeypatch.setattr(run.os, 'killpg', kill_group)
     assert run.main(['--base', 'HEAD^', '--output', str(output), '--jobs', '2']) == 1
+    assert not timed_out
     assert all(event.is_set() for event in killed.values())
     assert not capsys.readouterr().out
     assert not output.exists() and git('worktree', 'list') == initial
