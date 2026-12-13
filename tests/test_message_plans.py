@@ -418,6 +418,35 @@ def test_new_issue_plan_after_delivery_requires_new_approval(
     assert len(rows(database, 'plan_revisions')) == 2
 
 
+@pytest.mark.parametrize('accepted', [True, False])
+def test_issue_comment_waits_for_inflight_approval(
+    message_plan, config, database, run_cycle, fake_bb, fake_github, accepted
+):
+    command_id = fake_github.comments[-1]['id'] + 1
+    run_cycle(
+        comments=[
+            comment(id=command_id, body='/aprovar'),
+            comment(id=command_id + 1, body='Use duas casas decimais.'),
+        ]
+    )
+    sync(database)
+    assert rows(database, 'plan_revisions')[0]['approval_state'] == 'inflight'
+    if not accepted:
+        fake_bb.configure(tell={'raw': 'resposta perdida', 'deliver': False})
+    dispatch(config, database)
+    (approval,) = effects(database, 'tell')
+    assert approval['dedupe_key'] == 'approve:1'
+    assert approval['state'] == ('accepted' if accepted else 'uncertain')
+
+    fake_bb.configure(tell={})
+    dispatch(config, database)
+    first, second = fake_bb.calls(['thread', 'tell'])
+    assert approval['id'] in first['stdin']
+    assert 'Use duas casas decimais.' in second['stdin']
+    assert ('--plan' in second['args']) == (not accepted)
+    assert (DURING_PLAN in second['stdin']) == accepted
+
+
 @pytest.mark.parametrize(
     ('stage', 'direct'),
     [('unapproved', False), ('approved', True), ('delivered', False), ('second_approved', True)],
