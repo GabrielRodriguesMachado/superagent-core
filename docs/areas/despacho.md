@@ -220,7 +220,7 @@ Enquanto a aprovação dessa revisão estiver em `inflight`, o despacho mantém 
 Se o lote também contiver eventos de pessoas no PR, eles aguardam juntos, sem criar um `tell` para o lote.
 Assim, o núcleo envia a aprovação antes do comentário e reavalia o lote no próximo despacho, após a reconciliação.
 Se a aprovação continuar em `uncertain`, o despacho pede plano revisado nesse mesmo ciclo, sem esperar o aviso do vigia.
-Enquanto essa revisão `accepted` não tiver entrega, um lote com eventos da origem também segue direto.
+Se a revisão mais recente estiver em `accepted` e ainda não tiver entrega, um lote com eventos da origem também segue direto.
 A revisão tem entrega quando existe um efeito `push` da tarefa com o número dela no payload.
 O lote direto segue sem `--plan`, consulta de interações ou parada.
 Enquanto o turno iniciado por um `tell_plan` estiver ativo, o núcleo usa `--mode queue` nos envios diretos da tarefa.
