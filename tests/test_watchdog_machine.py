@@ -251,6 +251,43 @@ def test_core_machine_notice_survives_restart(config_file, database, fake_bb, fa
     )
 
 
+@pytest.mark.parametrize(
+    ('name', 'machines'),
+    [('vps-superagent', []), (' vps-superagent ', [{**CONNECTED, 'name': 'vps-superagent'}])],
+)
+def test_missing_core_machine_records_configured_name(config_file, database, fake_bb, fake_github, name, machines):
+    config_file.write_text(config_file.read_text().replace('[watchdog]', f'[watchdog]\ncore_machine = "{name}"'))
+    config = replace(Config.load(config_file), machine_offline_minutes=30)
+    fake_bb.configure(machines=machines)
+    for now in (CYCLE, CYCLE + MINUTE):
+        result = dispatch(config, database, clock=lambda: now)
+        (failure,) = result['tasks_failed']
+        assert f'"{name}"' in failure['error'] and 'watchdog.core_machine' in failure['error']
+        record_heartbeat(database, [config.repository], 'dispatch', now.isoformat(), {'result': result})
+
+    (beat,) = rows(database, 'loop_heartbeats')
+    assert beat['error'] == failure['error']
+    assert beat['failures'] == 1 and beat['consecutive_failures'] == 2
+    assert not fake_github.posts('/issues')
+
+    fake_bb.configure(machines=[{**CONNECTED, 'name': name}])
+    assert dispatch(config, database, clock=lambda: CYCLE + 2 * MINUTE)['tasks_failed'] == []
+
+
+def test_unavailable_bb_does_not_report_missing_core_machine(config, database, fake_bb, fake_github):
+    config = replace(config, core_machine='vps-superagent', bb_offline_minutes=5)
+    fake_bb.configure(machines=BB_FAILURE)
+    for now in (CYCLE, CYCLE + 6 * MINUTE):
+        result = dispatch(config, database, clock=lambda: now)
+        assert result['tasks_failed'] == []
+        record_heartbeat(database, [config.repository], 'dispatch', now.isoformat(), {'result': result})
+
+    (beat,) = rows(database, 'loop_heartbeats')
+    assert beat['failures'] == 0 and beat['error'] is None
+    (post,) = fake_github.posts('/issues')
+    assert post['body']['title'] == 'Servidor do BB sem resposta'
+
+
 def test_core_machine_read_failure_does_not_open_notice(config, database, fake_bb, fake_github):
     config = replace(config, core_machine='vps-superagent')
     fake_bb.configure(machines=BB_FAILURE)

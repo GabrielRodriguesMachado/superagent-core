@@ -41,18 +41,23 @@ def record_heartbeat(
     database: Path, repositories: Iterable[str], step: str, finished_at: str, outcome: HeartbeatOutcome
 ) -> None:
     failures = int('error' in outcome)
-    errors: JSONList = [outcome['error']] if 'error' in outcome else []
+    errors = [outcome['error']] if 'error' in outcome else []
     for key, value in outcome.get('result', {}).items():
-        if key.endswith('_failed'):
-            failures += len(cast(JSONList, value)) if isinstance(value, list) else value
-            if isinstance(value, list):
-                errors.extend(
-                    cast(JSONObject, item).get('error') if isinstance(item, dict) else item
-                    for item in cast(JSONList, value)
-                )
-    detail = '\n'.join(error for error in errors if isinstance(error, str))
-    if detail:
-        detail = redact(detail)[:300]
+        if not key.endswith('_failed'):
+            continue
+        if isinstance(value, list):
+            items = cast(JSONList, value)
+            failures += len(items)
+            for item in items:
+                error = cast(JSONObject, item).get('error') if isinstance(item, dict) else item
+                errors.append(error if isinstance(error, str) and error.strip() else key)
+        else:
+            failures += value
+            if value > 0:
+                errors.append(f'{key}={value}')
+    detail = '\n'.join(errors)
+    if failures:
+        detail = redact(detail if detail.strip() else step)[:300]
     with closing(connect(database)) as db, db:
         db.executemany(
             """INSERT INTO loop_heartbeats (repository, step, finished_at, failures, consecutive_failures, error)
