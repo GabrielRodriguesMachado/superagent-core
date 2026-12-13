@@ -15,6 +15,15 @@ Com `[portrait]`, o despacho usa os avisos publicados nas últimas 24 horas para
 Um aviso entra nessa contagem quando o efeito tem recibo.
 Se a data da publicação estiver indisponível, o despacho usa a data da confirmação.
 
+### Motivo das falhas do ciclo
+
+Se um passo falhar, o `run` grava o motivo em `loop_heartbeats.error`.
+Para cada contador numérico `*_failed` positivo, o motivo inclui o nome e o valor do contador.
+Por exemplo, `reviews_failed=2` indica duas falhas de revisão. A mesma regra vale para `notes_failed` e `portraits_failed`.
+O núcleo preserva os erros das listas e das exceções. Se faltar o texto, usa o nome do campo ou do passo.
+O núcleo aplica `redact` antes de limitar o motivo a 300 caracteres.
+A investigação recebe esse motivo no sinal `loop:<passo>`.
+
 ### Servidor do BB sem resposta
 
 Com `watchdog.bb_offline_minutes` configurado, o despacho do repositório principal consulta o BB uma vez por ciclo para avaliar sua resposta.
@@ -70,7 +79,12 @@ O campo `lastRejectedProtocolVersion` de `bb machine list --json` indica qual pr
 Sem esse número, o aviso informa que não há registro de recusa.
 Para corrigir uma incompatibilidade, defina `BB_APP_VERSION` com a versão do servidor e reimplante o núcleo.
 
-Se a leitura do estado falhar, a máquina faltar ou o estado for desconhecido, o vigia não abre nem fecha o aviso.
+O vigia compara o nome exato, inclusive os espaços nas pontas.
+Se a lista válida do BB não contiver esse nome, o despacho registra uma falha com o nome configurado. Isso inclui a lista vazia.
+Cada ciclo com essa falha soma um a `consecutive_failures`.
+Com `[portrait]`, a repetição da falha pode gerar o sinal `loop:dispatch`.
+Se o BB não responder, o vigia não registra a falha de nome ausente.
+Se a consulta falhar, a máquina faltar ou o estado for desconhecido, o vigia não abre nem fecha o aviso de desconexão.
 Com `disconnected` e `lastSeenAt` inválido, o despacho registra a falha.
 Ao observar `connected`, o núcleo comenta o horário da observação em UTC e fecha a issue.
 Se uma pessoa já fechou a issue, o núcleo registra o fechamento sem comentar.
